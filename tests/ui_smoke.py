@@ -86,6 +86,21 @@ def main():
         pg.mouse.click(pt[0], pt[1])
         pg.wait_for_timeout(800)
         shot("07_extrude_dialog")
+        # drag the depth arrow (modern CAD-style manipulator)
+        end = pg.evaluate("""() => { const v = window.strata.vp; const m = v.manips[0]; if (!m || !m._end) return null;
+            const p = v.project(m._end); const b = v.canvas.getBoundingClientRect(); return [p.x + b.left, p.y + b.top]; }""")
+        if end:
+            pg.mouse.move(end[0], end[1])
+            pg.mouse.down()
+            for k in range(1, 11):
+                pg.mouse.move(end[0], end[1] - 6 * k)
+                pg.wait_for_timeout(16)
+            pg.mouse.up()
+            pg.wait_for_timeout(500)
+            print("depth after drag:", pg.locator(".fdialog input[type=text]").first.input_value())
+            shot("07b_manip")
+        else:
+            print("no manipulator found")
         pg.keyboard.press("Enter")
         pg.wait_for_timeout(800)
         pg.keyboard.press("f")

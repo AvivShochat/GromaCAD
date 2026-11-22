@@ -50,7 +50,9 @@ class Viewport {
     this.overlay = new THREE.Group();
     this.asm = new THREE.Group();
     this.origin = new THREE.Group();
-    this.scene.add(this.planes, this.parts, this.sketches, this.asm, this.overlay, this.origin);
+    this.manipGroup = new THREE.Group();
+    this.manips = [];
+    this.scene.add(this.planes, this.parts, this.sketches, this.asm, this.overlay, this.origin, this.manipGroup);
     this.buildPlanes();
     this.buildOrigin();
 
@@ -192,12 +194,12 @@ class Viewport {
       m.renderOrder = 3;
       g.add(m);
     });
-    g.add(this.entityLines(sk.frame, feat.entities, feat.editing ? THEME.sketch : THEME.sketchDone));
+    g.add(this.entityLines(sk.frame, feat.entities, feat.editing ? THEME.sketch : THEME.sketchDone, sk.id, feat.name));
     return g;
   }
 
   // Entities -> line segments in world space
-  entityLines(frame, entities, color) {
+  entityLines(frame, entities, color, sketchId, sketchName) {
     const g = new THREE.Group();
     const add = (pts2d, construction) => {
       const pts = pts2d.map((p) => this.sk2w(frame, p));
@@ -213,7 +215,13 @@ class Viewport {
     };
     for (const e of entities || []) {
       const pts = entityPolyline(e);
-      if (pts) { const l = add(pts, e.construction); l.userData = { entity: e.id }; }
+      if (!pts) continue;
+      const l = add(pts, e.construction);
+      l.userData = { entity: e.id };
+      if (sketchId && e.type === 'line') {
+        l.userData = { kind: 'skline', sketch: sketchId, a: e.a, b: e.b, key: `l|${sketchId}|${e.id}`,
+          baseColor: e.construction ? THEME.construction : color, label: `Line of ${sketchName || 'sketch'}` };
+      }
     }
     return g;
   }
@@ -469,6 +477,8 @@ class Viewport {
         return;
       }
       if (e.button === 0) {
+        const m = this.manipAt(e.clientX, e.clientY);
+        if (m) { drag = { mode: 'manip', m, moved: false, x0: e.clientX, y0: e.clientY, v0: m.value }; return; }
         drag = { mode: 'left', x0: e.clientX, y0: e.clientY, moved: false };
         this.handlers?.down?.(e);
       }
@@ -485,6 +495,12 @@ class Viewport {
         drag.x = e.clientX; drag.y = e.clientY;
         return;
       }
+      if (drag?.mode === 'manip') {
+        drag.moved = true;
+        const val = this.manipValue(drag.m, e.clientX, e.clientY, drag);
+        if (Number.isFinite(val)) drag.m.onChange(val);
+        return;
+      }
       if (drag?.mode === 'left' && Math.abs(e.clientX - drag.x0) + Math.abs(e.clientY - drag.y0) > 3) drag.moved = true;
       this.lastMouse = { x: e.clientX, y: e.clientY };
       this.queueHover(e);
@@ -492,6 +508,7 @@ class Viewport {
     c.addEventListener('pointerup', (e) => {
       const d = drag; drag = null;
       if (!d) return;
+      if (d.mode === 'manip') { d.m.onEnd?.(); return; }
       if (d.mode === 'rotate' && !d.moved && d.button === 2) {
         const hit = this.pick(e.clientX, e.clientY);
         this.onContext?.(e, hit);
@@ -514,6 +531,67 @@ class Viewport {
     c.addEventListener('pointerleave', () => { this.setHover(null); this.handlers?.leave?.(); });
   }
 
+  // ------------------------------------------------------------ manipulators (drag arrows)
+  // m = { o:[x,y,z], d:[x,y,z] unit, value, onChange(v), onEnd() }
+  setManips(list) {
+    this.manips = list || [];
+    this.clearGroup(this.manipGroup);
+    for (const m of this.manips) {
+      const g = new THREE.Group();
+      const mat = new THREE.MeshBasicMaterial({ color: 0x2f6fd6, depthTest: false, transparent: true });
+      const shaft = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x2f6fd6, depthTest: false, transparent: true }));
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(1, 3.2, 20), mat);
+      const ball = new THREE.Mesh(new THREE.SphereGeometry(0.9, 12, 8), mat);
+      shaft.renderOrder = cone.renderOrder = ball.renderOrder = 20;
+      g.add(shaft, cone, ball);
+      m.obj = { g, shaft, cone, ball, mat };
+      this.manipGroup.add(g);
+    }
+    this.layoutManips();
+    this.requestRender();
+  }
+
+  layoutManips() {
+    const s = this.worldPerPixel();
+    for (const m of this.manips) {
+      if (!m.obj) continue;
+      const o = new THREE.Vector3(...m.o), d = new THREE.Vector3(...m.d).normalize();
+      const tip = o.clone().addScaledVector(d, m.value);
+      const len = 55 * s; // visual arrow length beyond the tip (constant on screen)
+      const end = tip.clone().addScaledVector(d, len);
+      m.obj.shaft.geometry.setFromPoints([tip, end]);
+      m.obj.cone.position.copy(end);
+      m.obj.cone.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d);
+      m.obj.cone.scale.setScalar(s * 4);
+      m.obj.ball.position.copy(tip);
+      m.obj.ball.scale.setScalar(s * 3);
+      m.obj.mat.color.setHex(m.hot ? 0xf08c00 : 0x2f6fd6);
+      m._end = end;
+    }
+  }
+
+  manipAt(x, y) {
+    const r = this.canvas.getBoundingClientRect();
+    for (const m of this.manips) {
+      if (!m._end) continue;
+      const p = this.project(m._end);
+      if (Math.hypot(p.x + r.left - x, p.y + r.top - y) < 14) return m;
+    }
+    return null;
+  }
+
+  manipValue(m, x, y) {
+    this.raycaster.setFromCamera(this.ndc(x, y), this.camera);
+    const ro = this.raycaster.ray.origin, rd = this.raycaster.ray.direction;
+    const o = new THREE.Vector3(...m.o), d = new THREE.Vector3(...m.d).normalize();
+    const w = ro.clone().sub(o);
+    const b = rd.dot(d), den = 1 - b * b;
+    if (den < 1e-4) return NaN;
+    const t = (w.dot(d) - b * w.dot(rd)) / den;
+    // the grab point is the arrow end, which sits a fixed screen distance past the value
+    return t - 55 * this.worldPerPixel();
+  }
+
   queueHover(e) {
     this._hoverEvt = e;
     if (this._hoverQueued) return;
@@ -521,6 +599,11 @@ class Viewport {
     requestAnimationFrame(() => {
       this._hoverQueued = false;
       const ev = this._hoverEvt;
+      const hotM = this.manipAt(ev.clientX, ev.clientY);
+      let changed = false;
+      for (const m of this.manips) { const h = m === hotM; if (!!m.hot !== h) { m.hot = h; changed = true; } }
+      if (changed) { this.layoutManips(); this.requestRender(); }
+      if (hotM) { this.canvas.style.cursor = 'grab'; return; }
       if (this.handlers?.move) { this.handlers.move(ev); return; }
       const hit = this.pick(ev.clientX, ev.clientY, this.hoverFilter || null);
       this.setHover(hit ? hit.obj : null);
@@ -538,6 +621,7 @@ class Viewport {
     // keep origin dot a constant screen size
     const s = this.worldPerPixel() * 3.5;
     this.originMesh.scale.setScalar(s);
+    if (this.manips.length) this.layoutManips();
     this.renderer.render(this.scene, this.camera);
     this.updateLabels();
     this.afterRender?.();

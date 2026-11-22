@@ -32,6 +32,7 @@ export class FeatureDialog {
     this.index = index;         // position in feature list
     this.spec = FEATURES[feature.type];
     this.fields = [];
+    this.inputs = {};
     this.activeField = null;
     this.touched = new Set();
     this.preview = debounce(() => this.runPreview(), 120);
@@ -124,6 +125,7 @@ export class FeatureDialog {
       if (e.key === 'Escape') inp.blur();
     });
     inp.addEventListener('change', apply);
+    this.inputs[key] = { inp, unit };
     inp.addEventListener('focus', () => setTimeout(() => inp.select(), 0));
     const row = el('div', { class: 'num' }, inp);
     if (flipKey) {
@@ -232,6 +234,7 @@ export class FeatureDialog {
     this.errBox.parentElement.hidden = !err;
     if (err) this.errBox.textContent = err;
     this.lastResult = res;
+    if (this.spec.manipulators) vp.setManips(this.spec.manipulators(this, res) || []);
     app.emit('preview', this);
   }
 
@@ -255,8 +258,18 @@ export class FeatureDialog {
     this.close();
   }
 
+  // Update a number field from a manipulator without rebuilding the dialog
+  setLive(key, value) {
+    this.f[key] = value;
+    this.touched.add(key);
+    const i = this.inputs[key];
+    if (i) i.inp.value = `${+(+value).toFixed(3)} ${i.unit}`;
+    this.preview();
+  }
+
   close(keepPreview = false) {
     this.preview.cancel();
+    vp.setManips([]);
     app.previewOwner = null;
     if (keepPreview) dropPendingPreviews(); else clearPreview();
     this.spec.onClose?.(this);
@@ -295,7 +308,36 @@ FEATURES.extrude = {
     }
   },
   beforeOk(d) { d.f.targets = (d.f.targets || []).map((r) => r.part || r); },
+  manipulators(d, res) {
+    const ref = (d.f.regions || [])[0];
+    if (!ref || d.f.endType === 'throughAll') return [];
+    let c = ref.c, n = ref.n;
+    if (ref.kind === 'region') {
+      const sk = res.sketches?.find((s) => s.id === ref.sketch);
+      if (!sk) return [];
+      n = sk.frame.n;
+      const reg = sk.regions.reduce((best, r) => (!best || dd(r.c, c) < dd(best.c, c) ? r : best), null);
+      if (reg) c = reg.c;
+    }
+    if (!c || !n) return [];
+    const sign = d.f.flip ? -1 : 1;
+    const dir = n.map((x) => x * sign);
+    const sym = d.f.endType === 'symmetric';
+    const m = {
+      o: c, d: dir, value: sym ? d.f.depth / 2 : d.f.depth,
+      onChange(v) {
+        if (v < 0) { d.f.flip = !d.f.flip; d.rebuild(); m.d = m.d.map((x) => -x); v = -v; }
+        v = Math.max(v, 0.01);
+        v = Math.round(v * 100) / 100;
+        m.value = v;
+        d.setLive('depth', sym ? v * 2 : v);
+        vp.layoutManips(); vp.requestRender();
+      },
+    };
+    return [m];
+  },
 };
+const dd = (a, b) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
 
 FEATURES.revolve = {
   label: 'Revolve', icon: icons.revolve,
