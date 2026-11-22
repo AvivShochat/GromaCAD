@@ -14,7 +14,7 @@ export function refFromHit(hit, studio) {
   const d = hit.data;
   const pn = (pid) => partName(studio, pid);
   switch (d.kind) {
-    case 'region': return { kind: 'region', sketch: d.sketch, c: d.c, key: d.key, label: d.label || 'Sketch region' };
+    case 'region': return { kind: 'region', sketch: d.sketch, c: d.c, a: d.a, key: d.key, label: d.label || 'Sketch region' };
     case 'face': return { kind: 'face', part: d.part, c: d.c, n: d.n, planar: d.planar, key: d.key, label: `Face of ${pn(d.part)}` };
     case 'edge': return { kind: 'edge', part: d.part, c: d.c, key: d.key, label: `Edge of ${pn(d.part)}` };
     case 'plane': return { kind: 'plane', name: d.name, datum: d.datum, key: d.key, label: d.label };

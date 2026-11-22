@@ -203,7 +203,9 @@ def regenerate(features, rollback=None):
                     errors[f["id"]] = "Mock engine: only sketch regions can be extruded"
                     continue
                 c = ref["c"]
-                reg = min(sk["regions"], key=lambda r: sum((a - b) ** 2 for a, b in zip(r["c"], c)))
+                ra = ref.get("a")
+                reg = min(sk["regions"], key=lambda r: math.sqrt(sum((a - b) ** 2 for a, b in zip(r["c"], c)))
+                          + (abs(math.sqrt(r["a"]) - math.sqrt(ra)) if ra is not None else 0))
                 n = sk["frame"]["n"]
                 d = mul(n, depth * (-1 if f.get("flip") else 1))
                 loop = reg["_loop"]

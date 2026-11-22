@@ -265,9 +265,12 @@ class Studio:
         if sk is None:
             raise FeatureError("Missing reference: sketch")
         c = vec(ref["c"])
+        a = ref.get("a")
         best, best_d = None, 1e18
         for (face, center, area) in sk["regions"]:
             d = (center - c).Length
+            if a is not None:  # regions can share a centroid (a plate and its hole): area breaks the tie
+                d += abs(math.sqrt(max(area, 0)) - math.sqrt(max(float(a), 0)))
             if d < best_d:
                 best, best_d = face, d
         if best is None:

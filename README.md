@@ -8,7 +8,11 @@ A free, local CAD app that works like modern CAD, with FreeCAD's geometry engine
 2. Unzip this folder anywhere, e.g. `C:\Strata`.
 3. Double-click `scripts\run.bat`.
 
-Strata opens in its own window. Your documents are saved automatically in the `documents` folder.
+Strata opens in its own window.
+
+If Windows says "An Application Control policy has blocked this file", that's Smart App Control
+blocking scripts downloaded from the web. Right-click the zip → Properties → tick **Unblock** → OK,
+then unzip again (or create the launcher locally, as done on Aviv's PC: `Start Strata.bat`). Your documents are saved automatically in the `documents` folder.
 
 No FreeCAD yet? `scripts\run-preview.bat` runs the interface with a simple stand-in engine
 (needs Python 3). Shapes are approximate and Remove / Fillet / Chamfer are off in that mode.

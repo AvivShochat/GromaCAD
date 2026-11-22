@@ -215,7 +215,7 @@ class Viewport {
       geo.setIndex(r.idx);
       const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: THEME.region, transparent: true, opacity: 0.22,
         side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1 }));
-      m.userData = { kind: 'region', sketch: sk.id, regionIndex: i, c: r.c, n: sk.frame.n, key: `r|${sk.id}|${i}`,
+      m.userData = { kind: 'region', sketch: sk.id, regionIndex: i, c: r.c, a: r.a, n: sk.frame.n, key: `r|${sk.id}|${i}`,
         baseColor: THEME.region, baseOpacity: 0.22, label: `${feat.name} region` };
       m.renderOrder = 3;
       g.add(m);

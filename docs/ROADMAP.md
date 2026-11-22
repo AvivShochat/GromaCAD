@@ -19,8 +19,12 @@
   Studio edits flow into assemblies.
 - Export STEP / STL per part.
 
+## Verified
+- 2026-11-22: every engine feature (sketch regions, extrude new/remove/through-all, sketch on face,
+  fillet, chamfer, plane, sketch on plane, mirror, linear/circular pattern, shell, revolve, boolean),
+  regen timing (~0.1 s) and STEP/STL export checked against real FreeCAD 1.1.4 on Windows.
+
 ## Next
-1. First real run against FreeCAD 1.1 on Windows; fix API mismatches in engine/regen.py.
 2. Fillet radius drag handle; more mates (cylindrical, planar, ball); mate limits.
 3. More features: hole, sweep, loft, draft, split, transform, more plane types.
 4. Sketch: trim, extend, offset, sketch fillet, slot, polygon, spline.
