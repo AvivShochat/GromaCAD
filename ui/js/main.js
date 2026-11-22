@@ -3,7 +3,7 @@ import { activeTab, app, commit, displayResult, loadDoc, newDoc, partName, redo,
   scheduleSave, setDoc, setMigrator, studios, tabById, undo } from './state.js';
 import { activeDialog, editFeature, FeatureDialog, refFromHit, startFeature } from './dialogs.js';
 import { deleteFeatures, instanceMenu, partMenu, renderPanel } from './featurePanel.js';
-import { enterSketch, exitSketch, frameFromRef, migrateSketch, sketch, sketchState, sketchTool, toEngineEntities } from './sketch.js';
+import { enterSketch, exitSketch, frameFromRef, migrateSketch, setDatumLookup, sketch, sketchState, sketchTool, toEngineEntities } from './sketch.js';
 import { renderToolbar, showSKey } from './toolbar.js';
 import { bindShortcuts, SHORTCUT_HELP } from './shortcuts.js';
 import { initViewCube } from './viewcube.js';
@@ -43,7 +43,9 @@ function refreshViewport() {
     const entry = { id: d.f.id, name: d.f.name, entities: sketch.active ? [] : ents(d.f), visible: true };
     if (s) Object.assign(s, entry); else sketches.push(entry);
   }
-  vp.setStudio(res, { colors: t.partColors, hidden: t.hidden, sketches });
+  const datumNames = {};
+  for (const f of t.features) if (f.type === 'plane') datumNames[f.id] = { name: f.name, hidden: f.visible === false };
+  vp.setStudio(res, { colors: t.partColors, hidden: t.hidden, sketches, datumNames });
   const hp = t.hiddenPlanes || {};
   vp.setPlanesVisible({ Top: !hp.Top, Front: !hp.Front, Right: !hp.Right });
   if (firstFit && res) { firstFit = false; if (res.parts?.length) vp.fit(false); }
@@ -438,6 +440,13 @@ function setEnginePill(msg) {
 // ------------------------------------------------------------ boot
 async function boot() {
   setMigrator(migrateSketch);
+  setDatumLookup((id) => {
+    for (const st of studios()) {
+      const p = (displayResult(st.id)?.planes || []).find((x) => x.id === id);
+      if (p) return p.frame;
+    }
+    return null;
+  });
   vp.init();
   initViewCube();
   setupTopbar();

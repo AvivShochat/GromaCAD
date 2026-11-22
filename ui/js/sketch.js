@@ -23,10 +23,15 @@ export const SK_COLORS = {
   dim: 0x1c3f78,
 };
 
+let datumLookup = () => null;
+export function setDatumLookup(fn) { datumLookup = fn; }
+
 // Same rule as engine/regen.py plane_frame_from_face
 export function frameFromRef(plane) {
   if (typeof plane === 'string') return PLANE_FRAMES[plane];
   if (!plane) return null;
+  if (plane.kind === 'datum') return datumLookup(plane.id);
+  if (plane.kind === 'plane') return plane.datum ? datumLookup(plane.datum) : PLANE_FRAMES[plane.name];
   const n = new THREE.Vector3(...plane.n).normalize();
   const c = new THREE.Vector3(...plane.c);
   const o = n.clone().multiplyScalar(n.dot(c));

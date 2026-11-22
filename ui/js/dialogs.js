@@ -17,7 +17,7 @@ export function refFromHit(hit, studio) {
     case 'region': return { kind: 'region', sketch: d.sketch, c: d.c, key: d.key, label: d.label || 'Sketch region' };
     case 'face': return { kind: 'face', part: d.part, c: d.c, n: d.n, planar: d.planar, key: d.key, label: `Face of ${pn(d.part)}` };
     case 'edge': return { kind: 'edge', part: d.part, c: d.c, key: d.key, label: `Edge of ${pn(d.part)}` };
-    case 'plane': return { kind: 'plane', name: d.name, key: d.key, label: d.label };
+    case 'plane': return { kind: 'plane', name: d.name, datum: d.datum, key: d.key, label: d.label };
     case 'skline': return { kind: 'skline', sketch: d.sketch, a: d.a, b: d.b, key: d.key, label: d.label || 'Sketch line' };
     default: return null;
   }
@@ -115,7 +115,7 @@ export class FeatureDialog {
       else inp.style.borderColor = 'var(--error)';
     };
     inp.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') { apply(); e.preventDefault(); e.stopPropagation(); }
+      if (e.key === 'Enter') { apply(); inp.blur(); e.preventDefault(); e.stopPropagation(); } // a second Enter accepts the dialog
       if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
         const step = e.shiftKey ? 10 : 1;
         const n = (+this.f[key] || 0) + (e.key === 'ArrowUp' ? step : -step);
@@ -144,9 +144,9 @@ export class FeatureDialog {
   note(text) { this.body.append(el('div', { class: 'fd-note' }, text)); }
 
   // Selection box. key holds an array of refs (or a single ref when single:true)
-  selField(label, key, kinds, { single = false, filter = null, placeholder } = {}) {
+  selField(label, key, kinds, { single = false, filter = null, placeholder, asPart = false } = {}) {
     const box = el('div', { class: 'selbox' });
-    const field = { key, kinds, single, filter, box };
+    const field = { key, kinds, single, filter, box, asPart };
     const items = () => (single ? (this.f[key] ? [this.f[key]] : []) : (this.f[key] || []));
     const paint = () => {
       box.innerHTML = '';
@@ -184,9 +184,16 @@ export class FeatureDialog {
 
   // Viewport pick while dialog open. Returns true if consumed.
   acceptPick(hit) {
+    if (!hit) return false;
+    return this.acceptRef(refFromHit(hit, this.studio));
+  }
+
+  acceptRef(ref) {
     const field = this.activeField;
-    if (!field || !hit) return false;
-    const ref = refFromHit(hit, this.studio);
+    if (!field || !ref) return false;
+    if (ref && field.asPart && (ref.kind === 'face' || ref.kind === 'edge')) {
+      ref = { kind: 'part', part: ref.part, key: 'P|' + ref.part, label: partName(this.studio, ref.part) };
+    }
     if (!ref || !field.kinds.includes(ref.kind)) return false;
     if (field.filter && !field.filter(ref)) return true;
     if (field.single) {
@@ -375,6 +382,78 @@ FEATURES.chamfer = {
   },
 };
 
+const partField = (d, label = 'Parts') => d.selField(label, 'parts', ['part', 'face', 'edge'], { asPart: true, placeholder: 'Select parts…' });
+
+FEATURES.plane = {
+  label: 'Plane', icon: icons.plane,
+  defaults: () => ({ planeType: 'offset', ref: null, offset: 10, flip: false }),
+  build(d) {
+    d.select('Plane type', 'planeType', [['offset', 'Offset']]);
+    d.selField('Entities', 'ref', ['plane', 'face'], { single: true, filter: planarFace, placeholder: 'Select a plane or planar face…' });
+    d.number('Offset distance', 'offset', { flipKey: 'flip', min: -1e9 });
+  },
+};
+
+FEATURES.shell = {
+  label: 'Shell', icon: icons.shell,
+  defaults: () => ({ faces: [], thickness: 2, outward: false }),
+  build(d) {
+    d.selField('Faces to remove', 'faces', ['face']);
+    d.number('Thickness', 'thickness');
+    d.checkbox('Shell outside', 'outward');
+  },
+};
+
+FEATURES.mirror = {
+  label: 'Mirror', icon: icons.mirror,
+  defaults: () => ({ mirrorType: 'part', parts: [], plane: null, op: 'new' }),
+  build(d) {
+    d.seg('mirrorType', [['part', 'Part mirror'], ['feature', 'Feature mirror'], ['face', 'Face mirror']], { disabled: ['feature', 'face'], cls: 'tabs' });
+    partField(d, 'Entities to mirror');
+    d.selField('Mirror plane', 'plane', ['plane', 'face'], { single: true, filter: planarFace, placeholder: 'Select a plane or planar face…' });
+    d.seg('op', [['new', 'New'], ['add', 'Add']]);
+  },
+};
+
+FEATURES.linearPattern = {
+  label: 'Linear pattern', icon: icons.pattern,
+  defaults: () => ({ parts: [], direction: null, distance: 20, count: 3, flip: false, op: 'new' }),
+  build(d) {
+    partField(d, 'Entities to pattern');
+    d.selField('Direction', 'direction', ['edge', 'face'], { single: true, placeholder: 'Select an edge or planar face…' });
+    d.number('Distance', 'distance', { flipKey: 'flip' });
+    d.number('Instance count', 'count', { unit: '', min: 2 });
+    d.seg('op', [['new', 'New'], ['add', 'Add']]);
+  },
+  beforeOk(d) { d.f.count = Math.round(d.f.count); },
+};
+
+FEATURES.circularPattern = {
+  label: 'Circular pattern', icon: icons.circularPattern,
+  defaults: () => ({ parts: [], axis: null, angle: 360, count: 4, flip: false, op: 'new' }),
+  build(d) {
+    partField(d, 'Entities to pattern');
+    d.selField('Axis of pattern', 'axis', ['edge'], { single: true, placeholder: 'Select a circular or straight edge…' });
+    d.number('Angle', 'angle', { flipKey: 'flip', unit: 'deg' });
+    d.number('Instance count', 'count', { unit: '', min: 2 });
+    d.seg('op', [['new', 'New'], ['add', 'Add']]);
+  },
+  beforeOk(d) { d.f.count = Math.round(d.f.count); },
+};
+
+FEATURES.boolean = {
+  label: 'Boolean', icon: icons.boolean,
+  defaults: () => ({ op: 'union', tools: [], targets: [], keepTools: false }),
+  build(d) {
+    d.seg('op', [['union', 'Union'], ['subtract', 'Subtract'], ['intersect', 'Intersect']]);
+    d.selField(d.f.op === 'union' ? 'Tools' : 'Tools (what to remove with)', 'tools', ['part', 'face', 'edge'], { asPart: true, placeholder: 'Select parts…' });
+    if (d.f.op !== 'union') {
+      d.selField('Targets', 'targets', ['part', 'face', 'edge'], { asPart: true, placeholder: 'Select parts…' });
+      d.checkbox('Keep tools', 'keepTools');
+    }
+  },
+};
+
 FEATURES.sketch = {
   label: 'Sketch', icon: icons.sketch,
   defaults: () => ({ plane: null, sketch: emptySketch(), visible: true }),
@@ -384,9 +463,11 @@ FEATURES.sketch = {
   },
   onOpen(d) {
     if (!d.f.planeRef && d.f.plane) {
-      d.f.planeRef = typeof d.f.plane === 'string'
-        ? { kind: 'plane', name: d.f.plane, key: 'p|' + d.f.plane, label: d.f.plane + ' plane' }
-        : { ...d.f.plane, key: 'face-ref', label: 'Face' };
+      const p = d.f.plane;
+      d.f.planeRef = typeof p === 'string'
+        ? { kind: 'plane', name: p, key: 'p|' + p, label: p + ' plane' }
+        : p.kind === 'datum' ? { kind: 'plane', datum: p.id, key: 'p|' + p.id, label: d.studio.features.find((x) => x.id === p.id)?.name || 'Plane' }
+          : { ...p, key: 'face-ref', label: 'Face' };
       d.rebuild();
     }
     if (d.f.planeRef) app.emit('sketch:plane', d);
@@ -394,7 +475,7 @@ FEATURES.sketch = {
   onChange(d, key) {
     if (key !== 'planeRef') return;
     const r = d.f.planeRef;
-    d.f.plane = !r ? null : r.kind === 'plane' ? r.name : { kind: 'face', part: r.part, c: r.c, n: r.n };
+    d.f.plane = !r ? null : r.kind === 'plane' ? (r.datum ? { kind: 'datum', id: r.datum } : r.name) : { kind: 'face', part: r.part, c: r.c, n: r.n };
     if (r) app.emit('sketch:plane', d);
   },
   beforeOk(d) { delete d.f.planeRef; delete d.f.editing; },

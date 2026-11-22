@@ -123,6 +123,7 @@ class Studio:
         self.part_counter = 0
         self.part_default_names = {}
         self.sketches = {}     # featureId -> {"frame":..., "regions":[(face, center, area)]}
+        self.datums = {}       # featureId -> frame (construction planes)
         self.errors = {}
 
     # -- part bookkeeping
@@ -176,7 +177,42 @@ class Studio:
             if not is_planar(face):
                 raise FeatureError("Sketch plane must be a planar face")
             return plane_frame_from_face(face)
+        if isinstance(plane, dict) and plane.get("kind") == "plane":
+            if plane.get("datum"):
+                return self.resolve_frame({"kind": "datum", "id": plane["datum"]})
+            return self.resolve_frame(plane.get("name"))
+        if isinstance(plane, dict) and plane.get("kind") == "datum":
+            fr = self.datums.get(plane.get("id"))
+            if fr is None:
+                raise FeatureError("Missing reference: plane")
+            return fr
         raise FeatureError("Select a sketch plane")
+
+    def resolve_direction(self, ref):
+        """Direction (and a point on the axis) from an edge or planar face reference."""
+        if ref.get("kind") == "face":
+            face = self.resolve_face(ref)
+            n = face_normal(face)
+            return face_center(face), V(n.x, n.y, n.z)
+        edges = self.resolve_edges([ref])
+        e = list(edges.values())[0][0]
+        tid = e.Curve.TypeId
+        if tid == "Part::GeomCircle":
+            return V(e.Curve.Center), V(e.Curve.Axis)
+        if tid in ("Part::GeomLine", "Part::GeomLineSegment"):
+            a, b = e.Vertexes[0].Point, e.Vertexes[-1].Point
+            d = b - a
+            d.normalize()
+            return a, d
+        raise FeatureError("Select a straight or circular edge")
+
+    def resolve_parts(self, refs):
+        ids = []
+        for r in refs or []:
+            pid = r if isinstance(r, str) else r.get("part")
+            if pid in self.parts and pid not in ids:
+                ids.append(pid)
+        return ids
 
     def resolve_face(self, ref):
         shape = self.parts.get(ref.get("part"))
@@ -428,6 +464,129 @@ class Studio:
         return min(shape.Edges, key=lambda e: (edge_mid(e) - m).Length)
 
 
+    # -- construction plane
+    def f_plane(self, f):
+        base = f.get("ref")
+        if not base:
+            raise FeatureError("Select a plane or planar face")
+        o, x, y, n = self.resolve_frame(base)
+        d = float(f.get("offset", 0)) * (-1.0 if f.get("flip") else 1.0)
+        self.datums[f["id"]] = (o + n * d, x, y, n)
+
+    # -- shell: hollow a part, removing the selected faces
+    def f_shell(self, f):
+        refs = f.get("faces") or []
+        if not refs:
+            raise FeatureError("Select faces to remove")
+        t = float(f.get("thickness", 1))
+        if t <= 0:
+            raise FeatureError("Thickness must be greater than zero")
+        by_part = {}
+        for r in refs:
+            by_part.setdefault(r.get("part"), []).append(self.resolve_face(r))
+        for pid, faces in by_part.items():
+            shape = self.parts[pid]
+            sign = 1.0 if f.get("outward") else -1.0
+            res = shape.makeThickness(faces, sign * t, 1e-3)
+            if res is None or not res.isValid() or not res.Solids:
+                raise FeatureError("Shell failed: try a smaller thickness")
+            self.set_part_result(pid, res)
+
+    # -- mirror parts about a plane
+    def f_mirror(self, f):
+        pids = self.resolve_parts(f.get("parts"))
+        if not pids:
+            raise FeatureError("Select parts to mirror")
+        plane = f.get("plane")
+        if not plane:
+            raise FeatureError("Select a mirror plane")
+        o, _, _, n = self.resolve_frame(plane)
+        copies = [self.parts[p].mirror(o, n) for p in pids]
+        self.apply_copies(f, pids, copies)
+
+    # -- linear pattern
+    def f_linearPattern(self, f):
+        pids = self.resolve_parts(f.get("parts"))
+        if not pids:
+            raise FeatureError("Select parts to pattern")
+        if not f.get("direction"):
+            raise FeatureError("Select a direction (edge or face)")
+        _, d = self.resolve_direction(f["direction"])
+        if f.get("flip"):
+            d = d * -1.0
+        n = int(f.get("count", 2))
+        step = float(f.get("distance", 10))
+        if n < 2:
+            raise FeatureError("Instance count must be at least 2")
+        copies = []
+        for p in pids:
+            for k in range(1, n):
+                c = self.parts[p].copy()
+                c.translate(d * (step * k))
+                copies.append(c)
+        self.apply_copies(f, pids, copies)
+
+    # -- circular pattern
+    def f_circularPattern(self, f):
+        pids = self.resolve_parts(f.get("parts"))
+        if not pids:
+            raise FeatureError("Select parts to pattern")
+        if not f.get("axis"):
+            raise FeatureError("Select an axis (circular or straight edge)")
+        c0, axis = self.resolve_direction(f["axis"])
+        n = int(f.get("count", 4))
+        ang = float(f.get("angle", 360))
+        if n < 2:
+            raise FeatureError("Instance count must be at least 2")
+        step = 360.0 / n if abs(abs(ang) - 360) < 1e-9 else ang / (n - 1)
+        if f.get("flip"):
+            step = -step
+        copies = []
+        for p in pids:
+            for k in range(1, n):
+                c = self.parts[p].copy()
+                c.rotate(c0, axis, step * k)
+                copies.append(c)
+        self.apply_copies(f, pids, copies)
+
+    def apply_copies(self, f, pids, copies):
+        if f.get("op", "new") == "add":
+            for p in pids:
+                touching = [c for c in copies if touches(c, self.parts[p])]
+                if touching:
+                    self.set_part_result(p, self.parts[p].fuse(touching).removeSplitter())
+                    copies = [c for c in copies if c not in touching]
+        for k, c in enumerate(copies):
+            for j, s in enumerate(solids_of(c)):
+                self.add_part("%s.%d" % (f["id"], k * 100 + j), s)
+
+    # -- boolean between parts
+    def f_boolean(self, f):
+        op = f.get("op", "union")
+        tools = self.resolve_parts(f.get("tools"))
+        if not tools:
+            raise FeatureError("Select tool parts")
+        if op == "union":
+            if len(tools) < 2:
+                raise FeatureError("Select at least two parts to union")
+            first = tools[0]
+            res = self.parts[first].fuse([self.parts[p] for p in tools[1:]]).removeSplitter()
+            for p in tools[1:]:
+                self.remove_part(p)
+            self.set_part_result(first, res)
+            return
+        targets = [p for p in self.resolve_parts(f.get("targets")) if p not in tools]
+        if not targets:
+            raise FeatureError("Select target parts")
+        tool = make_compound([self.parts[p] for p in tools])
+        for p in targets:
+            res = self.parts[p].cut(tool) if op == "subtract" else self.parts[p].common(tool)
+            self.set_part_result(p, res.removeSplitter())
+        if not f.get("keepTools"):
+            for p in tools:
+                self.remove_part(p)
+
+
 # ---------------------------------------------------------------- output
 
 def tessellate_part(shape):
@@ -511,7 +670,10 @@ def regenerate(features, rollback=None):
             regs.append({"c": arr(center), "a": round(area, 4), "verts": verts, "idx": idx})
         sketches.append({"id": sid, "frame": {"o": arr(o), "x": arr(x, 6), "y": arr(y, 6), "n": arr(n, 6)},
                          "regions": regs})
-    return {"parts": parts, "sketches": sketches, "errors": st.errors}
+    planes = []
+    for pid, (o, x, y, n) in st.datums.items():
+        planes.append({"id": pid, "frame": {"o": arr(o), "x": arr(x, 6), "y": arr(y, 6), "n": arr(n, 6)}})
+    return {"parts": parts, "sketches": sketches, "planes": planes, "errors": st.errors}
 
 
 def build_part_shape(features, part_id):

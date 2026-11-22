@@ -65,7 +65,7 @@ function renderStudio(st, p) {
       const row = el('div', { class: cls.join(' '), title: errors[f.id] || '' },
         el('span', { class: 'ico', html: errors[f.id] && i < rb ? icons.error : featureIcon(f.type) }),
         el('span', { class: 'name' }, f.name),
-        f.type === 'sketch' ? eye(f.visible === false, () => commit(() => { tabById(st.id).features[i].visible = f.visible === false; }, { regen: false })) : null);
+        f.type === 'sketch' || f.type === 'plane' ? eye(f.visible === false, () => commit(() => { tabById(st.id).features[i].visible = f.visible === false; }, { regen: false })) : null);
       row.dataset.index = i;
       row.addEventListener('click', (e) => selectRow(e, { kind: 'feature', id: f.id, key: 'F|' + f.id, label: f.name }));
       row.addEventListener('dblclick', () => editFeature(st, i));
@@ -106,7 +106,11 @@ function selectRow(e, item) {
   if (activeDialog()) {
     // route plane picks etc. to the open dialog
     const d = activeDialog();
-    if (item.kind === 'plane' && d.acceptPick({ data: { kind: 'plane', name: item.name, key: item.key, label: item.label } })) return;
+    if (['plane', 'part'].includes(item.kind) && d.acceptRef(item)) return;
+    if (item.kind === 'feature') {
+      const f = d.studio.features.find((x) => x.id === item.id);
+      if (f?.type === 'plane' && d.acceptRef({ kind: 'plane', datum: f.id, key: 'p|' + f.id, label: f.name })) return;
+    }
   }
   if (e.shiftKey || e.ctrlKey) {
     const i = app.selection.findIndex((s) => s.key === item.key);

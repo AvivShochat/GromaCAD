@@ -64,6 +64,7 @@ export const icons = {
   cFix: wrap(`<path d="M12 4v12M7 10l5 6 5-6" /><path d="M5 20h14" stroke="${A}" stroke-width="1.8"/><path d="M7 20l2-3M11 20l2-3M15 20l2-3"/>`),
   sliderMate: wrap(`<circle cx="12" cy="12" r="7" fill="${F}"/><path d="M5 12h14M8 9l-3 3 3 3M16 9l3 3-3 3" stroke="${A}"/>`),
   fix: wrap(`<path d="M12 4v10"/><circle cx="12" cy="4" r="1.6"/><path d="M6 14h12l-2 5H8z" fill="${F}"/>`),
+  circularPattern: wrap(`<circle cx="12" cy="12" r="2" fill="${A}" stroke="none"/><rect x="10" y="2" width="4" height="4" fill="${F}"/><rect x="18" y="10" width="4" height="4" stroke="${A}"/><rect x="10" y="18" width="4" height="4" stroke="${A}"/><rect x="2" y="10" width="4" height="4" stroke="${A}"/>`),
   caret: `<svg viewBox="0 0 12 12"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>`,
   search: wrap(`<circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/>`),
   filter: wrap(`<path d="M4 5h16l-6 7v6l-4 2v-8z"/>`),
@@ -83,5 +84,6 @@ export const icons = {
 
 export const featureIcon = (type) => ({
   sketch: icons.sketch, extrude: icons.extrude, revolve: icons.revolve, fillet: icons.fillet,
-  chamfer: icons.chamfer, plane: icons.plane, origin: icons.origin,
+  chamfer: icons.chamfer, plane: icons.plane, origin: icons.origin, shell: icons.shell, mirror: icons.mirror,
+  linearPattern: icons.pattern, circularPattern: icons.circularPattern, boolean: icons.boolean,
 }[type] || icons.part);

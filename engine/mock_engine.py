@@ -134,7 +134,7 @@ def prism(loop, d):
 
 def regenerate(features, rollback=None):
     rollback = len(features) if rollback is None else rollback
-    parts, order, sketches, errors = {}, [], {}, {}
+    parts, order, sketches, errors, datums = {}, [], {}, {}, {}
     counter = [0]
     for i, f in enumerate(features):
         if i >= rollback or f.get("suppressed"):
@@ -142,7 +142,9 @@ def regenerate(features, rollback=None):
         t = f["type"]
         if t == "sketch":
             plane = f.get("plane")
-            if isinstance(plane, dict):
+            if isinstance(plane, dict) and plane.get("kind") == "plane":
+                plane = {"kind": "datum", "id": plane["datum"]} if plane.get("datum") else plane.get("name")
+            if isinstance(plane, dict) and plane.get("kind") == "face":
                 fr = (tuple(plane.get("c", (0, 0, 0))), (1, 0, 0), (0, 1, 0), tuple(plane.get("n", (0, 0, 1))))
                 n = fr[3]
                 ref = (1, 0, 0) if abs(n[0]) < 0.9 else (0, 1, 0)
@@ -153,6 +155,8 @@ def regenerate(features, rollback=None):
                 y = (n[1] * x[2] - n[2] * x[1], n[2] * x[0] - n[0] * x[2], n[0] * x[1] - n[1] * x[0])
                 o = mul(n, sum(a * b for a, b in zip(fr[0], n)))
                 fr = (o, x, y, n)
+            elif isinstance(plane, dict) and plane.get("kind") == "datum":
+                fr = datums.get(plane.get("id"), PLANES["Top"])
             else:
                 fr = PLANES.get(plane or "Top")
             regs = []
@@ -211,10 +215,77 @@ def regenerate(features, rollback=None):
                 parts[pid] = {"id": pid, "defaultName": "Part %d" % counter[0], "verts": v, "idx": ix,
                               "groups": g, "faces": fa, "edges": ed, "volume": 0}
                 order.append(pid)
+        elif t == "plane":
+            base = f.get("ref")
+            name = base if isinstance(base, str) else (base or {}).get("name")
+            did = isinstance(base, dict) and (base.get("datum") or (base.get("kind") == "datum" and base.get("id")))
+            if did:
+                fr0 = datums.get(did)
+            else:
+                fr0 = PLANES.get(name)
+            if not fr0:
+                errors[f["id"]] = "Mock engine: plane on faces needs the FreeCAD engine"
+                continue
+            o, x, y, n = fr0
+            dd = float(f.get("offset", 0)) * (-1 if f.get("flip") else 1)
+            datums[f["id"]] = (add(o, mul(n, dd)), x, y, n)
+        elif t in ("linearPattern", "mirror", "circularPattern"):
+            ids = [r if isinstance(r, str) else r.get("part") for r in f.get("parts") or []]
+            ids = [i for i in ids if i in parts]
+            if not ids:
+                errors[f["id"]] = "Select parts"
+                continue
+            xforms = []
+            if t == "linearPattern":
+                dref = f.get("direction") or {}
+                if dref.get("kind") == "edge" and dref.get("a") and dref.get("b"):
+                    d = sub(dref["b"], dref["a"])
+                else:
+                    d = tuple(dref.get("n") or (1, 0, 0))
+                ln = math.sqrt(sum(v * v for v in d)) or 1
+                d = mul(d, (-1 if f.get("flip") else 1) / ln)
+                for k in range(1, int(f.get("count", 2))):
+                    off = mul(d, float(f.get("distance", 10)) * k)
+                    xforms.append(lambda p, off=off: add(p, off))
+            elif t == "mirror":
+                pl = f.get("plane")
+                name = pl if isinstance(pl, str) else (pl or {}).get("name")
+                fr0 = PLANES.get(name) or (datums.get(pl.get("datum") or pl.get("id")) if isinstance(pl, dict) else None)
+                if not fr0:
+                    errors[f["id"]] = "Mock engine: mirror about faces needs the FreeCAD engine"
+                    continue
+                o, _, _, n = fr0
+                def refl(p, o=o, n=n):
+                    dd = sum((a - b) * c for a, b, c in zip(p, o, n))
+                    return sub(p, mul(n, 2 * dd))
+                xforms.append(refl)
+            else:
+                errors[f["id"]] = "Mock engine: circular pattern needs the FreeCAD engine"
+                continue
+            for k, xf in enumerate(xforms):
+                for pid in ids:
+                    src = parts[pid]
+                    v = src["verts"]
+                    nv = []
+                    for i in range(0, len(v), 3):
+                        nv.extend(r4(xf((v[i], v[i + 1], v[i + 2]))))
+                    nid = "%s.%d" % (f["id"], len(order))
+                    counter[0] += 1
+                    flipw = t == "mirror"
+                    idx = src["idx"]
+                    if flipw:
+                        idx = [idx[i + j] for i in range(0, len(idx), 3) for j in (0, 2, 1)]
+                    faces = [{"c": r4(xf(tuple(fc["c"]))), "n": fc["n"], "planar": True} for fc in src["faces"]]
+                    edges = [{"p": [c for i in range(0, len(e["p"]), 3) for c in r4(xf(tuple(e["p"][i:i + 3])))],
+                              "c": r4(xf(tuple(e["c"])))} for e in src["edges"]]
+                    parts[nid] = {"id": nid, "defaultName": "Part %d" % counter[0], "verts": nv, "idx": idx,
+                                  "groups": src["groups"], "faces": faces, "edges": edges, "volume": 0}
+                    order.append(nid)
         else:
             errors[f["id"]] = "Mock engine: %s needs the FreeCAD engine" % t
     out_sk = []
     for s in sketches.values():
         out_sk.append({"id": s["id"], "frame": s["frame"],
                        "regions": [{k: v for k, v in r.items() if k != "_loop"} for r in s["regions"]]})
-    return {"parts": [parts[p] for p in order], "sketches": out_sk, "errors": errors}
+    planes = [{"id": k, "frame": {"o": r4(o), "x": r4(x), "y": r4(y), "n": r4(n)}} for k, (o, x, y, n) in datums.items()]
+    return {"parts": [parts[p] for p in order], "sketches": out_sk, "planes": planes, "errors": errors}

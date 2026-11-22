@@ -50,9 +50,10 @@ class Viewport {
     this.overlay = new THREE.Group();
     this.asm = new THREE.Group();
     this.origin = new THREE.Group();
+    this.datums = new THREE.Group();
     this.manipGroup = new THREE.Group();
     this.manips = [];
-    this.scene.add(this.planes, this.parts, this.sketches, this.asm, this.overlay, this.origin, this.manipGroup);
+    this.scene.add(this.datums, this.planes, this.parts, this.sketches, this.asm, this.overlay, this.origin, this.manipGroup);
     this.buildPlanes();
     this.buildOrigin();
 
@@ -72,6 +73,24 @@ class Viewport {
   }
 
   // ------------------------------------------------------------ scene helpers
+  planeMesh(name, frame, size, extra = {}) {
+    const g = new THREE.Group();
+    const s = size / 2;
+    const O = new THREE.Vector3(...frame.o), X = new THREE.Vector3(...frame.x), Y = new THREE.Vector3(...frame.y);
+    const corners = [[-s, -s], [s, -s], [s, s], [-s, s]].map(([a, b]) => O.clone().addScaledVector(X, a).addScaledVector(Y, b));
+    const geo = new THREE.BufferGeometry().setFromPoints([corners[0], corners[1], corners[2], corners[0], corners[2], corners[3]]);
+    const mat = new THREE.MeshBasicMaterial({ color: THEME.plane, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.userData = { kind: 'plane', name, key: 'p|' + (extra.datum || name), frame, label: extra.label || name + ' plane', ...extra };
+    mesh.renderOrder = 1;
+    const line = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(corners),
+      new THREE.LineBasicMaterial({ color: THEME.planeEdge, transparent: true, opacity: 0.8 }));
+    mesh.userData.outline = line;
+    g.add(mesh, line);
+    g.userData = { name: extra.label || name, labelAt: corners[3] };
+    return g;
+  }
+
   buildPlanes() {
     const defs = {
       Top: { n: [0, 0, 1], x: [1, 0, 0], y: [0, 1, 0] },
@@ -123,6 +142,12 @@ class Viewport {
     this.clearGroup(this.parts);
     this.clearGroup(this.sketches);
     this.clearGroup(this.asm);
+    this.clearGroup(this.datums);
+    for (const pl of result?.planes || []) {
+      const f = opts.datumNames?.[pl.id];
+      if (f?.hidden) continue;
+      this.datums.add(this.planeMesh(f?.name || 'Plane', pl.frame, 60, { datum: pl.id, label: f?.name || 'Plane' }));
+    }
     this.planes.visible = true;
     this.origin.visible = true;
     if (!result) { this.rebuildPickables(); this.requestRender(); return; }
@@ -232,6 +257,7 @@ class Viewport {
     this.clearGroup(this.parts);
     this.clearGroup(this.sketches);
     this.clearGroup(this.asm);
+    this.clearGroup(this.datums);
     this.planes.visible = false;
     for (const inst of instances) {
       const p = partLookup(inst);
@@ -250,6 +276,7 @@ class Viewport {
     const visit = (o) => { if (o.userData?.kind && o.visible !== false && (o.isMesh || o.isLine)) this.pickables.push(o); };
     for (const g of [this.parts, this.sketches, this.asm, this.origin]) g.traverseVisible(visit);
     for (const g of this.planes.children) if (g.visible) visit(g.children[0]);
+    for (const g of this.datums.children) visit(g.children[0]);
   }
 
   ndc(x, y) {
@@ -328,7 +355,7 @@ class Viewport {
       if (d.kind === 'edge') o.material.linewidth = 1;
     };
     for (const g of [this.parts, this.sketches, this.asm]) g.traverse(paint);
-    for (const g of this.planes.children) paint(g.children[0]);
+    for (const g of [...this.planes.children, ...this.datums.children]) paint(g.children[0]);
     // whole-part selection (from parts list) tints every face
     const partSel = new Set(app.selection.filter((s) => s.kind === 'part' || s.kind === 'instance').map((s) => s.inst || s.part));
     if (partSel.size) {
@@ -629,7 +656,9 @@ class Viewport {
   }
 
   updateLabels() {
-    for (const g of this.planes.children) {
+    const live = new Set();
+    for (const g of [...this.planes.children, ...this.datums.children]) {
+      live.add(g.userData.name);
       let lab = this.planeLabels[g.userData.name];
       if (!lab) {
         lab = this.planeLabels[g.userData.name] = document.createElement('div');
@@ -637,12 +666,13 @@ class Viewport {
         lab.textContent = g.userData.name;
         this.labels.append(lab);
       }
-      lab.hidden = !this.planes.visible || !g.visible;
+      lab.hidden = (this.planes.children.includes(g) && !this.planes.visible) || !g.visible;
       if (!lab.hidden) {
         const p = this.project(g.userData.labelAt);
         lab.style.left = p.x + 'px'; lab.style.top = p.y + 'px';
       }
     }
+    for (const [k, lab] of Object.entries(this.planeLabels)) if (!live.has(k)) lab.hidden = true;
   }
 }
 
