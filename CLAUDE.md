@@ -39,7 +39,10 @@ The UI never uses FreeCAD's Qt interface. FreeCAD is the geometry/regeneration e
 
 ## Running
 
-- Windows: `scripts\run.bat` (finds FreeCAD 1.1, starts the engine, opens an app window).
+Read HANDOFF.md first when picking this project up.
+
+- Windows: double-click `Strata.vbs` (creates Desktop/Start menu shortcuts, starts the engine hidden,
+  opens the app window). `scripts\run.bat` is the older console-window launcher.
 - Dev without FreeCAD: `python engine/server.py --mock` uses engine/mock_engine.py
   (boxes/prisms only, no booleans) so the UI can be worked on anywhere.
 - UI smoke test: `python tests/ui_smoke.py` (headless Chrome screenshots, needs --mock server).
@@ -47,5 +50,5 @@ The UI never uses FreeCAD's Qt interface. FreeCAD is the geometry/regeneration e
 
 ## Status
 
-See docs/ROADMAP.md. Engine code in engine/regen.py was written without being run against
-real FreeCAD yet — first run on Windows is the integration test; fix API mismatches there.
+See docs/ROADMAP.md and HANDOFF.md. Every engine feature was verified against real FreeCAD 1.1.4
+on Windows (2026-11-22). Owner's preference: work autonomously, check in only when blocked.

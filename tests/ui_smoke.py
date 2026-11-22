@@ -53,8 +53,7 @@ def main():
         pg.wait_for_timeout(500)
         # Dimension rectangle width
         pg.keyboard.press("d")
-        pg.mouse.click(cx, cy - 100)          # top edge
-        pg.mouse.click(cx, cy - 150)          # placement
+        pg.mouse.click(cx, cy - 100)          # top edge: one click dimensions it
         pg.wait_for_timeout(200)
         pg.keyboard.type("80")
         pg.keyboard.press("Enter")
@@ -65,6 +64,20 @@ def main():
         pg.keyboard.press("Enter")
         pg.wait_for_timeout(200)
         pg.keyboard.press("Escape")
+        # auto intersection: a line from the circle/rect crossing to the origin
+        pg.keyboard.press("l")
+        pg.mouse.move(cx + 50, cy + 60); pg.wait_for_timeout(50)
+        pg.mouse.click(cx + 50, cy + 60)
+        pg.mouse.move(cx + 260, cy + 120); pg.wait_for_timeout(50)
+        pg.mouse.click(cx + 260, cy + 120)
+        pg.keyboard.press("Escape")
+        pg.keyboard.press("l")
+        pg.mouse.move(cx + 60, cy - 60); pg.wait_for_timeout(50)
+        pg.mouse.click(cx + 60, cy - 60)
+        ix = pg.evaluate("""() => { const v = window.strata.vp; return null; }""")
+        pg.mouse.move(cx + 120, cy + 77); pg.wait_for_timeout(120)
+        shot("04a_intersection_snap")
+        pg.keyboard.press("Escape"); pg.keyboard.press("Escape")
         pg.wait_for_timeout(500)
         shot("04_sketch_done")
         pg.keyboard.press("Enter")  # accept sketch

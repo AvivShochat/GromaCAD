@@ -16,6 +16,7 @@ import os
 import re
 import sys
 import tempfile
+import time
 import traceback
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -25,6 +26,9 @@ UI_DIR = os.path.join(ROOT, "ui")
 DOC_DIR = os.path.join(ROOT, "documents")
 PORT = int(os.environ.get("STRATA_PORT", "8765"))
 MOCK = "--mock" in sys.argv or os.environ.get("STRATA_MOCK") == "1"
+IDLE_EXIT = "--idle-exit" in sys.argv   # used by Strata.vbs: stop when no window has pinged for a while
+IDLE_SECONDS = 75
+last_ping = [time.time()]
 
 sys.path.insert(0, os.path.join(ROOT, "engine"))
 
@@ -94,6 +98,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if u.path == "/api/status":
                 return self.send_json({"engine": ENGINE_NAME, "version": ENGINE_VERSION})
+            if u.path == "/api/ping":
+                last_ping[0] = time.time()
+                return self.send_json({"ok": True})
             if u.path == "/api/docs":
                 os.makedirs(DOC_DIR, exist_ok=True)
                 docs = []
@@ -194,11 +201,17 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     srv = HTTPServer(("127.0.0.1", PORT), Handler)  # single-threaded: OCCT is not thread-safe
+    srv.timeout = 5
     print("Strata engine (%s %s) on http://127.0.0.1:%d" % (ENGINE_NAME, ENGINE_VERSION, PORT), flush=True)
     try:
-        srv.serve_forever()
+        while True:
+            srv.handle_request()
+            if IDLE_EXIT and time.time() - last_ping[0] > IDLE_SECONDS:
+                print("No Strata window for %ds, stopping." % IDLE_SECONDS, flush=True)
+                break
     except KeyboardInterrupt:
         pass
+    srv.server_close()
 
 
 main()

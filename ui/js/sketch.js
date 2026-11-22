@@ -221,11 +221,77 @@ function hitCurve(p, exclude) {
   return best;
 }
 
-// Snap for creation: point > midpoint > on-curve > H/V inference
+// ---- curve intersections (for auto-intersection snapping)
+function curveGeom(c) { return toEngineEntities({ points: SK().points, curves: [c] })[0]; }
+
+function angleIn(e, t) {
+  if (e.type !== 'arc') return true;
+  let a = t;
+  while (a < e.a0) a += 2 * Math.PI;
+  while (a > e.a0 + 2 * Math.PI) a -= 2 * Math.PI;
+  return a <= e.a1 + 1e-9;
+}
+
+function intersect(e1, e2) {
+  const out = [];
+  const round = (e) => e.type === 'circle' || e.type === 'arc';
+  if (e1.type === 'line' && e2.type === 'line') {
+    const [a, b, c, d] = [e1.a, e1.b, e2.a, e2.b];
+    const r = [b[0] - a[0], b[1] - a[1]], s = [d[0] - c[0], d[1] - c[1]];
+    const den = r[0] * s[1] - r[1] * s[0];
+    if (Math.abs(den) < 1e-12) return out;
+    const t = ((c[0] - a[0]) * s[1] - (c[1] - a[1]) * s[0]) / den;
+    const u = ((c[0] - a[0]) * r[1] - (c[1] - a[1]) * r[0]) / den;
+    if (t >= -1e-9 && t <= 1 + 1e-9 && u >= -1e-9 && u <= 1 + 1e-9) out.push([a[0] + t * r[0], a[1] + t * r[1]]);
+    return out;
+  }
+  if (e1.type === 'line' && round(e2)) {
+    const [a, b] = [e1.a, e1.b], d = [b[0] - a[0], b[1] - a[1]], f = [a[0] - e2.c[0], a[1] - e2.c[1]];
+    const A = d[0] * d[0] + d[1] * d[1], B = 2 * (f[0] * d[0] + f[1] * d[1]), C = f[0] * f[0] + f[1] * f[1] - e2.r * e2.r;
+    const disc = B * B - 4 * A * C;
+    if (disc < 0 || A < 1e-12) return out;
+    for (const sg of [-1, 1]) {
+      const t = (-B + sg * Math.sqrt(disc)) / (2 * A);
+      if (t < -1e-9 || t > 1 + 1e-9) continue;
+      const p = [a[0] + t * d[0], a[1] + t * d[1]];
+      if (angleIn(e2, Math.atan2(p[1] - e2.c[1], p[0] - e2.c[0]))) out.push(p);
+    }
+    return out;
+  }
+  if (round(e1) && e2.type === 'line') return intersect(e2, e1);
+  if (round(e1) && round(e2)) {
+    const dx = e2.c[0] - e1.c[0], dy = e2.c[1] - e1.c[1], d = Math.hypot(dx, dy);
+    if (d < 1e-12 || d > e1.r + e2.r || d < Math.abs(e1.r - e2.r)) return out;
+    const a = (e1.r * e1.r - e2.r * e2.r + d * d) / (2 * d), h = Math.sqrt(Math.max(e1.r * e1.r - a * a, 0));
+    const m = [e1.c[0] + a * dx / d, e1.c[1] + a * dy / d];
+    for (const sg of [-1, 1]) {
+      const p = [m[0] + sg * h * dy / d, m[1] - sg * h * dx / d];
+      if (angleIn(e1, Math.atan2(p[1] - e1.c[1], p[0] - e1.c[0])) && angleIn(e2, Math.atan2(p[1] - e2.c[1], p[0] - e2.c[0]))) out.push(p);
+    }
+  }
+  return out;
+}
+
+function intersectionNear(raw, tol) {
+  const cs = SK().curves;
+  const geo = cs.map(curveGeom);
+  let best = null, bd = tol;
+  for (let i = 0; i < cs.length; i++) for (let j = i + 1; j < cs.length; j++) {
+    for (const p of intersect(geo[i], geo[j])) {
+      const d = dist(raw, p);
+      if (d < bd) { bd = d; best = { p, curves: [cs[i].id, cs[j].id] }; }
+    }
+  }
+  return best;
+}
+
+// Snap for creation: point > intersection > midpoint > on-curve > H/V inference
 function snap(raw, fromId, excludePts) {
   const pid = hitPoint(raw, excludePts);
   if (pid) return { p: P(pid), point: pid };
   const tol = tolW(8);
+  const ix = intersectionNear(raw, tol);
+  if (ix) return { p: ix.p, intersection: ix.curves };
   for (const c of SK().curves) {
     if (c.type !== 'line') continue;
     const m = mid(P(c.p1), P(c.p2));
@@ -250,6 +316,10 @@ function pointFromSnap(sn) {
   const id = uid('p');
   sk.points[id] = { x: sn.p[0], y: sn.p[1] };
   if (sn.midOf) sk.cons.push({ id: uid('k'), type: 'midpoint', pt: id, l: sn.midOf });
+  for (const cid of sn.intersection || []) {
+    const c = curveById(sk, cid);
+    sk.cons.push(c.type === 'line' ? { id: uid('k'), type: 'onLine', pt: id, l: c.id } : { id: uid('k'), type: 'onCircle', pt: id, c: c.id });
+  }
   if (sn.onCurve) {
     const c = curveById(sk, sn.onCurve);
     sk.cons.push(c.type === 'line' ? { id: uid('k'), type: 'onLine', pt: id, l: c.id } : { id: uid('k'), type: 'onCircle', pt: id, c: c.id });
@@ -669,6 +739,15 @@ function dimensionClick(raw, ev) {
       if (c.type === 'circle') return createDim({ type: 'diameter', c: c.id }, raw, ev);
       if (c.type === 'arc') return createDim({ type: 'radius', c: c.id }, raw, ev);
     }
+    // one click: a line gets its length straight away; Shift+click to dimension between two items
+    if (item.kind === 'cv' && !ev.shiftKey) {
+      const c = curveById(SK(), item.id);
+      const a = P(c.p1), b = P(c.p2), d = [b[0] - a[0], b[1] - a[1]], L = Math.hypot(...d) || 1;
+      let n = [-d[1] / L, d[0] / L];
+      const m = mid(a, b);
+      if ((raw[0] - m[0]) * n[0] + (raw[1] - m[1]) * n[1] < 0) n = [-n[0], -n[1]];
+      return createDim({ type: 'length', l: item.id }, [m[0] + n[0] * tolW(22), m[1] + n[1] * tolW(22)], ev);
+    }
     s.pts = [item];
     s.selected.add(item.kind + ':' + item.id);
     draw();
@@ -862,10 +941,10 @@ function drawNow() {
   }
   if (DRAW_TOOLS.includes(s.tool) && s.cursor) {
     const sn = s.cursor;
-    if (sn.point || sn.midOf || sn.onCurve) addPts([W(sn.p)], SK_COLORS.snap, 9);
-    if (sn.hv || sn.midOf) {
+    if (sn.point || sn.midOf || sn.onCurve || sn.intersection) addPts([W(sn.p)], SK_COLORS.snap, 9);
+    if (sn.hv || sn.midOf || sn.intersection) {
       const sp = vp.project(W(sn.p));
-      const tag = el('div', { class: 'cons-glyph infer' }, sn.hv === 'horizontal' ? 'H' : sn.hv === 'vertical' ? 'V' : 'M');
+      const tag = el('div', { class: 'cons-glyph infer' }, sn.hv === 'horizontal' ? 'H' : sn.hv === 'vertical' ? 'V' : sn.intersection ? '✕' : 'M');
       tag.style.left = sp.x + 14 + 'px'; tag.style.top = sp.y - 14 + 'px';
       document.getElementById('labels').append(tag); labelEls.push(tag);
     }

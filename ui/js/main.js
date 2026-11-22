@@ -300,6 +300,7 @@ function run(action, e) {
     case 'escape':
       if (sketch.active?.tool) { sketchTool(sketch.active.tool); return true; }
       if (sketch.active?.selected.size) { sketch.active.selected.clear(); sketchTool('__redraw'); return true; }
+      if (sketch.active) return true; // like modern CAD, Esc never throws away a sketch; use the red X
       if (d) { d.cancel(); return true; }
       if (app.miniDialog) { app.miniDialog.cancel(); return true; }
       app.selection = []; app.emit('selection'); return true;
@@ -539,6 +540,9 @@ async function boot() {
     scheduleSave();
   }
   window.strata = { app, vp, run }; // handy for debugging in the console
+  // heartbeat: the engine (started by Strata.vbs) stops itself when no window is open
+  setInterval(() => fetch('/api/ping').catch(() => {}), 15000);
+  fetch('/api/ping').catch(() => {});
 }
 
 boot();
