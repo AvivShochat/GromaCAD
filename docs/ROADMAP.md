@@ -9,17 +9,21 @@
   coincident, horizontal, vertical, parallel, perpendicular, equal, midpoint, concentric,
   tangent, fix; dimensions (length, distance H/V/aligned, point-line, line-line, angle,
   diameter, radius); inference while drawing; drag solving; DOF colouring; box select.
-- Features: sketch (planes or planar faces), extrude (new/add/remove/intersect,
-  blind/symmetric/through all), revolve, fillet, chamfer.
-- Assemblies: insert linked instances, transform. Studio edits flow into assemblies.
+- Features: sketch (planes, construction planes or planar faces), extrude (new/add/remove/intersect,
+  blind/symmetric/through all, drag arrow), revolve, fillet, chamfer, plane (offset), shell,
+  mirror, linear pattern, circular pattern, boolean (union/subtract/intersect).
+- Sketch "Use" tool: project part edges (lines, circles, arcs, others as polylines).
+- Measurements of the selection (length, diameter, area, volume, approximate distance).
+- Assemblies: insert linked instances, fix, transform, mate connectors inferred from faces and
+  edges, fastened / revolute / slider mates, drag parts along their free motion.
+  Studio edits flow into assemblies.
 - Export STEP / STL per part.
 
 ## Next
 1. First real run against FreeCAD 1.1 on Windows; fix API mismatches in engine/regen.py.
-2. Extrude/fillet direct-manipulation arrows in the viewport (drag to set depth).
-3. Mates: fastened, revolute, slider; mate connectors on faces/edges.
-4. More features: shell, hole, linear/circular pattern, mirror, plane, sweep, loft, boolean.
-5. Sketch: trim, extend, offset, fillet, slot, polygon, spline, use/convert edges.
+2. Fillet radius drag handle; more mates (cylindrical, planar, ball); mate limits.
+3. More features: hole, sweep, loft, draft, split, transform, more plane types.
+4. Sketch: trim, extend, offset, sketch fillet, slot, polygon, spline.
 6. Variables table, configurations-lite.
 7. Measure tool, mass properties.
 8. Native window (FreeCAD's Qt WebEngine) so no browser is involved.

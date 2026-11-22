@@ -224,3 +224,6 @@ input, select { font: inherit; color: var(--text); }
 .cons-glyph:hover { border-color: var(--accent); }
 .cons-glyph.sel { border-color: #f08c00; background: #fff3e0; }
 .cons-glyph.infer { pointer-events: none; background: #fff8ec; border-color: #f0b35a; color: #9a5a00; }
+#measure { position: absolute; right: 10px; bottom: 8px; background: rgba(255, 255, 255, .94); border: 1px solid var(--border); border-radius: 3px; padding: 6px 10px; min-width: 180px; box-shadow: 0 1px 4px rgba(0, 0, 0, .08); font-size: 11.5px; }
+#measure div { display: flex; justify-content: space-between; gap: 14px; line-height: 18px; }
+#measure span { color: var(--text-dim); }

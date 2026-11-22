@@ -327,6 +327,15 @@ class Viewport {
     return { x: (p.x + 1) / 2 * this.canvas.clientWidth, y: (1 - p.y) / 2 * this.canvas.clientHeight };
   }
 
+  objByKey(key) {
+    let found = null;
+    for (const g of [this.parts, this.asm, this.sketches]) {
+      g.traverse((o) => { if (!found && o.userData?.key === key) found = o; });
+      if (found) break;
+    }
+    return found;
+  }
+
   // ------------------------------------------------------------ highlight
   setHover(obj) {
     if (this.hoverObj === obj) return;

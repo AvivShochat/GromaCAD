@@ -37,6 +37,7 @@ export const TOOLSETS = {
     ['sk.arc', 'arc', '3 point arc', 'A'],
     '|',
     ['sk.construction', 'construction', 'Construction', 'Q'],
+    ['sk.use', 'use', 'Use (project edges)', 'U'],
     ['soon', 'trim', 'Trim'],
     '|',
     ['sk.dimension', 'dimension', 'Dimension', 'D'],

@@ -21,7 +21,7 @@ export const KEYMAP = {
     'ctrl+z': 'sk.undo', 'ctrl+y': 'sk.redo', 'ctrl+shift+z': 'sk.redo',
     'i': 'sk.coincident', 'h': 'sk.horizontal', 'v': 'sk.vertical', 'e': 'sk.equal', 't': 'sk.tangent',
     'l': 'sk.line', 'r': 'sk.rect', 'c': 'sk.circle', 'a': 'sk.arc', 'd': 'sk.dimension',
-    'q': 'sk.construction', 'delete': 'sk.delete', 'backspace': 'sk.delete',
+    'q': 'sk.construction', 'u': 'sk.use', 'delete': 'sk.delete', 'backspace': 'sk.delete',
     'shift+r': 'sk.centerRect',
   },
   assembly: {
@@ -37,7 +37,7 @@ export const SHORTCUT_HELP = [
   ['Part Studio', [['Sketch', 'Shift+S'], ['Extrude', 'Shift+E'], ['Revolve', 'Shift+W'], ['Fillet', 'Shift+F'],
     ['Chamfer', 'Shift+C'], ['Shortcut toolbar', 'S'], ['Show / hide planes', 'Y'], ['Delete', 'Delete']]],
   ['Sketch', [['Line', 'L'], ['Corner rectangle', 'R'], ['Center rectangle', 'Shift+R'], ['Circle', 'C'],
-    ['Arc (3-point)', 'A'], ['Dimension', 'D'], ['Construction', 'Q'], ['Coincident', 'I'], ['Horizontal / Vertical', 'H / V'],
+    ['Arc (3-point)', 'A'], ['Dimension', 'D'], ['Construction', 'Q'], ['Use (project part edges)', 'U'], ['Coincident', 'I'], ['Horizontal / Vertical', 'H / V'],
     ['Equal', 'E'], ['Tangent', 'T'], ['Edit a dimension', 'Double-click it'], ['Finish tool', 'Esc'], ['Accept sketch', 'Enter']]],
   ['Assembly', [['Insert', 'I'], ['Fastened mate', 'J'], ['Transform', 'T'], ['Move a part', 'Left drag it'],
     ['Rotate / slide a mated part', 'Left drag it']]],

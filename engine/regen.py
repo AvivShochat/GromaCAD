@@ -630,6 +630,8 @@ def tessellate_part(shape):
             tid = e.Curve.TypeId
             if tid == "Part::GeomCircle":
                 info.update(kind="circle", center=arr(e.Curve.Center), axis=arr(e.Curve.Axis, 6), r=round(e.Curve.Radius, 5))
+                if len(e.Vertexes) == 2 and not e.isClosed():
+                    info.update(arc=True, a=arr(e.Vertexes[0].Point), b=arr(e.Vertexes[1].Point), m=arr(edge_mid(e)))
             elif tid in ("Part::GeomLine", "Part::GeomLineSegment"):
                 info.update(kind="line", a=arr(e.Vertexes[0].Point), b=arr(e.Vertexes[-1].Point))
         except Exception:

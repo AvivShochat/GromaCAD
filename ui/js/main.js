@@ -81,6 +81,51 @@ function updateSelCount() {
   const sc = document.getElementById('selCount');
   sc.hidden = !n;
   sc.textContent = n === 1 ? app.selection[0].label : `${n} items selected`;
+  updateMeasure();
+}
+
+// modern CAD shows measurements of the current selection in the bottom-right corner
+function updateMeasure() {
+  const box = document.getElementById('measure');
+  const rows = [];
+  const geo = app.selection.map((s) => ({ s, o: s.key ? vp.objByKey(s.key) : null }));
+  const polyLen = (o) => {
+    const p = o.geometry.attributes.position; let L = 0;
+    for (let i = 1; i < p.count; i++) L += Math.hypot(p.getX(i) - p.getX(i - 1), p.getY(i) - p.getY(i - 1), p.getZ(i) - p.getZ(i - 1));
+    return L;
+  };
+  const meshArea = (o) => {
+    const p = o.geometry.attributes.position, idx = o.geometry.index; let A = 0;
+    const v = (i) => [p.getX(i), p.getY(i), p.getZ(i)];
+    for (let t = 0; t < idx.count; t += 3) {
+      const a = v(idx.getX(t)), b = v(idx.getX(t + 1)), c = v(idx.getX(t + 2));
+      const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], w = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+      A += Math.hypot(u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]) / 2;
+    }
+    return A;
+  };
+  const f = (x, u = 'mm') => `${(+x).toFixed(3)} ${u}`;
+  for (const { s, o } of geo) {
+    if (s.kind === 'edge' && o) rows.push(['Length', f(o.userData.len ?? polyLen(o))]);
+    if (s.kind === 'edge' && o?.userData.curve === 'circle') rows.push(['Diameter', f(2 * o.userData.r)]);
+    if (s.kind === 'face' && o) rows.push(['Area', f(meshArea(o), 'mm²')]);
+    if (s.kind === 'part') {
+      const p = displayResult(activeTab().id)?.parts?.find((x) => x.id === s.part);
+      if (p?.volume) rows.push(['Volume', f(p.volume, 'mm³')]);
+    }
+  }
+  if (geo.length === 2 && geo.every((g) => g.o && (g.s.kind === 'edge' || g.s.kind === 'face'))) {
+    // minimum distance between the two selections, sampled over their tessellation
+    const pts = (o) => { const p = o.geometry.attributes.position; const out = []; const M = o.matrixWorld;
+      for (let i = 0; i < p.count; i++) out.push(new o.position.constructor(p.getX(i), p.getY(i), p.getZ(i)).applyMatrix4(M)); return out; };
+    const A = pts(geo[0].o), B = pts(geo[1].o);
+    let best = Infinity;
+    for (const a of A) for (const b of B) best = Math.min(best, a.distanceTo(b));
+    rows.push(['Distance ≈', f(best)]);
+  }
+  if (rows.length > 4) rows.length = 4;
+  box.hidden = !rows.length || !!sketch.active;
+  box.innerHTML = rows.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('');
 }
 
 // ------------------------------------------------------------ tabs

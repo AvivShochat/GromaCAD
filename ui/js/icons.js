@@ -65,6 +65,7 @@ export const icons = {
   sliderMate: wrap(`<circle cx="12" cy="12" r="7" fill="${F}"/><path d="M5 12h14M8 9l-3 3 3 3M16 9l3 3-3 3" stroke="${A}"/>`),
   fix: wrap(`<path d="M12 4v10"/><circle cx="12" cy="4" r="1.6"/><path d="M6 14h12l-2 5H8z" fill="${F}"/>`),
   circularPattern: wrap(`<circle cx="12" cy="12" r="2" fill="${A}" stroke="none"/><rect x="10" y="2" width="4" height="4" fill="${F}"/><rect x="18" y="10" width="4" height="4" stroke="${A}"/><rect x="10" y="18" width="4" height="4" stroke="${A}"/><rect x="2" y="10" width="4" height="4" stroke="${A}"/>`),
+  use: wrap(`<path d="M4 8l8-4 8 4v8l-8 4-8-4z" stroke-dasharray="2 2"/><path d="M4 8l8 4 8-4" stroke="${A}" stroke-width="1.8"/>`),
   caret: `<svg viewBox="0 0 12 12"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>`,
   search: wrap(`<circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/>`),
   filter: wrap(`<path d="M4 5h16l-6 7v6l-4 2v-8z"/>`),

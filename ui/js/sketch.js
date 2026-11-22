@@ -82,6 +82,7 @@ const S = () => sketch.active;
 const SK = () => sketch.active.d.f.sketch;
 
 const DRAW_TOOLS = ['line', 'rect', 'centerRect', 'circle', 'arc'];
+const PICK_TOOLS = ['use'];
 const CONS_TOOLS = ['coincident', 'horizontal', 'vertical', 'parallel', 'perpendicular', 'equal', 'midpoint', 'concentric', 'tangent', 'fix'];
 
 export function enterSketch(d) {
@@ -168,7 +169,7 @@ export function sketchTool(name) {
     draw();
     return;
   }
-  s.tool = (DRAW_TOOLS.includes(name) || name === 'dimension') && s.tool !== name ? name : null;
+  s.tool = (DRAW_TOOLS.includes(name) || PICK_TOOLS.includes(name) || name === 'dimension') && s.tool !== name ? name : null;
   s.pts = [];
   s.chainStart = null;
   app.emit('sketch:tool');
@@ -289,6 +290,7 @@ const handlers = {
     const s = S();
     const raw = vp.screenToPlane(e.clientX, e.clientY, s.frame);
     if (s.tool === 'dimension') { dimensionClick(raw, e); return; }
+    if (s.tool === 'use') { useClick(e); return; }
     if (DRAW_TOOLS.includes(s.tool)) { toolClick(raw); return; }
     if (CONS_TOOLS.includes(s.tool)) { constraintToolClick(raw); return; }
     const it = itemAt(raw);
@@ -314,6 +316,11 @@ const handlers = {
       const from = s.tool === 'line' ? s.pts[s.pts.length - 1]?.id : null;
       s.cursor = snap(raw, from);
       s.hover = null;
+    } else if (s.tool === 'use') {
+      const hit = vp.pick(e.clientX, e.clientY, ['edge']);
+      vp.setHover(hit ? hit.obj : null);
+      vp.canvas.style.cursor = hit ? 'pointer' : 'default';
+      return;
     } else {
       s.cursor = { p: raw };
       s.hover = itemAt(raw);
@@ -484,6 +491,51 @@ function deleteSelected() {
   sk.cons = sk.cons.filter((k) => !delCons.has(k.id) && !refs(k).some((v) => delCurves.has(v) || delPts.has(v)));
   for (const id of delPts) delete sk.points[id];
   s.selected.clear();
+  changed();
+}
+
+// ------------------------------------------------------------ Use (project part edges)
+function useClick(e) {
+  const hit = vp.pick(e.clientX, e.clientY, ['edge']);
+  if (!hit) return;
+  const d = hit.data;
+  const b = vp.frameBasis(S().frame);
+  const to2 = (p3) => { const v = new THREE.Vector3(...p3).sub(b.o); return [v.dot(b.x), v.dot(b.y)]; };
+  const sk = SK();
+  const fixedPt = (p) => {
+    for (const [id, q] of Object.entries(sk.points)) if (Math.hypot(q.x - p[0], q.y - p[1]) < 1e-6) return id;
+    const id = uid('p');
+    sk.points[id] = { x: p[0], y: p[1], fixed: true };
+    return id;
+  };
+  snapshot();
+  const before = sk.curves.length;
+  if (d.curve === 'line' && d.a && d.b) {
+    const a = fixedPt(to2(d.a)), c = fixedPt(to2(d.b));
+    if (a !== c) sk.curves.push({ id: uid('c'), type: 'line', p1: a, p2: c, used: true });
+  } else if (d.curve === 'circle' && d.center) {
+    if (Math.abs(new THREE.Vector3(...d.axis).normalize().dot(b.n)) < 0.999) { S().undo.pop(); toast('That circle is not parallel to the sketch plane'); return; }
+    if (d.arc) {
+      const A = to2(d.a), B = to2(d.b), M = to2(d.m);
+      const arc = arcFrom3(A, B, M);
+      if (arc) {
+        const sId = fixedPt(A), eId = fixedPt(B), cId = fixedPt(to2(d.center));
+        sk.curves.push({ id: uid('c'), type: 'arc', c: cId, s: arc.ccw ? sId : eId, e: arc.ccw ? eId : sId, used: true });
+      }
+    } else {
+      sk.curves.push({ id: uid('c'), type: 'circle', c: fixedPt(to2(d.center)), r: d.r, fixedR: true, used: true });
+    }
+  } else {
+    // other curves: follow the tessellated polyline
+    const p = hit.obj.geometry.attributes.position;
+    let prev = null;
+    for (let i = 0; i < p.count; i++) {
+      const id = fixedPt(to2([p.getX(i), p.getY(i), p.getZ(i)]));
+      if (prev && prev !== id) sk.curves.push({ id: uid('c'), type: 'line', p1: prev, p2: id, used: true });
+      prev = id;
+    }
+  }
+  if (sk.curves.length === before) { S().undo.pop(); return; }
   changed();
 }
 

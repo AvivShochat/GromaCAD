@@ -19,7 +19,7 @@ function layout(sk) {
     index[`p:${id}:y`] = vars.length; vars.push({ kind: 'y', id });
   }
   for (const c of sk.curves) {
-    if (c.type === 'circle') { index[`r:${c.id}`] = vars.length; vars.push({ kind: 'r', id: c.id }); }
+    if (c.type === 'circle' && !c.fixedR) { index[`r:${c.id}`] = vars.length; vars.push({ kind: 'r', id: c.id }); }
   }
   return { vars, index };
 }
@@ -325,7 +325,7 @@ function solveResidual(sk) {
 
 export function curveDetermined(sk, c, det) {
   if (c.type === 'line') return det.has(c.p1) && det.has(c.p2);
-  if (c.type === 'circle') return det.has(c.c) && det.has(c.id);
+  if (c.type === 'circle') return det.has(c.c) && (c.fixedR || det.has(c.id));
   if (c.type === 'arc') return det.has(c.c) && det.has(c.s) && det.has(c.e);
   return false;
 }

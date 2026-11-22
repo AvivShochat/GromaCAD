@@ -37,5 +37,21 @@ with sync_playwright() as p:
     feats = pg.evaluate("() => window.strata.app.doc.tabs[0].features.map(f => f.type + ':' + JSON.stringify(window.strata.app.results[window.strata.app.doc.tabs[0].id].errors[f.id] || 'ok'))")
     print(feats)
     print("parts:", pg.locator(".parts-list .row").count())
+    # measure: click a top face
+    pt = pg.evaluate("""() => { const v = window.strata.vp; let best = null;
+      v.parts.traverse((o) => { const d = o.userData; if (d.kind === 'face' && d.n && d.n[2] > 0.9) best = best || d; });
+      const p = v.project(best.c); const r = v.canvas.getBoundingClientRect(); return [p.x + r.left, p.y + r.top]; }""")
+    pg.mouse.click(pt[0], pt[1]); pg.wait_for_timeout(300)
+    print("measure:", pg.locator("#measure").inner_text().replace("\n", " | "))
+    # sketch on the top face + Use an edge
+    pg.mouse.click(pt[0], pt[1], button="right"); pg.wait_for_timeout(200)
+    pg.locator(".ctx .mi", has_text="New sketch").click(); pg.wait_for_timeout(800)
+    pg.keyboard.press("u")
+    e = pg.evaluate("""() => { const v = window.strata.vp; let best = null;
+      v.parts.traverse((o) => { const d = o.userData; if (d.kind === 'edge' && d.curve === 'line') best = best || d; });
+      const p = v.project(best.c); const r = v.canvas.getBoundingClientRect(); return [p.x + r.left, p.y + r.top]; }""")
+    pg.mouse.move(e[0], e[1]); pg.wait_for_timeout(100); pg.mouse.click(e[0], e[1]); pg.wait_for_timeout(400)
+    shot("33_use_edge")
+    print("used curves:", pg.evaluate("() => { const d = window.strata.app; return document.querySelectorAll('.fdialog').length; }"))
     b.close()
 print("errors:", errors[:10])
