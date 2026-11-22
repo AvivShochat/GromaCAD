@@ -162,7 +162,8 @@ class Viewport {
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(e.p), 3));
       const l = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: THEME.edge }));
-      l.userData = { kind: 'edge', ...ident, edgeIndex: i, c: e.c, key: `e|${ident.inst || ident.part}|${i}`, baseColor: THEME.edge };
+      l.userData = { kind: 'edge', ...ident, edgeIndex: i, c: e.c, key: `e|${ident.inst || ident.part}|${i}`, baseColor: THEME.edge,
+        curve: e.kind, center: e.center, axis: e.axis, r: e.r, a: e.a, b: e.b, len: e.len };
       l.renderOrder = 2;
       g.add(l);
     });
@@ -227,7 +228,7 @@ class Viewport {
   }
 
   // ------------------------------------------------------------ assembly
-  setAssembly(instances, partLookup) {
+  setAssembly(instances, partLookup, matrices) {
     this.clearGroup(this.parts);
     this.clearGroup(this.sketches);
     this.clearGroup(this.asm);
@@ -235,7 +236,7 @@ class Viewport {
     for (const inst of instances) {
       const p = partLookup(inst);
       if (!p || inst.hidden) continue;
-      const m = placementMatrix(inst.placement);
+      const m = matrices?.get(inst.id) || placementMatrix(inst.placement);
       this.asm.add(this.buildPart(p.data, p.color, { inst: inst.id, part: inst.part, studio: inst.studio }, m));
     }
     this.rebuildPickables();

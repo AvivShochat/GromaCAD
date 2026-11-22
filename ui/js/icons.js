@@ -62,6 +62,8 @@ export const icons = {
   cEqual: wrap(`<path d="M5 9h14M5 15h14" stroke="${A}" stroke-width="1.8"/>`),
   cMidpoint: wrap(`<path d="M3 16h18" /><path d="M12 16V7M9 10l3-3 3 3" stroke="${A}"/><circle cx="12" cy="16" r="1.8" fill="${A}" stroke="${A}"/>`),
   cFix: wrap(`<path d="M12 4v12M7 10l5 6 5-6" /><path d="M5 20h14" stroke="${A}" stroke-width="1.8"/><path d="M7 20l2-3M11 20l2-3M15 20l2-3"/>`),
+  sliderMate: wrap(`<circle cx="12" cy="12" r="7" fill="${F}"/><path d="M5 12h14M8 9l-3 3 3 3M16 9l3 3-3 3" stroke="${A}"/>`),
+  fix: wrap(`<path d="M12 4v10"/><circle cx="12" cy="4" r="1.6"/><path d="M6 14h12l-2 5H8z" fill="${F}"/>`),
   caret: `<svg viewBox="0 0 12 12"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>`,
   search: wrap(`<circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/>`),
   filter: wrap(`<path d="M4 5h16l-6 7v6l-4 2v-8z"/>`),

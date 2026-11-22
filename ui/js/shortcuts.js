@@ -25,7 +25,7 @@ export const KEYMAP = {
     'shift+r': 'sk.centerRect',
   },
   assembly: {
-    'i': 'asm.insert', 't': 'asm.transform', 'delete': 'delete', 'backspace': 'delete',
+    'i': 'asm.insert', 't': 'asm.transform', 'j': 'asm.fastened', 'delete': 'delete', 'backspace': 'delete',
   },
 };
 
@@ -39,7 +39,8 @@ export const SHORTCUT_HELP = [
   ['Sketch', [['Line', 'L'], ['Corner rectangle', 'R'], ['Center rectangle', 'Shift+R'], ['Circle', 'C'],
     ['Arc (3-point)', 'A'], ['Dimension', 'D'], ['Construction', 'Q'], ['Coincident', 'I'], ['Horizontal / Vertical', 'H / V'],
     ['Equal', 'E'], ['Tangent', 'T'], ['Edit a dimension', 'Double-click it'], ['Finish tool', 'Esc'], ['Accept sketch', 'Enter']]],
-  ['Assembly', [['Insert', 'I'], ['Transform', 'T']]],
+  ['Assembly', [['Insert', 'I'], ['Fastened mate', 'J'], ['Transform', 'T'], ['Move a part', 'Left drag it'],
+    ['Rotate / slide a mated part', 'Left drag it']]],
   ['Document', [['Undo / Redo', 'Ctrl+Z / Ctrl+Y'], ['Save now', 'Ctrl+S']]],
 ];
 

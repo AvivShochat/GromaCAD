@@ -4,6 +4,7 @@ import { activeDialog, editFeature } from './dialogs.js';
 import { featureIcon, icons } from './icons.js';
 import { contextMenu, el, ico, prompt, toast } from './util.js';
 import { exportPart, startTransform } from './actions.js';
+import { bakePlacements, MATE_TYPES, solveAssembly, startMate } from './assembly.js';
 
 const panel = () => document.getElementById('leftPanel');
 const ui = { defaultOpen: false, filter: '' };
@@ -198,7 +199,7 @@ function renderAssembly(as, p) {
   for (const inst of as.instances) {
     const key = 'I|' + inst.id;
     const row = el('div', { class: 'row' + (app.selection.some((s) => s.key === key) ? ' selected' : '') },
-      ico('part'), el('span', { class: 'name' }, inst.name),
+      ico('part'), el('span', { class: 'name' }, inst.name), inst.fixed ? el('span', { class: 'ico', title: 'Fixed', html: icons.fix }) : null,
       eye(inst.hidden, () => commit(() => { tabById(as.id).instances.find((x) => x.id === inst.id).hidden = !inst.hidden; }, { regen: false })));
     row.addEventListener('click', (e) => selectRow(e, { kind: 'instance', inst: inst.id, key, label: inst.name }));
     row.addEventListener('dblclick', () => startTransform(as, inst.id));
@@ -207,15 +208,41 @@ function renderAssembly(as, p) {
   }
   if (!as.instances.length) list.append(el('div', { class: 'empty-hint' }, 'Insert parts from a Part Studio: I'));
   p.append(list);
+  const mates = as.mates || [];
+  const ml = el('div', { class: 'parts-list' });
+  for (const mt of mates) {
+    const key = 'M|' + mt.id;
+    const row = el('div', { class: 'row' + (mt.suppressed ? ' suppressed' : '') + (app.selection.some((s) => s.key === key) ? ' selected' : '') },
+      ico(MATE_TYPES[mt.type]?.icon || 'mate'), el('span', { class: 'name' }, mt.name));
+    row.addEventListener('click', (e) => selectRow(e, { kind: 'mate', id: mt.id, key, label: mt.name }));
+    row.addEventListener('dblclick', () => startMate(as, mt.type, mt));
+    row.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      contextMenu(e.clientX, e.clientY, [
+        { header: mt.name },
+        { label: 'Edit…', icon: 'edit', action: () => startMate(as, mt.type, mt) },
+        { label: mt.suppressed ? 'Unsuppress' : 'Suppress', icon: 'suppress', action: () => commit(() => { tabById(as.id).mates.find((x) => x.id === mt.id).suppressed = !mt.suppressed; }, { regen: false }) },
+        '-',
+        { label: 'Delete', icon: 'trash', action: () => commit(() => { const a = tabById(as.id); bakePlacements(a); a.mates = a.mates.filter((x) => x.id !== mt.id); }, { regen: false }) },
+      ]);
+    });
+    ml.append(row);
+  }
+  if (!mates.length) ml.append(el('div', { class: 'empty-hint' }, 'Mate parts together: Fastened (J), Revolute, Slider'));
   p.append(el('div', { class: 'parts-section' },
-    el('div', { class: 'panel-head' }, el('span', {}, 'Mates', el('span', { class: 'count' }, '(0)'))),
-    el('div', { class: 'empty-hint' }, 'Mates are next on the roadmap. Use Transform (T) to place instances for now.')));
+    el('div', { class: 'panel-head' }, el('span', {}, 'Mates', el('span', { class: 'count' }, `(${mates.length})`))), ml));
 }
 
 export function instanceMenu(e, as, inst) {
   contextMenu(e.clientX, e.clientY, [
     { header: inst.name },
     { label: 'Transform…', icon: 'transform', kbd: 'T', action: () => startTransform(as, inst.id) },
+    { label: inst.fixed ? 'Unfix' : 'Fix', icon: 'fix', action: () => commit(() => {
+      const a = tabById(as.id);
+      const x = a.instances.find((i) => i.id === inst.id);
+      x.placement = placementOf(a, inst.id);
+      x.fixed = !inst.fixed;
+    }, { regen: false }) },
     { label: 'Rename', icon: 'rename', action: async () => {
       const n = await prompt('Rename instance', inst.name);
       if (n) commit(() => { tabById(as.id).instances.find((x) => x.id === inst.id).name = n; }, { regen: false });
@@ -227,3 +254,9 @@ export function instanceMenu(e, as, inst) {
 }
 
 export { regenStudio };
+
+// current solved placement of an instance (so fixing / deleting a mate keeps it where it is)
+import { matrixToPlacement } from './assembly.js';
+export function placementOf(as, instId) {
+  return matrixToPlacement(solveAssembly(as).mats.get(instId));
+}

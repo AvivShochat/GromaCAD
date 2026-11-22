@@ -116,11 +116,19 @@ def prism(loop, d):
         ln = math.sqrt(sum(x * x for x in nrm)) or 1
         face([a, b, bt, at], [(0, 1, 2), (0, 2, 3)], mul(nrm, 1 / ln))
         if not smooth:
-            edges.append({"p": r4(a) + r4(at), "c": r4(mul(add(a, at), 0.5))})
+            edges.append({"p": r4(a) + r4(at), "c": r4(mul(add(a, at), 0.5)), "kind": "line", "a": r4(a), "b": r4(at)})
     for ring in (loop, top):
+        if smooth:  # treat many-sided loops as circles (mock circles are 48-gons)
+            c = mul(tuple(map(sum, zip(*ring))), 1.0 / n)
+            rr = math.sqrt(sum((x - y) ** 2 for x, y in zip(ring[0], c)))
+            pts = []
+            for p in ring + [ring[0]]:
+                pts.extend(r4(p))
+            edges.append({"p": pts, "c": r4(ring[0]), "kind": "circle", "center": r4(c), "axis": r4(nd), "r": round(rr, 4)})
+            continue
         for i in range(n):
             a, b = ring[i], ring[(i + 1) % n]
-            edges.append({"p": r4(a) + r4(b), "c": r4(mul(add(a, b), 0.5))})
+            edges.append({"p": r4(a) + r4(b), "c": r4(mul(add(a, b), 0.5)), "kind": "line", "a": r4(a), "b": r4(b)})
     return verts, idx, groups, faces, edges
 
 

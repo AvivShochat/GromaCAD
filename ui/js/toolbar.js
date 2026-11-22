@@ -54,8 +54,9 @@ export const TOOLSETS = {
   assembly: [
     ['asm.insert', 'insert', 'Insert', 'I'],
     '|',
-    ['soon', 'mate', 'Fastened mate'],
-    ['soon', 'revoluteMate', 'Revolute mate'],
+    ['asm.fastened', 'mate', 'Fastened mate', 'J'],
+    ['asm.revolute', 'revoluteMate', 'Revolute mate'],
+    ['asm.slider', 'sliderMate', 'Slider mate'],
     '|',
     ['asm.transform', 'transform', 'Transform', 'T'],
   ],

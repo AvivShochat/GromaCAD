@@ -466,7 +466,16 @@ def tessellate_part(shape):
         flat = []
         for p in pts:
             flat.extend((round(p.x, 4), round(p.y, 4), round(p.z, 4)))
-        edges.append({"p": flat, "c": arr(edge_mid(e))})
+        info = {"p": flat, "c": arr(edge_mid(e)), "len": round(e.Length, 5)}
+        try:
+            tid = e.Curve.TypeId
+            if tid == "Part::GeomCircle":
+                info.update(kind="circle", center=arr(e.Curve.Center), axis=arr(e.Curve.Axis, 6), r=round(e.Curve.Radius, 5))
+            elif tid in ("Part::GeomLine", "Part::GeomLineSegment"):
+                info.update(kind="line", a=arr(e.Vertexes[0].Point), b=arr(e.Vertexes[-1].Point))
+        except Exception:
+            pass
+        edges.append(info)
     bb = shape.BoundBox
     return {"verts": verts, "idx": idx, "groups": groups, "faces": faces, "edges": edges,
             "volume": round(shape.Volume, 4),

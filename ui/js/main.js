@@ -11,6 +11,7 @@ import { vp } from './viewport.js';
 import { icons } from './icons.js';
 import { api, clone, contextMenu, el, ico, modal, prompt, toast, uid } from './util.js';
 import { startInsert, startTransform } from './actions.js';
+import { activeMateDialog, assemblyHandlers, bakePlacements, connectorFromHit, drawConnectors, solveAssembly, startMate } from './assembly.js';
 
 // ------------------------------------------------------------ mode helpers
 const mode = () => (activeTab().type === 'assembly' ? 'assembly' : sketch.active ? 'sketch' : 'partStudio');
@@ -32,6 +33,7 @@ let firstFit = true;
 function refreshViewport() {
   const t = activeTab();
   if (t.type === 'assembly') { refreshAssembly(t); return; }
+  if (vp.handlers === asmHandlers) vp.handlers = null;
   const res = displayResult(t.id);
   const d = activeDialog();
   const ents = (f) => (f.sketch ? toEngineEntities(f.sketch) : f.entities || []);
@@ -47,14 +49,20 @@ function refreshViewport() {
   if (firstFit && res) { firstFit = false; if (res.parts?.length) vp.fit(false); }
 }
 
+let asmHandlers = null;
 function refreshAssembly(as) {
   const missing = [...new Set(as.instances.map((i) => i.studio))].filter((sid) => !app.results[sid] && tabById(sid));
   missing.forEach((sid) => regenStudio(tabById(sid)));
+  const { mats } = solveAssembly(as, app.asmPreviewMate);
+  app.asmMats = mats;
   vp.setAssembly(as.instances, (inst) => {
     const st = tabById(inst.studio);
     const p = app.results[inst.studio]?.parts?.find((x) => x.id === inst.part);
     return p ? { data: p, color: st?.partColors?.[inst.part] } : null;
-  });
+  }, mats);
+  if (!sketch.active) vp.handlers = asmHandlers ||= assemblyHandlers(onPick);
+  const md = activeMateDialog();
+  if (md) drawConnectors([md.m.a, md.m.b, app.asmHoverConnector], mats);
 }
 
 function refreshAll() {
@@ -134,6 +142,8 @@ function addTabMenu(e) {
 
 // ------------------------------------------------------------ picking & context menus
 function onPick(e, hit) {
+  const md = activeMateDialog();
+  if (md) { if (hit) md.acceptPick(hit); return; }
   const d = activeDialog();
   if (d) { if (hit) d.acceptPick(hit); return; }
   if (app.miniDialog) return;
@@ -267,7 +277,13 @@ function run(action, e) {
       if (d) return false;
       if (t.type === 'assembly') {
         const ids = app.selection.filter((s) => s.kind === 'instance').map((s) => s.inst);
-        if (ids.length) commit(() => { const a = tabById(t.id); a.instances = a.instances.filter((i) => !ids.includes(i.id)); }, { regen: false });
+        const mids = app.selection.filter((s) => s.kind === 'mate').map((s) => s.id);
+        if (ids.length || mids.length) commit(() => {
+          const a = tabById(t.id);
+          bakePlacements(a);
+          a.instances = a.instances.filter((i) => !ids.includes(i.id));
+          a.mates = (a.mates || []).filter((mt) => !mids.includes(mt.id) && !ids.includes(mt.a?.inst) && !ids.includes(mt.b?.inst));
+        }, { regen: false });
       } else {
         const ids = app.selection.filter((s) => s.kind === 'feature').map((s) => s.id);
         if (ids.length) deleteFeatures(t, ids);
@@ -276,6 +292,9 @@ function run(action, e) {
       return true;
     }
     case 'asm.insert': if (t.type !== 'assembly') return false; startInsert(t); return true;
+    case 'asm.fastened': case 'asm.revolute': case 'asm.slider':
+      if (t.type !== 'assembly') return false;
+      startMate(t, action.slice(4)); return true;
     case 'asm.transform': {
       if (t.type !== 'assembly') return false;
       const s = app.selection.find((x) => x.kind === 'instance');
@@ -441,6 +460,13 @@ async function boot() {
   app.on('sketch:enter', refreshToolbar);
   app.on('sketch:exit:done', () => { refreshToolbar(); refreshViewport(); });
   app.on('sketch:tool', refreshToolbar);
+  app.on('asm:hover', (hit) => {
+    const md = activeMateDialog();
+    if (!md) return;
+    const c = connectorFromHit(hit);
+    app.asmHoverConnector = c ? { ...c, hover: true } : null;
+    drawConnectors([md.m.a, md.m.b, app.asmHoverConnector], app.asmMats || new Map());
+  });
 
   try {
     const st = await api('/api/status');

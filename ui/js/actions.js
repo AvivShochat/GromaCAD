@@ -47,6 +47,18 @@ export function startInsert(as) {
   body.append(el('div', { class: 'fd-note', style: { marginTop: '6px' } }, 'Instances stay linked: edits in the Part Studio update the assembly.'));
   miniDialog('Insert parts', 'insert', body, () => {
     if (!picks.size) return;
+    // place new instances to the right of everything already in the assembly
+    const bb = (sid, pid) => {
+      const v = app.results[sid]?.parts?.find((x) => x.id === pid)?.verts || [];
+      let mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
+      for (let i = 0; i < v.length; i += 3) for (let k = 0; k < 3; k++) { mn[k] = Math.min(mn[k], v[i + k]); mx[k] = Math.max(mx[k], v[i + k]); }
+      return v.length ? { mn, mx } : { mn: [0, 0, 0], mx: [0, 0, 0] };
+    };
+    let cursorX = -Infinity;
+    for (const inst of as.instances) {
+      const b = bb(inst.studio, inst.part);
+      cursorX = Math.max(cursorX, b.mx[0] + (inst.placement?.t?.[0] || 0));
+    }
     commit(() => {
       const a = tabById(as.id);
       let k = 0;
@@ -54,8 +66,11 @@ export function startInsert(as) {
         const [sid, pid] = key.split('|');
         const st = tabById(sid);
         const count = a.instances.filter((i) => i.part === pid && i.studio === sid).length + 1;
+        const b = bb(sid, pid);
+        const x = Number.isFinite(cursorX) ? cursorX + 10 - b.mn[0] : 0;
         a.instances.push({ id: uid('I'), studio: sid, part: pid, name: `${partName(st, pid)} <${count}>`,
-          placement: { t: [k * 10, k * 10, 0], r: [0, 0, 0] } });
+          placement: { t: [x, 0, 0], r: [0, 0, 0] }, fixed: a.instances.length === 0 || undefined });
+        if (Number.isFinite(cursorX) || true) cursorX = x + b.mx[0];
         k++;
       }
     }, { regen: false });
