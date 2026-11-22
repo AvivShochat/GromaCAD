@@ -1,0 +1,986 @@
+// Sketch mode: modern CAD-style constraint sketching.
+// Geometry lives in feature.sketch = {points, curves, cons} and is solved by solver.js.
+import * as THREE from 'three';
+import { app } from './state.js';
+import { el, fmt, parseLength, toast, uid } from './util.js';
+import { entityPolyline, vp } from './viewport.js';
+import { analyze, curveById, curveDetermined, emptySketch, solve, toEngineEntities } from './solver.js';
+
+const PLANE_FRAMES = {
+  Top: { o: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], n: [0, 0, 1] },
+  Front: { o: [0, 0, 0], x: [1, 0, 0], y: [0, 0, 1], n: [0, -1, 0] },
+  Right: { o: [0, 0, 0], x: [0, 1, 0], y: [0, 0, 1], n: [1, 0, 0] },
+};
+
+export const SK_COLORS = {
+  under: 0x1f62d6,      // under-defined (blue, like modern CAD)
+  defined: 0x1b1f24,    // fully defined (black)
+  construction: 0x6f7d8c,
+  selected: 0xf08c00,
+  hover: 0xffb240,
+  preview: 0x3d7fff,
+  snap: 0xf08c00,
+  dim: 0x1c3f78,
+};
+
+// Same rule as engine/regen.py plane_frame_from_face
+export function frameFromRef(plane) {
+  if (typeof plane === 'string') return PLANE_FRAMES[plane];
+  if (!plane) return null;
+  const n = new THREE.Vector3(...plane.n).normalize();
+  const c = new THREE.Vector3(...plane.c);
+  const o = n.clone().multiplyScalar(n.dot(c));
+  const ref = Math.abs(n.x) < 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
+  const x = ref.clone().sub(n.clone().multiplyScalar(ref.dot(n))).normalize();
+  const y = n.clone().cross(x);
+  return { o: o.toArray(), x: x.toArray(), y: y.toArray(), n: n.toArray() };
+}
+
+// Legacy (entity-list) sketches -> constraint model
+export function migrateSketch(f) {
+  if (f.sketch) return f;
+  const sk = emptySketch();
+  const pt = (p) => { const id = uid('p'); sk.points[id] = { x: p[0], y: p[1] }; return id; };
+  for (const e of f.entities || []) {
+    if (e.type === 'line') sk.curves.push({ id: e.id, type: 'line', p1: pt(e.a), p2: pt(e.b), construction: e.construction });
+    if (e.type === 'circle') sk.curves.push({ id: e.id, type: 'circle', c: pt(e.c), r: e.r, construction: e.construction });
+    if (e.type === 'rect') addRect(sk, pt(e.p1), pt(e.p2), e.construction);
+  }
+  f.sketch = sk;
+  delete f.entities;
+  return f;
+}
+
+function addRect(sk, a, c, construction, centerId) {
+  const A = sk.points[a], C = sk.points[c];
+  const b = uid('p'), d = uid('p');
+  sk.points[b] = { x: C.x, y: A.y };
+  sk.points[d] = { x: A.x, y: C.y };
+  const ids = [a, b, c, d];
+  const lines = ids.map((p, i) => ({ id: uid('c'), type: 'line', p1: p, p2: ids[(i + 1) % 4], construction }));
+  sk.curves.push(...lines);
+  sk.cons.push(
+    { id: uid('k'), type: 'horizontal', l: lines[0].id }, { id: uid('k'), type: 'vertical', l: lines[1].id },
+    { id: uid('k'), type: 'horizontal', l: lines[2].id }, { id: uid('k'), type: 'vertical', l: lines[3].id });
+  if (centerId) {
+    const d1 = { id: uid('c'), type: 'line', p1: a, p2: c, construction: true };
+    const d2 = { id: uid('c'), type: 'line', p1: b, p2: d, construction: true };
+    sk.curves.push(d1, d2);
+    sk.cons.push({ id: uid('k'), type: 'midpoint', pt: centerId, l: d1.id });
+  }
+  return lines;
+}
+
+// ------------------------------------------------------------ state
+export const sketch = { active: null };
+const S = () => sketch.active;
+const SK = () => sketch.active.d.f.sketch;
+
+const DRAW_TOOLS = ['line', 'rect', 'centerRect', 'circle', 'arc'];
+const CONS_TOOLS = ['coincident', 'horizontal', 'vertical', 'parallel', 'perpendicular', 'equal', 'midpoint', 'concentric', 'tangent', 'fix'];
+
+export function enterSketch(d) {
+  const frame = frameFromRef(d.f.plane);
+  if (!frame) return;
+  migrateSketch(d.f);
+  const prev = sketch.active && sketch.active.d === d ? sketch.active : null;
+  sketch.active = { d, frame, tool: prev?.tool || null, pts: [], cursor: null, selected: new Set(), hover: null,
+    drag: null, undo: prev?.undo || [], redo: prev?.redo || [], showConstraints: true, analysis: null };
+  d.f.editing = true;
+  d.paintFields?.();
+  vp.handlers = handlers;
+  vp.normalTo(frame);
+  app.emit('sketch:enter');
+  resolveAndDraw(false);
+}
+
+export function exitSketch() {
+  if (!sketch.active) return;
+  delete sketch.active.d.f.editing;
+  sketch.active = null;
+  vp.handlers = null;
+  closeDimInput();
+  vp.clearGroup(vp.overlay);
+  clearLabels();
+  app.emit('sketch:exit:done');
+  vp.requestRender();
+}
+
+export function sketchState() {
+  const s = S();
+  if (!s) return null;
+  return { tool: s.tool, construction: !!s.construction, canUndo: s.undo.length > 0, canRedo: s.redo.length > 0,
+    dof: s.analysis?.dof ?? null };
+}
+
+function snapshot() {
+  const s = S();
+  s.undo.push(JSON.stringify(SK()));
+  if (s.undo.length > 200) s.undo.shift();
+  s.redo = [];
+}
+
+function changed() {
+  S().d.preview();
+  resolveAndDraw(false);
+  app.emit('sketch:tool');
+}
+
+function resolveAndDraw(doSolve = true) {
+  if (doSolve) solve(SK());
+  S().analysis = analyze(SK());
+  draw();
+}
+
+export function sketchTool(name) {
+  const s = S();
+  if (!s) return;
+  closeDimInput();
+  if (name === 'undo' || name === 'redo') {
+    const from = name === 'undo' ? s.undo : s.redo, to = name === 'undo' ? s.redo : s.undo;
+    if (!from.length) return;
+    to.push(JSON.stringify(SK()));
+    s.d.f.sketch = JSON.parse(from.pop());
+    s.selected.clear();
+    s.pts = [];
+    changed();
+    return;
+  }
+  if (name === 'construction') {
+    const curves = [...s.selected].filter((k) => k.startsWith('cv:')).map((k) => curveById(SK(), k.slice(3)));
+    if (curves.length) { snapshot(); for (const c of curves) c.construction = !c.construction; changed(); }
+    else { s.construction = !s.construction; app.emit('sketch:tool'); }
+    return;
+  }
+  if (name === 'delete') { deleteSelected(); return; }
+  if (name === 'toggleConstraints') { s.showConstraints = !s.showConstraints; draw(); return; }
+  if (CONS_TOOLS.includes(name)) {
+    // selection-first: apply immediately if the selection fits
+    if (s.selected.size && applyConstraint(name, selectionItems())) { s.selected.clear(); s.tool = null; changed(); return; }
+    s.tool = s.tool === name ? null : name;
+    s.pts = [];
+    app.emit('sketch:tool');
+    draw();
+    return;
+  }
+  s.tool = (DRAW_TOOLS.includes(name) || name === 'dimension') && s.tool !== name ? name : null;
+  s.pts = [];
+  s.chainStart = null;
+  app.emit('sketch:tool');
+  draw();
+}
+
+// ------------------------------------------------------------ geometry helpers
+const P = (id) => { const p = SK().points[id]; return p ? [p.x, p.y] : [0, 0]; };
+const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+const tolW = (px = 8) => vp.worldPerPixel() * px;
+
+function curvePolyline(c) {
+  const e = toEngineEntities({ points: SK().points, curves: [c] })[0];
+  return entityPolyline(e);
+}
+
+function segDist(p, a, b) {
+  const vx = b[0] - a[0], vy = b[1] - a[1];
+  const L = vx * vx + vy * vy || 1e-12;
+  const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * vx + (p[1] - a[1]) * vy) / L));
+  return { d: Math.hypot(p[0] - a[0] - t * vx, p[1] - a[1] - t * vy), q: [a[0] + t * vx, a[1] + t * vy] };
+}
+
+function pointUsed(id) {
+  return id === 'O' || SK().curves.some((c) => c.p1 === id || c.p2 === id || c.c === id || c.s === id || c.e === id);
+}
+
+function hitPoint(p, exclude) {
+  let best = null, bd = tolW(7);
+  for (const [id, pt] of Object.entries(SK().points)) {
+    if (exclude?.has(id) || !pointUsed(id)) continue;
+    const d = dist(p, [pt.x, pt.y]);
+    if (d < bd) { bd = d; best = id; }
+  }
+  return best;
+}
+
+function hitCurve(p, exclude) {
+  let best = null, bd = tolW(6);
+  for (const c of SK().curves) {
+    if (exclude?.has(c.id)) continue;
+    const pl = curvePolyline(c);
+    for (let i = 0; i + 1 < pl.length; i++) {
+      const { d, q } = segDist(p, pl[i], pl[i + 1]);
+      if (d < bd) { bd = d; best = { c, q }; }
+    }
+  }
+  return best;
+}
+
+// Snap for creation: point > midpoint > on-curve > H/V inference
+function snap(raw, fromId, excludePts) {
+  const pid = hitPoint(raw, excludePts);
+  if (pid) return { p: P(pid), point: pid };
+  const tol = tolW(8);
+  for (const c of SK().curves) {
+    if (c.type !== 'line') continue;
+    const m = mid(P(c.p1), P(c.p2));
+    if (dist(raw, m) < tol) return { p: m, midOf: c.id };
+  }
+  const hc = hitCurve(raw);
+  if (hc) return { p: hc.q, onCurve: hc.c.id };
+  if (fromId) {
+    const f = P(fromId);
+    const dx = raw[0] - f[0], dy = raw[1] - f[1];
+    const ang = Math.abs(Math.atan2(dy, dx) * 180 / Math.PI);
+    if (Math.abs(dy) < tol * 0.6 || ang < 3 || ang > 177) return { p: [raw[0], f[1]], hv: 'horizontal' };
+    if (Math.abs(dx) < tol * 0.6 || Math.abs(ang - 90) < 3) return { p: [f[0], raw[1]], hv: 'vertical' };
+  }
+  return { p: raw };
+}
+
+// Create (or reuse) a point for a snap result, adding inferred constraints
+function pointFromSnap(sn) {
+  const sk = SK();
+  if (sn.point) return sn.point;
+  const id = uid('p');
+  sk.points[id] = { x: sn.p[0], y: sn.p[1] };
+  if (sn.midOf) sk.cons.push({ id: uid('k'), type: 'midpoint', pt: id, l: sn.midOf });
+  if (sn.onCurve) {
+    const c = curveById(sk, sn.onCurve);
+    sk.cons.push(c.type === 'line' ? { id: uid('k'), type: 'onLine', pt: id, l: c.id } : { id: uid('k'), type: 'onCircle', pt: id, c: c.id });
+  }
+  return id;
+}
+
+function arcFrom3(a, b, m) {
+  const [ax, ay] = a, [bx, by] = m, [cx, cy] = b;
+  const D = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by));
+  if (Math.abs(D) < 1e-9) return null;
+  const ux = ((ax * ax + ay * ay) * (by - cy) + (bx * bx + by * by) * (cy - ay) + (cx * cx + cy * cy) * (ay - by)) / D;
+  const uy = ((ax * ax + ay * ay) * (cx - bx) + (bx * bx + by * by) * (ax - cx) + (cx * cx + cy * cy) * (bx - ax)) / D;
+  const ang = (p) => Math.atan2(p[1] - uy, p[0] - ux);
+  const A = ang(a);
+  let B = ang(b), M = ang(m);
+  while (B <= A) B += 2 * Math.PI;
+  while (M <= A) M += 2 * Math.PI;
+  return { c: [ux, uy], ccw: M < B }; // ccw: a -> b counter-clockwise passes through m
+}
+
+// ------------------------------------------------------------ selection model
+function itemAt(raw) {
+  const pid = hitPoint(raw);
+  if (pid) return 'pt:' + pid;
+  const hc = hitCurve(raw);
+  if (hc) return 'cv:' + hc.c.id;
+  return null;
+}
+
+function selectionItems() {
+  return [...S().selected].map((k) => ({ kind: k.slice(0, 2), id: k.slice(3) }));
+}
+
+// ------------------------------------------------------------ mouse
+const handlers = {
+  down(e) {
+    const s = S();
+    const raw = vp.screenToPlane(e.clientX, e.clientY, s.frame);
+    if (s.tool === 'dimension') { dimensionClick(raw, e); return; }
+    if (DRAW_TOOLS.includes(s.tool)) { toolClick(raw); return; }
+    if (CONS_TOOLS.includes(s.tool)) { constraintToolClick(raw); return; }
+    const it = itemAt(raw);
+    if (it) {
+      const multi = e.shiftKey || e.ctrlKey;
+      if (!multi && !s.selected.has(it)) s.selected.clear();
+      if (multi && s.selected.has(it)) s.selected.delete(it); else s.selected.add(it);
+      if (it !== 'pt:O') startDrag(it, raw);
+    } else {
+      if (!e.shiftKey && !e.ctrlKey) s.selected.clear();
+      s.box = { a: raw, b: raw };
+    }
+    draw();
+  },
+  move(e) {
+    const s = S();
+    if (!s) return;
+    const raw = vp.screenToPlane(e.clientX, e.clientY, s.frame);
+    s.mouse = raw;
+    if (s.drag) { dragTo(raw); return; }
+    if (s.box) { s.box.b = raw; draw(); return; }
+    if (DRAW_TOOLS.includes(s.tool)) {
+      const from = s.tool === 'line' ? s.pts[s.pts.length - 1]?.id : null;
+      s.cursor = snap(raw, from);
+      s.hover = null;
+    } else {
+      s.cursor = { p: raw };
+      s.hover = itemAt(raw);
+    }
+    vp.canvas.style.cursor = DRAW_TOOLS.includes(s.tool) ? 'crosshair' : s.hover ? 'pointer' : 'default';
+    draw();
+  },
+  up() {
+    const s = S();
+    if (!s) return;
+    if (s.box) { finishBox(); return; }
+    if (s.drag) {
+      const moved = s.drag.moved;
+      if (!moved) s.undo.pop(); // no change: drop the snapshot
+      s.drag = null;
+      if (moved) changed();
+    }
+  },
+  dbl(e) {
+    const s = S();
+    if (s.tool === 'line') { s.pts = []; s.chainStart = null; draw(); return; }
+    if (!s.tool) {
+      const raw = vp.screenToPlane(e.clientX, e.clientY, s.frame);
+      const hc = hitCurve(raw);
+      if (hc && hc.c.type !== 'line') { s.tool = 'dimension'; s.pts = []; app.emit('sketch:tool'); dimensionClick(raw, e); }
+    }
+  },
+  leave() { if (S()) { S().cursor = null; draw(); } },
+};
+
+function toolClick(raw) {
+  const s = S();
+  const sk = SK();
+  const fromId = s.tool === 'line' ? s.pts[s.pts.length - 1]?.id : null;
+  const sn = snap(raw, fromId);
+  const c = s.construction || undefined;
+  if (!s.pts.length) snapshot();
+  switch (s.tool) {
+    case 'line': {
+      const id = pointFromSnap(sn);
+      if (!s.pts.length) { s.pts = [{ id }]; s.chainStart = id; break; }
+      const a = s.pts[s.pts.length - 1].id;
+      if (a !== id) {
+        const line = { id: uid('c'), type: 'line', p1: a, p2: id, construction: c };
+        sk.curves.push(line);
+        if (sn.hv) sk.cons.push({ id: uid('k'), type: sn.hv, l: line.id });
+      }
+      // closing the loop on the chain's first point ends the chain (modern CAD behaviour)
+      if (id === s.chainStart) { s.pts = []; s.chainStart = null; } else s.pts = [{ id }];
+      resolveAndDraw(); s.d.preview();
+      if (s.pts.length) snapshot();
+      break;
+    }
+    case 'rect': case 'centerRect': {
+      if (!s.pts.length) { s.pts = [{ p: sn.p, sn }]; break; }
+      const first = s.pts[0];
+      if (Math.abs(first.p[0] - sn.p[0]) < 1e-9 || Math.abs(first.p[1] - sn.p[1]) < 1e-9) return;
+      if (s.tool === 'rect') addRect(sk, pointFromSnap(first.sn), pointFromSnap(sn), c);
+      else {
+        const ctr = pointFromSnap(first.sn);
+        const dx = Math.abs(sn.p[0] - first.p[0]), dy = Math.abs(sn.p[1] - first.p[1]);
+        const a = uid('p'), cc = uid('p');
+        sk.points[a] = { x: first.p[0] - dx, y: first.p[1] - dy };
+        sk.points[cc] = { x: first.p[0] + dx, y: first.p[1] + dy };
+        addRect(sk, a, cc, c, ctr);
+      }
+      s.pts = [];
+      resolveAndDraw(); s.d.preview();
+      break;
+    }
+    case 'circle': {
+      if (!s.pts.length) { s.pts = [{ p: sn.p, sn }]; break; }
+      const r = dist(s.pts[0].p, sn.p);
+      if (r < 1e-9) return;
+      sk.curves.push({ id: uid('c'), type: 'circle', c: pointFromSnap(s.pts[0].sn), r, construction: c });
+      s.pts = [];
+      resolveAndDraw(); s.d.preview();
+      break;
+    }
+    case 'arc': {
+      s.pts.push({ p: sn.p, sn });
+      if (s.pts.length < 3) break;
+      const [p0, p1, pm] = s.pts;
+      const a = arcFrom3(p0.p, p1.p, pm.p);
+      s.pts = [];
+      if (!a) break;
+      const sId = pointFromSnap(p0.sn), eId = pointFromSnap(p1.sn);
+      const cId = uid('p');
+      sk.points[cId] = { x: a.c[0], y: a.c[1] };
+      sk.curves.push({ id: uid('c'), type: 'arc', c: cId, s: a.ccw ? sId : eId, e: a.ccw ? eId : sId, construction: c });
+      resolveAndDraw(); s.d.preview();
+      break;
+    }
+  }
+  draw();
+}
+
+function startDrag(item, raw) {
+  const s = S();
+  snapshot();
+  const kind = item.slice(0, 2), id = item.slice(3);
+  const drag = { kind, id, start: raw, moved: false };
+  if (kind === 'cv') {
+    const c = curveById(SK(), id);
+    drag.curve = c;
+    if (c.type === 'circle') drag.mode = 'radius';
+    else drag.pts = (c.type === 'line' ? [c.p1, c.p2] : [c.c, c.s, c.e]).map((pid) => [pid, ...P(pid)]);
+  }
+  s.drag = drag;
+}
+
+let dragQueued = false;
+function dragTo(raw) {
+  const s = S();
+  const dr = s.drag;
+  if (!dr.moved && dist(raw, dr.start) < tolW(2)) return;
+  dr.moved = true;
+  dr.target = raw;
+  if (dragQueued) return;
+  dragQueued = true;
+  requestAnimationFrame(() => {
+    dragQueued = false;
+    const d = S()?.drag;
+    if (!d) return;
+    const t = d.target;
+    if (d.kind === 'pt') solve(SK(), { drag: { pointId: d.id, x: t[0], y: t[1] } });
+    else if (d.mode === 'radius') solve(SK(), { drag: { radiusOf: d.id, r: dist(t, P(d.curve.c)) } });
+    else {
+      const dx = t[0] - d.start[0], dy = t[1] - d.start[1];
+      solve(SK(), { drag: { points: d.pts.map(([pid, x, y]) => [pid, x + dx, y + dy]) } });
+    }
+    S().analysis = analyze(SK());
+    draw();
+    S().d.preview();
+  });
+}
+
+function finishBox() {
+  const s = S();
+  const { a, b } = s.box;
+  s.box = null;
+  const [x0, x1] = [Math.min(a[0], b[0]), Math.max(a[0], b[0])];
+  const [y0, y1] = [Math.min(a[1], b[1]), Math.max(a[1], b[1])];
+  if (x1 - x0 < tolW(3) && y1 - y0 < tolW(3)) { draw(); return; }
+  const inside = (p) => p[0] >= x0 && p[0] <= x1 && p[1] >= y0 && p[1] <= y1;
+  for (const c of SK().curves) if (curvePolyline(c).every(inside)) s.selected.add('cv:' + c.id);
+  for (const [id, p] of Object.entries(SK().points)) if (id !== 'O' && pointUsed(id) && inside([p.x, p.y])) s.selected.add('pt:' + id);
+  draw();
+}
+
+function deleteSelected() {
+  const s = S();
+  if (!s.selected.size) return;
+  snapshot();
+  const sk = SK();
+  const delPts = new Set(), delCurves = new Set(), delCons = new Set();
+  for (const k of s.selected) {
+    const id = k.slice(3);
+    if (k.startsWith('pt:') && id !== 'O') delPts.add(id);
+    if (k.startsWith('cv:')) delCurves.add(id);
+    if (k.startsWith('cn:')) delCons.add(id);
+  }
+  for (const c of sk.curves) if ([c.p1, c.p2, c.c, c.s, c.e].some((p) => delPts.has(p))) delCurves.add(c.id);
+  sk.curves = sk.curves.filter((c) => !delCurves.has(c.id));
+  for (const id of Object.keys(sk.points)) if (id !== 'O' && !pointUsed(id)) delPts.add(id);
+  const refs = (k) => Object.values(k).flat();
+  for (const k of sk.cons) if (k.type === 'fixMarker' && delCons.has(k.id)) k.pts.forEach((p) => { if (sk.points[p]) delete sk.points[p].fixed; });
+  sk.cons = sk.cons.filter((k) => !delCons.has(k.id) && !refs(k).some((v) => delCurves.has(v) || delPts.has(v)));
+  for (const id of delPts) delete sk.points[id];
+  s.selected.clear();
+  changed();
+}
+
+// ------------------------------------------------------------ constraints
+const isLine = (it) => it.kind === 'cv' && curveById(SK(), it.id)?.type === 'line';
+const isRound = (it) => it.kind === 'cv' && ['circle', 'arc'].includes(curveById(SK(), it.id)?.type);
+const isPt = (it) => it.kind === 'pt';
+
+function applyConstraint(type, items) {
+  const sk = SK();
+  const add = [];
+  const lines = items.filter(isLine), rounds = items.filter(isRound), pts = items.filter(isPt);
+  const k = (o) => add.push({ id: uid('k'), ...o });
+  switch (type) {
+    case 'horizontal': case 'vertical':
+      if (lines.length && !pts.length) lines.forEach((l) => k({ type, l: l.id }));
+      else if (pts.length === 2) k({ type, p: pts[0].id, q: pts[1].id });
+      break;
+    case 'coincident':
+      if (pts.length === 2) k({ type: 'coincident', p: pts[0].id, q: pts[1].id });
+      else if (pts.length === 1 && lines.length === 1) k({ type: 'onLine', pt: pts[0].id, l: lines[0].id });
+      else if (pts.length === 1 && rounds.length === 1) k({ type: 'onCircle', pt: pts[0].id, c: rounds[0].id });
+      break;
+    case 'parallel': case 'perpendicular':
+      if (lines.length === 2) k({ type, l1: lines[0].id, l2: lines[1].id });
+      break;
+    case 'equal':
+      if (lines.length >= 2) for (let i = 1; i < lines.length; i++) k({ type, c1: lines[0].id, c2: lines[i].id });
+      else if (rounds.length >= 2) for (let i = 1; i < rounds.length; i++) k({ type, c1: rounds[0].id, c2: rounds[i].id });
+      break;
+    case 'midpoint':
+      if (pts.length === 1 && lines.length === 1) k({ type, pt: pts[0].id, l: lines[0].id });
+      break;
+    case 'concentric':
+      if (rounds.length === 2) k({ type, c1: rounds[0].id, c2: rounds[1].id });
+      break;
+    case 'tangent':
+      if (lines.length === 1 && rounds.length === 1) k({ type, l: lines[0].id, c: rounds[0].id });
+      break;
+    case 'fix': {
+      const ids = new Set(pts.map((p) => p.id));
+      for (const it of items.filter((i) => i.kind === 'cv')) {
+        const c = curveById(sk, it.id);
+        [c.p1, c.p2, c.c, c.s, c.e].filter(Boolean).forEach((p) => ids.add(p));
+      }
+      ids.delete('O');
+      if (!ids.size) return false;
+      snapshot();
+      ids.forEach((id) => { if (sk.points[id]) sk.points[id].fixed = true; });
+      sk.cons.push({ id: uid('k'), type: 'fixMarker', pts: [...ids] });
+      return true;
+    }
+  }
+  if (!add.length) return false;
+  snapshot();
+  sk.cons.push(...add);
+  const r = solve(sk);
+  if (!r.ok) {
+    sk.cons = sk.cons.filter((x) => !add.includes(x));
+    S().undo.pop();
+    solve(sk);
+    toast('That constraint would over-define the sketch');
+  }
+  return true;
+}
+
+function constraintToolClick(raw) {
+  const s = S();
+  const it = itemAt(raw);
+  if (!it) return;
+  s.pts.push({ kind: it.slice(0, 2), id: it.slice(3) });
+  s.selected.add(it);
+  const need = { horizontal: 1, vertical: 1, fix: 1 }[s.tool] || 2;
+  if (s.pts.length >= need) {
+    const single = need === 1 && s.pts[0].kind === 'pt' && s.tool !== 'fix'; // H/V on points needs two
+    if (!single) {
+      const ok = applyConstraint(s.tool, s.pts);
+      if (ok || s.pts.length >= 3) { s.pts = []; s.selected.clear(); changed(); }
+    }
+  }
+  draw();
+}
+
+// ------------------------------------------------------------ dimensions
+let dimInput = null;
+function closeDimInput() { dimInput?.remove(); dimInput = null; }
+
+const DIM_TEXT = {
+  distance: (k) => fmt(k.value), hDistance: (k) => fmt(k.value), vDistance: (k) => fmt(k.value),
+  length: (k) => fmt(k.value), pointLineDistance: (k) => fmt(k.value), lineDistance: (k) => fmt(k.value),
+  diameter: (k) => 'Ø ' + fmt(k.value), radius: (k) => 'R ' + fmt(k.value), angle: (k) => `${+k.value.toFixed(3)}°`,
+};
+const isDim = (k) => k.type in DIM_TEXT;
+
+function measure(k) {
+  const sk = SK();
+  const len = (v) => Math.hypot(v[0], v[1]);
+  const L = (id) => { const c = curveById(sk, id); return [P(c.p1), P(c.p2)]; };
+  switch (k.type) {
+    case 'distance': return dist(P(k.p), P(k.q));
+    case 'hDistance': return Math.abs(P(k.q)[0] - P(k.p)[0]);
+    case 'vDistance': return Math.abs(P(k.q)[1] - P(k.p)[1]);
+    case 'length': { const [a, b] = L(k.l); return dist(a, b); }
+    case 'pointLineDistance': { const [a, b] = L(k.l); const d = [b[0] - a[0], b[1] - a[1]]; const p = P(k.pt); return Math.abs(d[0] * (p[1] - a[1]) - d[1] * (p[0] - a[0])) / (len(d) || 1); }
+    case 'lineDistance': { const [a, b] = L(k.l1); const [c] = L(k.l2); const d = [b[0] - a[0], b[1] - a[1]]; return Math.abs(d[0] * (c[1] - a[1]) - d[1] * (c[0] - a[0])) / (len(d) || 1); }
+    case 'diameter': case 'radius': {
+      const c = curveById(sk, k.c);
+      const r = c.type === 'circle' ? c.r : dist(P(c.s), P(c.c));
+      return k.type === 'diameter' ? 2 * r : r;
+    }
+    case 'angle': {
+      const [a, b] = L(k.l1), [c, d] = L(k.l2);
+      const u = [b[0] - a[0], b[1] - a[1]], v = [d[0] - c[0], d[1] - c[1]];
+      const ang = Math.atan2(Math.abs(u[0] * v[1] - u[1] * v[0]), u[0] * v[0] + u[1] * v[1]) * 180 / Math.PI;
+      return Math.min(ang, 180 - ang);
+    }
+  }
+  return 0;
+}
+
+function dimensionClick(raw, ev) {
+  const s = S();
+  const pid = hitPoint(raw);
+  const hc = pid ? null : hitCurve(raw);
+  const item = pid ? { kind: 'pt', id: pid } : hc ? { kind: 'cv', id: hc.c.id } : null;
+  const first = s.pts[0];
+  if (!first) {
+    if (!item) return;
+    if (item.kind === 'cv') {
+      const c = curveById(SK(), item.id);
+      if (c.type === 'circle') return createDim({ type: 'diameter', c: c.id }, raw, ev);
+      if (c.type === 'arc') return createDim({ type: 'radius', c: c.id }, raw, ev);
+    }
+    s.pts = [item];
+    s.selected.add(item.kind + ':' + item.id);
+    draw();
+    return;
+  }
+  const second = s.pts[1];
+  if (!second) {
+    if (!item) {
+      // placement click with one line picked: line length
+      if (first.kind === 'cv') { s.pts = []; s.selected.clear(); return createDim({ type: 'length', l: first.id }, raw, ev); }
+      return;
+    }
+    if (first.kind === 'pt' && item.kind === 'pt') {
+      if (item.id === first.id) return;
+      s.pts.push(item); s.selected.add('pt:' + item.id); draw(); return; // wait for placement
+    }
+    s.pts = [];
+    s.selected.clear();
+    if (first.kind === 'pt' && isLine(item)) return createDim({ type: 'pointLineDistance', pt: first.id, l: item.id }, raw, ev);
+    if (item.kind === 'pt' && isLine(first)) return createDim({ type: 'pointLineDistance', pt: item.id, l: first.id }, raw, ev);
+    if (isLine(first) && isLine(item) && first.id !== item.id) {
+      const a = curveById(SK(), first.id), b = curveById(SK(), item.id);
+      const u = [P(a.p2)[0] - P(a.p1)[0], P(a.p2)[1] - P(a.p1)[1]], v = [P(b.p2)[0] - P(b.p1)[0], P(b.p2)[1] - P(b.p1)[1]];
+      const sinA = Math.abs(u[0] * v[1] - u[1] * v[0]) / (Math.hypot(...u) * Math.hypot(...v) || 1);
+      return createDim(sinA < 1e-3 ? { type: 'lineDistance', l1: a.id, l2: b.id } : { type: 'angle', l1: a.id, l2: b.id }, raw, ev);
+    }
+    if (isLine(first) && first.id === item.id) return createDim({ type: 'length', l: first.id }, raw, ev);
+    draw();
+    return;
+  }
+  // two points + placement click decides horizontal / vertical / aligned (modern CAD behaviour)
+  const a = P(first.id), b = P(second.id);
+  const inX = raw[0] > Math.min(a[0], b[0]) && raw[0] < Math.max(a[0], b[0]);
+  const inY = raw[1] > Math.min(a[1], b[1]) && raw[1] < Math.max(a[1], b[1]);
+  let type = 'distance';
+  if (Math.abs(a[0] - b[0]) < 1e-6) type = 'vDistance';
+  else if (Math.abs(a[1] - b[1]) < 1e-6) type = 'hDistance';
+  else if (inX && !inY) type = 'hDistance';
+  else if (inY && !inX) type = 'vDistance';
+  s.pts = [];
+  s.selected.clear();
+  createDim({ type, p: first.id, q: second.id }, raw, ev);
+}
+
+function createDim(k, pos, ev) {
+  const sk = SK();
+  k.id = uid('k');
+  k.value = measure(k);
+  k.pos = pos;
+  snapshot();
+  sk.cons.push(k);
+  const r = solve(sk);
+  if (!r.ok) {
+    sk.cons.pop();
+    S().undo.pop();
+    toast('That dimension would over-define the sketch');
+    draw();
+    return;
+  }
+  changed();
+  editDim(k, ev, true);
+}
+
+function editDim(k, ev, isNew) {
+  closeDimInput();
+  const r = vp.canvas.getBoundingClientRect();
+  const sp = vp.project(vp.sk2w(S().frame, k.pos || [0, 0]));
+  dimInput = el('input', { class: 'dim-input', type: 'text', value: k.type === 'angle' ? `${+k.value.toFixed(4)} deg` : fmt(k.value) });
+  dimInput.style.left = (ev ? ev.clientX - r.left : sp.x) + 'px';
+  dimInput.style.top = (ev ? ev.clientY - r.top : sp.y) + 'px';
+  document.getElementById('labels').append(dimInput);
+  const inp = dimInput;
+  setTimeout(() => { inp.focus(); inp.select(); }, 30);
+  const apply = () => {
+    const v = k.type === 'angle' ? parseFloat(inp.value) : parseLength(inp.value);
+    if (!Number.isFinite(v) || v < 0 || (v === 0 && k.type !== 'angle')) { inp.style.borderColor = 'var(--error)'; return false; }
+    const sk = SK();
+    const kk = sk.cons.find((x) => x.id === k.id);
+    if (!kk) { closeDimInput(); return false; }
+    const old = kk.value;
+    if (!isNew) snapshot();
+    kk.value = v;
+    const res = solve(sk);
+    if (!res.ok) {
+      kk.value = old; solve(sk);
+      if (!isNew) S().undo.pop();
+      inp.style.borderColor = 'var(--error)';
+      toast('Could not solve the sketch with that value');
+      return false;
+    }
+    closeDimInput();
+    changed();
+    return true;
+  };
+  inp.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') apply();
+    if (e.key === 'Escape') closeDimInput();
+  });
+  inp.addEventListener('blur', () => setTimeout(() => { if (dimInput === inp && document.activeElement !== inp) closeDimInput(); }, 150));
+}
+
+// ------------------------------------------------------------ drawing
+const labelEls = [];
+function clearLabels() { while (labelEls.length) labelEls.pop().remove(); }
+
+let drawQueued = false;
+function draw() {
+  if (drawQueued) return;
+  drawQueued = true;
+  requestAnimationFrame(() => { drawQueued = false; drawNow(); });
+}
+
+function drawNow() {
+  const s = S();
+  vp.clearGroup(vp.overlay);
+  clearLabels();
+  if (!s) return;
+  const fr = s.frame;
+  const sk = SK();
+  const det = s.analysis?.determined || new Set();
+  const g = new THREE.Group();
+  const W = (p) => vp.sk2w(fr, p);
+  const basis = vp.frameBasis(fr);
+  const addLine = (pts, color, dashed, thick) => {
+    const mat = dashed ? new THREE.LineDashedMaterial({ color, dashSize: tolW(5), gapSize: tolW(4), depthTest: false, transparent: true })
+      : new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true });
+    const offs = thick ? [[0, 0], [0.7, 0], [0, 0.7], [-0.7, 0], [0, -0.7]] : [[0, 0]];
+    for (const [ox, oy] of offs) {
+      const w = tolW(1);
+      const geo = new THREE.BufferGeometry().setFromPoints(pts.map((p) => W(p).addScaledVector(basis.x, ox * w).addScaledVector(basis.y, oy * w)));
+      const l = new THREE.Line(geo, mat);
+      if (dashed) l.computeLineDistances();
+      l.renderOrder = 10;
+      g.add(l);
+    }
+  };
+  const hov = s.hover;
+  for (const c of sk.curves) {
+    const key = 'cv:' + c.id;
+    let color = c.construction ? SK_COLORS.construction : curveDetermined(sk, c, det) ? SK_COLORS.defined : SK_COLORS.under;
+    const sel = s.selected.has(key);
+    if (sel) color = SK_COLORS.selected; else if (hov === key) color = SK_COLORS.hover;
+    addLine(curvePolyline(c), color, c.construction, sel || hov === key);
+  }
+  const ptsDef = [], ptsUnder = [], ptsSel = [];
+  for (const [id, p] of Object.entries(sk.points)) {
+    if (!pointUsed(id)) continue;
+    const w = W([p.x, p.y]);
+    if (s.selected.has('pt:' + id) || hov === 'pt:' + id) ptsSel.push(w);
+    else if (det.has(id)) ptsDef.push(w); else ptsUnder.push(w);
+  }
+  const addPts = (arr, color, size) => {
+    if (!arr.length) return;
+    const m = new THREE.Points(new THREE.BufferGeometry().setFromPoints(arr),
+      new THREE.PointsMaterial({ color, size, sizeAttenuation: false, depthTest: false }));
+    m.renderOrder = 11;
+    g.add(m);
+  };
+  addPts(ptsDef, SK_COLORS.defined, 5);
+  addPts(ptsUnder, SK_COLORS.under, 5);
+  addPts(ptsSel, SK_COLORS.selected, 8);
+
+  const cur = s.cursor?.p;
+  if (DRAW_TOOLS.includes(s.tool) && cur && s.pts.length) {
+    const rb = SK_COLORS.preview;
+    const p0 = s.pts[0].id ? P(s.pts[0].id) : s.pts[0].p;
+    if (s.tool === 'line') addLine([P(s.pts[s.pts.length - 1].id), cur], rb);
+    if (s.tool === 'rect') addLine(entityPolyline({ type: 'rect', p1: p0, p2: cur }), rb);
+    if (s.tool === 'centerRect') {
+      const dx = Math.abs(cur[0] - p0[0]), dy = Math.abs(cur[1] - p0[1]);
+      addLine(entityPolyline({ type: 'rect', p1: [p0[0] - dx, p0[1] - dy], p2: [p0[0] + dx, p0[1] + dy] }), rb);
+      addLine([[p0[0] - dx, p0[1] - dy], [p0[0] + dx, p0[1] + dy]], rb, true);
+      addLine([[p0[0] + dx, p0[1] - dy], [p0[0] - dx, p0[1] + dy]], rb, true);
+    }
+    if (s.tool === 'circle') addLine(entityPolyline({ type: 'circle', c: p0, r: dist(p0, cur) }), rb);
+    if (s.tool === 'arc') {
+      if (s.pts.length === 1) addLine([p0, cur], rb, true);
+      else {
+        const a = arcFrom3(s.pts[0].p, s.pts[1].p, cur);
+        if (a) {
+          const r = dist(a.c, s.pts[0].p);
+          let a0 = Math.atan2(s.pts[0].p[1] - a.c[1], s.pts[0].p[0] - a.c[0]), a1 = Math.atan2(s.pts[1].p[1] - a.c[1], s.pts[1].p[0] - a.c[0]);
+          if (!a.ccw) [a0, a1] = [a1, a0];
+          while (a1 <= a0) a1 += 2 * Math.PI;
+          addLine(entityPolyline({ type: 'arc', c: a.c, r, a0, a1 }), rb);
+        }
+      }
+    }
+    liveLabel(cur);
+  }
+  if (DRAW_TOOLS.includes(s.tool) && s.cursor) {
+    const sn = s.cursor;
+    if (sn.point || sn.midOf || sn.onCurve) addPts([W(sn.p)], SK_COLORS.snap, 9);
+    if (sn.hv || sn.midOf) {
+      const sp = vp.project(W(sn.p));
+      const tag = el('div', { class: 'cons-glyph infer' }, sn.hv === 'horizontal' ? 'H' : sn.hv === 'vertical' ? 'V' : 'M');
+      tag.style.left = sp.x + 14 + 'px'; tag.style.top = sp.y - 14 + 'px';
+      document.getElementById('labels').append(tag); labelEls.push(tag);
+    }
+  }
+  if (s.tool === 'dimension' && s.pts.length === 2 && cur) {
+    addLine([P(s.pts[0].id), cur], SK_COLORS.preview, true);
+    addLine([P(s.pts[1].id), cur], SK_COLORS.preview, true);
+  }
+  if (s.box) {
+    const { a, b } = s.box;
+    addLine([[a[0], a[1]], [b[0], a[1]], [b[0], b[1]], [a[0], b[1]], [a[0], a[1]]], SK_COLORS.preview, true);
+  }
+  vp.overlay.add(g);
+  drawDimensions(g);
+  if (s.showConstraints) drawConstraintGlyphs();
+  vp.requestRender();
+}
+
+function liveLabel(cur) {
+  const s = S();
+  const last = s.pts[s.pts.length - 1];
+  const a = last.id ? P(last.id) : last.p;
+  let txt = '';
+  if (s.tool === 'line') txt = fmt(dist(a, cur));
+  if (s.tool === 'rect') txt = `${fmt(Math.abs(cur[0] - a[0]))} × ${fmt(Math.abs(cur[1] - a[1]))}`;
+  if (s.tool === 'centerRect') txt = `${fmt(2 * Math.abs(cur[0] - a[0]))} × ${fmt(2 * Math.abs(cur[1] - a[1]))}`;
+  if (s.tool === 'circle') txt = 'Ø ' + fmt(2 * dist(a, cur));
+  if (!txt) return;
+  const p = vp.project(vp.sk2w(s.frame, cur));
+  const l = el('div', { class: 'live-label' }, txt);
+  l.style.left = p.x + 'px'; l.style.top = p.y + 'px';
+  document.getElementById('labels').append(l);
+  labelEls.push(l);
+}
+
+// Dimension graphics: extension lines, dimension line, label at k.pos
+function drawDimensions(g) {
+  const s = S();
+  const sk = SK();
+  const host = document.getElementById('labels');
+  const line = (pts) => {
+    const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts.map((p) => vp.sk2w(s.frame, p))),
+      new THREE.LineBasicMaterial({ color: SK_COLORS.dim, depthTest: false, transparent: true, opacity: 0.8 }));
+    l.renderOrder = 9;
+    g.add(l);
+  };
+  for (const k of sk.cons) {
+    if (!isDim(k)) continue;
+    let pos = k.pos;
+    try {
+      if (['distance', 'hDistance', 'vDistance', 'length'].includes(k.type)) {
+        let a, b;
+        if (k.type === 'length') { const c = curveById(sk, k.l); a = P(c.p1); b = P(c.p2); } else { a = P(k.p); b = P(k.q); }
+        pos ||= mid(a, b);
+        let A, B;
+        if (k.type === 'hDistance') { A = [a[0], pos[1]]; B = [b[0], pos[1]]; }
+        else if (k.type === 'vDistance') { A = [pos[0], a[1]]; B = [pos[0], b[1]]; }
+        else {
+          const d = [b[0] - a[0], b[1] - a[1]], L = Math.hypot(...d) || 1, n = [-d[1] / L, d[0] / L];
+          const off = (pos[0] - a[0]) * n[0] + (pos[1] - a[1]) * n[1];
+          A = [a[0] + n[0] * off, a[1] + n[1] * off]; B = [b[0] + n[0] * off, b[1] + n[1] * off];
+        }
+        line([a, A]); line([b, B]); line([A, B]);
+        arrowHeads(line, A, B);
+      } else if (k.type === 'diameter' || k.type === 'radius') {
+        const c = curveById(sk, k.c);
+        const C = P(c.c), r = c.type === 'circle' ? c.r : dist(P(c.s), C);
+        pos ||= [C[0] + r * 0.8, C[1] + r * 0.8];
+        const d = [pos[0] - C[0], pos[1] - C[1]], L = Math.hypot(...d) || 1, u = [d[0] / L, d[1] / L];
+        const rim = [C[0] + u[0] * r, C[1] + u[1] * r];
+        if (k.type === 'diameter') line([[C[0] - u[0] * r, C[1] - u[1] * r], pos]); else line([C, pos]);
+        arrowHeads(line, k.type === 'diameter' ? [C[0] - u[0] * r, C[1] - u[1] * r] : C, rim, k.type === 'radius');
+      } else if (k.type === 'pointLineDistance') {
+        const c = curveById(sk, k.l), a = P(c.p1), b = P(c.p2), p = P(k.pt);
+        const d = [b[0] - a[0], b[1] - a[1]], L2 = d[0] * d[0] + d[1] * d[1] || 1;
+        const t = ((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / L2;
+        const foot = [a[0] + t * d[0], a[1] + t * d[1]];
+        pos ||= mid(p, foot);
+        line([p, foot]);
+        arrowHeads(line, p, foot);
+      } else if (k.type === 'lineDistance') {
+        const a = curveById(sk, k.l1), b = curveById(sk, k.l2);
+        pos ||= mid(mid(P(a.p1), P(a.p2)), mid(P(b.p1), P(b.p2)));
+      } else if (k.type === 'angle') {
+        const a = curveById(sk, k.l1);
+        pos ||= mid(P(a.p1), P(a.p2));
+      }
+    } catch { continue; }
+    k.pos = pos;
+    const sp = vp.project(vp.sk2w(s.frame, pos));
+    const sel = s.selected.has('cn:' + k.id);
+    const lab = el('div', { class: 'dim-label' + (sel ? ' sel' : ''), title: 'Drag to move, double-click to edit' }, DIM_TEXT[k.type](k));
+    lab.style.left = sp.x + 'px'; lab.style.top = sp.y + 'px';
+    lab.addEventListener('mousedown', (ev) => {
+      ev.stopPropagation(); ev.preventDefault();
+      if (ev.button === 0) dragLabel(k, ev);
+    });
+    lab.addEventListener('dblclick', (ev) => { ev.stopPropagation(); editDim(k, ev, false); });
+    host.append(lab); labelEls.push(lab);
+  }
+}
+
+function arrowHeads(line, A, B, onlyB) {
+  const d = [B[0] - A[0], B[1] - A[1]], L = Math.hypot(...d);
+  if (L < 1e-9) return;
+  const u = [d[0] / L, d[1] / L], n = [-u[1], u[0]], s = tolW(7), w = tolW(2.5);
+  const head = (P0, dir) => line([[P0[0] - dir[0] * s + n[0] * w, P0[1] - dir[1] * s + n[1] * w], P0, [P0[0] - dir[0] * s - n[0] * w, P0[1] - dir[1] * s - n[1] * w]]);
+  head(B, u);
+  if (!onlyB) head(A, [-u[0], -u[1]]);
+}
+
+function dragLabel(k, ev) {
+  const s = S();
+  const x0 = ev.clientX, y0 = ev.clientY;
+  let moved = false;
+  const mv = (e) => {
+    if (!moved && Math.abs(e.clientX - x0) + Math.abs(e.clientY - y0) < 3) return;
+    moved = true;
+    k.pos = vp.screenToPlane(e.clientX, e.clientY, s.frame);
+    draw();
+  };
+  const up = (e) => {
+    removeEventListener('pointermove', mv); removeEventListener('pointerup', up);
+    if (!moved) {
+      if (s.selected.has('cn:' + k.id) && s.selected.size === 1) editDim(k, e, false);
+      else { s.selected.clear(); s.selected.add('cn:' + k.id); draw(); }
+    }
+  };
+  addEventListener('pointermove', mv); addEventListener('pointerup', up);
+}
+
+const GLYPH = { horizontal: 'H', vertical: 'V', parallel: '∥', perpendicular: '⊥', equal: '=', midpoint: 'M',
+  concentric: '◎', tangent: 'T', coincident: '⦿', onLine: '⦿', onCircle: '⦿', fixMarker: '⚓' };
+
+function drawConstraintGlyphs() {
+  const s = S();
+  const sk = SK();
+  const host = document.getElementById('labels');
+  const perAnchor = {};
+  const place = (k, anchor) => {
+    const sp = vp.project(vp.sk2w(s.frame, anchor));
+    const key = Math.round(sp.x / 8) + ':' + Math.round(sp.y / 8);
+    const n = (perAnchor[key] = (perAnchor[key] || 0) + 1) - 1;
+    const sel = s.selected.has('cn:' + k.id);
+    const gl = el('div', { class: 'cons-glyph' + (sel ? ' sel' : ''), title: k.type }, GLYPH[k.type] || '?');
+    gl.style.left = sp.x + 8 + n * 17 + 'px';
+    gl.style.top = sp.y + 8 + 'px';
+    gl.addEventListener('mousedown', (e) => {
+      e.stopPropagation(); e.preventDefault();
+      if (!e.shiftKey) s.selected.clear();
+      s.selected.add('cn:' + k.id);
+      draw();
+    });
+    host.append(gl); labelEls.push(gl);
+  };
+  const lineMid = (id) => { const c = curveById(sk, id); return c?.type === 'line' ? mid(P(c.p1), P(c.p2)) : null; };
+  const roundAnchor = (id) => { const c = curveById(sk, id); return c ? P(c.c) : null; };
+  for (const k of sk.cons) {
+    if (isDim(k) || !GLYPH[k.type]) continue;
+    let a = null, b = null;
+    if (k.type === 'midpoint' && k.pt) a = P(k.pt);
+    else if (k.l) a = lineMid(k.l);
+    else if (k.l1) { a = lineMid(k.l1); b = lineMid(k.l2); }
+    else if (k.c1) { a = lineMid(k.c1) || roundAnchor(k.c1); b = lineMid(k.c2) || roundAnchor(k.c2); }
+    else if (k.pt) a = P(k.pt);
+    else if (k.p) a = P(k.p);
+    else if (k.pts) a = P(k.pts[0]);
+    if (a) place(k, a);
+    if (b && k.type !== 'concentric') place(k, b);
+  }
+}
+
+vp.onViewChange.push(() => { if (sketch.active) draw(); });
+
+export { toEngineEntities };

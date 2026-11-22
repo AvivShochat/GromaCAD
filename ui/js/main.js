@@ -1,0 +1,464 @@
+// Strata — app bootstrap and wiring.
+import { activeTab, app, commit, displayResult, loadDoc, newDoc, partName, redo, regenAll, regenStudio,
+  scheduleSave, setDoc, setMigrator, studios, tabById, undo } from './state.js';
+import { activeDialog, editFeature, FeatureDialog, refFromHit, startFeature } from './dialogs.js';
+import { deleteFeatures, instanceMenu, partMenu, renderPanel } from './featurePanel.js';
+import { enterSketch, exitSketch, frameFromRef, migrateSketch, sketch, sketchState, sketchTool, toEngineEntities } from './sketch.js';
+import { renderToolbar, showSKey } from './toolbar.js';
+import { bindShortcuts, SHORTCUT_HELP } from './shortcuts.js';
+import { initViewCube } from './viewcube.js';
+import { vp } from './viewport.js';
+import { icons } from './icons.js';
+import { api, clone, contextMenu, el, ico, modal, prompt, toast, uid } from './util.js';
+import { startInsert, startTransform } from './actions.js';
+
+// ------------------------------------------------------------ mode helpers
+const mode = () => (activeTab().type === 'assembly' ? 'assembly' : sketch.active ? 'sketch' : 'partStudio');
+
+function refreshToolbar() {
+  const active = new Set();
+  const ss = sketchState();
+  if (ss?.tool) active.add('sk.' + ss.tool);
+  if (ss?.construction) active.add('sk.construction');
+  const d = activeDialog();
+  if (d && !sketch.active) active.add('tool.' + d.f.type);
+  renderToolbar(mode(), { active, run: (id) => run(id),
+    canUndo: ss ? ss.canUndo : !d && app.undoStack.length > 0, canRedo: ss ? ss.canRedo : !d && app.redoStack.length > 0,
+    undoId: ss ? 'sk.undo' : 'undo', redoId: ss ? 'sk.redo' : 'redo' });
+}
+
+// ------------------------------------------------------------ viewport sync
+let firstFit = true;
+function refreshViewport() {
+  const t = activeTab();
+  if (t.type === 'assembly') { refreshAssembly(t); return; }
+  const res = displayResult(t.id);
+  const d = activeDialog();
+  const ents = (f) => (f.sketch ? toEngineEntities(f.sketch) : f.entities || []);
+  const sketches = t.features.filter((f) => f.type === 'sketch').map((f) => ({ id: f.id, name: f.name, entities: ents(f), visible: f.visible !== false }));
+  if (d && d.f.type === 'sketch') {
+    const s = sketches.find((x) => x.id === d.f.id);
+    const entry = { id: d.f.id, name: d.f.name, entities: sketch.active ? [] : ents(d.f), visible: true };
+    if (s) Object.assign(s, entry); else sketches.push(entry);
+  }
+  vp.setStudio(res, { colors: t.partColors, hidden: t.hidden, sketches });
+  const hp = t.hiddenPlanes || {};
+  vp.setPlanesVisible({ Top: !hp.Top, Front: !hp.Front, Right: !hp.Right });
+  if (firstFit && res) { firstFit = false; if (res.parts?.length) vp.fit(false); }
+}
+
+function refreshAssembly(as) {
+  const missing = [...new Set(as.instances.map((i) => i.studio))].filter((sid) => !app.results[sid] && tabById(sid));
+  missing.forEach((sid) => regenStudio(tabById(sid)));
+  vp.setAssembly(as.instances, (inst) => {
+    const st = tabById(inst.studio);
+    const p = app.results[inst.studio]?.parts?.find((x) => x.id === inst.part);
+    return p ? { data: p, color: st?.partColors?.[inst.part] } : null;
+  });
+}
+
+function refreshAll() {
+  renderTabs();
+  renderPanel();
+  refreshToolbar();
+  refreshViewport();
+  document.getElementById('docName').textContent = app.docName;
+  updateSelCount();
+}
+
+function updateSelCount() {
+  const n = app.selection.length;
+  const sc = document.getElementById('selCount');
+  sc.hidden = !n;
+  sc.textContent = n === 1 ? app.selection[0].label : `${n} items selected`;
+}
+
+// ------------------------------------------------------------ tabs
+function renderTabs() {
+  const host = document.getElementById('tabs');
+  host.innerHTML = '';
+  for (const t of app.doc.tabs) {
+    const tab = el('div', { class: 'tab' + (t.id === app.activeTabId ? ' active' : '') },
+      el('span', { html: t.type === 'assembly' ? icons.assembly : icons.partStudio, style: { display: 'inline-flex' } }), t.name);
+    tab.addEventListener('click', () => switchTab(t.id));
+    tab.addEventListener('dblclick', () => renameTab(t));
+    tab.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      contextMenu(e.clientX, e.clientY, [
+        { label: 'Rename', icon: 'rename', action: () => renameTab(t) },
+        { label: 'Duplicate', icon: 'insert', disabled: t.type !== 'partStudio', action: () => commit((d) => {
+          const c = clone(t); c.id = uid('T'); c.name = t.name + ' (copy)'; d.tabs.splice(d.tabs.indexOf(tabById(t.id)) + 1, 0, c);
+        }) },
+        '-',
+        { label: 'Delete', icon: 'trash', disabled: app.doc.tabs.length < 2, action: () => commit((d) => {
+          d.tabs = d.tabs.filter((x) => x.id !== t.id);
+          if (app.activeTabId === t.id) app.activeTabId = d.tabs[0].id;
+        }) },
+      ]);
+    });
+    host.append(tab);
+  }
+}
+
+async function renameTab(t) {
+  const n = await prompt('Rename tab', t.name);
+  if (n) commit(() => { tabById(t.id).name = n; }, { regen: false });
+}
+
+function switchTab(id) {
+  if (id === app.activeTabId) return;
+  activeDialog()?.cancel();
+  app.miniDialog?.cancel?.();
+  app.activeTabId = id;
+  app.doc.activeTab = id;
+  app.selection = [];
+  scheduleSave();
+  app.emit('tab');
+}
+
+function addTabMenu(e) {
+  const r = e.currentTarget.getBoundingClientRect();
+  contextMenu(r.left, r.top - 70, [
+    { label: 'Create Part Studio', icon: 'partStudio', action: () => commit((d) => {
+      const n = d.tabs.filter((t) => t.type === 'partStudio').length + 1;
+      const t = { id: uid('T'), type: 'partStudio', name: `Part Studio ${n}`, features: [], rollback: null, partNames: {}, partColors: {}, hidden: {} };
+      d.tabs.push(t); app.activeTabId = t.id;
+    }) },
+    { label: 'Create Assembly', icon: 'assembly', action: () => commit((d) => {
+      const n = d.tabs.filter((t) => t.type === 'assembly').length + 1;
+      const t = { id: uid('T'), type: 'assembly', name: `Assembly ${n}`, instances: [], mates: [] };
+      d.tabs.push(t); app.activeTabId = t.id;
+    }, { regen: false }) },
+  ]);
+}
+
+// ------------------------------------------------------------ picking & context menus
+function onPick(e, hit) {
+  const d = activeDialog();
+  if (d) { if (hit) d.acceptPick(hit); return; }
+  if (app.miniDialog) return;
+  const t = activeTab();
+  let item = null;
+  if (hit) {
+    if (t.type === 'assembly') item = { kind: 'instance', inst: hit.data.inst, key: 'I|' + hit.data.inst, label: t.instances.find((i) => i.id === hit.data.inst)?.name };
+    else item = refFromHit(hit, t);
+  }
+  const multi = e.shiftKey || e.ctrlKey;
+  if (!item) { if (!multi) app.selection = []; }
+  else if (multi) {
+    const i = app.selection.findIndex((s) => s.key === item.key);
+    if (i >= 0) app.selection.splice(i, 1); else app.selection.push(item);
+  } else app.selection = [item];
+  app.emit('selection');
+}
+
+function onContext(e, hit) {
+  const t = activeTab();
+  if (sketch.active) {
+    contextMenu(e.clientX, e.clientY, [
+      { label: 'Line', icon: 'line', kbd: 'L', action: () => sketchTool('line') },
+      { label: 'Corner rectangle', icon: 'rect', kbd: 'R', action: () => sketchTool('rect') },
+      { label: 'Circle', icon: 'circle', kbd: 'C', action: () => sketchTool('circle') },
+      { label: 'Dimension', icon: 'dimension', kbd: 'D', action: () => sketchTool('dimension') },
+      '-',
+      { label: 'Toggle construction', icon: 'construction', kbd: 'Q', action: () => sketchTool('construction') },
+      { label: 'Delete', icon: 'trash', kbd: 'Del', disabled: !sketch.active.selected.size, action: () => sketchTool('delete') },
+      '-',
+      { label: 'View normal to sketch plane', icon: 'normal', kbd: 'N', action: () => vp.normalTo(sketch.active.frame) },
+    ]);
+    return;
+  }
+  if (t.type === 'assembly') {
+    const inst = hit && t.instances.find((i) => i.id === hit.data.inst);
+    if (inst) { instanceMenu(e, t, inst); return; }
+    contextMenu(e.clientX, e.clientY, [
+      { label: 'Insert…', icon: 'insert', kbd: 'I', action: () => startInsert(t) },
+      { label: 'Zoom to fit', icon: 'fit', kbd: 'F', action: () => vp.fit() },
+    ]);
+    return;
+  }
+  const items = [];
+  const ref = hit ? refFromHit(hit, t) : null;
+  if (ref && (ref.kind === 'plane' || (ref.kind === 'face' && ref.planar))) {
+    items.push({ label: 'New sketch', icon: 'sketch', action: () => { app.selection = [ref]; startFeature('sketch', t); } });
+  }
+  if (ref && (ref.kind === 'region' || (ref.kind === 'face' && ref.planar))) {
+    items.push({ label: 'Extrude', icon: 'extrude', action: () => { app.selection = [ref]; startFeature('extrude', t); } });
+  }
+  if (ref && (ref.kind === 'edge' || ref.kind === 'face')) {
+    items.push({ label: 'Fillet', icon: 'fillet', action: () => { if (!app.selection.some((s) => s.key === ref.key)) app.selection = [ref]; startFeature('fillet', t); } });
+  }
+  if (ref?.kind === 'region') {
+    const i = t.features.findIndex((f) => f.id === ref.sketch);
+    if (i >= 0) items.push({ label: 'Edit sketch', icon: 'edit', action: () => editFeature(t, i) });
+  }
+  if (ref && (ref.kind === 'face' || ref.kind === 'edge')) {
+    items.push('-', { header: partName(t, ref.part) });
+    items.push({ label: 'Part options…', icon: 'part', action: () => partMenu(e, t, ref.part) });
+    items.push({ label: 'Hide part', icon: 'eyeOff', action: () => commit(() => { tabById(t.id).hidden[ref.part] = true; }, { regen: false }) });
+  }
+  if (ref && (ref.kind === 'plane' || (ref.kind === 'face' && ref.planar))) {
+    items.push({ label: 'View normal to', icon: 'normal', kbd: 'N', action: () => vp.normalTo(frameFromRef(ref.kind === 'plane' ? ref.name : ref)) });
+  }
+  if (items.length) items.push('-');
+  items.push({ label: 'Zoom to fit', icon: 'fit', kbd: 'F', action: () => vp.fit() });
+  items.push({ label: 'Show all parts', icon: 'eye', action: () => commit(() => { tabById(t.id).hidden = {}; }, { regen: false }) });
+  if (app.selection.length) items.push({ label: 'Clear selection', icon: 'xs', action: () => { app.selection = []; app.emit('selection'); } });
+  contextMenu(e.clientX, e.clientY, items);
+}
+
+// ------------------------------------------------------------ actions / shortcuts
+function run(action, e) {
+  const t = activeTab();
+  const d = activeDialog();
+  if (action.startsWith('sk.')) {
+    if (!sketch.active) return false;
+    sketchTool(action.slice(3));
+    return true;
+  }
+  if (action.startsWith('tool.')) {
+    if (t.type !== 'partStudio') return false;
+    if (d && d.f.type === 'sketch' && sketch.active) d.ok();
+    else if (d) d.cancel();
+    startFeature(action.slice(5), t);
+    return true;
+  }
+  if (action.startsWith('view.')) { vp.setView(action.slice(5)); return true; }
+  if (action.startsWith('rotate.')) {
+    const k = 0.2618 / 0.006;
+    const [dx, dy] = { left: [-k, 0], right: [k, 0], up: [0, -k], down: [0, k] }[action.slice(7)];
+    vp.rotateBy(dx, dy, vp.target.clone());
+    return true;
+  }
+  switch (action) {
+    case 'undo': if (d) return false; undo(); return true;
+    case 'redo': if (d) return false; redo(); return true;
+    case 'fit': vp.fit(); return true;
+    case 'normalTo': {
+      if (sketch.active) { vp.normalTo(sketch.active.frame); return true; }
+      const s = app.selection.find((x) => x.kind === 'plane' || (x.kind === 'face' && x.planar));
+      if (s) vp.normalTo(frameFromRef(s.kind === 'plane' ? s.name : s));
+      return true;
+    }
+    case 'escape':
+      if (sketch.active?.tool) { sketchTool(sketch.active.tool); return true; }
+      if (sketch.active?.selected.size) { sketch.active.selected.clear(); sketchTool('__redraw'); return true; }
+      if (d) { d.cancel(); return true; }
+      if (app.miniDialog) { app.miniDialog.cancel(); return true; }
+      app.selection = []; app.emit('selection'); return true;
+    case 'accept':
+      if (d) { d.ok(); return true; }
+      if (app.miniDialog) { app.miniDialog.ok(); return true; }
+      return false;
+    case 'skey': {
+      const m = vp.lastMouse || { x: innerWidth / 2, y: innerHeight / 2 };
+      showSKey(m.x, m.y, mode(), (id) => run(id));
+      return true;
+    }
+    case 'help': showHelp(); return true;
+    case 'save': scheduleSave.flush(); toast('Saved'); return true;
+    case 'toggle.planes': {
+      const hp = t.hiddenPlanes || {};
+      const allHidden = hp.Top && hp.Front && hp.Right;
+      commit(() => { tabById(t.id).hiddenPlanes = allHidden ? {} : { Top: true, Front: true, Right: true }; }, { regen: false });
+      return true;
+    }
+    case 'delete': {
+      if (d) return false;
+      if (t.type === 'assembly') {
+        const ids = app.selection.filter((s) => s.kind === 'instance').map((s) => s.inst);
+        if (ids.length) commit(() => { const a = tabById(t.id); a.instances = a.instances.filter((i) => !ids.includes(i.id)); }, { regen: false });
+      } else {
+        const ids = app.selection.filter((s) => s.kind === 'feature').map((s) => s.id);
+        if (ids.length) deleteFeatures(t, ids);
+      }
+      app.selection = []; app.emit('selection');
+      return true;
+    }
+    case 'asm.insert': if (t.type !== 'assembly') return false; startInsert(t); return true;
+    case 'asm.transform': {
+      if (t.type !== 'assembly') return false;
+      const s = app.selection.find((x) => x.kind === 'instance');
+      if (s) startTransform(t, s.inst); else toast('Select an instance first');
+      return true;
+    }
+  }
+  return false;
+}
+
+function contexts() {
+  const m = mode();
+  return m === 'sketch' ? ['sketch', 'global'] : m === 'assembly' ? ['assembly', 'global'] : ['partStudio', 'global'];
+}
+
+// ------------------------------------------------------------ top bar
+function showHelp() {
+  const tbl = el('table', { class: 'kbd-table' });
+  for (const [group, rows] of SHORTCUT_HELP) {
+    tbl.append(el('tr', { class: 'h' }, el('td', { colspan: 2 }, group)));
+    for (const [a, k] of rows) tbl.append(el('tr', {}, el('td', {}, a), el('td', {}, k)));
+  }
+  modal('Keyboard and mouse', tbl);
+}
+
+async function docMenu(e) {
+  const r = e.currentTarget.getBoundingClientRect();
+  let docs = [];
+  try { docs = await api('/api/docs'); } catch { /* offline */ }
+  docs.sort((a, b) => b.modified - a.modified);
+  contextMenu(r.left, r.bottom + 2, [
+    { label: 'New document', icon: 'plus', action: async () => {
+      const n = await prompt('New document name', 'Untitled document');
+      if (!n) return;
+      setDoc(newDoc(n), n); scheduleSave.flush();
+    } },
+    { label: 'Rename document', icon: 'rename', action: () => renameDoc() },
+    { label: 'Create version…', icon: 'versions', action: () => createVersion() },
+    '-',
+    { header: 'Recent documents' },
+    ...docs.slice(0, 12).map((d) => ({ label: d.name, icon: 'partStudio', disabled: d.name === app.docName,
+      action: async () => { scheduleSave.flush(); await loadDoc(d.name); } })),
+  ]);
+}
+
+async function renameDoc() {
+  const n = await prompt('Rename document', app.docName);
+  if (!n || n === app.docName) return;
+  const old = app.docName;
+  try { await api(`/api/rename?from=${encodeURIComponent(old)}&to=${encodeURIComponent(n)}`, {}); } catch (err) { toast(err.message); return; }
+  app.docName = n; app.doc.name = n;
+  localStorage.setItem('strata.lastDoc', n);
+  scheduleSave();
+  refreshAll();
+}
+
+async function createVersion() {
+  const n = await prompt('Version name', `V${(app.doc.versions?.length || 0) + 1}`);
+  if (!n) return;
+  const snap = clone(app.doc);
+  delete snap.versions;
+  commit((d) => { (d.versions ||= []).push({ id: uid('V'), name: n, time: Date.now(), snapshot: snap }); }, { regen: false });
+  toast(`Version "${n}" created`);
+  if (!document.getElementById('rightPanel').hidden) renderVersions();
+}
+
+function toggleVersions() {
+  const rp = document.getElementById('rightPanel');
+  rp.hidden = !rp.hidden;
+  if (!rp.hidden) renderVersions();
+  vp.resize();
+}
+
+function renderVersions() {
+  const rp = document.getElementById('rightPanel');
+  rp.innerHTML = '';
+  rp.append(el('div', { class: 'panel-head' }, el('span', {}, 'Versions and history'),
+    el('button', { class: 'icon-btn', title: 'Close', html: icons.xs, onclick: toggleVersions })));
+  rp.append(el('div', { style: { padding: '8px 12px' } }, el('button', { class: 'btn primary', onclick: createVersion }, 'Create version')));
+  rp.append(el('div', { class: 'ver-item' }, el('div', {}, el('b', {}, 'Main'), ' — current workspace'), el('div', { class: 't' }, 'Autosaved')));
+  for (const v of [...(app.doc.versions || [])].reverse()) {
+    rp.append(el('div', { class: 'ver-item' },
+      el('div', {}, ico('versions'), ' ', el('b', {}, v.name)),
+      el('div', { class: 't' }, new Date(v.time).toLocaleString()),
+      el('div', { class: 'acts' },
+        el('a', { onclick: async () => {
+          const r = await modal('Restore version', el('div', {}, `Replace the current workspace with "${v.name}"? You can undo this.`),
+            [{ label: 'Cancel', value: null }, { label: 'Restore', primary: true, value: 'ok' }]);
+          if (r !== 'ok') return;
+          commit((d) => { const keep = d.versions; Object.assign(d, clone(v.snapshot)); d.versions = keep; app.activeTabId = d.tabs[0].id; });
+        } }, 'Restore'),
+        el('a', { onclick: () => commit((d) => { d.versions = d.versions.filter((x) => x.id !== v.id); }, { regen: false }) }, 'Delete'))));
+  }
+}
+
+function setupTopbar() {
+  const btn = (id, icon) => { document.getElementById(id).innerHTML = icons[icon]; };
+  btn('docMenuBtn', 'menu'); btn('helpBtn', 'help'); btn('addTabBtn', 'plus'); btn('tabListBtn', 'list');
+  document.getElementById('viewMenuBtn').innerHTML = icons.caret;
+  document.getElementById('versionsBtn').innerHTML = icons.versions + '<span>Versions</span>';
+  document.getElementById('docMenuBtn').addEventListener('click', docMenu);
+  document.getElementById('helpBtn').addEventListener('click', showHelp);
+  document.getElementById('versionsBtn').addEventListener('click', toggleVersions);
+  document.getElementById('addTabBtn').addEventListener('click', addTabMenu);
+  document.getElementById('tabListBtn').addEventListener('click', (e) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    contextMenu(r.left, r.top - 30 * app.doc.tabs.length - 10, app.doc.tabs.map((t) => ({
+      label: t.name, icon: t.type === 'assembly' ? 'assembly' : 'partStudio', action: () => switchTab(t.id) })));
+  });
+  document.getElementById('viewMenuBtn').addEventListener('click', (e) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    contextMenu(r.right - 190, r.bottom + 2, [
+      ...[['front', 'Front', 'Shift+1'], ['back', 'Back', 'Shift+2'], ['left', 'Left', 'Shift+3'], ['right', 'Right', 'Shift+4'],
+        ['top', 'Top', 'Shift+5'], ['bottom', 'Bottom', 'Shift+6'], ['iso', 'Isometric', 'Shift+7']]
+        .map(([v, l, k]) => ({ label: l, kbd: k, action: () => vp.setView(v) })),
+      '-',
+      { label: 'Zoom to fit', icon: 'fit', kbd: 'F', action: () => vp.fit() },
+    ]);
+  });
+  const dn = document.getElementById('docName');
+  dn.addEventListener('click', renameDoc);
+}
+
+function setEnginePill(msg) {
+  const p = document.getElementById('engineStatus');
+  const b = document.getElementById('banner');
+  p.className = 'engine-pill';
+  b.hidden = true;
+  if (app.engine === 'freecad') { p.classList.add('ok'); p.textContent = 'FreeCAD engine' + (app.engineVersion ? ' ' + app.engineVersion : ''); }
+  else if (app.engine === 'mock') {
+    p.classList.add('mock'); p.textContent = 'Preview engine';
+    b.className = ''; b.hidden = false;
+    b.textContent = 'Running without FreeCAD: shapes are approximate, and Remove, Fillet and Chamfer are disabled.';
+  } else if (app.engine === 'down') {
+    p.classList.add('down'); p.textContent = 'Engine offline';
+    b.className = 'err'; b.hidden = false;
+    b.textContent = 'Lost connection to the engine. ' + (msg || '');
+  }
+}
+
+// ------------------------------------------------------------ boot
+async function boot() {
+  setMigrator(migrateSketch);
+  vp.init();
+  initViewCube();
+  setupTopbar();
+  vp.onPick = onPick;
+  vp.onContext = onContext;
+  bindShortcuts(contexts, run);
+
+  app.on('doc', refreshAll);
+  app.on('tab', () => { firstFit = true; refreshAll(); if (activeTab().type === 'assembly') setTimeout(() => vp.fit(false), 60); });
+  app.on('selection', () => { renderPanel(); vp.applyHighlight(); updateSelCount(); });
+  app.on('results', (id) => {
+    const t = activeTab();
+    if (id === t.id || t.type === 'assembly') { refreshViewport(); renderPanel(); }
+  });
+  app.on('dialog', () => { renderPanel(); refreshToolbar(); refreshViewport(); });
+  app.on('engine', setEnginePill);
+  app.on('save', (s) => { document.getElementById('saveState').textContent = s === 'saving' ? 'Saving…' : s === 'saved' ? 'All changes saved' : 'Save failed'; });
+  app.on('sketch:plane', (d) => enterSketch(d));
+  app.on('sketch:exit', () => exitSketch());
+  app.on('sketch:enter', refreshToolbar);
+  app.on('sketch:exit:done', () => { refreshToolbar(); refreshViewport(); });
+  app.on('sketch:tool', refreshToolbar);
+
+  try {
+    const st = await api('/api/status');
+    app.engine = st.engine; app.engineVersion = st.version;
+  } catch { app.engine = 'down'; }
+  setEnginePill();
+
+  let docs = [];
+  try { docs = await api('/api/docs'); } catch { /* ignore */ }
+  const last = localStorage.getItem('strata.lastDoc');
+  const pick = docs.find((d) => d.name === last) || docs.sort((a, b) => b.modified - a.modified)[0];
+  if (pick) {
+    try { await loadDoc(pick.name); } catch { setDoc(newDoc(), 'Untitled document'); }
+  } else {
+    setDoc(newDoc(), 'Untitled document');
+    scheduleSave();
+  }
+  window.strata = { app, vp, run }; // handy for debugging in the console
+}
+
+boot();

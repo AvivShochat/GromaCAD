@@ -1,0 +1,591 @@
+// 3D viewport: three.js scene, modern CAD-style mouse navigation, picking, highlighting.
+import * as THREE from 'three';
+import { app } from './state.js';
+
+export const THEME = {
+  part: 0xd3d9df,
+  edge: 0x2e3338,
+  hover: 0x9cc2ff,
+  select: 0x3d7fff,
+  plane: 0xe9c58a,
+  planeEdge: 0xb9822a,
+  region: 0x8d96a0,
+  sketch: 0x1f5fcc,
+  sketchDone: 0x2d3238,
+  construction: 0x7a8794,
+};
+
+// Mouse mapping (modern CAD defaults). Change here if you prefer another scheme.
+export const MOUSE = {
+  rotate: { button: 2 },               // right drag
+  pan: { button: 1 },                  // middle drag (also Ctrl + right drag)
+  zoomInOnWheelUp: true,
+};
+
+const PLANE_SIZE = 60;
+
+class Viewport {
+  constructor() { this.onViewChange = []; }
+
+  init() {
+    this.canvas = document.getElementById('gl');
+    this.host = document.getElementById('viewport');
+    this.labels = document.getElementById('labels');
+    this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, alpha: true });
+    this.renderer.setPixelRatio(window.devicePixelRatio || 1);
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.OrthographicCamera(-1, 1, 1, -1, -100000, 100000);
+    this.camera.up.set(0, 0, 1);
+    this.target = new THREE.Vector3(0, 0, 0);
+    this.viewHeight = 160; // mm visible vertically at zoom 1
+    this.scene.add(new THREE.HemisphereLight(0xffffff, 0xaab1b9, 2.4));
+    this.keyLight = new THREE.DirectionalLight(0xffffff, 1.0);
+    this.camera.add(this.keyLight);
+    this.keyLight.position.set(-0.4, 0.8, 1);
+    this.scene.add(this.camera);
+
+    this.planes = new THREE.Group();
+    this.parts = new THREE.Group();
+    this.sketches = new THREE.Group();
+    this.overlay = new THREE.Group();
+    this.asm = new THREE.Group();
+    this.origin = new THREE.Group();
+    this.scene.add(this.planes, this.parts, this.sketches, this.asm, this.overlay, this.origin);
+    this.buildPlanes();
+    this.buildOrigin();
+
+    this.raycaster = new THREE.Raycaster();
+    this.pickables = [];
+    this.hoverObj = null;
+    this.handlers = null; // mode handlers: {down, move, up, hover?, cursor}
+    this.planeLabels = {};
+    this.onPick = null;
+    this.onContext = null;
+
+    this.bindMouse();
+    new ResizeObserver(() => this.resize()).observe(this.host);
+    this.resize();
+    this.setView('iso', false);
+    this.loop();
+  }
+
+  // ------------------------------------------------------------ scene helpers
+  buildPlanes() {
+    const defs = {
+      Top: { n: [0, 0, 1], x: [1, 0, 0], y: [0, 1, 0] },
+      Front: { n: [0, -1, 0], x: [1, 0, 0], y: [0, 0, 1] },
+      Right: { n: [1, 0, 0], x: [0, 1, 0], y: [0, 0, 1] },
+    };
+    for (const [name, d] of Object.entries(defs)) {
+      const g = new THREE.Group();
+      const s = PLANE_SIZE / 2;
+      const X = new THREE.Vector3(...d.x), Y = new THREE.Vector3(...d.y);
+      const corners = [[-s, -s], [s, -s], [s, s], [-s, s]].map(([a, b]) => X.clone().multiplyScalar(a).add(Y.clone().multiplyScalar(b)));
+      const geo = new THREE.BufferGeometry().setFromPoints([corners[0], corners[1], corners[2], corners[0], corners[2], corners[3]]);
+      const mat = new THREE.MeshBasicMaterial({ color: THEME.plane, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.userData = { kind: 'plane', name, key: 'p|' + name, frame: { o: [0, 0, 0], x: d.x, y: d.y, n: d.n }, label: name + ' plane' };
+      mesh.renderOrder = 1;
+      const line = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(corners),
+        new THREE.LineBasicMaterial({ color: THEME.planeEdge, transparent: true, opacity: 0.8 }));
+      mesh.userData.outline = line;
+      g.add(mesh, line);
+      g.userData = { name, labelAt: corners[3] };
+      this.planes.add(g);
+    }
+  }
+
+  buildOrigin() {
+    const geo = new THREE.SphereGeometry(1, 16, 12);
+    const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0x2f6fd6 }));
+    m.userData = { kind: 'origin', key: 'o', label: 'Origin', point: [0, 0, 0], screenScale: 4 };
+    this.originMesh = m;
+    this.origin.add(m);
+  }
+
+  setPlanesVisible(map) {
+    for (const g of this.planes.children) g.visible = map[g.userData.name] !== false;
+    this.requestRender();
+  }
+
+  clearGroup(g) {
+    for (const c of [...g.children]) {
+      g.remove(c);
+      c.traverse((o) => { o.geometry?.dispose(); if (o.material && !o.material.shared) o.material.dispose?.(); });
+    }
+  }
+
+  // Build part meshes from an engine result.
+  // opts: { colors: {pid: hex}, hidden: {pid:true}, sketches: [{id, frame, entities, visible}] }
+  setStudio(result, opts = {}) {
+    this.clearGroup(this.parts);
+    this.clearGroup(this.sketches);
+    this.clearGroup(this.asm);
+    this.planes.visible = true;
+    this.origin.visible = true;
+    if (!result) { this.rebuildPickables(); this.requestRender(); return; }
+    for (const p of result.parts || []) {
+      if (opts.hidden?.[p.id]) continue;
+      this.parts.add(this.buildPart(p, opts.colors?.[p.id], { part: p.id }));
+    }
+    const skFeat = new Map((opts.sketches || []).map((s) => [s.id, s]));
+    for (const sk of result.sketches || []) {
+      const f = skFeat.get(sk.id);
+      if (!f || !f.visible) continue;
+      this.sketches.add(this.buildSketch(sk, f));
+    }
+    this.rebuildPickables();
+    this.applyHighlight();
+    this.requestRender();
+  }
+
+  buildPart(p, color, ident, matrix) {
+    const g = new THREE.Group();
+    const pos = new Float32Array(p.verts);
+    const baseColor = color != null ? new THREE.Color(color) : new THREE.Color(THEME.part);
+    for (const [start, count, fi] of p.groups) {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      geo.setIndex(p.idx.slice(start * 3, (start + count) * 3));
+      geo.computeVertexNormals();
+      const mat = new THREE.MeshPhongMaterial({ color: baseColor, shininess: 25, specular: 0x1a1a1a,
+        side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+      const m = new THREE.Mesh(geo, mat);
+      const f = p.faces[fi] || {};
+      m.userData = { kind: 'face', ...ident, faceIndex: fi, c: f.c, n: f.n, planar: f.planar,
+        key: `f|${ident.inst || ident.part}|${fi}`, baseColor: baseColor.getHex() };
+      g.add(m);
+    }
+    p.edges.forEach((e, i) => {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(e.p), 3));
+      const l = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: THEME.edge }));
+      l.userData = { kind: 'edge', ...ident, edgeIndex: i, c: e.c, key: `e|${ident.inst || ident.part}|${i}`, baseColor: THEME.edge };
+      l.renderOrder = 2;
+      g.add(l);
+    });
+    if (matrix) { g.matrixAutoUpdate = false; g.matrix.copy(matrix); }
+    g.userData = { kind: 'partGroup', ...ident };
+    return g;
+  }
+
+  frameBasis(fr) {
+    return { o: new THREE.Vector3(...fr.o), x: new THREE.Vector3(...fr.x), y: new THREE.Vector3(...fr.y), n: new THREE.Vector3(...fr.n) };
+  }
+
+  sk2w(fr, p) {
+    const b = fr.o ? (fr._b ||= this.frameBasis(fr)) : fr;
+    return b.o.clone().addScaledVector(b.x, p[0]).addScaledVector(b.y, p[1]);
+  }
+
+  buildSketch(sk, feat) {
+    const g = new THREE.Group();
+    g.userData = { kind: 'sketchGroup', sketch: sk.id };
+    sk.regions.forEach((r, i) => {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(r.verts), 3));
+      geo.setIndex(r.idx);
+      const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: THEME.region, transparent: true, opacity: 0.22,
+        side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1 }));
+      m.userData = { kind: 'region', sketch: sk.id, regionIndex: i, c: r.c, n: sk.frame.n, key: `r|${sk.id}|${i}`,
+        baseColor: THEME.region, baseOpacity: 0.22, label: `${feat.name} region` };
+      m.renderOrder = 3;
+      g.add(m);
+    });
+    g.add(this.entityLines(sk.frame, feat.entities, feat.editing ? THEME.sketch : THEME.sketchDone));
+    return g;
+  }
+
+  // Entities -> line segments in world space
+  entityLines(frame, entities, color) {
+    const g = new THREE.Group();
+    const add = (pts2d, construction) => {
+      const pts = pts2d.map((p) => this.sk2w(frame, p));
+      const geo = new THREE.BufferGeometry().setFromPoints(pts);
+      const mat = construction
+        ? new THREE.LineDashedMaterial({ color: THEME.construction, dashSize: 2, gapSize: 1.5, depthTest: false, transparent: true })
+        : new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true });
+      const l = new THREE.Line(geo, mat);
+      if (construction) l.computeLineDistances();
+      l.renderOrder = 5;
+      g.add(l);
+      return l;
+    };
+    for (const e of entities || []) {
+      const pts = entityPolyline(e);
+      if (pts) { const l = add(pts, e.construction); l.userData = { entity: e.id }; }
+    }
+    return g;
+  }
+
+  // ------------------------------------------------------------ assembly
+  setAssembly(instances, partLookup) {
+    this.clearGroup(this.parts);
+    this.clearGroup(this.sketches);
+    this.clearGroup(this.asm);
+    this.planes.visible = false;
+    for (const inst of instances) {
+      const p = partLookup(inst);
+      if (!p || inst.hidden) continue;
+      const m = placementMatrix(inst.placement);
+      this.asm.add(this.buildPart(p.data, p.color, { inst: inst.id, part: inst.part, studio: inst.studio }, m));
+    }
+    this.rebuildPickables();
+    this.applyHighlight();
+    this.requestRender();
+  }
+
+  // ------------------------------------------------------------ picking
+  rebuildPickables() {
+    this.pickables = [];
+    const visit = (o) => { if (o.userData?.kind && o.visible !== false && (o.isMesh || o.isLine)) this.pickables.push(o); };
+    for (const g of [this.parts, this.sketches, this.asm, this.origin]) g.traverseVisible(visit);
+    for (const g of this.planes.children) if (g.visible) visit(g.children[0]);
+  }
+
+  ndc(x, y) {
+    const r = this.canvas.getBoundingClientRect();
+    return new THREE.Vector2(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1);
+  }
+
+  worldPerPixel() {
+    return (this.camera.top - this.camera.bottom) / this.camera.zoom / this.canvas.clientHeight;
+  }
+
+  // Priority like modern CAD: points > edges > faces/regions > planes
+  pick(x, y, accept = null) {
+    this.raycaster.setFromCamera(this.ndc(x, y), this.camera);
+    const wpp = this.worldPerPixel();
+    this.raycaster.params.Line.threshold = wpp * 5;
+    const hits = this.raycaster.intersectObjects(this.pickables, false);
+    const ok = (h) => !accept || accept.includes(h.object.userData.kind);
+    const front = hits.find((h) => h.object.isMesh && h.object.userData.kind !== 'plane' && h.object.userData.kind !== 'region');
+    const frontDist = front ? front.distance : Infinity;
+    const tol = wpp * 2;
+    const tiers = [['origin'], ['edge'], ['face', 'region'], ['plane']];
+    for (const tier of tiers) {
+      const h = hits.find((h) => tier.includes(h.object.userData.kind) && ok(h) &&
+        (h.object.userData.kind === 'face' || h.object.userData.kind === 'plane' || h.distance <= frontDist + tol + 1e-6 ||
+         h.object.userData.kind === 'region'));
+      if (h) return { obj: h.object, data: h.object.userData, point: h.point };
+    }
+    return null;
+  }
+
+  // Point on an arbitrary plane frame -> [u, v] sketch coords
+  screenToPlane(x, y, frame) {
+    const b = this.frameBasis(frame);
+    this.raycaster.setFromCamera(this.ndc(x, y), this.camera);
+    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(b.n, b.o);
+    const p = new THREE.Vector3();
+    if (!this.raycaster.ray.intersectPlane(plane, p)) {
+      // ray parallel: fall back to projecting the ray origin
+      plane.projectPoint(this.raycaster.ray.origin, p);
+    }
+    const d = p.sub(b.o);
+    return [d.dot(b.x), d.dot(b.y)];
+  }
+
+  project(v) {
+    const p = (v.isVector3 ? v : new THREE.Vector3(...v)).clone().project(this.camera);
+    return { x: (p.x + 1) / 2 * this.canvas.clientWidth, y: (1 - p.y) / 2 * this.canvas.clientHeight };
+  }
+
+  // ------------------------------------------------------------ highlight
+  setHover(obj) {
+    if (this.hoverObj === obj) return;
+    this.hoverObj = obj;
+    this.applyHighlight();
+  }
+
+  applyHighlight() {
+    const sel = new Set(app.selection.map((s) => s.key));
+    const hk = this.hoverObj?.userData?.key;
+    const extra = this.extraHighlight || new Set();
+    const paint = (o) => {
+      const d = o.userData;
+      if (!d.key || !o.material) return;
+      let c = d.baseColor, op = d.baseOpacity;
+      if (sel.has(d.key) || extra.has(d.key)) { c = THEME.select; op = d.kind === 'region' || d.kind === 'plane' ? 0.45 : op; }
+      else if (hk === d.key) { c = THEME.hover; op = d.kind === 'region' || d.kind === 'plane' ? 0.4 : op; }
+      if (d.kind === 'plane') {
+        o.material.color.setHex(c ?? THEME.plane);
+        o.material.opacity = op ?? 0.16;
+        d.outline.material.color.setHex(sel.has(d.key) ? THEME.select : hk === d.key ? THEME.hover : THEME.planeEdge);
+        return;
+      }
+      if (c != null) o.material.color.setHex(c);
+      if (op != null) o.material.opacity = op;
+      if (d.kind === 'edge') o.material.linewidth = 1;
+    };
+    for (const g of [this.parts, this.sketches, this.asm]) g.traverse(paint);
+    for (const g of this.planes.children) paint(g.children[0]);
+    // whole-part selection (from parts list) tints every face
+    const partSel = new Set(app.selection.filter((s) => s.kind === 'part' || s.kind === 'instance').map((s) => s.inst || s.part));
+    if (partSel.size) {
+      for (const g of [this.parts, this.asm]) g.traverse((o) => {
+        if (o.isMesh && o.userData.kind === 'face' && partSel.has(o.userData.inst || o.userData.part)) o.material.color.setHex(THEME.select);
+      });
+    }
+    this.requestRender();
+  }
+
+  // ------------------------------------------------------------ camera
+  resize() {
+    const w = this.host.clientWidth, h = this.host.clientHeight;
+    this.renderer.setSize(w, h, false);
+    const a = w / Math.max(h, 1);
+    const H = this.viewHeight / 2;
+    Object.assign(this.camera, { left: -H * a, right: H * a, top: H, bottom: -H });
+    this.camera.updateProjectionMatrix();
+    this.requestRender();
+  }
+
+  viewDir() { return new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion); }
+
+  placeCamera(q) {
+    this.camera.quaternion.copy(q);
+    const back = new THREE.Vector3(0, 0, 1).applyQuaternion(q);
+    this.camera.position.copy(this.target).addScaledVector(back, 5000);
+    this.camera.updateMatrixWorld();
+    this.onViewChange.forEach((f) => f());
+    this.requestRender();
+  }
+
+  // dir = direction the camera LOOKS along; up = screen-up in world
+  setView(name, animate = true) {
+    const V = (x, y, z) => new THREE.Vector3(x, y, z);
+    const views = {
+      front: [V(0, 1, 0), V(0, 0, 1)], back: [V(0, -1, 0), V(0, 0, 1)],
+      left: [V(1, 0, 0), V(0, 0, 1)], right: [V(-1, 0, 0), V(0, 0, 1)],
+      top: [V(0, 0, -1), V(0, 1, 0)], bottom: [V(0, 0, 1), V(0, -1, 0)],
+      iso: [V(-1, 1, -1).normalize(), V(0, 0, 1)],
+    };
+    const v = typeof name === 'string' ? views[name] : [name.dir, name.up];
+    if (!v) return;
+    let [dir, up] = v;
+    dir = dir.clone().normalize();
+    up = up.clone().sub(dir.clone().multiplyScalar(up.dot(dir)));
+    if (up.lengthSq() < 1e-8) up = Math.abs(dir.z) > 0.9 ? V(0, 1, 0) : V(0, 0, 1);
+    up.normalize();
+    const m = new THREE.Matrix4().lookAt(new THREE.Vector3(0, 0, 0), dir, up);
+    const q = new THREE.Quaternion().setFromRotationMatrix(m);
+    this.animateTo(q, animate);
+  }
+
+  normalTo(frame) {
+    const b = this.frameBasis(frame);
+    this.setView({ dir: b.n.clone().negate(), up: b.y });
+  }
+
+  animateTo(q, animate) {
+    if (!animate) { this.placeCamera(q); return; }
+    const q0 = this.camera.quaternion.clone();
+    const t0 = performance.now();
+    const step = () => {
+      const t = Math.min(1, (performance.now() - t0) / 280);
+      const e = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+      this.placeCamera(q0.clone().slerp(q, e));
+      if (t < 1) requestAnimationFrame(step);
+    };
+    step();
+  }
+
+  fit(animate = true) {
+    const box = new THREE.Box3();
+    for (const g of [this.parts, this.sketches, this.asm, this.overlay]) if (g.children.length) box.expandByObject(g);
+    if (box.isEmpty()) box.setFromCenterAndSize(new THREE.Vector3(), new THREE.Vector3(PLANE_SIZE, PLANE_SIZE, PLANE_SIZE));
+    const center = box.getCenter(new THREE.Vector3());
+    // projected extents in camera space
+    const inv = this.camera.quaternion.clone().invert();
+    const pts = [];
+    for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z])
+      pts.push(new THREE.Vector3(x, y, z).sub(center).applyQuaternion(inv));
+    const w = Math.max(...pts.map((p) => Math.abs(p.x))) * 2;
+    const h = Math.max(...pts.map((p) => Math.abs(p.y))) * 2;
+    const aspect = this.canvas.clientWidth / Math.max(this.canvas.clientHeight, 1);
+    const zoom = 0.8 * Math.min(this.viewHeight * aspect / Math.max(w, 1e-3), this.viewHeight / Math.max(h, 1e-3));
+    const z0 = this.camera.zoom, c0 = this.target.clone();
+    const t0 = performance.now();
+    const step = () => {
+      const t = animate ? Math.min(1, (performance.now() - t0) / 250) : 1;
+      this.camera.zoom = z0 + (zoom - z0) * t;
+      this.target.lerpVectors(c0, center, t);
+      this.camera.updateProjectionMatrix();
+      this.placeCamera(this.camera.quaternion);
+      if (t < 1) requestAnimationFrame(step);
+    };
+    step();
+  }
+
+  rotateBy(dx, dy, pivot) {
+    const q = this.camera.quaternion;
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(q);
+    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(q);
+    const k = 0.006;
+    const r = new THREE.Quaternion().setFromAxisAngle(up, -dx * k)
+      .multiply(new THREE.Quaternion().setFromAxisAngle(right, -dy * k));
+    // rotate target about pivot so the pivot stays put on screen
+    this.target.sub(pivot).applyQuaternion(r).add(pivot);
+    this.placeCamera(r.multiply(q).normalize());
+  }
+
+  panBy(dx, dy) {
+    const wpp = this.worldPerPixel();
+    const q = this.camera.quaternion;
+    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(q);
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(q);
+    this.target.addScaledVector(right, -dx * wpp).addScaledVector(up, dy * wpp);
+    this.placeCamera(q);
+  }
+
+  zoomAt(x, y, factor) {
+    const before = this.unproject(x, y);
+    this.camera.zoom = Math.min(Math.max(this.camera.zoom * factor, 0.002), 5000);
+    this.camera.updateProjectionMatrix();
+    const after = this.unproject(x, y);
+    this.target.add(before.sub(after));
+    this.placeCamera(this.camera.quaternion);
+  }
+
+  unproject(x, y) {
+    const n = this.ndc(x, y);
+    return new THREE.Vector3(n.x, n.y, 0).unproject(this.camera);
+  }
+
+  // ------------------------------------------------------------ mouse
+  bindMouse() {
+    const c = this.canvas;
+    let drag = null;
+    c.addEventListener('contextmenu', (e) => e.preventDefault());
+    c.addEventListener('pointerdown', (e) => {
+      c.setPointerCapture(e.pointerId);
+      const isRotate = e.button === MOUSE.rotate.button && !e.ctrlKey;
+      const isPan = e.button === MOUSE.pan.button || (e.button === 2 && e.ctrlKey);
+      if (isRotate || isPan) {
+        const hit = isRotate ? this.pick(e.clientX, e.clientY, ['face', 'edge', 'region']) : null;
+        drag = { mode: isRotate ? 'rotate' : 'pan', x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, moved: false,
+          pivot: hit ? hit.point.clone() : this.target.clone(), button: e.button };
+        return;
+      }
+      if (e.button === 0) {
+        drag = { mode: 'left', x0: e.clientX, y0: e.clientY, moved: false };
+        this.handlers?.down?.(e);
+      }
+    });
+    c.addEventListener('pointermove', (e) => {
+      if (drag && (drag.mode === 'rotate' || drag.mode === 'pan')) {
+        const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+        if (Math.abs(e.clientX - drag.x0) + Math.abs(e.clientY - drag.y0) > 3) drag.moved = true;
+        if (drag.moved) {
+          if (drag.mode === 'rotate') this.rotateBy(dx, dy, drag.pivot);
+          else this.panBy(dx, dy);
+          this.onViewChange.forEach((f) => f('user'));
+        }
+        drag.x = e.clientX; drag.y = e.clientY;
+        return;
+      }
+      if (drag?.mode === 'left' && Math.abs(e.clientX - drag.x0) + Math.abs(e.clientY - drag.y0) > 3) drag.moved = true;
+      this.lastMouse = { x: e.clientX, y: e.clientY };
+      this.queueHover(e);
+    });
+    c.addEventListener('pointerup', (e) => {
+      const d = drag; drag = null;
+      if (!d) return;
+      if (d.mode === 'rotate' && !d.moved && d.button === 2) {
+        const hit = this.pick(e.clientX, e.clientY);
+        this.onContext?.(e, hit);
+        return;
+      }
+      if (d.mode === 'left') {
+        if (this.handlers?.up) this.handlers.up(e, d.moved);
+        else if (!d.moved) this.onPick?.(e, this.pick(e.clientX, e.clientY, this.hoverFilter || null));
+      }
+    });
+    c.addEventListener('dblclick', (e) => this.handlers?.dbl?.(e));
+    c.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const up = e.deltaY < 0;
+      const zin = MOUSE.zoomInOnWheelUp ? up : !up;
+      const f = Math.pow(1.0018, Math.min(Math.abs(e.deltaY), 200));
+      this.zoomAt(e.clientX, e.clientY, zin ? f : 1 / f);
+      this.onViewChange.forEach((fn) => fn('user'));
+    }, { passive: false });
+    c.addEventListener('pointerleave', () => { this.setHover(null); this.handlers?.leave?.(); });
+  }
+
+  queueHover(e) {
+    this._hoverEvt = e;
+    if (this._hoverQueued) return;
+    this._hoverQueued = true;
+    requestAnimationFrame(() => {
+      this._hoverQueued = false;
+      const ev = this._hoverEvt;
+      if (this.handlers?.move) { this.handlers.move(ev); return; }
+      const hit = this.pick(ev.clientX, ev.clientY, this.hoverFilter || null);
+      this.setHover(hit ? hit.obj : null);
+      this.canvas.style.cursor = hit ? 'pointer' : 'default';
+    });
+  }
+
+  // ------------------------------------------------------------ render loop
+  requestRender() { this._dirty = true; }
+
+  loop() {
+    requestAnimationFrame(() => this.loop());
+    if (!this._dirty) return;
+    this._dirty = false;
+    // keep origin dot a constant screen size
+    const s = this.worldPerPixel() * 3.5;
+    this.originMesh.scale.setScalar(s);
+    this.renderer.render(this.scene, this.camera);
+    this.updateLabels();
+    this.afterRender?.();
+  }
+
+  updateLabels() {
+    for (const g of this.planes.children) {
+      let lab = this.planeLabels[g.userData.name];
+      if (!lab) {
+        lab = this.planeLabels[g.userData.name] = document.createElement('div');
+        lab.className = 'plane-label';
+        lab.textContent = g.userData.name;
+        this.labels.append(lab);
+      }
+      lab.hidden = !this.planes.visible || !g.visible;
+      if (!lab.hidden) {
+        const p = this.project(g.userData.labelAt);
+        lab.style.left = p.x + 'px'; lab.style.top = p.y + 'px';
+      }
+    }
+  }
+}
+
+// Polyline approximation of a sketch entity in sketch coords
+export function entityPolyline(e) {
+  if (e.type === 'line') return [e.a, e.b];
+  if (e.type === 'rect') {
+    const [[x1, y1], [x2, y2]] = [e.p1, e.p2];
+    return [[x1, y1], [x2, y1], [x2, y2], [x1, y2], [x1, y1]];
+  }
+  if (e.type === 'circle') {
+    const n = 72;
+    return Array.from({ length: n + 1 }, (_, i) => [e.c[0] + e.r * Math.cos(i / n * 2 * Math.PI), e.c[1] + e.r * Math.sin(i / n * 2 * Math.PI)]);
+  }
+  if (e.type === 'arc') {
+    const n = 48;
+    return Array.from({ length: n + 1 }, (_, i) => {
+      const t = e.a0 + (e.a1 - e.a0) * i / n;
+      return [e.c[0] + e.r * Math.cos(t), e.c[1] + e.r * Math.sin(t)];
+    });
+  }
+  return null;
+}
+
+export function placementMatrix(pl = {}) {
+  const t = pl.t || [0, 0, 0], r = pl.r || [0, 0, 0];
+  const e = new THREE.Euler(...r.map((d) => d * Math.PI / 180), 'XYZ');
+  return new THREE.Matrix4().compose(new THREE.Vector3(...t), new THREE.Quaternion().setFromEuler(e), new THREE.Vector3(1, 1, 1));
+}
+
+export const vp = new Viewport();

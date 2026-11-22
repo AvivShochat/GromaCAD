@@ -1,0 +1,229 @@
+// Left panel: Feature list (with rollback bar) + Parts list, or Instances for assemblies.
+import { activeTab, app, commit, displayResult, partName, regenStudio, rollbackIndex, tabById } from './state.js';
+import { activeDialog, editFeature } from './dialogs.js';
+import { featureIcon, icons } from './icons.js';
+import { contextMenu, el, ico, prompt, toast } from './util.js';
+import { exportPart, startTransform } from './actions.js';
+
+const panel = () => document.getElementById('leftPanel');
+const ui = { defaultOpen: false, filter: '' };
+
+export function renderPanel() {
+  const t = activeTab();
+  const p = panel();
+  p.innerHTML = '';
+  if (t.type === 'partStudio') renderStudio(t, p); else renderAssembly(t, p);
+}
+
+function renderStudio(st, p) {
+  const res = displayResult(st.id) || {};
+  const errors = res.errors || {};
+  const rb = rollbackIndex(st);
+  const dlg = activeDialog();
+  const editingIndex = dlg && dlg.studio === st && !dlg.isNew ? dlg.index : -1;
+
+  const filterBtn = el('button', { class: 'icon-btn', title: 'Filter features', html: icons.filter,
+    onclick: () => { ui.showFilter = !ui.showFilter; renderPanel(); } });
+  p.append(el('div', { class: 'panel-head' }, el('span', {}, 'Features', el('span', { class: 'count' }, `(${st.features.length})`)), filterBtn));
+  if (ui.showFilter) {
+    const inp = el('input', { type: 'text', placeholder: 'Filter by name or type', value: ui.filter,
+      style: { margin: '6px 8px', height: '24px', border: '1px solid var(--border)', padding: '0 6px', userSelect: 'text' },
+      oninput: (e) => { ui.filter = e.target.value.toLowerCase(); renderList(); } });
+    p.append(inp);
+  }
+  const list = el('div', { class: 'feature-list' });
+  p.append(list);
+
+  const renderList = () => {
+    list.innerHTML = '';
+    // Default geometry folder
+    const hp = st.hiddenPlanes || {};
+    list.append(el('div', { class: 'row folder', onclick: () => { ui.defaultOpen = !ui.defaultOpen; renderList(); } },
+      el('span', { class: 'twisty', html: icons.caret, style: { transform: ui.defaultOpen ? '' : 'rotate(-90deg)', display: 'inline-flex' } }),
+      ico('folder'), el('span', { class: 'name' }, 'Default geometry')));
+    if (ui.defaultOpen) {
+      list.append(el('div', { class: 'row indent' }, ico('origin'), el('span', { class: 'name' }, 'Origin')));
+      for (const name of ['Top', 'Front', 'Right']) {
+        const key = 'p|' + name;
+        const row = el('div', { class: 'row indent' + (app.selection.some((s) => s.key === key) ? ' selected' : '') },
+          ico('plane'), el('span', { class: 'name' }, name),
+          eye(hp[name], () => commit((d) => { const s = tabById(st.id); s.hiddenPlanes = { ...(s.hiddenPlanes || {}), [name]: !hp[name] }; }, { regen: false })));
+        row.addEventListener('click', (e) => selectRow(e, { kind: 'plane', name, key, label: name + ' plane' }));
+        list.append(row);
+      }
+    }
+    st.features.forEach((f, i) => {
+      if (i === rb) list.append(rollbackBar(st, list));
+      if (ui.filter && !(f.name.toLowerCase().includes(ui.filter) || f.type.includes(ui.filter))) return;
+      const cls = ['row'];
+      if (i >= rb) cls.push('rolled');
+      if (f.suppressed) cls.push('suppressed');
+      if (errors[f.id] && i < rb) cls.push('error');
+      if (i === editingIndex) cls.push('editing');
+      if (app.selection.some((s) => s.kind === 'feature' && s.id === f.id)) cls.push('selected');
+      const row = el('div', { class: cls.join(' '), title: errors[f.id] || '' },
+        el('span', { class: 'ico', html: errors[f.id] && i < rb ? icons.error : featureIcon(f.type) }),
+        el('span', { class: 'name' }, f.name),
+        f.type === 'sketch' ? eye(f.visible === false, () => commit(() => { tabById(st.id).features[i].visible = f.visible === false; }, { regen: false })) : null);
+      row.dataset.index = i;
+      row.addEventListener('click', (e) => selectRow(e, { kind: 'feature', id: f.id, key: 'F|' + f.id, label: f.name }));
+      row.addEventListener('dblclick', () => editFeature(st, i));
+      row.addEventListener('contextmenu', (e) => { e.preventDefault(); featureMenu(e, st, i); });
+      list.append(row);
+    });
+    if (rb >= st.features.length) list.append(rollbackBar(st, list));
+    if (!st.features.length) list.append(el('div', { class: 'empty-hint' }, 'Start with a sketch: Shift+S'));
+  };
+  renderList();
+
+  // Parts
+  const parts = res.parts || [];
+  const sec = el('div', { class: 'parts-section' },
+    el('div', { class: 'panel-head' }, el('span', {}, 'Parts', el('span', { class: 'count' }, `(${parts.length})`))));
+  const pl = el('div', { class: 'parts-list' });
+  for (const part of parts) {
+    const hidden = !!st.hidden[part.id];
+    const key = 'P|' + part.id;
+    const row = el('div', { class: 'row' + (app.selection.some((s) => s.key === key) ? ' selected' : '') },
+      ico('part'), el('span', { class: 'name' }, partName(st, part.id, res)),
+      eye(hidden, () => commit(() => { tabById(st.id).hidden[part.id] = !hidden; }, { regen: false })));
+    row.addEventListener('click', (e) => selectRow(e, { kind: 'part', part: part.id, key, label: partName(st, part.id, res) }));
+    row.addEventListener('contextmenu', (e) => { e.preventDefault(); partMenu(e, st, part.id); });
+    pl.append(row);
+  }
+  if (!parts.length) pl.append(el('div', { class: 'empty-hint' }, 'No parts yet'));
+  sec.append(pl);
+  p.append(sec);
+}
+
+function eye(off, toggle) {
+  return el('span', { class: 'eye' + (off ? ' off' : ''), title: off ? 'Show' : 'Hide', html: off ? icons.eyeOff : icons.eye,
+    onclick: (e) => { e.stopPropagation(); toggle(); } });
+}
+
+function selectRow(e, item) {
+  if (activeDialog()) {
+    // route plane picks etc. to the open dialog
+    const d = activeDialog();
+    if (item.kind === 'plane' && d.acceptPick({ data: { kind: 'plane', name: item.name, key: item.key, label: item.label } })) return;
+  }
+  if (e.shiftKey || e.ctrlKey) {
+    const i = app.selection.findIndex((s) => s.key === item.key);
+    if (i >= 0) app.selection.splice(i, 1); else app.selection.push(item);
+  } else app.selection = [item];
+  app.emit('selection');
+}
+
+function rollbackBar(st, list) {
+  const bar = el('div', { class: 'rollback', title: 'Rollback bar — drag to roll back the Part Studio' });
+  bar.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    bar.classList.add('drag');
+    const rows = [...list.querySelectorAll('.row[data-index]')];
+    let target = rollbackIndex(st);
+    const mv = (ev) => {
+      target = st.features.length;
+      for (const r of rows) {
+        const b = r.getBoundingClientRect();
+        if (ev.clientY < b.top + b.height / 2) { target = +r.dataset.index; break; }
+      }
+      const ref = rows.find((r) => +r.dataset.index === target);
+      if (ref) list.insertBefore(bar, ref); else list.append(bar);
+    };
+    const up = () => {
+      removeEventListener('pointermove', mv); removeEventListener('pointerup', up);
+      bar.classList.remove('drag');
+      if (target !== rollbackIndex(st)) commit(() => { tabById(st.id).rollback = target >= st.features.length ? null : target; });
+      else renderPanel();
+    };
+    addEventListener('pointermove', mv); addEventListener('pointerup', up);
+  });
+  return bar;
+}
+
+function featureMenu(e, st, i) {
+  const f = st.features[i];
+  contextMenu(e.clientX, e.clientY, [
+    { label: 'Edit…', icon: 'edit', action: () => editFeature(st, i) },
+    { label: 'Rename', icon: 'rename', action: async () => {
+      const n = await prompt('Rename feature', f.name);
+      if (n) commit(() => { tabById(st.id).features[i].name = n; }, { regen: false });
+    } },
+    { label: f.suppressed ? 'Unsuppress' : 'Suppress', icon: 'suppress', action: () => commit(() => { tabById(st.id).features[i].suppressed = !f.suppressed; }) },
+    { label: 'Roll to here', icon: 'rollhere', action: () => commit(() => { tabById(st.id).rollback = i + 1 >= st.features.length ? null : i + 1; }) },
+    f.type === 'sketch' ? { label: f.visible === false ? 'Show sketch' : 'Hide sketch', icon: 'eye', action: () => commit(() => { tabById(st.id).features[i].visible = f.visible === false; }, { regen: false }) } : null,
+    '-',
+    { label: 'Delete', icon: 'trash', kbd: 'Del', action: () => deleteFeatures(st, [f.id]) },
+  ]);
+}
+
+export function deleteFeatures(st, ids) {
+  const used = st.features.filter((f) => !ids.includes(f.id) && JSON.stringify(f).match(new RegExp(ids.join('|'))));
+  commit(() => {
+    const s = tabById(st.id);
+    const rb = rollbackIndex(s);
+    const removedBefore = s.features.filter((f, i) => ids.includes(f.id) && i < rb).length;
+    s.features = s.features.filter((f) => !ids.includes(f.id));
+    if (s.rollback != null) s.rollback = Math.max(0, s.rollback - removedBefore);
+  });
+  if (used.length) toast(`Features that referenced it now show errors: ${used.map((f) => f.name).join(', ')}`, 3500);
+}
+
+export function partMenu(e, st, pid) {
+  const hidden = !!st.hidden[pid];
+  const colors = [['Default', null], ['Blue', '#6f9ad8'], ['Red', '#d9706a'], ['Green', '#79b27a'], ['Orange', '#e3a35a'], ['Dark', '#5a6068']];
+  contextMenu(e.clientX, e.clientY, [
+    { header: partName(st, pid) },
+    { label: 'Rename', icon: 'rename', action: async () => {
+      const n = await prompt('Rename part', partName(st, pid));
+      if (n) commit(() => { tabById(st.id).partNames[pid] = n; }, { regen: false });
+    } },
+    { label: hidden ? 'Show' : 'Hide', icon: hidden ? 'eye' : 'eyeOff', action: () => commit(() => { tabById(st.id).hidden[pid] = !hidden; }, { regen: false }) },
+    { label: 'Hide other parts', icon: 'isolate', action: () => commit(() => {
+      const s = tabById(st.id); for (const p of displayResult(st.id)?.parts || []) s.hidden[p.id] = p.id !== pid;
+    }, { regen: false }) },
+    { label: 'Show all parts', icon: 'eye', action: () => commit(() => { tabById(st.id).hidden = {}; }, { regen: false }) },
+    '-',
+    ...colors.map(([n, c]) => ({ label: 'Appearance: ' + n, icon: 'color', action: () => commit(() => { tabById(st.id).partColors[pid] = c; }, { regen: false }) })),
+    '-',
+    { label: 'Export STEP…', icon: 'export', action: () => exportPart(st, pid, 'step') },
+    { label: 'Export STL…', icon: 'export', action: () => exportPart(st, pid, 'stl') },
+  ]);
+}
+
+// ------------------------------------------------------------ assembly panel
+function renderAssembly(as, p) {
+  p.append(el('div', { class: 'panel-head' }, el('span', {}, 'Instances', el('span', { class: 'count' }, `(${as.instances.length})`))));
+  const list = el('div', { class: 'feature-list' });
+  for (const inst of as.instances) {
+    const key = 'I|' + inst.id;
+    const row = el('div', { class: 'row' + (app.selection.some((s) => s.key === key) ? ' selected' : '') },
+      ico('part'), el('span', { class: 'name' }, inst.name),
+      eye(inst.hidden, () => commit(() => { tabById(as.id).instances.find((x) => x.id === inst.id).hidden = !inst.hidden; }, { regen: false })));
+    row.addEventListener('click', (e) => selectRow(e, { kind: 'instance', inst: inst.id, key, label: inst.name }));
+    row.addEventListener('dblclick', () => startTransform(as, inst.id));
+    row.addEventListener('contextmenu', (e) => { e.preventDefault(); instanceMenu(e, as, inst); });
+    list.append(row);
+  }
+  if (!as.instances.length) list.append(el('div', { class: 'empty-hint' }, 'Insert parts from a Part Studio: I'));
+  p.append(list);
+  p.append(el('div', { class: 'parts-section' },
+    el('div', { class: 'panel-head' }, el('span', {}, 'Mates', el('span', { class: 'count' }, '(0)'))),
+    el('div', { class: 'empty-hint' }, 'Mates are next on the roadmap. Use Transform (T) to place instances for now.')));
+}
+
+export function instanceMenu(e, as, inst) {
+  contextMenu(e.clientX, e.clientY, [
+    { header: inst.name },
+    { label: 'Transform…', icon: 'transform', kbd: 'T', action: () => startTransform(as, inst.id) },
+    { label: 'Rename', icon: 'rename', action: async () => {
+      const n = await prompt('Rename instance', inst.name);
+      if (n) commit(() => { tabById(as.id).instances.find((x) => x.id === inst.id).name = n; }, { regen: false });
+    } },
+    { label: 'Open in Part Studio', icon: 'partStudio', action: () => { app.activeTabId = inst.studio; app.emit('tab'); } },
+    '-',
+    { label: 'Delete', icon: 'trash', action: () => commit(() => { const a = tabById(as.id); a.instances = a.instances.filter((x) => x.id !== inst.id); }, { regen: false }) },
+  ]);
+}
+
+export { regenStudio };

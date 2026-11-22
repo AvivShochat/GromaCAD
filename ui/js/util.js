@@ -1,0 +1,111 @@
+import { icons } from './icons.js';
+
+export function el(tag, attrs = {}, ...children) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'class') e.className = v;
+    else if (k === 'html') e.innerHTML = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2).toLowerCase(), v);
+    else if (k === 'style' && typeof v === 'object') Object.assign(e.style, v);
+    else e.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of children.flat()) {
+    if (c == null || c === false) continue;
+    e.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+  return e;
+}
+
+export const ico = (name, cls = 'ico') => el('span', { class: cls, html: icons[name] || '' });
+
+export function debounce(fn, ms) {
+  let t;
+  const d = (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
+  d.flush = (...a) => { clearTimeout(t); fn(...a); };
+  d.cancel = () => clearTimeout(t);
+  return d;
+}
+
+export const uid = (p = 'F') => p + Math.random().toString(36).slice(2, 9);
+
+export const clone = (o) => JSON.parse(JSON.stringify(o));
+
+export async function api(path, body) {
+  const opt = body === undefined ? {} :
+    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+  const r = await fetch(path, opt);
+  const ct = r.headers.get('Content-Type') || '';
+  if (!ct.includes('json')) return r;
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+
+let toastT;
+export function toast(msg, ms = 2200) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.hidden = false;
+  clearTimeout(toastT);
+  toastT = setTimeout(() => (t.hidden = true), ms);
+}
+
+// ---- context menus
+let openMenu = null;
+export function closeMenu() { if (openMenu) { openMenu.remove(); openMenu = null; } }
+export function contextMenu(x, y, items) {
+  closeMenu();
+  const m = el('div', { class: 'ctx' });
+  for (const it of items) {
+    if (!it) continue;
+    if (it === '-') { m.append(el('div', { class: 'sep' })); continue; }
+    if (it.header) { m.append(el('div', { class: 'hdr' }, it.header)); continue; }
+    const row = el('div', { class: 'mi' + (it.disabled ? ' disabled' : '') },
+      it.icon ? ico(it.icon) : el('span', { class: 'ico' }), it.label, it.kbd ? el('span', { class: 'kbd' }, it.kbd) : null);
+    if (!it.disabled) row.addEventListener('mousedown', (e) => { e.stopPropagation(); e.preventDefault(); closeMenu(); it.action(); });
+    m.append(row);
+  }
+  document.getElementById('menuHost').append(m);
+  const r = m.getBoundingClientRect();
+  m.style.left = Math.min(x, innerWidth - r.width - 4) + 'px';
+  m.style.top = Math.min(y, innerHeight - r.height - 4) + 'px';
+  openMenu = m;
+  return m;
+}
+window.addEventListener('mousedown', (e) => { if (openMenu && !openMenu.contains(e.target)) closeMenu(); });
+
+export function modal(title, body, buttons = [{ label: 'Close', primary: true }]) {
+  return new Promise((resolve) => {
+    const back = el('div', { class: 'modal-back' });
+    const close = (v) => { back.remove(); resolve(v); };
+    const foot = el('div', { class: 'mfoot' }, buttons.map((b) =>
+      el('button', { class: 'btn' + (b.primary ? ' primary' : ''), onclick: () => close(b.value ?? b.label) }, b.label)));
+    back.append(el('div', { class: 'modal' }, el('h3', {}, title), el('div', { class: 'mbody' }, body), foot));
+    back.addEventListener('mousedown', (e) => { if (e.target === back) close(null); });
+    document.body.append(back);
+    const inp = back.querySelector('input');
+    if (inp) { inp.focus(); inp.select(); inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') close(buttons.find((b) => b.primary)?.value ?? 'OK'); }); }
+  });
+}
+
+export async function prompt(title, value = '') {
+  const inp = el('input', { type: 'text', value, style: { width: '100%', height: '28px', padding: '0 6px', border: '1px solid #d7dbdf' } });
+  const r = await modal(title, inp, [{ label: 'Cancel', value: null }, { label: 'OK', primary: true, value: 'ok' }]);
+  return r === 'ok' ? inp.value.trim() : null;
+}
+
+// Parse "25", "25 mm", "1 in", "2*3+1" -> mm
+export function parseLength(s) {
+  if (typeof s === 'number') return s;
+  let t = String(s).trim().toLowerCase();
+  let scale = 1;
+  const units = { mm: 1, cm: 10, m: 1000, in: 25.4, '"': 25.4, ft: 304.8 };
+  for (const [u, f] of Object.entries(units)) {
+    if (t.endsWith(u)) { scale = f; t = t.slice(0, -u.length).trim(); break; }
+  }
+  if (!/^[\d\s.+\-*/()]+$/.test(t)) return NaN;
+  try { return Function('"use strict";return (' + t + ')')() * scale; } catch { return NaN; }
+}
+
+export const fmt = (v, unit = 'mm') => `${+(+v).toFixed(3)} ${unit}`;

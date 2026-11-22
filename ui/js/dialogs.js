@@ -1,0 +1,372 @@
+// modern CAD-style feature dialogs: float top-left over the graphics area, live preview,
+// green check / red X, selection boxes that take picks from the viewport.
+import { app, clearPreview, commit, dropPendingPreviews, nextName, partName, regenStudio, rollbackIndex } from './state.js';
+import { clone, debounce, el, ico, parseLength, uid } from './util.js';
+import { icons } from './icons.js';
+import { vp } from './viewport.js';
+import { emptySketch } from './solver.js';
+
+export const FEATURES = {};
+let current = null;
+export const activeDialog = () => current;
+
+export function refFromHit(hit, studio) {
+  const d = hit.data;
+  const pn = (pid) => partName(studio, pid);
+  switch (d.kind) {
+    case 'region': return { kind: 'region', sketch: d.sketch, c: d.c, key: d.key, label: d.label || 'Sketch region' };
+    case 'face': return { kind: 'face', part: d.part, c: d.c, n: d.n, planar: d.planar, key: d.key, label: `Face of ${pn(d.part)}` };
+    case 'edge': return { kind: 'edge', part: d.part, c: d.c, key: d.key, label: `Edge of ${pn(d.part)}` };
+    case 'plane': return { kind: 'plane', name: d.name, key: d.key, label: d.label };
+    case 'skline': return { kind: 'skline', sketch: d.sketch, a: d.a, b: d.b, key: d.key, label: d.label || 'Sketch line' };
+    default: return null;
+  }
+}
+
+export class FeatureDialog {
+  constructor({ studio, feature, isNew, index }) {
+    this.studio = studio;
+    this.f = feature;           // working copy
+    this.orig = clone(feature);
+    this.isNew = isNew;
+    this.index = index;         // position in feature list
+    this.spec = FEATURES[feature.type];
+    this.fields = [];
+    this.activeField = null;
+    this.touched = new Set();
+    this.preview = debounce(() => this.runPreview(), 120);
+  }
+
+  open() {
+    if (current) current.cancel();
+    current = this;
+    const host = document.getElementById('dialogHost');
+    host.innerHTML = '';
+    this.title = el('div', { class: 'fd-title' }, this.f.name);
+    const head = el('div', { class: 'fd-head' },
+      el('span', { class: 'ico', html: this.spec.icon }), this.title,
+      el('button', { class: 'fd-btn ok', title: 'Accept (Enter)', html: icons.check, onclick: () => this.ok() }),
+      el('button', { class: 'fd-btn cancel', title: 'Cancel (Esc)', html: icons.x, onclick: () => this.cancel() }));
+    this.errBox = el('div', { class: 'fd-error', hidden: true });
+    this.body = el('div', { class: 'fd-body' });
+    this.root = el('div', { class: 'fdialog' }, head, el('div', { class: 'fd-body', style: { paddingBottom: 0 } }, this.errBox), this.body);
+    this.root.querySelector('.fd-body').hidden = true;
+    host.append(this.root);
+    this.dragHead(head);
+    this.rebuild();
+    this.prefill();
+    app.emit('dialog', this);
+    this.spec.onOpen?.(this);
+    this.runPreview();
+  }
+
+  rebuild() {
+    const af = this.activeField?.key;
+    this.body.innerHTML = '';
+    this.fields = [];
+    this.spec.build(this);
+    this.activeField = this.fields.find((f) => f.key === af) || this.fields[0] || null;
+    this.paintFields();
+  }
+
+  dragHead(head) {
+    head.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('button')) return;
+      const host = document.getElementById('dialogHost');
+      const x0 = e.clientX - host.offsetLeft, y0 = e.clientY - host.offsetTop;
+      const mv = (ev) => { host.style.left = ev.clientX - x0 + 'px'; host.style.top = ev.clientY - y0 + 'px'; };
+      const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); };
+      addEventListener('pointermove', mv); addEventListener('pointerup', up);
+    });
+  }
+
+  // ---- field builders
+  set(key, value, { rebuild = false } = {}) {
+    this.f[key] = value;
+    this.touched.add(key);
+    this.spec.onChange?.(this, key);
+    if (rebuild) this.rebuild();
+    this.preview();
+  }
+
+  seg(key, options, { disabled = [], cls = '' } = {}) {
+    const s = el('div', { class: 'seg ' + cls });
+    for (const [val, label] of options) {
+      s.append(el('button', { class: this.f[key] === val ? 'on' : '', disabled: disabled.includes(val),
+        onclick: () => this.set(key, val, { rebuild: true }) }, label));
+    }
+    this.body.append(s);
+    return s;
+  }
+
+  select(label, key, options) {
+    const sel = el('select', { onchange: (e) => this.set(key, e.target.value, { rebuild: true }) },
+      options.map(([v, l]) => el('option', { value: v, selected: this.f[key] === v }, l)));
+    this.body.append(el('div', { class: 'field' }, el('label', {}, label), el('div', { class: 'grow' }, sel)));
+  }
+
+  number(label, key, { flipKey, unit = 'mm', min = 0 } = {}) {
+    const v = this.f[key];
+    const inp = el('input', { type: 'text', value: `${+(+v).toFixed(4)} ${unit}` });
+    const apply = () => {
+      const n = unit === 'deg' ? parseFloat(inp.value) : parseLength(inp.value);
+      if (Number.isFinite(n) && n >= min) { this.set(key, n); inp.value = `${+n.toFixed(4)} ${unit}`; inp.style.borderColor = ''; }
+      else inp.style.borderColor = 'var(--error)';
+    };
+    inp.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { apply(); e.preventDefault(); e.stopPropagation(); }
+      if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        const step = e.shiftKey ? 10 : 1;
+        const n = (+this.f[key] || 0) + (e.key === 'ArrowUp' ? step : -step);
+        if (n >= min) { this.set(key, n); inp.value = `${+n.toFixed(4)} ${unit}`; }
+        e.preventDefault();
+      }
+      if (e.key === 'Escape') inp.blur();
+    });
+    inp.addEventListener('change', apply);
+    inp.addEventListener('focus', () => setTimeout(() => inp.select(), 0));
+    const row = el('div', { class: 'num' }, inp);
+    if (flipKey) {
+      row.append(el('button', { class: 'flip' + (this.f[flipKey] ? ' on' : ''), title: 'Opposite direction', html: icons.flip,
+        onclick: () => this.set(flipKey, !this.f[flipKey], { rebuild: true }) }));
+    }
+    this.body.append(el('div', { class: 'field' }, el('label', {}, label), row));
+    return inp;
+  }
+
+  checkbox(label, key) {
+    const c = el('input', { type: 'checkbox', checked: !!this.f[key], onchange: (e) => this.set(key, e.target.checked, { rebuild: true }) });
+    this.body.append(el('label', { class: 'check' }, c, label));
+  }
+
+  note(text) { this.body.append(el('div', { class: 'fd-note' }, text)); }
+
+  // Selection box. key holds an array of refs (or a single ref when single:true)
+  selField(label, key, kinds, { single = false, filter = null, placeholder } = {}) {
+    const box = el('div', { class: 'selbox' });
+    const field = { key, kinds, single, filter, box };
+    const items = () => (single ? (this.f[key] ? [this.f[key]] : []) : (this.f[key] || []));
+    const paint = () => {
+      box.innerHTML = '';
+      const it = items();
+      if (!it.length) box.append(el('div', { class: 'ph' }, placeholder || 'Select…'));
+      it.forEach((r, i) => box.append(el('div', { class: 'item' }, r.label || r.kind,
+        el('span', { class: 'x', html: icons.xs, onclick: (e) => { e.stopPropagation(); this.removeRef(field, i); } }))));
+    };
+    field.paint = paint;
+    box.addEventListener('mousedown', (e) => { this.activeField = field; this.paintFields(); e.stopPropagation(); });
+    paint();
+    this.fields.push(field);
+    this.body.append(el('div', {}, el('div', { class: 'selbox-label' }, label), box));
+    return field;
+  }
+
+  paintFields() {
+    for (const f of this.fields) f.box.classList.toggle('active', f === this.activeField);
+    vp.hoverFilter = this.activeField ? this.activeField.kinds : null;
+    vp.extraHighlight = new Set(this.fields.flatMap((f) => {
+      const v = this.f[f.key];
+      const refs = f.single ? (v ? [v] : []) : v || [];
+      // while sketching, don't tint the sketch plane (modern CAD keeps it neutral)
+      return refs.filter((r) => !(this.f.type === 'sketch' && this.f.editing)).map((r) => r.key).filter(Boolean);
+    }));
+    vp.applyHighlight();
+  }
+
+  removeRef(field, i) {
+    if (field.single) this.f[field.key] = null; else this.f[field.key].splice(i, 1);
+    this.touched.add(field.key);
+    this.spec.onChange?.(this, field.key);
+    field.paint(); this.paintFields(); this.preview();
+  }
+
+  // Viewport pick while dialog open. Returns true if consumed.
+  acceptPick(hit) {
+    const field = this.activeField;
+    if (!field || !hit) return false;
+    const ref = refFromHit(hit, this.studio);
+    if (!ref || !field.kinds.includes(ref.kind)) return false;
+    if (field.filter && !field.filter(ref)) return true;
+    if (field.single) {
+      this.f[field.key] = ref;
+    } else {
+      const arr = (this.f[field.key] ||= []);
+      const k = arr.findIndex((r) => r.key === ref.key);
+      if (k >= 0) arr.splice(k, 1); else arr.push(ref);
+    }
+    this.touched.add(field.key);
+    this.spec.onChange?.(this, field.key, ref);
+    field.paint();
+    this.paintFields();
+    this.preview();
+    return true;
+  }
+
+  prefill() {
+    for (const s of app.selection) {
+      const field = this.fields.find((f) => f.kinds.includes(s.kind) && (!f.filter || f.filter(s)));
+      if (!field) continue;
+      if (field.single) { if (!this.f[field.key]) this.f[field.key] = s; }
+      else (this.f[field.key] ||= []).push(s);
+      this.spec.onChange?.(this, field.key, s);
+    }
+    app.selection = [];
+    app.emit('selection');
+    this.rebuild();
+  }
+
+  previewFeatures() {
+    const feats = clone(this.studio.features);
+    const f = clone(this.f);
+    if (this.isNew) feats.splice(this.index, 0, f); else feats[this.index] = f;
+    return feats;
+  }
+
+  async runPreview() {
+    app.previewOwner = this;
+    const res = await regenStudio(this.studio, { features: this.previewFeatures(), rollback: this.index + 1, preview: true });
+    if (!res || current !== this) return;
+    let err = res.errors?.[this.f.id];
+    if (err && /^Select /.test(err)) err = null; // empty required selection: modern CAD just waits for input
+    this.errBox.hidden = !err;
+    this.errBox.parentElement.hidden = !err;
+    if (err) this.errBox.textContent = err;
+    this.lastResult = res;
+    app.emit('preview', this);
+  }
+
+  ok() {
+    if (current !== this) return;
+    this.spec.beforeOk?.(this);
+    const f = clone(this.f);
+    const st = this.studio;
+    commit(() => {
+      if (this.isNew) {
+        const rb = rollbackIndex(st);
+        st.features.splice(this.index, 0, f);
+        st.rollback = rb >= st.features.length - 1 ? null : rb + 1;
+      } else st.features[this.index] = f;
+    });
+    this.close(true);
+  }
+
+  cancel() {
+    if (current !== this) return;
+    this.close();
+  }
+
+  close(keepPreview = false) {
+    this.preview.cancel();
+    app.previewOwner = null;
+    if (keepPreview) dropPendingPreviews(); else clearPreview();
+    this.spec.onClose?.(this);
+    current = null;
+    vp.hoverFilter = null;
+    vp.extraHighlight = null;
+    document.getElementById('dialogHost').innerHTML = '';
+    app.emit('dialog', null);
+  }
+}
+
+// ------------------------------------------------------------------ feature specs
+const planarFace = (r) => r.kind !== 'face' || r.planar !== false;
+
+FEATURES.extrude = {
+  label: 'Extrude', icon: icons.extrude,
+  defaults: () => ({ op: 'new', endType: 'blind', depth: 25, flip: false, regions: [], mergeAll: true, targets: [] }),
+  build(d) {
+    d.seg('body', [['solid', 'Solid'], ['surface', 'Surface'], ['thin', 'Thin']], { disabled: ['surface', 'thin'], cls: 'tabs' });
+    d.seg('op', [['new', 'New'], ['add', 'Add'], ['remove', 'Remove'], ['intersect', 'Intersect']]);
+    d.selField('Faces and sketch regions to extrude', 'regions', ['region', 'face'], { filter: planarFace });
+    d.select('End type', 'endType', [['blind', 'Blind'], ['symmetric', 'Symmetric'], ['throughAll', 'Through all']]);
+    if (d.f.endType !== 'throughAll') d.number('Depth', 'depth', { flipKey: 'flip' });
+    else d.body.append(el('div', { class: 'field' }, el('label', {}, 'Direction'),
+      el('button', { class: 'flip' + (d.f.flip ? ' on' : ''), html: icons.flip, onclick: () => d.set('flip', !d.f.flip, { rebuild: true }) })));
+    if (d.f.op !== 'new') {
+      d.checkbox('Merge with all', 'mergeAll');
+      if (!d.f.mergeAll) d.selField('Merge scope', 'targets', ['face', 'edge'], { placeholder: 'Select parts…' });
+    }
+  },
+  onChange(d, key, ref) {
+    // modern CAD-like: extruding a face or a sketch on a face defaults to Add
+    if (key === 'regions' && !d.touched.has('op') && ref) {
+      const onFace = ref.kind === 'face' || d.studio.features.find((f) => f.id === ref.sketch)?.plane?.kind === 'face';
+      if (onFace && d.f.op === 'new') { d.f.op = 'add'; d.rebuild(); }
+    }
+  },
+  beforeOk(d) { d.f.targets = (d.f.targets || []).map((r) => r.part || r); },
+};
+
+FEATURES.revolve = {
+  label: 'Revolve', icon: icons.revolve,
+  defaults: () => ({ op: 'new', revType: 'full', angle: 360, flip: false, regions: [], axis: null, mergeAll: true }),
+  build(d) {
+    d.seg('body', [['solid', 'Solid'], ['surface', 'Surface'], ['thin', 'Thin']], { disabled: ['surface', 'thin'], cls: 'tabs' });
+    d.seg('op', [['new', 'New'], ['add', 'Add'], ['remove', 'Remove'], ['intersect', 'Intersect']]);
+    d.selField('Faces and sketch regions to revolve', 'regions', ['region']);
+    d.selField('Revolve axis', 'axis', ['skline'], { single: true, placeholder: 'Select a sketch line…' });
+    d.select('Revolve type', 'revType', [['full', 'Full'], ['one', 'One direction']]);
+    if (d.f.revType === 'one') d.number('Angle', 'angle', { flipKey: 'flip', unit: 'deg' });
+    if (d.f.op !== 'new') d.checkbox('Merge with all', 'mergeAll');
+  },
+  beforeOk(d) { if (d.f.revType === 'full') d.f.angle = 360; },
+};
+
+FEATURES.fillet = {
+  label: 'Fillet', icon: icons.fillet,
+  defaults: () => ({ edges: [], radius: 2, tangentPropagation: true }),
+  build(d) {
+    d.seg('filletType', [['edge', 'Edge fillet'], ['face', 'Face fillet'], ['full', 'Full round']], { disabled: ['face', 'full'], cls: 'tabs' });
+    d.selField('Edges or faces to fillet', 'edges', ['edge', 'face']);
+    d.number('Radius', 'radius');
+    d.checkbox('Tangent propagation', 'tangentPropagation');
+  },
+};
+
+FEATURES.chamfer = {
+  label: 'Chamfer', icon: icons.chamfer,
+  defaults: () => ({ edges: [], distance: 1 }),
+  build(d) {
+    d.select('Chamfer type', 'chamferType', [['equal', 'Equal distance']]);
+    d.selField('Edges or faces to chamfer', 'edges', ['edge', 'face']);
+    d.number('Distance', 'distance');
+  },
+};
+
+FEATURES.sketch = {
+  label: 'Sketch', icon: icons.sketch,
+  defaults: () => ({ plane: null, sketch: emptySketch(), visible: true }),
+  build(d) {
+    d.selField('Sketch plane', 'planeRef', ['plane', 'face'], { single: true, filter: planarFace, placeholder: 'Select a plane or planar face…' });
+    d.note('Sketch tools are in the toolbar. Press Enter or the green check to finish.');
+  },
+  onOpen(d) {
+    if (!d.f.planeRef && d.f.plane) {
+      d.f.planeRef = typeof d.f.plane === 'string'
+        ? { kind: 'plane', name: d.f.plane, key: 'p|' + d.f.plane, label: d.f.plane + ' plane' }
+        : { ...d.f.plane, key: 'face-ref', label: 'Face' };
+      d.rebuild();
+    }
+    if (d.f.planeRef) app.emit('sketch:plane', d);
+  },
+  onChange(d, key) {
+    if (key !== 'planeRef') return;
+    const r = d.f.planeRef;
+    d.f.plane = !r ? null : r.kind === 'plane' ? r.name : { kind: 'face', part: r.part, c: r.c, n: r.n };
+    if (r) app.emit('sketch:plane', d);
+  },
+  beforeOk(d) { delete d.f.planeRef; delete d.f.editing; },
+  onClose(d) { app.emit('sketch:exit', d); },
+};
+
+export function startFeature(type, studio) {
+  const spec = FEATURES[type];
+  const idx = rollbackIndex(studio);
+  const f = { id: uid('F'), type, name: nextName(studio, spec.label), ...spec.defaults() };
+  new FeatureDialog({ studio, feature: f, isNew: true, index: idx }).open();
+}
+
+export function editFeature(studio, index) {
+  const f = clone(studio.features[index]);
+  new FeatureDialog({ studio, feature: f, isNew: false, index }).open();
+}

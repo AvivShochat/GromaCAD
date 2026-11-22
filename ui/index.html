@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Strata</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="css/app.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2 11l6 3 6-3M2 8l6 3 6-3M8 2l6 3-6 3-6-3z' fill='none' stroke='%232f6fd6' stroke-width='1.5' stroke-linejoin='round'/%3E%3C/svg%3E">
+</head>
+<body>
+<div id="app">
+  <header id="topbar">
+    <div class="tb-left">
+      <div class="logo" title="Strata"></div>
+      <button class="icon-btn" id="docMenuBtn" title="Document menu"></button>
+      <div id="docName" class="doc-name" title="Rename document" tabindex="0">Untitled document</div>
+      <span id="saveState" class="save-state"></span>
+    </div>
+    <div class="tb-right">
+      <span id="engineStatus" class="engine-pill">Connecting…</span>
+      <button class="text-btn" id="versionsBtn" title="Versions and history"></button>
+      <button class="icon-btn" id="helpBtn" title="Keyboard shortcuts (?)"></button>
+    </div>
+  </header>
+  <nav id="toolbar"></nav>
+  <main id="main">
+    <aside id="leftPanel"></aside>
+    <section id="viewport">
+      <canvas id="gl"></canvas>
+      <div id="labels"></div>
+      <div id="dialogHost"></div>
+      <div id="viewcube"><canvas id="cubeGl" width="220" height="220"></canvas><button id="viewMenuBtn" title="View options"></button></div>
+      <div id="banner" hidden></div>
+      <div id="selCount" hidden></div>
+    </section>
+    <aside id="rightPanel" hidden></aside>
+  </main>
+  <footer id="tabbar">
+    <button class="icon-btn" id="addTabBtn" title="Insert new tab"></button>
+    <button class="icon-btn" id="tabListBtn" title="Tab manager"></button>
+    <div id="tabs"></div>
+  </footer>
+</div>
+<div id="menuHost"></div>
+<div id="toast" hidden></div>
+<script type="importmap">{ "imports": { "three": "./vendor/three/three.module.js" } }</script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

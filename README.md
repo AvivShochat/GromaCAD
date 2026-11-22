@@ -1,0 +1,27 @@
+# Strata
+
+A free, local CAD app that works like modern CAD, with FreeCAD's geometry engine underneath.
+
+## Run it (Windows)
+
+1. Install **FreeCAD 1.1** (or newer) from https://www.freecad.org/downloads.php using the normal installer.
+2. Unzip this folder anywhere, e.g. `C:\Strata`.
+3. Double-click `scripts\run.bat`.
+
+Strata opens in its own window. Your documents are saved automatically in the `documents` folder.
+
+No FreeCAD yet? `scripts\run-preview.bat` runs the interface with a simple stand-in engine
+(needs Python 3). Shapes are approximate and Remove / Fillet / Chamfer are off in that mode.
+
+## Using it
+
+It follows modern CAD: Part Studios and Assemblies as tabs at the bottom, the feature list on the
+left with a rollback bar, feature dialogs with live preview, and the same mouse controls
+(right-drag rotate, middle-drag pan, scroll zoom). Press **?** in the app for every shortcut.
+
+Sketches are fully constraint-based: blue geometry is under-defined, black is fully defined.
+Dimensions drive the geometry. Edit any sketch later and everything downstream updates.
+
+## Status
+
+See `docs/ROADMAP.md`.

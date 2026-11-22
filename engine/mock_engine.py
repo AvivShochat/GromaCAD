@@ -1,0 +1,212 @@
+"""Stand-in engine for UI development without FreeCAD.
+
+Same request/response shape as regen.regenerate, but geometry is approximate:
+rectangles and circles become prisms, 'add' merges meshes without a boolean,
+'remove'/'intersect'/fillet/chamfer are reported as unsupported in mock mode.
+"""
+import math
+
+PLANES = {
+    "Top": ((0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)),
+    "Front": ((0, 0, 0), (1, 0, 0), (0, 0, 1), (0, -1, 0)),
+    "Right": ((0, 0, 0), (0, 1, 0), (0, 0, 1), (1, 0, 0)),
+}
+
+
+def add(a, b): return tuple(x + y for x, y in zip(a, b))
+def mul(a, s): return tuple(x * s for x in a)
+def sub(a, b): return tuple(x - y for x, y in zip(a, b))
+def r4(v): return [round(x, 4) for x in v]
+
+
+def to_world(fr, p):
+    o, x, y, _ = fr
+    return add(o, add(mul(x, p[0]), mul(y, p[1])))
+
+
+def loop_points(e, fr):
+    if e["type"] == "rect":
+        (x1, y1), (x2, y2) = e["p1"], e["p2"]
+        pts = [(x1, y1), (x2, y1), (x2, y2), (x1, y2)]
+        # keep CCW in sketch coords
+        area = sum(pts[i][0] * pts[(i + 1) % 4][1] - pts[(i + 1) % 4][0] * pts[i][1] for i in range(4))
+        if area < 0:
+            pts.reverse()
+        return [to_world(fr, p) for p in pts], abs(area) / 2
+    if e["type"] == "circle":
+        cx, cy = e["c"]
+        r = e["r"]
+        n = 48
+        return [to_world(fr, (cx + r * math.cos(2 * math.pi * i / n), cy + r * math.sin(2 * math.pi * i / n)))
+                for i in range(n)], math.pi * r * r
+    return None, 0
+
+
+def poly_area(pts):
+    return sum(pts[i][0] * pts[(i + 1) % len(pts)][1] - pts[(i + 1) % len(pts)][0] * pts[i][1]
+               for i in range(len(pts))) / 2.0
+
+
+def chain_loops(ents):
+    """Join line/arc pieces end-to-end into closed polygons (sketch coords)."""
+    pieces = []
+    for e in ents:
+        if e["type"] == "line":
+            pieces.append([tuple(e["a"]), tuple(e["b"])])
+        elif e["type"] == "arc":
+            n = 24
+            pieces.append([(e["c"][0] + e["r"] * math.cos(e["a0"] + (e["a1"] - e["a0"]) * i / n),
+                            e["c"][1] + e["r"] * math.sin(e["a0"] + (e["a1"] - e["a0"]) * i / n)) for i in range(n + 1)])
+    key = lambda p: (round(p[0], 5), round(p[1], 5))
+    loops = []
+    used = [False] * len(pieces)
+    for i in range(len(pieces)):
+        if used[i]:
+            continue
+        used[i] = True
+        chain = list(pieces[i])
+        progressed = True
+        while progressed and key(chain[0]) != key(chain[-1]):
+            progressed = False
+            for j in range(len(pieces)):
+                if used[j]:
+                    continue
+                pj = pieces[j]
+                if key(pj[0]) == key(chain[-1]):
+                    chain += pj[1:]
+                elif key(pj[-1]) == key(chain[-1]):
+                    chain += list(reversed(pj))[1:]
+                else:
+                    continue
+                used[j] = True
+                progressed = True
+                break
+        if len(chain) > 3 and key(chain[0]) == key(chain[-1]):
+            loops.append(chain[:-1])
+    return loops
+
+
+def prism(loop, d):
+    """Fan-triangulated convex prism. Returns verts, idx, groups, faces, edges."""
+    n = len(loop)
+    top = [add(p, d) for p in loop]
+    verts, idx, groups, faces, edges = [], [], [], [], []
+
+    def face(poly_pts, tris, normal):
+        base = len(verts) // 3
+        for p in poly_pts:
+            verts.extend(r4(p))
+        start = len(idx) // 3
+        for t in tris:
+            idx.extend((base + t[0], base + t[1], base + t[2]))
+        groups.append([start, len(tris), len(faces)])
+        c = mul(tuple(map(sum, zip(*poly_pts))), 1.0 / len(poly_pts))
+        faces.append({"c": r4(c), "n": r4(normal), "planar": True})
+
+    dl = math.sqrt(sum(x * x for x in d)) or 1
+    nd = mul(d, 1 / dl)
+    face(list(reversed(loop)), [(0, i, i + 1) for i in range(1, n - 1)], mul(nd, -1))
+    face(top, [(0, i, i + 1) for i in range(1, n - 1)], nd)
+    smooth = n > 8
+    for i in range(n):
+        a, b = loop[i], loop[(i + 1) % n]
+        at, bt = top[i], top[(i + 1) % n]
+        e = sub(b, a)
+        nrm = (e[1] * nd[2] - e[2] * nd[1], e[2] * nd[0] - e[0] * nd[2], e[0] * nd[1] - e[1] * nd[0])
+        ln = math.sqrt(sum(x * x for x in nrm)) or 1
+        face([a, b, bt, at], [(0, 1, 2), (0, 2, 3)], mul(nrm, 1 / ln))
+        if not smooth:
+            edges.append({"p": r4(a) + r4(at), "c": r4(mul(add(a, at), 0.5))})
+    for ring in (loop, top):
+        for i in range(n):
+            a, b = ring[i], ring[(i + 1) % n]
+            edges.append({"p": r4(a) + r4(b), "c": r4(mul(add(a, b), 0.5))})
+    return verts, idx, groups, faces, edges
+
+
+def regenerate(features, rollback=None):
+    rollback = len(features) if rollback is None else rollback
+    parts, order, sketches, errors = {}, [], {}, {}
+    counter = [0]
+    for i, f in enumerate(features):
+        if i >= rollback or f.get("suppressed"):
+            continue
+        t = f["type"]
+        if t == "sketch":
+            plane = f.get("plane")
+            if isinstance(plane, dict):
+                fr = (tuple(plane.get("c", (0, 0, 0))), (1, 0, 0), (0, 1, 0), tuple(plane.get("n", (0, 0, 1))))
+                n = fr[3]
+                ref = (1, 0, 0) if abs(n[0]) < 0.9 else (0, 1, 0)
+                dot = sum(a * b for a, b in zip(ref, n))
+                x = sub(ref, mul(n, dot))
+                lx = math.sqrt(sum(v * v for v in x))
+                x = mul(x, 1 / lx)
+                y = (n[1] * x[2] - n[2] * x[1], n[2] * x[0] - n[0] * x[2], n[0] * x[1] - n[1] * x[0])
+                o = mul(n, sum(a * b for a, b in zip(fr[0], n)))
+                fr = (o, x, y, n)
+            else:
+                fr = PLANES.get(plane or "Top")
+            regs = []
+            ents = [e for e in f.get("entities", []) if not e.get("construction")]
+            for loop2d in chain_loops(ents):
+                pts = [to_world(fr, p) for p in loop2d]
+                area = poly_area(loop2d)
+                if area < 0:
+                    pts.reverse()
+                c = mul(tuple(map(sum, zip(*pts))), 1.0 / len(pts))
+                verts = []
+                for p in pts:
+                    verts.extend(r4(p))
+                idx = []
+                for k in range(1, len(pts) - 1):
+                    idx.extend((0, k, k + 1))
+                regs.append({"c": r4(c), "a": round(abs(area), 4), "verts": verts, "idx": idx, "_loop": pts})
+            for e in ents:
+                pts, area = loop_points(e, fr)
+                if pts:
+                    c = mul(tuple(map(sum, zip(*pts))), 1.0 / len(pts))
+                    verts = []
+                    for p in pts:
+                        verts.extend(r4(p))
+                    idx = []
+                    for k in range(1, len(pts) - 1):
+                        idx.extend((0, k, k + 1))
+                    regs.append({"c": r4(c), "a": round(area, 4), "verts": verts, "idx": idx, "_loop": pts})
+            sketches[f["id"]] = {"id": f["id"], "frame": {"o": r4(fr[0]), "x": r4(fr[1]), "y": r4(fr[2]),
+                                                          "n": r4(fr[3])}, "regions": regs}
+        elif t == "extrude":
+            op = f.get("op", "new")
+            if op not in ("new", "add"):
+                errors[f["id"]] = "Mock engine: '%s' needs the FreeCAD engine" % op
+                continue
+            sel = f.get("regions") or []
+            if not sel:
+                errors[f["id"]] = "Select faces or sketch regions to extrude"
+                continue
+            depth = 2000.0 if f.get("endType") == "throughAll" else float(f.get("depth", 25))
+            for k, ref in enumerate(sel):
+                sk = sketches.get(ref.get("sketch"))
+                if not sk or not sk["regions"]:
+                    errors[f["id"]] = "Mock engine: only sketch regions can be extruded"
+                    continue
+                c = ref["c"]
+                reg = min(sk["regions"], key=lambda r: sum((a - b) ** 2 for a, b in zip(r["c"], c)))
+                n = sk["frame"]["n"]
+                d = mul(n, depth * (-1 if f.get("flip") else 1))
+                loop = reg["_loop"]
+                if f.get("endType") == "symmetric":
+                    loop = [add(p, mul(d, -0.5)) for p in loop]
+                v, ix, g, fa, ed = prism(loop, d)
+                pid = "%s.%d" % (f["id"], k)
+                counter[0] += 1
+                parts[pid] = {"id": pid, "defaultName": "Part %d" % counter[0], "verts": v, "idx": ix,
+                              "groups": g, "faces": fa, "edges": ed, "volume": 0}
+                order.append(pid)
+        else:
+            errors[f["id"]] = "Mock engine: %s needs the FreeCAD engine" % t
+    out_sk = []
+    for s in sketches.values():
+        out_sk.append({"id": s["id"], "frame": s["frame"],
+                       "regions": [{k: v for k, v in r.items() if k != "_loop"} for r in s["regions"]]})
+    return {"parts": [parts[p] for p in order], "sketches": out_sk, "errors": errors}

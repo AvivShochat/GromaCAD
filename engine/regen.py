@@ -1,0 +1,510 @@
+"""Part Studio regeneration on FreeCAD's OpenCASCADE kernel.
+
+Input: a Part Studio feature list (JSON, see docs/ARCHITECTURE.md).
+Output: parts (tessellated), sketch regions, per-feature errors.
+
+Stateless: every call rebuilds from scratch. References are geometric signatures
+matched to the nearest entity, so editing an upstream sketch flows downstream.
+"""
+import math
+
+import FreeCAD as App
+import Part
+
+V = App.Vector
+
+PLANES = {
+    # name: (origin, xdir, ydir, normal) — modern CAD conventions, Z-up
+    "Top": (V(0, 0, 0), V(1, 0, 0), V(0, 1, 0), V(0, 0, 1)),
+    "Front": (V(0, 0, 0), V(1, 0, 0), V(0, 0, 1), V(0, -1, 0)),
+    "Right": (V(0, 0, 0), V(0, 1, 0), V(0, 0, 1), V(1, 0, 0)),
+}
+
+THROUGH_ALL = 2000.0  # mm
+
+
+class FeatureError(Exception):
+    pass
+
+
+# ---------------------------------------------------------------- helpers
+
+def vec(a):
+    return V(float(a[0]), float(a[1]), float(a[2]))
+
+
+def arr(v, nd=4):
+    return [round(v.x, nd), round(v.y, nd), round(v.z, nd)]
+
+
+def face_mid(face):
+    u0, u1, v0, v1 = face.ParameterRange
+    return (u0 + u1) / 2.0, (v0 + v1) / 2.0
+
+
+def face_normal(face):
+    u, v = face_mid(face)
+    try:
+        n = face.normalAt(u, v)
+    except Exception:
+        n = V(0, 0, 1)
+    return n
+
+
+def face_center(face):
+    try:
+        return face.CenterOfMass
+    except Exception:
+        u, v = face_mid(face)
+        return face.valueAt(u, v)
+
+
+def is_planar(face):
+    try:
+        return face.Surface.TypeId == "Part::GeomPlane" or face.isPlanar()
+    except Exception:
+        return False
+
+
+def edge_mid(edge):
+    return edge.valueAt((edge.FirstParameter + edge.LastParameter) / 2.0)
+
+
+def plane_frame_from_face(face):
+    """Sketch frame on a planar face: origin = world origin projected onto the plane."""
+    n = face_normal(face)
+    n.normalize()
+    p = face_center(face)
+    d = n.dot(p)
+    origin = n * d
+    ref = V(1, 0, 0) if abs(n.x) < 0.9 else V(0, 1, 0)
+    x = ref - n * ref.dot(n)
+    x.normalize()
+    y = n.cross(x)
+    return origin, x, y, n
+
+
+def to_world(frame, p):
+    o, x, y, _ = frame
+    return o + x * float(p[0]) + y * float(p[1])
+
+
+def solids_of(shape):
+    return list(shape.Solids) if shape is not None else []
+
+
+def make_compound(solids):
+    if not solids:
+        return None
+    if len(solids) == 1:
+        return solids[0]
+    return Part.makeCompound(solids)
+
+
+def touches(a, b):
+    try:
+        bb = a.BoundBox
+        bb.enlarge(1e-3)
+        if not bb.intersect(b.BoundBox):
+            return False
+        return a.distToShape(b)[0] < 1e-5
+    except Exception:
+        return False
+
+
+# ---------------------------------------------------------------- regenerator
+
+class Studio:
+    def __init__(self, features, rollback=None):
+        self.features = features
+        self.rollback = len(features) if rollback is None else int(rollback)
+        self.parts = {}        # partId -> shape (ordered by insertion)
+        self.part_order = []
+        self.part_counter = 0
+        self.part_default_names = {}
+        self.sketches = {}     # featureId -> {"frame":..., "regions":[(face, center, area)]}
+        self.errors = {}
+
+    # -- part bookkeeping
+    def add_part(self, pid, shape):
+        if pid not in self.parts:
+            self.part_order.append(pid)
+            self.part_counter += 1
+            self.part_default_names[pid] = "Part %d" % self.part_counter
+        self.parts[pid] = shape
+
+    def remove_part(self, pid):
+        self.parts.pop(pid, None)
+        if pid in self.part_order:
+            self.part_order.remove(pid)
+
+    def set_part_result(self, pid, shape):
+        solids = solids_of(shape)
+        if not solids:
+            self.remove_part(pid)
+            return
+        self.parts[pid] = solids[0]
+        for k, s in enumerate(solids[1:], start=1):
+            self.add_part("%s~%d" % (pid, k), s)
+
+    # -- run
+    def run(self):
+        for i, f in enumerate(self.features):
+            if i >= self.rollback:
+                break
+            if f.get("suppressed"):
+                continue
+            try:
+                fn = getattr(self, "f_" + f["type"], None)
+                if fn is None:
+                    raise FeatureError("Unsupported feature type: %s" % f["type"])
+                fn(f)
+            except FeatureError as e:
+                self.errors[f["id"]] = str(e)
+            except Exception as e:  # kernel failure
+                self.errors[f["id"]] = "Regeneration failed: %s" % e
+        return self
+
+    # -- reference resolution
+    def resolve_frame(self, plane):
+        if isinstance(plane, str):
+            if plane not in PLANES:
+                raise FeatureError("Unknown plane " + plane)
+            return PLANES[plane]
+        if isinstance(plane, dict) and plane.get("kind") == "face":
+            face = self.resolve_face(plane)
+            if not is_planar(face):
+                raise FeatureError("Sketch plane must be a planar face")
+            return plane_frame_from_face(face)
+        raise FeatureError("Select a sketch plane")
+
+    def resolve_face(self, ref):
+        shape = self.parts.get(ref.get("part"))
+        if shape is None:
+            raise FeatureError("Missing reference: part was deleted")
+        c = vec(ref["c"])
+        n = vec(ref["n"]) if ref.get("n") else None
+        best, best_d = None, 1e18
+        for face in shape.Faces:
+            if n is not None:
+                fn = face_normal(face)
+                if fn.dot(n) < 0.98:
+                    continue
+            d = (face_center(face) - c).Length
+            if d < best_d:
+                best, best_d = face, d
+        if best is None or best_d > max(5.0, shape.BoundBox.DiagonalLength * 0.25):
+            raise FeatureError("Missing reference: face not found")
+        return best
+
+    def resolve_edges(self, refs):
+        """Returns {partId: [edges]} from edge/face refs."""
+        out = {}
+        for ref in refs:
+            pid = ref.get("part")
+            shape = self.parts.get(pid)
+            if shape is None:
+                raise FeatureError("Missing reference: part was deleted")
+            if ref.get("kind") == "face":
+                face = self.resolve_face(ref)
+                edges = list(face.Edges)
+            else:
+                c = vec(ref["c"])
+                best, best_d = None, 1e18
+                for e in shape.Edges:
+                    d = (edge_mid(e) - c).Length
+                    if d < best_d:
+                        best, best_d = e, d
+                if best is None or best_d > max(2.0, shape.BoundBox.DiagonalLength * 0.1):
+                    raise FeatureError("Missing reference: edge not found")
+                edges = [best]
+            lst = out.setdefault(pid, [])
+            for e in edges:
+                if not any(e.isSame(x) for x in lst):
+                    lst.append(e)
+        return out
+
+    def resolve_region(self, ref):
+        sk = self.sketches.get(ref.get("sketch"))
+        if sk is None:
+            raise FeatureError("Missing reference: sketch")
+        c = vec(ref["c"])
+        best, best_d = None, 1e18
+        for (face, center, area) in sk["regions"]:
+            d = (center - c).Length
+            if d < best_d:
+                best, best_d = face, d
+        if best is None:
+            raise FeatureError("Missing reference: sketch region")
+        return best, sk["frame"][3]
+
+    # -- features
+    def f_sketch(self, f):
+        frame = self.resolve_frame(f.get("plane"))
+        loops = []
+        lines = []
+        for e in f.get("entities", []):
+            if e.get("construction"):
+                continue
+            t = e["type"]
+            if t == "rect":
+                (x1, y1), (x2, y2) = e["p1"], e["p2"]
+                if abs(x2 - x1) < 1e-6 or abs(y2 - y1) < 1e-6:
+                    continue
+                pts = [to_world(frame, p) for p in [(x1, y1), (x2, y1), (x2, y2), (x1, y2), (x1, y1)]]
+                loops.append(Part.makePolygon(pts))
+            elif t == "circle":
+                if float(e["r"]) <= 1e-6:
+                    continue
+                c = to_world(frame, e["c"])
+                circ = Part.makeCircle(float(e["r"]), c, frame[3])
+                loops.append(Part.Wire([circ]))
+            elif t == "line":
+                a, b = to_world(frame, e["a"]), to_world(frame, e["b"])
+                if (a - b).Length > 1e-6:
+                    lines.append(Part.LineSegment(a, b).toShape())
+            elif t == "arc":
+                c = to_world(frame, e["c"])
+                r = float(e["r"])
+                a0, a1 = float(e["a0"]), float(e["a1"])
+                # build from three points so angles are measured from the sketch x axis
+                pts = [to_world(frame, (e["c"][0] + r * math.cos(t), e["c"][1] + r * math.sin(t)))
+                       for t in (a0, (a0 + a1) / 2.0, a1)]
+                lines.append(Part.Arc(pts[0], pts[1], pts[2]).toShape())
+        if lines:
+            for group in Part.sortEdges(lines):
+                w = Part.Wire(group)
+                if w.isClosed():
+                    loops.append(w)
+        faces = []
+        for w in loops:
+            try:
+                faces.append(Part.Face(w))
+            except Exception:
+                pass
+        regions = []
+        if len(faces) == 1:
+            regions = [faces[0]]
+        elif len(faces) > 1:
+            result, _ = faces[0].generalFuse(faces[1:], 1e-7)
+            regions = list(result.Faces)
+        self.sketches[f["id"]] = {
+            "frame": frame,
+            "regions": [(r, face_center(r), r.Area) for r in regions],
+        }
+
+    def f_extrude(self, f):
+        sel = f.get("regions") or []
+        if not sel:
+            raise FeatureError("Select faces or sketch regions to extrude")
+        depth = float(f.get("depth", 25))
+        end = f.get("endType", "blind")
+        if end == "throughAll":
+            depth = THROUGH_ALL
+        if depth <= 0:
+            raise FeatureError("Depth must be greater than zero")
+        flip = -1.0 if f.get("flip") else 1.0
+        tools = []
+        for ref in sel:
+            if ref.get("kind") == "region":
+                face, n = self.resolve_region(ref)
+            else:
+                face = self.resolve_face(ref)
+                if not is_planar(face):
+                    raise FeatureError("Only planar faces can be extruded")
+                n = face_normal(face)
+            n = V(n.x, n.y, n.z)
+            n.normalize()
+            d = n * (depth * flip)
+            if end == "symmetric" or (end == "throughAll" and f.get("bothSides")):
+                face = face.copy()
+                face.translate(d * -0.5) if end == "symmetric" else face.translate(d * -1.0)
+                d = d if end == "symmetric" else d * 2.0
+            tools.append(face.extrude(d))
+        tool = tools[0] if len(tools) == 1 else tools[0].fuse(tools[1:]).removeSplitter()
+        self.apply_boolean(f, tool)
+
+    def f_revolve(self, f):
+        sel = f.get("regions") or []
+        if not sel:
+            raise FeatureError("Select sketch regions to revolve")
+        axis = f.get("axis")
+        if not axis:
+            raise FeatureError("Select a revolve axis")
+        sk = self.sketches.get(axis.get("sketch"))
+        if sk is None:
+            raise FeatureError("Missing reference: axis")
+        a = to_world(sk["frame"], axis["a"])
+        b = to_world(sk["frame"], axis["b"])
+        ang = float(f.get("angle", 360))
+        if f.get("flip"):
+            ang = -ang
+        tools = []
+        for ref in sel:
+            face, _ = self.resolve_region(ref)
+            tools.append(face.revolve(a, b - a, ang))
+        tool = tools[0] if len(tools) == 1 else tools[0].fuse(tools[1:]).removeSplitter()
+        self.apply_boolean(f, tool)
+
+    def apply_boolean(self, f, tool):
+        op = f.get("op", "new")
+        if op == "new":
+            for k, s in enumerate(solids_of(tool)):
+                self.add_part("%s.%d" % (f["id"], k), s)
+            return
+        if f.get("mergeAll", True) or not f.get("targets"):
+            targets = [pid for pid in self.part_order if touches(tool, self.parts[pid])]
+        else:
+            ids = [t if isinstance(t, str) else t.get("part") for t in f["targets"]]
+            targets = [pid for pid in dict.fromkeys(ids) if pid in self.parts]
+        if op == "add":
+            if not targets:
+                for k, s in enumerate(solids_of(tool)):
+                    self.add_part("%s.%d" % (f["id"], k), s)
+                return
+            first = targets[0]
+            others = [self.parts[p] for p in targets[1:]] + [tool]
+            res = self.parts[first].fuse(others).removeSplitter()
+            for p in targets[1:]:
+                self.remove_part(p)
+            self.set_part_result(first, res)
+        elif op == "remove":
+            if not targets:
+                raise FeatureError("Remove did not intersect any part")
+            for p in targets:
+                self.set_part_result(p, self.parts[p].cut(tool).removeSplitter())
+        elif op == "intersect":
+            if not targets:
+                raise FeatureError("Intersect did not touch any part")
+            for p in targets:
+                self.set_part_result(p, self.parts[p].common(tool).removeSplitter())
+        else:
+            raise FeatureError("Unknown operation " + op)
+
+    def f_fillet(self, f):
+        self._edge_op(f, "fillet")
+
+    def f_chamfer(self, f):
+        self._edge_op(f, "chamfer")
+
+    def _edge_op(self, f, kind):
+        refs = f.get("edges") or []
+        if not refs:
+            raise FeatureError("Select edges or faces to %s" % kind)
+        size = float(f.get("radius" if kind == "fillet" else "distance", 2))
+        if size <= 0:
+            raise FeatureError("Size must be greater than zero")
+        for pid, edges in self.resolve_edges(refs).items():
+            shape = self.parts[pid]
+            try:
+                res = shape.makeFillet(size, edges) if kind == "fillet" else shape.makeChamfer(size, edges)
+            except Exception:
+                res = None
+            if res is None or not res.isValid() or not res.Solids:
+                # Retry edge by edge: often succeeds where the batch fails
+                res = shape
+                failed = 0
+                for e in edges:
+                    try:
+                        cand = res.makeFillet(size, [self._match_edge(res, e)]) if kind == "fillet" \
+                            else res.makeChamfer(size, [self._match_edge(res, e)])
+                        if cand.isValid() and cand.Solids:
+                            res = cand
+                        else:
+                            failed += 1
+                    except Exception:
+                        failed += 1
+                if failed == len(edges):
+                    raise FeatureError("%s failed: radius may be too large for the selected edges"
+                                       % kind.capitalize())
+                if failed:
+                    self.errors[f["id"]] = "%d of %d edges could not be %sed" % (
+                        failed, len(edges), "fillet" if kind == "fillet" else "chamfer")
+            self.set_part_result(pid, res)
+
+    @staticmethod
+    def _match_edge(shape, edge):
+        m = edge_mid(edge)
+        return min(shape.Edges, key=lambda e: (edge_mid(e) - m).Length)
+
+
+# ---------------------------------------------------------------- output
+
+def tessellate_part(shape):
+    diag = max(shape.BoundBox.DiagonalLength, 1.0)
+    tol = max(0.01, diag * 0.0015)
+    verts, idx, groups, faces = [], [], [], []
+    for fi, face in enumerate(shape.Faces):
+        try:
+            pts, tris = face.tessellate(tol)
+        except Exception:
+            continue
+        if not tris:
+            continue
+        base = len(verts) // 3
+        n = face_normal(face)
+        # orient triangles to the face normal
+        a, b, c = pts[tris[0][0]], pts[tris[0][1]], pts[tris[0][2]]
+        flip = (b - a).cross(c - a).dot(n) < 0
+        for p in pts:
+            verts.extend((round(p.x, 4), round(p.y, 4), round(p.z, 4)))
+        start = len(idx) // 3
+        for t in tris:
+            if flip:
+                idx.extend((base + t[0], base + t[2], base + t[1]))
+            else:
+                idx.extend((base + t[0], base + t[1], base + t[2]))
+        groups.append([start, len(tris), fi])
+        faces.append({"c": arr(face_center(face)), "n": arr(n, 5), "planar": is_planar(face),
+                      "area": round(face.Area, 4)})
+    edges = []
+    for e in shape.Edges:
+        try:
+            pts = e.discretize(Deflection=tol)
+        except Exception:
+            continue
+        flat = []
+        for p in pts:
+            flat.extend((round(p.x, 4), round(p.y, 4), round(p.z, 4)))
+        edges.append({"p": flat, "c": arr(edge_mid(e))})
+    bb = shape.BoundBox
+    return {"verts": verts, "idx": idx, "groups": groups, "faces": faces, "edges": edges,
+            "volume": round(shape.Volume, 4),
+            "bbox": [bb.XMin, bb.YMin, bb.ZMin, bb.XMax, bb.YMax, bb.ZMax]}
+
+
+def tessellate_face_flat(face):
+    pts, tris = face.tessellate(0.05)
+    verts = []
+    for p in pts:
+        verts.extend((round(p.x, 4), round(p.y, 4), round(p.z, 4)))
+    idx = []
+    for t in tris:
+        idx.extend(t)
+    return verts, idx
+
+
+def regenerate(features, rollback=None):
+    st = Studio(features, rollback).run()
+    parts = []
+    for pid in st.part_order:
+        shape = st.parts[pid]
+        d = tessellate_part(shape)
+        d["id"] = pid
+        d["defaultName"] = st.part_default_names[pid]
+        parts.append(d)
+    sketches = []
+    for sid, sk in st.sketches.items():
+        o, x, y, n = sk["frame"]
+        regs = []
+        for (face, center, area) in sk["regions"]:
+            verts, idx = tessellate_face_flat(face)
+            regs.append({"c": arr(center), "a": round(area, 4), "verts": verts, "idx": idx})
+        sketches.append({"id": sid, "frame": {"o": arr(o), "x": arr(x, 6), "y": arr(y, 6), "n": arr(n, 6)},
+                         "regions": regs})
+    return {"parts": parts, "sketches": sketches, "errors": st.errors}
+
+
+def build_part_shape(features, part_id):
+    st = Studio(features).run()
+    return st.parts.get(part_id)

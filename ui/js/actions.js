@@ -1,0 +1,96 @@
+// Assembly dialogs (Insert, Transform) and part export.
+import { activeTab, app, commit, displayResult, engineFeatures, partName, studios, tabById } from './state.js';
+import { clone, el, ico, parseLength, toast, uid } from './util.js';
+import { icons } from './icons.js';
+
+export async function exportPart(st, pid, format) {
+  try {
+    const r = await fetch('/api/export', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ features: engineFeatures(st.features), part: pid, format, name: partName(st, pid) }) });
+    if (!r.ok) { const j = await r.json().catch(() => ({})); toast(j.error || 'Export failed'); return; }
+    const blob = await r.blob();
+    const a = el('a', { href: URL.createObjectURL(blob), download: `${partName(st, pid)}.${format === 'step' ? 'step' : 'stl'}` });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  } catch (e) { toast('Export failed: ' + e.message); }
+}
+
+// Simple floating dialog with the same look as feature dialogs
+function miniDialog(title, iconName, body, onOk, onCancel) {
+  const host = document.getElementById('dialogHost');
+  host.innerHTML = '';
+  const close = () => { host.innerHTML = ''; app.emit('dialog', null); };
+  const root = el('div', { class: 'fdialog' },
+    el('div', { class: 'fd-head' }, el('span', { class: 'ico', html: icons[iconName] }), el('div', { class: 'fd-title' }, title),
+      el('button', { class: 'fd-btn ok', html: icons.check, onclick: () => { onOk(); close(); } }),
+      el('button', { class: 'fd-btn cancel', html: icons.x, onclick: () => { onCancel?.(); close(); } })),
+    el('div', { class: 'fd-body' }, body));
+  host.append(root);
+  app.miniDialog = { ok: () => { onOk(); close(); }, cancel: () => { onCancel?.(); close(); } };
+  app.emit('dialog', app.miniDialog);
+  return root;
+}
+
+export function startInsert(as) {
+  const picks = new Set();
+  const body = el('div', {});
+  for (const st of studios()) {
+    const parts = displayResult(st.id)?.parts || [];
+    body.append(el('div', { class: 'selbox-label', style: { marginTop: '4px', fontWeight: 600 } }, st.name));
+    if (!parts.length) body.append(el('div', { class: 'fd-note' }, 'No parts'));
+    for (const p of parts) {
+      const key = st.id + '|' + p.id;
+      const cb = el('input', { type: 'checkbox', onchange: (e) => (e.target.checked ? picks.add(key) : picks.delete(key)) });
+      body.append(el('label', { class: 'check', style: { height: '24px' } }, cb, ico('part'), partName(st, p.id)));
+    }
+  }
+  body.append(el('div', { class: 'fd-note', style: { marginTop: '6px' } }, 'Instances stay linked: edits in the Part Studio update the assembly.'));
+  miniDialog('Insert parts', 'insert', body, () => {
+    if (!picks.size) return;
+    commit(() => {
+      const a = tabById(as.id);
+      let k = 0;
+      for (const key of picks) {
+        const [sid, pid] = key.split('|');
+        const st = tabById(sid);
+        const count = a.instances.filter((i) => i.part === pid && i.studio === sid).length + 1;
+        a.instances.push({ id: uid('I'), studio: sid, part: pid, name: `${partName(st, pid)} <${count}>`,
+          placement: { t: [k * 10, k * 10, 0], r: [0, 0, 0] } });
+        k++;
+      }
+    }, { regen: false });
+  });
+}
+
+export function startTransform(as, instId) {
+  const inst = as.instances.find((i) => i.id === instId);
+  if (!inst) return;
+  const orig = clone(inst.placement);
+  const pl = clone(inst.placement);
+  const body = el('div', {});
+  const row = (label, arr, i, unit) => {
+    const inp = el('input', { type: 'text', value: `${pl[arr][i]} ${unit}` });
+    const apply = () => {
+      const n = unit === 'deg' ? parseFloat(inp.value) : parseLength(inp.value);
+      if (!Number.isFinite(n)) return;
+      pl[arr][i] = n;
+      inst.placement = clone(pl);
+      app.emit('results', as.id);
+    };
+    inp.addEventListener('change', apply);
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { apply(); e.stopPropagation(); } });
+    body.append(el('div', { class: 'field' }, el('label', {}, label), el('div', { class: 'grow' }, inp)));
+  };
+  body.append(el('div', { class: 'selbox-label' }, inst.name));
+  ['X', 'Y', 'Z'].forEach((a, i) => row('Translate ' + a, 't', i, 'mm'));
+  ['X', 'Y', 'Z'].forEach((a, i) => row('Rotate ' + a, 'r', i, 'deg'));
+  miniDialog('Transform', 'transform', body, () => {
+    inst.placement = orig;
+    commit(() => { tabById(as.id).instances.find((i) => i.id === instId).placement = clone(pl); }, { regen: false });
+  }, () => { inst.placement = orig; app.emit('results', as.id); });
+}
+
+export function currentAssembly() {
+  const t = activeTab();
+  return t.type === 'assembly' ? t : null;
+}
