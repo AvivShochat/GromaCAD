@@ -780,7 +780,9 @@ def find_openfoam():
         bins = glob.glob(os.path.join(root, "platforms", "*", "bin", "simpleFoam*"))
         if bins:
             return {"kind": "native", "root": root, "bin": os.path.dirname(bins[0]), "version": os.path.basename(root)}
-    pats = [r"%ProgramFiles%\ESI-OpenCFD\OpenFOAM\v*", r"%ProgramFiles%\OpenFOAM\v*", r"C:\OpenFOAM\v*", r"%LOCALAPPDATA%\ESI-OpenCFD\OpenFOAM\v*",
+    pats = [r"%USERPROFILE%\OpenFOAM\msys64\home\ofuser\OpenFOAM\OpenFOAM-v*",
+            r"%ProgramFiles%\ESI-OpenCFD\OpenFOAM\v*\msys64\home\ofuser\OpenFOAM\OpenFOAM-v*",
+            r"%ProgramFiles%\ESI-OpenCFD\OpenFOAM\v*", r"%ProgramFiles%\OpenFOAM\v*", r"C:\OpenFOAM\v*", r"%LOCALAPPDATA%\ESI-OpenCFD\OpenFOAM\v*",
             r"%ProgramFiles%\ESI-OpenCFD\OpenFOAM-v*", r"C:\msys64\opt\OpenFOAM*", r"%ProgramFiles%\blueCFD-Core-*\OpenFOAM-*"]
     for pat in pats:
         for root in sorted(glob.glob(os.path.expandvars(pat)), reverse=True):
@@ -814,8 +816,14 @@ class Foam:
         if inst["kind"] == "native":
             root = inst["root"]
             plat = os.path.dirname(inst["bin"])
-            libs = [os.path.join(plat, "lib")] + [d for d in glob_dirs(os.path.join(plat, "lib"))]
-            extra = [inst["bin"]] + libs + glob_dirs(os.path.join(root, "ThirdParty"), "bin")
+            lib = os.path.join(plat, "lib")
+            # serial runs: the dummy Pstream avoids needing Microsoft MPI installed
+            pst = os.path.join(lib, "dummy") if os.path.isdir(os.path.join(lib, "dummy")) else os.path.join(lib, "mpi")
+            libs = [lib, pst] + [d for d in glob_dirs(lib) if os.path.basename(d) not in ("mpi", "dummy", "msmpi", "sys-mpi")]
+            third = [d for d in glob(os.path.join(os.path.dirname(root), "ThirdParty-*", "platforms", "*", "lib"))]
+            msys = root.split(os.sep + "home" + os.sep)[0] if (os.sep + "msys64" + os.sep) in root else None
+            rt = [os.path.join(msys, "mingw64", "bin"), os.path.join(msys, "usr", "bin")] if msys else []
+            extra = [inst["bin"]] + libs + third + [d for d in rt if os.path.isdir(d)]
             self.env = dict(os.environ, WM_PROJECT_DIR=root, WM_PROJECT="OpenFOAM", WM_PROJECT_VERSION=inst.get("version", ""),
                             FOAM_ETC=os.path.join(root, "etc"), FOAM_SIGFPE="false",
                             PATH=os.pathsep.join(extra + [os.environ.get("PATH", "")]))
@@ -828,6 +836,11 @@ class Foam:
             return self.job.run_proc([exe, "-case", self.case] + list(args), self.case, on_line, env=self.env)
         cmd = "source %s >/dev/null 2>&1; cd '%s' && %s %s" % (self.inst["bashrc"], wsl_path(self.case), app, " ".join(args))
         return self.job.run_proc(["wsl", "-e", "bash", "-lc", cmd], self.case, on_line)
+
+
+def glob(p):
+    import glob as g
+    return g.glob(p)
 
 
 def glob_dirs(base, sub=None):

@@ -459,6 +459,12 @@ class Handler(BaseHTTPRequestHandler):
                 if not j:
                     return self.send_json({"error": "unknown job"}, 404)
                 return self.send_json(j.status(full=True))
+            if u.path == "/api/dev/ls" and os.environ.get("STRATA_DEV"):
+                pth = os.path.expandvars((q.get("path") or ["%USERPROFILE%"])[0])
+                try:
+                    return self.send_json({"path": pth, "entries": sorted(os.listdir(pth))[:500]})
+                except Exception as e:
+                    return self.send_json({"path": pth, "error": str(e)})
             if u.path == "/api/slicers":
                 return self.send_json([{"id": x["id"], "name": x["name"]} for x in find_slicers()])
             if u.path == "/api/agent/setup":
