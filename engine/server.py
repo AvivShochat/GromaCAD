@@ -262,13 +262,13 @@ class Host:
         except ValueError as e:
             raise agent.AgentError(str(e))
 
-    def screenshot(self, doc, view, tab=None):
+    def screenshot(self, doc, view, tab=None, sim_view=None):
         if not any(time.time() - c["seen"] < 10 for c in UI_CLIENTS.values()):
             raise agent.AgentError("No Strata window is open. Open Strata (the app or http://127.0.0.1:%d) to take screenshots." % PORT)
         sid = agent.uid("s")
         ev = threading.Event()
         with SHOT_LOCK:
-            SHOTS[sid] = {"doc": doc, "view": view, "tab": tab, "event": ev, "png": None, "taken": False}
+            SHOTS[sid] = {"doc": doc, "view": view, "tab": tab, "simView": sim_view, "event": ev, "png": None, "taken": False}
         try:
             if not ev.wait(25):
                 raise agent.AgentError("The Strata window did not answer the screenshot request")
@@ -700,7 +700,7 @@ class Handler(BaseHTTPRequestHandler):
             for sid, r in SHOTS.items():
                 if not r["taken"] and (not r["doc"] or r["doc"] == name):
                     r["taken"] = True
-                    shot = {"id": sid, "view": r["view"], "tab": r.get("tab")}
+                    shot = {"id": sid, "view": r["view"], "tab": r.get("tab"), "simView": r.get("simView")}
                     break
         r = DOC_REV.get(name, {"rev": 0, "writer": None})
         follow = FOLLOW["doc"] if FOLLOW["doc"] and FOLLOW["doc"] != name and time.time() - FOLLOW["t"] < 30 \
@@ -789,6 +789,19 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/sim/run":
                 req = self.read_json()
                 return self.send_json(start_sim(req).status())
+            if u.path == "/api/sim/open_folder":
+                jid = (q.get("job") or [""])[0]
+                j = sim.JOBS.get(jid)
+                res = j.result if j is not None else None
+                if res is None:
+                    st = HOST.sim_last((q.get("doc") or [""])[0], (q.get("tab") or [""])[0], full=True) or {}
+                    res = st.get("result")
+                case = (res or {}).get("case")
+                if not case or not os.path.isdir(case):
+                    return self.send_json({"error": "The case folder of this run is no longer there"}, 404)
+                if os.name == "nt":
+                    os.startfile(case)
+                return self.send_json({"ok": True, "folder": case})
             if u.path == "/api/sim/cancel":
                 j = sim.JOBS.get((q.get("id") or [""])[0])
                 if j:

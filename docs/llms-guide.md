@@ -206,6 +206,20 @@ Expert fluid settings (all optional): angle_of_attack and yaw (deg), turbulence 
 (upstream, downstream, sides in part lengths), surface_level [min, max], wake, layers
 (boundary-layer cells), rho and nu (custom fluid), ref_area (mm²).
 
+Unsteady flow: fluid {"time": "transient", "end_time": 0.5} runs pimpleFoam (time-accurate):
+results add the force history over time, mean drag and lift over the second half, the vortex
+shedding frequency (Hz) and the Strouhal number. max_courant limits the time step.
+Raw OpenFOAM: fluid {"custom": {"controlDict": "...", "fvSchemes": "...", "fvSolution": "...",
+"snappyHexMeshDict": "...", "transportProperties": "..."}} appends entries to those files (later
+entries override), for anything Strata has no setting for.
+
+Airflow results: surface fields pressure (Pa), cp, shear (wall shear stress, Pa) and yplus; drag
+and lift history; and the 3D flow around the part (kept on a grid, fluid flow_detail
+low|medium|high). get_simulation_results probe [[x,y,z]] returns the air speed, velocity vector
+and pressure at any point; stats include the air-speed range. screenshot {"tab": "Simulation 1",
+"sim_view": {...}} shows a chosen view: a slice (axis, position 0-1, field speed|p|cp|ux|uy|uz|k|
+vorticity|q, arrows), streamlines, or a wake iso-surface; for strength {"field": "fos"}.
+
 Spinning parts (propellers, fans, rotors): fluid {"rotation": {"rpm": 8000, "axis": "z",
 "origin": [0, 0, 0]}} adds a rotating zone (moving reference frame). Results then include a
 rotor block: thrust (N), torque (N·m), shaft power (W), efficiency (forward flight), figure of

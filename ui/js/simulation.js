@@ -2,6 +2,7 @@
 import { app, commit, displayResult, engineFeatures, partName, regenStudio, rollbackIndex, tabById } from './state.js';
 import { solveAssembly } from './assembly.js';
 import * as THREE from 'three';
+import { clearFlow, drawFlow, flowAt, FLOW_FIELDS, flowGrid } from './flowviz.js';
 import { refFromHit } from './dialogs.js';
 import { icons } from './icons.js';
 import { api, clone, contextMenu, el, toast, uid } from './util.js';
@@ -27,11 +28,19 @@ const FIELDS = {
   disp: { label: 'Displacement', unit: 'mm', digits: 4, kind: 'structural' },
   fos: { label: 'Safety factor', unit: '', digits: 2, kind: 'structural' },
   pressure: { label: 'Surface pressure', unit: 'Pa', digits: 1, kind: 'fluid' },
+  cp: { label: 'Pressure coefficient Cp', unit: '', digits: 2, kind: 'fluid' },
+  shear: { label: 'Wall shear stress', unit: 'Pa', digits: 3, kind: 'fluid' },
+  yplus: { label: 'y+ (wall cell size)', unit: '', digits: 1, kind: 'fluid' },
   speed: { label: 'Flow speed (slice)', unit: 'm/s', digits: 2, kind: 'fluid' },
 };
 
 let catalog = null;
-const ui = { field: 'stress', scale: null, showResults: true, logOpen: false };
+const ui = { field: 'stress', scale: null, showResults: true, logOpen: false,
+  // what the airflow result shows; beginners use the toggles, experts open "Adjust"
+  flow: { surface: 'pressure',
+    slice: { on: true, axis: null, pos: 0.5, field: 'speed', vectors: false, density: 3, scale: 1, opacity: 0.92, min: null, max: null },
+    stream: { on: false, count: 120, seed: 'upstream', pos: 0, spread: 0.45, field: 'speed', animate: true, particles: 4, playback: 1 },
+    iso: { on: false, field: 'speed', level: null, opacity: 0.45 } } };
 const jobs = {};          // tabId -> job status while running
 const results = {};       // tabId -> { result, sig }
 
@@ -115,6 +124,25 @@ export function refreshSimViewport(t) {
   if (showing) {
     const res = r.result;
     if (FIELDS[ui.field]?.kind !== res.kind) ui.field = res.kind === 'fluid' ? 'pressure' : 'stress';
+    if (res.kind === 'fluid' && res.flow) {
+      const F = ui.flow;
+      if (!F.slice.axis) {    // first view: the slice along the flow, through the middle (like a wind-tunnel smoke sheet)
+        const d = res.flow.dir || [1, 0, 0];
+        const fa = [0, 1, 2].reduce((b, x) => (Math.abs(d[x]) > Math.abs(d[b]) ? x : b), 0);
+        const up = fa === 2 ? 0 : 2;
+        F.slice.axis = 'xyz'[[0, 1, 2].find((x) => x !== fa && x !== up)];
+      }
+      const sf = F.surface !== 'none' && res.fields[F.surface] ? F.surface : (F.surface === 'none' ? 'none' : 'pressure');
+      const vals = sf === 'none' ? [0, 1] : res.fields[sf];
+      const [min, max] = robustRange(vals);
+      vp.setSimResult(res, { field: sf === 'none' ? 'pressure' : sf, scale: 0, colormap: 'rainbow', min, max, plain: sf === 'none', slice: null });
+      vp.setSimGlyphs([]);
+      if (sf !== 'none') ui.field = sf;
+      const legends = drawFlow(res.flow, F);
+      renderFluidLegend(t, sf, min, max, legends);
+      return;
+    }
+    clearFlow();
     if (res.kind === 'fluid') {
       const onSlice = ui.field === 'speed' && res.slice;
       const vals = onSlice ? res.slice.fields.speed : res.fields.pressure;
@@ -134,10 +162,55 @@ export function refreshSimViewport(t) {
     renderLegend(t, min, max);
     vp.setSimGlyphs([]);
   } else {
+    clearFlow();
     vp.setSimResult(null);
     renderLegend(null);
     vp.setSimGlyphs(glyphs(t));
   }
+}
+
+// an agent's screenshot asked for a particular view of the result
+export function setSimView(v) {
+  if (!v) return;
+  if (v.field) ui.field = v.field;
+  if (v.surface) ui.flow.surface = v.surface;
+  for (const k of ['slice', 'stream', 'iso']) if (v[k]) Object.assign(ui.flow[k], v[k]);
+  ui.showResults = true;
+}
+
+function robustRange(vals) {
+  const v = vals.filter((x) => Number.isFinite(x)).sort((a, b) => a - b);
+  if (!v.length) return [0, 1];
+  const lo = v[Math.floor(v.length * 0.01)], hi = v[Math.floor(v.length * 0.99)];
+  return [lo, hi > lo ? hi : lo + 1e-6];
+}
+
+// legend for airflow: the part's surface field (with a chooser) plus one bar per flow layer shown
+function renderFluidLegend(t, sf, min, max, layers) {
+  let box = document.getElementById('simLegend');
+  if (!box) { box = el('div', { id: 'simLegend' }); document.getElementById('viewport').append(box); }
+  box.innerHTML = '';
+  const res = results[t.id]?.result;
+  const bar = (lo, hi, unit, digits, title) => {
+    const stops = [];
+    for (let i = 0; i <= 10; i++) stops.push(`#${simColor(1 - i / 10).getHexString()} ${i * 10}%`);
+    const ticks = [];
+    for (let i = 0; i <= 4; i++) ticks.push(el('div', { class: 'tick' }, fmt(hi - (hi - lo) * (i / 4), digits)));
+    return el('div', { class: 'legend-entry' }, title ? el('div', { class: 'legend-title' }, title) : '',
+      el('div', { class: 'legend-body' }, el('div', { class: 'bar', style: { background: `linear-gradient(to bottom, ${stops.join(',')})` } }),
+        el('div', { class: 'ticks' }, ...ticks)), el('div', { class: 'unit' }, unit));
+  };
+  const opts = [['pressure', 'Surface pressure'], ['cp', 'Pressure coefficient Cp'], ['shear', 'Wall shear stress'], ['yplus', 'y+ (wall cell size)'], ['none', 'Plain part']]
+    .filter(([k]) => k === 'none' || res?.fields?.[k]);
+  const sel = el('select', { onchange: (e) => { ui.flow.surface = e.target.value; ui.field = e.target.value === 'none' ? 'pressure' : e.target.value; refreshSimViewport(t); } },
+    ...opts.map(([k, l]) => el('option', { value: k, selected: k === sf }, l)));
+  box.append(sel);
+  if (sf !== 'none') box.append(bar(min, max, FIELDS[sf]?.unit || '', FIELDS[sf]?.digits ?? 2));
+  for (const L of layers) {
+    if (L.iso) box.append(el('div', { class: 'legend-title' }, L.label));
+    else box.append(bar(L.min, L.max, L.unit, L.digits, L.label));
+  }
+  box.append(el('div', { class: 'probe', id: 'simProbe' }, 'Hover the part to probe'));
 }
 
 function deformScale(res) {
@@ -385,7 +458,17 @@ export function renderSimPanel(t, p) {
           field('Boundary layers', num(fl.layers || 0, (v) => F((q) => { q.layers = Math.max(0, Math.round(v)); }), { min: 0, max: 10, step: 1 })),
           field('Density (kg/m³)', num(fl.rho || '', (v) => F((q) => { q.rho = v > 0 ? v : null; }), { min: 0 }), 'Blank = the chosen fluid'),
           field('Kinematic viscosity (m²/s)', num(fl.nu || '', (v) => F((q) => { q.nu = v > 0 ? v : null; }), { min: 0 }), 'Blank = the chosen fluid'),
-          field('Reference area (mm²)', num(fl.ref_area || '', (v) => F((q) => { q.ref_area = v > 0 ? v : null; }), { min: 0 }), 'For Cd and Cl. Blank = frontal area estimate'))));
+          field('Reference area (mm²)', num(fl.ref_area || '', (v) => F((q) => { q.ref_area = v > 0 ? v : null; }), { min: 0 }), 'For Cd and Cl. Blank = frontal area estimate'),
+          field('Time', select(fl.time || 'steady', [['steady', 'Steady (average flow)'], ['transient', 'Over time (vortex shedding, start-up)']], (v) => F((q) => { q.time = v; })),
+            'Steady finds the settled flow (simpleFoam). Over time follows the flow moment by moment (pimpleFoam) and reports the shedding frequency.'),
+          (fl.time === 'transient') ? field('Flow time (s)', num(fl.end_time || '', (v) => F((q) => { q.end_time = v > 0 ? v : null; }), { min: 0 }), 'Blank = long enough for the air to pass the part about 15 times') : '',
+          (fl.time === 'transient') ? field('Max Courant number', num(fl.max_courant ?? 1, (v) => F((q) => { q.max_courant = v; }), { min: 0.1, step: 0.1 }), 'Time-step limit: lower is more stable and slower') : '',
+          field('3D flow kept for viewing', select(fl.flow_detail || 'medium', [['low', 'Low (smallest file)'], ['medium', 'Medium'], ['high', 'High (sharpest streamlines)']], (v) => F((q) => { q.flow_detail = v; }))),
+          el('details', { class: 'sim-adv sim-expert', open: !!ui.advFoamRaw, ontoggle: (e) => { ui.advFoamRaw = e.target.open; } }, el('summary', {}, 'OpenFOAM files (raw entries)'),
+            el('div', { class: 'sim-note' }, 'Anything typed here is added to the end of that OpenFOAM file before the run, so it overrides what Strata wrote. Example for controlDict: a function object; for fvSchemes: different schemes.'),
+            ...['controlDict', 'fvSchemes', 'fvSolution', 'snappyHexMeshDict', 'transportProperties'].map((k) => el('div', { class: 'raw-entry' }, el('label', {}, k),
+              el('textarea', { rows: 3, spellcheck: 'false', placeholder: k === 'controlDict' ? 'e.g. endTime 2000;' : '',
+                onchange: (e) => F((q) => { q.custom = { ...(q.custom || {}), [k]: e.target.value }; }) }, fl.custom?.[k] || '')))))));
     if (!catalog?.tools?.openfoam) body.append(el('div', { class: 'sim-warn' }, catalog?.tools?.openfoamNote || 'OpenFOAM was not found on this computer, so airflow uses a rough preview.'));
   }
 
@@ -401,6 +484,7 @@ export function renderSimPanel(t, p) {
       el('div', { class: 'bar' }, el('div', { class: 'fill', style: { width: pct + '%' } })),
       el('div', { class: 'sim-live' }, ...liveRows(job)),
       job.series?.residuals ? residualChart(job.series) : '',
+      job.series?.forces?.drag?.length > 2 ? historyChart({ x: job.series.forces.drag.map((q) => q[0]), drag: job.series.forces.drag.map((q) => q[1]), lift: job.series.forces.lift.map((q) => q[1]) }) : '',
       el('button', { class: 'btn', onclick: () => cancelRun(t) }, 'Cancel')));
   } else {
     const need = t.kind === 'structural' && (!t.loads.some((L) => L.type === 'fixed' && !L.suppressed) ? 'Add a Fixed support'
@@ -436,9 +520,16 @@ export function renderSimPanel(t, p) {
           s.rotor.figure_of_merit != null ? statRow('Figure of merit', fmt(s.rotor.figure_of_merit, 3)) : '', s.rotor.ct != null ? statRow('Ct / Cp', `${fmt(s.rotor.ct, 4)} / ${fmt(s.rotor.cp, 4)}`) : ''] : []),
         statRow('Drag', `${fmt(s.drag, 3)} N`), statRow('Lift', `${fmt(s.lift, 3)} N`), s.side != null ? statRow('Side force', `${fmt(s.side, 3)} N`) : '',
         s.cd != null ? statRow('Drag coefficient Cd', fmt(s.cd, 3)) : '', statRow('Frontal area (est.)', `${fmt(s.area, 1)} mm²`),
+        s.cl != null ? statRow('Lift coefficient Cl', fmt(s.cl, 3)) : '',
+        s.meanDrag != null ? statRow('Mean drag (2nd half)', `${fmt(s.meanDrag, 3)} N`) : '',
+        s.sheddingHz != null ? statRow('Vortex shedding', `${fmt(s.sheddingHz, 2)} Hz` + (s.strouhal != null ? ` (St ${fmt(s.strouhal, 3)})` : '')) : '',
         s.cells ? statRow('Cells', s.cells.toLocaleString()) : '', s.iterations ? statRow('Iterations', String(s.iterations)) : '',
         statRow('Solve time', `${s.time} s`),
         s.approximate ? el('div', { class: 'sim-warn' }, 'Preview: approximate picture only. Install OpenFOAM for a real flow simulation.') : ''));
+      if (r.result.history) body.append(historyChart(r.result.history));
+      if (r.result.flow && ui.showResults) body.append(flowControls(t));
+      if (r.result.case) body.append(el('div', { class: 'sim-row' },
+        el('button', { class: 'btn', title: 'Open the OpenFOAM case folder (open case.foam in ParaView for any other view)', onclick: () => api(`/api/sim/open_folder?job=${encodeURIComponent(jobs[t.id]?.id || '')}&doc=${encodeURIComponent(app.docName)}&tab=${t.id}`, {}).catch((e) => toast(e.message)) }, 'Open case folder')));
     }
     body.append(el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: ui.showResults, onchange: (e) => { ui.showResults = e.target.checked; refreshSimViewport(t); } }), 'Show results on the model'));
   }
@@ -458,6 +549,80 @@ function liveRows(job) {
   if (L.drag != null) rows.push(['Drag (live)', `${fmt(L.drag, 3)} N`]);
   return rows.map(([k, v]) => statRow(k, v));
 }
+
+// drag and lift over iterations (or time, for transient runs)
+function historyChart(h) {
+  const W = 220, H = 80;
+  const xs = h.x, series = [['drag', '#d9534f'], ['lift', '#2f6fd6']].filter(([k]) => h[k]?.length);
+  if (!xs?.length || !series.length) return '';
+  const all = series.flatMap(([k]) => h[k]);
+  const lo = Math.min(...all), hi = Math.max(...all), x0 = xs[0], x1 = xs[xs.length - 1] || 1;
+  const path = (vals) => vals.map((v, i) => `${i ? 'L' : 'M'}${((xs[i] - x0) / ((x1 - x0) || 1) * W).toFixed(1)},${(H - (v - lo) / ((hi - lo) || 1) * H).toFixed(1)}`).join('');
+  const lines = series.map(([k, c]) => `<path d="${path(h[k])}" fill="none" stroke="${c}" stroke-width="1.3"/>`).join('');
+  const legend = series.map(([k, c]) => `<span style="color:${c}">${k} ${fmt(h[k][h[k].length - 1], 3)} N</span>`).join(' ');
+  return el('div', { class: 'sim-chart', html: `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}">${lines}</svg><div class="leg">Forces over ${h.unit === 's' ? 'time' : 'iterations'}: ${legend}</div>` });
+}
+
+// what to show in the 3D flow: simple toggles, every setting under "Adjust"
+let flowRaf = 0;
+function flowControls(t) {
+  const F = ui.flow;
+  const redraw = () => { cancelAnimationFrame(flowRaf); flowRaf = requestAnimationFrame(() => refreshSimViewport(t)); };
+  const rerender = () => { redraw(); renderNow(t); };
+  const box = el('div', { class: 'flow-ctl' });
+  const chip = (label, on, toggle, title) => el('button', { class: 'chip' + (on ? ' on' : ''), title, onclick: () => { toggle(); rerender(); } }, label);
+  box.append(el('div', { class: 'sim-sec' }, 'Show'),
+    el('div', { class: 'chips' },
+      chip('Slice', F.slice.on, () => { F.slice.on = !F.slice.on; }, 'A flat cut through the air, coloured by speed or pressure'),
+      chip('Arrows', F.slice.on && F.slice.vectors, () => { F.slice.vectors = !(F.slice.on && F.slice.vectors); F.slice.on = F.slice.on || F.slice.vectors; }, 'Which way the air moves on the slice'),
+      chip('Streamlines', F.stream.on, () => { F.stream.on = !F.stream.on; }, 'Paths the air takes around the part'),
+      chip('Wake shape', F.iso.on, () => { F.iso.on = !F.iso.on; }, 'A 3D surface where the air has a chosen speed: shows the wake and vortices')));
+  const fieldSel = (obj, keys) => el('select', { onchange: (e) => { obj.field = e.target.value; obj.min = obj.max = null; if (obj === F.iso) obj.level = null; rerender(); } },
+    ...keys.map((k) => el('option', { value: k, selected: obj.field === k }, FLOW_FIELDS[k].label)));
+  const slider = (val, onset, min = 0, max = 1, step = 0.01) => el('input', { type: 'range', min, max, step, value: val, oninput: (e) => { onset(Number(e.target.value)); redraw(); } });
+  const numIn = (val, onset, attrs = {}) => el('input', { type: 'number', value: val ?? '', step: attrs.step || 'any', min: attrs.min, placeholder: attrs.placeholder || '',
+    onchange: (e) => { const v = e.target.value === '' ? null : Number(e.target.value); onset(v); rerender(); } });
+  const row = (label, ctrl, hint) => el('div', { class: 'sim-field', title: hint || '' }, el('label', {}, label), ctrl);
+  const adjust = (key, ...kids) => el('details', { class: 'sim-adv', open: !!ui['adj_' + key], ontoggle: (e) => { ui['adj_' + key] = e.target.open; } }, el('summary', {}, 'Adjust'), ...kids);
+  const ALL = Object.keys(FLOW_FIELDS);
+  if (F.slice.on) {
+    box.append(el('div', { class: 'flow-sub' }, el('b', {}, 'Slice'),
+      row('Cut across', el('div', { class: 'seg mini' }, ...['x', 'y', 'z'].map((a) => el('button', { class: F.slice.axis === a ? 'on' : '', onclick: () => { F.slice.axis = a; rerender(); } }, a.toUpperCase())))),
+      row('Position', slider(F.slice.pos, (v) => { F.slice.pos = v; })),
+      row('Colour by', fieldSel(F.slice, ALL)),
+      adjust('slice',
+        el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: F.slice.vectors, onchange: (e) => { F.slice.vectors = e.target.checked; rerender(); } }), 'Arrows'),
+        row('Arrow spacing', slider(F.slice.density, (v) => { F.slice.density = v; }, 1, 10, 1), 'Grid steps between arrows'),
+        row('Arrow length', slider(F.slice.scale, (v) => { F.slice.scale = v; }, 0.2, 4, 0.1)),
+        row('Opacity', slider(F.slice.opacity, (v) => { F.slice.opacity = v; }, 0.1, 1, 0.05)),
+        row('Colour range', el('div', { class: 'sim-xyz two' }, numIn(F.slice.min, (v) => { F.slice.min = v; }, { placeholder: 'auto min' }), numIn(F.slice.max, (v) => { F.slice.max = v; }, { placeholder: 'auto max' }))))));
+  }
+  if (F.stream.on) {
+    box.append(el('div', { class: 'flow-sub' }, el('b', {}, 'Streamlines'),
+      row('How many', slider(F.stream.count, (v) => { F.stream.count = v; }, 10, 600, 10)),
+      el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: F.stream.animate, onchange: (e) => { F.stream.animate = e.target.checked; rerender(); } }), 'Moving particles'),
+      adjust('stream',
+        row('Start from', el('select', { onchange: (e) => { F.stream.seed = e.target.value; rerender(); } },
+          el('option', { value: 'upstream', selected: F.stream.seed === 'upstream' }, 'A rake upstream of the part'),
+          el('option', { value: 'slice', selected: F.stream.seed === 'slice' }, 'The slice'))),
+        row('Rake position', slider(F.stream.pos, (v) => { F.stream.pos = v; }, 0, 0.6, 0.01), 'How far downstream the seeds start'),
+        row('Rake width', slider(F.stream.spread, (v) => { F.stream.spread = v; }, 0.05, 0.5, 0.01)),
+        row('Colour by', fieldSel(F.stream, ALL)),
+        row('Particles per line', slider(F.stream.particles, (v) => { F.stream.particles = v; }, 1, 12, 1)),
+        row('Playback speed', slider(F.stream.playback, (v) => { F.stream.playback = v; }, 0.1, 4, 0.1)))));
+  }
+  if (F.iso.on) {
+    const g = flowGrid(results[t.id].result.flow);
+    box.append(el('div', { class: 'flow-sub' }, el('b', {}, 'Wake shape (iso-surface)'),
+      row('Of', fieldSel(F.iso, ['speed', 'p', 'vorticity', 'q', 'k'])),
+      row('Level', slider(F.iso.level ?? 0.5, (v) => { F.iso.level = v; }, 0, 1, 0.01), 'Position within the range of values'),
+      adjust('iso', row('Opacity', slider(F.iso.opacity, (v) => { F.iso.opacity = v; }, 0.1, 1, 0.05)))));
+    void g;
+  }
+  return box;
+}
+
+function renderNow(t) { app.emit('simjob'); void t; }
 
 // tiny live residual plot (log scale) for CFD runs
 function residualChart(series) {

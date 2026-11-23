@@ -327,3 +327,22 @@ body.rebuilding #viewport::after { content: ""; position: absolute; left: 0; rig
 @keyframes strata-bar { from { background-position: -40% 0; } to { background-position: 140% 0; } }
 .row .ftime { margin-left: auto; font-size: 10px; color: var(--text-dim, #7a828c); padding: 0 4px; }
 .row .ftime.slow { color: #b9822a; }
+.flow-ctl .chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 6px; }
+.flow-ctl .chip { border: 1px solid var(--border); background: #fff; border-radius: 12px; padding: 2px 10px; font-size: 12px; cursor: pointer; }
+.flow-ctl .chip.on { background: #e5eefc; border-color: #9dbbea; color: var(--accent, #2f6fd6); font-weight: 600; }
+.flow-ctl .flow-sub { border-left: 2px solid #cddcf5; padding: 2px 0 4px 8px; margin: 6px 0; }
+.flow-ctl .flow-sub > b { font-size: 12px; }
+.flow-ctl input[type=range] { flex: 1; min-width: 0; }
+.seg.mini { display: flex; gap: 0; }
+.seg.mini button { flex: 1; padding: 1px 0; border: 1px solid var(--border); background: #fff; font-size: 11px; cursor: pointer; }
+.seg.mini button.on { background: #e5eefc; color: var(--accent, #2f6fd6); font-weight: 600; }
+.sim-xyz.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.raw-entry { margin: 4px 0; }
+.raw-entry label { display: block; font-size: 11px; color: var(--text-dim, #5e656d); }
+.raw-entry textarea { width: 100%; box-sizing: border-box; font: 11px/1.35 ui-monospace, Consolas, monospace; resize: vertical; }
+#simLegend .legend-entry { margin-top: 6px; }
+#simLegend .legend-title { font-size: 11px; color: var(--text-dim, #5e656d); margin-top: 6px; max-width: 180px; }
+.sim-row { display: flex; gap: 6px; margin: 6px 0; }
+
+.sim-field .seg.mini { flex: 1; }
+#simLegend .legend-entry .legend-body { height: 84px; }

@@ -81,9 +81,12 @@ with sync_playwright() as p:
     pg.wait_for_selector(".sim-summary", timeout=20000)
     pg.wait_for_timeout(600)
     pg.screenshot(path=os.path.join(OUT, "08_fluid_pressure.png"))
-    pg.select_option("#simLegend select", "speed")
-    pg.wait_for_timeout(400)
-    pg.screenshot(path=os.path.join(OUT, "09_fluid_speed.png"))
+    pg.select_option("#simLegend select", "cp")
+    pg.locator(".flow-ctl .chip", has_text="Streamlines").click()
+    pg.locator(".flow-ctl .chip", has_text="Arrows").click()
+    pg.wait_for_timeout(800)
+    pg.screenshot(path=os.path.join(OUT, "09_fluid_flow.png"))
+    assert pg.locator(".flow-ctl .chip.on").count() >= 3
     assert "Drag" in pg.inner_text(".sim-summary")
     b.close()
 errs = [e for e in errors if "favicon" not in e]

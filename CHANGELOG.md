@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.15 — 2026-11-23
+- Airflow results in 3D: the solved flow is kept around the part, so you can show
+  - a slice along X, Y or Z at any position, coloured by speed, pressure, Cp, vorticity and more,
+  - arrows on the slice (spacing, length),
+  - streamlines from a rake or the slice, with moving particles,
+  - wake shapes (iso-surfaces of speed, pressure, vorticity or Q).
+  Each layer has simple on/off chips and an "Adjust" panel for ranges, density and opacity.
+- On the part: pressure, Cp, wall shear and y+. Drag and lift over the iterations as a chart.
+- Unsteady flow (pimpleFoam): flow time and Courant limit; reports mean drag and lift, lift swing,
+  shedding frequency and Strouhal number.
+- Experts can add raw OpenFOAM entries to each case file, and open the case folder (case.foam
+  opens in ParaView).
+- If the Windows OpenFOAM build cannot load its force and field libraries (Smart App Control),
+  Strata finishes the results with OpenFOAM in WSL and uses WSL for later runs. Before, forces
+  read as zero in that case.
+- Splines: interior points can be dragged, double-click adds a point, Delete removes one.
+- AI agents can probe the 3D flow at any point and take screenshots of each view.
+
 ## v0.14 — 2026-11-23
 - Sweep "Follow path" no longer flips the profile where the path changes direction (S-curves came
   out as separate twisted pieces); "Keep orientation" keeps the profile as drawn. A swept tube now

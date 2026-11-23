@@ -1157,7 +1157,10 @@ def t_export(host, a):
 @tool("screenshot", "PNG image of the model as shown in the Strata window (the document must be open there). "
       "Pass tab to show another tab first, e.g. a Simulation tab to see its result colours.",
       {"view": {"type": "string", "enum": ["current", "iso", "top", "front", "right", "back", "left", "bottom"]},
-       "tab": {"type": "string", "description": "Tab name or id to switch the window to (Part Studio, Assembly or Simulation)."}})
+       "tab": {"type": "string", "description": "Tab name or id to switch the window to (Part Studio, Assembly or Simulation)."},
+       "sim_view": {"type": "object", "description": "For an airflow result: what to show, e.g. {'surface': 'pressure'|'cp'|'shear'|'yplus'|'none', "
+                    "'slice': {'on': true, 'axis': 'y', 'pos': 0.5, 'field': 'speed'|'p'|'cp'|'ux'|'uy'|'uz'|'k'|'vorticity'|'q', 'vectors': true}, "
+                    "'stream': {'on': true, 'count': 150, 'animate': false}, 'iso': {'on': true, 'field': 'speed', 'level': 0.3}}. For strength results: {'field': 'stress'|'disp'|'fos'}."}})
 def t_shot(host, a):
     name = a.get("document") or host.active_document()
     tab = None
@@ -1167,7 +1170,7 @@ def t_shot(host, a):
         if t is None:
             raise AgentError("Tab %r not found" % a["tab"])
         tab = t["id"]
-    png = host.screenshot(name, a.get("view", "iso"), tab)
+    png = host.screenshot(name, a.get("view", "iso"), tab, a.get("sim_view"))
     return {"__image__": png}
 
 
@@ -1204,7 +1207,7 @@ def resolve_part_materials(s, t, spec):
        "parts": PARTS, "material": {"type": "string", "description": "PLA, PETG, ABS, ASA, PA, PLA-CF, PETG-CF, PA-CF, TPU, RESIN, AL6061, STEEL, SS304, WOOD. Default PLA."},
        "print": {"type": "object", "description": "3D print settings: {enabled, infill (%), pattern (gyroid|grid|rectilinear|triangles|cubic|honeycomb|lines|lightning), walls, lineWidth, shells (top/bottom layers), layerHeight, buildDir ('z'|'-z'|'x'|'-x'|'y'|'-y' = model axis pointing up on the bed)}. Defaults: enabled, 15% gyroid, 2 walls, 0.42 mm lines, 4 shells, 0.2 mm layers, z."},
        "mesh": {"type": "string", "enum": ["coarse", "medium", "fine"]},
-       "fluid": {"type": "object", "description": "For kind 'fluid': {medium: 'air'|'water', speed (m/s), direction: 'x'|'-x'|'y'|'-y'|'z'|'-z' (flow direction), ground: bool, quality: coarse|medium|fine}. Expert, all optional: angle_of_attack, yaw (deg); turbulence 'kOmegaSST'|'kEpsilon'|'realizableKE'|'laminar'; intensity (%); iterations; convergence (residual); upstream, downstream, sides (tunnel size in part lengths); surface_level [min, max]; wake (bool); layers (boundary-layer cells); rho (kg/m3), nu (m2/s); ref_area (mm2); rotation {rpm, axis 'x'|'y'|'z', origin [x,y,z] mm, radius mm} for propellers/fans (moving reference frame: results add thrust, torque, power, efficiency)."},
+       "fluid": {"type": "object", "description": "For kind 'fluid': {medium: 'air'|'water', speed (m/s), direction: 'x'|'-x'|'y'|'-y'|'z'|'-z' (flow direction), ground: bool, quality: coarse|medium|fine}. Expert, all optional: time 'steady'|'transient' (pimpleFoam; end_time s, max_courant), flow_detail 'low'|'medium'|'high' (3D flow kept for viewing and probes), custom {controlDict|fvSchemes|fvSolution|snappyHexMeshDict|transportProperties: raw OpenFOAM entries appended to that file}; angle_of_attack, yaw (deg); turbulence 'kOmegaSST'|'kEpsilon'|'realizableKE'|'laminar'; intensity (%); iterations; convergence (residual); upstream, downstream, sides (tunnel size in part lengths); surface_level [min, max]; wake (bool); layers (boundary-layer cells); rho (kg/m3), nu (m2/s); ref_area (mm2); rotation {rpm, axis 'x'|'y'|'z', origin [x,y,z] mm, radius mm} for propellers/fans (moving reference frame: results add thrust, torque, power, efficiency)."},
        "assembly": {"type": "string", "description": "Simulate this Assembly instead of a Part Studio: instances placed by their mates, bonded where they touch (one part can pull on another)."},
        "part_materials": {"type": "object", "description": "Different material per part (or per instance for assemblies): {'Bolt <1>': 'STEEL', 'Bracket <1>': 'PETG'}. Others use material. 'CUSTOM' uses custom_material."},
        "custom_material": {"type": "object", "description": "{base: 'PLA', name, E (MPa), nu, rho (g/cm3), Sxy (strength, MPa), Sz (layer bond strength, MPa), Ez (stiffness across layers, fraction), printed (bool)}; used where material is 'CUSTOM'."},
@@ -2148,10 +2151,56 @@ FIELDS = {"structural": {"stress": ("MPa", "max"), "disp": ("mm", "max"), "fos":
           "fluid": {"pressure": ("Pa", "max")}}
 
 
+_FLOW_CACHE = {}
+
+
+def flow_arrays(flow):
+    import base64
+    import struct
+    key = id(flow)
+    hit = _FLOW_CACHE.get(key)
+    if hit and hit[0] is flow:
+        return hit[1]
+    dec = lambda b: struct.unpack("<%df" % (len(base64.b64decode(b)) // 4), base64.b64decode(b))
+    arr = {k: dec(v) for k, v in flow["fields"].items()}
+    _FLOW_CACHE.clear()
+    _FLOW_CACHE[key] = (flow, arr)
+    return arr
+
+
+def flow_sample(flow, q):
+    """Air speed, velocity and pressure at a point (mm), trilinear on the kept 3D flow grid."""
+    A = flow_arrays(flow)
+    nx, ny, nz = flow["dims"]
+    o, h = flow["origin"], flow["h"]
+    f = [(q[k] - o[k]) / h for k in range(3)]
+    if any(f[k] < 0 or f[k] > (nx, ny, nz)[k] - 1 for k in range(3)):
+        return {"outside": True}
+    i, j, k = (min(int(f[0]), nx - 2), min(int(f[1]), ny - 2), min(int(f[2]), nz - 2))
+    t = (f[0] - i, f[1] - j, f[2] - k)
+    U, p, wsum = [0.0, 0.0, 0.0], 0.0, 0.0
+    for a in (0, 1):
+        for b in (0, 1):
+            for c in (0, 1):
+                w = (t[0] if a else 1 - t[0]) * (t[1] if b else 1 - t[1]) * (t[2] if c else 1 - t[2])
+                n = ((i + a) * ny + (j + b)) * nz + (k + c)
+                pv = A["p"][n]
+                if pv != pv:      # NaN: inside the part
+                    continue
+                for m in range(3):
+                    U[m] += w * A["U"][3 * n + m]
+                p += w * pv
+                wsum += w
+    if wsum < 0.5:
+        return {"inside_part": True}
+    U = [v / wsum for v in U]
+    return {"speed": round(math.sqrt(sum(v * v for v in U)), 4), "velocity": [round(v, 4) for v in U], "pressure": round(p / wsum, 3)}
+
+
 @tool("get_simulation_results", "Read the last result in detail. Always returns the summary. Options: stats (min/max/mean of every "
       "field, share of the surface under safety factor 1, 1.5, 2), hotspots (the N worst separate locations of a field), probe (values "
       "at given points: nearest surface node; fluid also samples the flow-speed slice). Fields: structural stress (von Mises, MPa), "
-      "disp (mm), fos (safety factor, with failure mode); fluid pressure (Pa, gauge), slice speed (m/s).",
+      "disp (mm), fos (safety factor, with failure mode); fluid surface pressure (Pa, gauge), cp, shear (wall shear stress, Pa), yplus; fluid probes also sample the 3D flow (speed, velocity vector, pressure) anywhere around the part.",
       {"simulation": SIM, "stats": {"type": "boolean"}, "hotspots": {"type": "integer", "description": "How many, e.g. 5"},
        "field": {"type": "string", "description": "Field for hotspots (default: fos for structural, pressure for fluid)"},
        "probe": {"type": "array", "items": {"type": "array"}, "description": "[[x,y,z], ...] mm"}})
@@ -2179,6 +2228,14 @@ def t_simres(host, a):
         if "fos" in fields and fields["fos"]:
             n = len(fields["fos"])
             st["fos"]["share_below"] = {str(x): round(sum(1 for v in fields["fos"] if v < x) / n, 4) for x in (1, 1.5, 2)}
+        if res.get("flow"):
+            A = flow_arrays(res["flow"])
+            sp = [math.sqrt(A["U"][3 * n] ** 2 + A["U"][3 * n + 1] ** 2 + A["U"][3 * n + 2] ** 2) for n in range(len(A["p"])) if A["p"][n] == A["p"][n]]
+            if sp:
+                st["air_speed"] = {"min": round(min(sp), 4), "max": round(max(sp), 4), "mean": round(sum(sp) / len(sp), 4), "unit": "m/s"}
+            st["flow_grid"] = {"dims": res["flow"]["dims"], "spacing_mm": res["flow"]["h"]}
+        if res.get("history"):
+            st["history_last"] = {"drag": res["history"]["drag"][-1], "lift": res["history"]["lift"][-1], "unit": res["history"]["unit"]}
         if res.get("slice") and res["slice"].get("fields", {}).get("speed"):
             sp = res["slice"]["fields"]["speed"]
             st["slice_speed"] = {"min": round(min(sp), 4), "max": round(max(sp), 4), "mean": round(sum(sp) / len(sp), 4), "unit": "m/s"}
@@ -2226,7 +2283,11 @@ def t_simres(host, a):
                     if arr:
                         d["surface"][k] = arr[i] if k not in ("mode", "body") else (
                             ("layer adhesion" if arr[i] == 1 else "material") if k == "mode" else (res.get("bodies") or [None] * (arr[i] + 1))[arr[i]])
-            if SP:
+            if res.get("flow"):
+                fv = flow_sample(res["flow"], q)
+                if fv:
+                    d["flow"] = fv
+            elif SP:
                 j = min(range(len(SP)), key=lambda k: (SP[k][0] - q[0]) ** 2 + (SP[k][1] - q[1]) ** 2 + (SP[k][2] - q[2]) ** 2)
                 d["flow"] = {"node": r3(SP[j]), "distance": round(norm(sub(SP[j], q)), 3), "speed": sl["fields"]["speed"][j]}
             probes.append(d)

@@ -294,6 +294,7 @@ PNG image of the model as shown in the Strata window (the document must be open 
 
 - `view`: (string, one of "current" | "iso" | "top" | "front" | "right" | "back" | "left" | "bottom")
 - `tab`: (string) Tab name or id to switch the window to (Part Studio, Assembly or Simulation).
+- `sim_view`: (object) For an airflow result: what to show, e.g. {'surface': 'pressure'|'cp'|'shear'|'yplus'|'none', 'slice': {'on': true, 'axis': 'y', 'pos': 0.5, 'field': 'speed'|'p'|'cp'|'ux'|'uy'|'uz'|'k'|'vorticity'|'q', 'vectors': true}, 'stream': {'on': true, 'count': 150, 'animate': false}, 'iso': {'on': true, 'field': 'speed', 'level': 0.3}}. For strength results: {'field': 'stress'|'disp'|'fos'}.
 
 ### create_simulation
 Add a Simulation tab for a Part Studio. kind 'structural' = static stress analysis with CalculiX (3D-print aware: walls + infill, build direction, layer adhesion); kind 'fluid' = wind tunnel with OpenFOAM.
@@ -304,7 +305,7 @@ Add a Simulation tab for a Part Studio. kind 'structural' = static stress analys
 - `material`: (string) PLA, PETG, ABS, ASA, PA, PLA-CF, PETG-CF, PA-CF, TPU, RESIN, AL6061, STEEL, SS304, WOOD. Default PLA.
 - `print`: (object) 3D print settings: {enabled, infill (%), pattern (gyroid|grid|rectilinear|triangles|cubic|honeycomb|lines|lightning), walls, lineWidth, shells (top/bottom layers), layerHeight, buildDir ('z'|'-z'|'x'|'-x'|'y'|'-y' = model axis pointing up on the bed)}. Defaults: enabled, 15% gyroid, 2 walls, 0.42 mm lines, 4 shells, 0.2 mm layers, z.
 - `mesh`: (string, one of "coarse" | "medium" | "fine")
-- `fluid`: (object) For kind 'fluid': {medium: 'air'|'water', speed (m/s), direction: 'x'|'-x'|'y'|'-y'|'z'|'-z' (flow direction), ground: bool, quality: coarse|medium|fine}. Expert, all optional: angle_of_attack, yaw (deg); turbulence 'kOmegaSST'|'kEpsilon'|'realizableKE'|'laminar'; intensity (%); iterations; convergence (residual); upstream, downstream, sides (tunnel size in part lengths); surface_level [min, max]; wake (bool); layers (boundary-layer cells); rho (kg/m3), nu (m2/s); ref_area (mm2); rotation {rpm, axis 'x'|'y'|'z', origin [x,y,z] mm, radius mm} for propellers/fans (moving reference frame: results add thrust, torque, power, efficiency).
+- `fluid`: (object) For kind 'fluid': {medium: 'air'|'water', speed (m/s), direction: 'x'|'-x'|'y'|'-y'|'z'|'-z' (flow direction), ground: bool, quality: coarse|medium|fine}. Expert, all optional: time 'steady'|'transient' (pimpleFoam; end_time s, max_courant), flow_detail 'low'|'medium'|'high' (3D flow kept for viewing and probes), custom {controlDict|fvSchemes|fvSolution|snappyHexMeshDict|transportProperties: raw OpenFOAM entries appended to that file}; angle_of_attack, yaw (deg); turbulence 'kOmegaSST'|'kEpsilon'|'realizableKE'|'laminar'; intensity (%); iterations; convergence (residual); upstream, downstream, sides (tunnel size in part lengths); surface_level [min, max]; wake (bool); layers (boundary-layer cells); rho (kg/m3), nu (m2/s); ref_area (mm2); rotation {rpm, axis 'x'|'y'|'z', origin [x,y,z] mm, radius mm} for propellers/fans (moving reference frame: results add thrust, torque, power, efficiency).
 - `assembly`: (string) Simulate this Assembly instead of a Part Studio: instances placed by their mates, bonded where they touch (one part can pull on another).
 - `part_materials`: (object) Different material per part (or per instance for assemblies): {'Bolt <1>': 'STEEL', 'Bracket <1>': 'PETG'}. Others use material. 'CUSTOM' uses custom_material.
 - `custom_material`: (object) {base: 'PLA', name, E (MPa), nu, rho (g/cm3), Sxy (strength, MPa), Sz (layer bond strength, MPa), Ez (stiffness across layers, fraction), printed (bool)}; used where material is 'CUSTOM'.
@@ -504,7 +505,7 @@ Stop a running simulation.
 - `simulation`: (string) Simulation tab name or id. Default: the last one.
 
 ### get_simulation_results
-Read the last result in detail. Always returns the summary. Options: stats (min/max/mean of every field, share of the surface under safety factor 1, 1.5, 2), hotspots (the N worst separate locations of a field), probe (values at given points: nearest surface node; fluid also samples the flow-speed slice). Fields: structural stress (von Mises, MPa), disp (mm), fos (safety factor, with failure mode); fluid pressure (Pa, gauge), slice speed (m/s).
+Read the last result in detail. Always returns the summary. Options: stats (min/max/mean of every field, share of the surface under safety factor 1, 1.5, 2), hotspots (the N worst separate locations of a field), probe (values at given points: nearest surface node; fluid also samples the flow-speed slice). Fields: structural stress (von Mises, MPa), disp (mm), fos (safety factor, with failure mode); fluid surface pressure (Pa, gauge), cp, shear (wall shear stress, Pa), yplus; fluid probes also sample the 3D flow (speed, velocity vector, pressure) anywhere around the part.
 
 - `simulation`: (string) Simulation tab name or id. Default: the last one.
 - `stats`: (boolean)
@@ -619,6 +620,20 @@ Expert fluid settings (all optional): angle_of_attack and yaw (deg), turbulence 
 "kEpsilon", "realizableKE", "laminar"), intensity (%), iterations, convergence, tunnel size
 (upstream, downstream, sides in part lengths), surface_level [min, max], wake, layers
 (boundary-layer cells), rho and nu (custom fluid), ref_area (mm²).
+
+Unsteady flow: fluid {"time": "transient", "end_time": 0.5} runs pimpleFoam (time-accurate):
+results add the force history over time, mean drag and lift over the second half, the vortex
+shedding frequency (Hz) and the Strouhal number. max_courant limits the time step.
+Raw OpenFOAM: fluid {"custom": {"controlDict": "...", "fvSchemes": "...", "fvSolution": "...",
+"snappyHexMeshDict": "...", "transportProperties": "..."}} appends entries to those files (later
+entries override), for anything Strata has no setting for.
+
+Airflow results: surface fields pressure (Pa), cp, shear (wall shear stress, Pa) and yplus; drag
+and lift history; and the 3D flow around the part (kept on a grid, fluid flow_detail
+low|medium|high). get_simulation_results probe [[x,y,z]] returns the air speed, velocity vector
+and pressure at any point; stats include the air-speed range. screenshot {"tab": "Simulation 1",
+"sim_view": {...}} shows a chosen view: a slice (axis, position 0-1, field speed|p|cp|ux|uy|uz|k|
+vorticity|q, arrows), streamlines, or a wake iso-surface; for strength {"field": "fos"}.
 
 Spinning parts (propellers, fans, rotors): fluid {"rotation": {"rpm": 8000, "axis": "z",
 "origin": [0, 0, 0]}} adds a rotating zone (moving reference frame). Results then include a

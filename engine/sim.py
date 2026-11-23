@@ -1042,6 +1042,10 @@ def _find_openfoam():
                 inst = {"kind": "native", "root": root, "bin": os.path.dirname(bins[0]), "version": os.path.basename(root)}
                 if native_runs(inst):
                     return inst
+    return find_wsl_openfoam()
+
+
+def find_wsl_openfoam():
     if os.name == "nt" and shutil.which("wsl"):
         try:
             r = subprocess.run(["wsl", "-e", "bash", "-lc", "ls -d /usr/lib/openfoam/openfoam*/etc/bashrc /opt/openfoam*/etc/bashrc "
@@ -1188,7 +1192,14 @@ FLUID_DEFAULTS = {
     "ref_area": None,            # mm2, for Cd/Cl (default: frontal area estimate)
     "ref_length": None,          # mm, for moment coefficients
     "rotation": None,            # {rpm, axis: 'x'|'y'|'z'|[x,y,z], origin: [mm], radius: mm, length: mm}
+    "time": "steady",            # steady (simpleFoam) | transient (pimpleFoam: vortex shedding, start-up flows)
+    "end_time": None,            # s, transient (default: the air passes the part about 15 times)
+    "max_courant": 1.0,          # transient time-step limit
+    "flow_detail": "medium",     # how finely the 3D flow is kept for viewing: low | medium | high
+    "custom": None,              # expert: raw OpenFOAM entries appended to {controlDict, fvSchemes, fvSolution, snappyHexMeshDict, transportProperties}
 }
+
+FLOW_GRID = {"low": 45000, "medium": 120000, "high": 320000}
 
 
 def fluid_settings(fl):
@@ -1403,17 +1414,28 @@ mergeTolerance 1e-6;
                   % (vec(rinfo["origin"]), vec(rinfo["axis"]), rinfo["omega"]))
     cut_n = side_dir
     cofr = rinfo["origin"] if rinfo else cen
-    foam_file(case, "system/controlDict", "dictionary", """application simpleFoam;
-startFrom latestTime;
-startTime 0;
-stopAt endTime;
-endTime %d;
-deltaT 1;
-writeControl timeStep;
-writeInterval %d;
-purgeWrite 1;
-writeFormat ascii;
-writePrecision 8;
+    transient = fl.get("time") == "transient"
+    Lpart = max(size)
+    if transient:
+        end_time = float(fl.get("end_time") or 15.0 * Lpart / max(U, 0.1))
+        dt0 = 0.2 * h / max(Uref, 0.1) / (2 ** lvl[1])
+        timing = ("application pimpleFoam;\nstartFrom latestTime;\nstartTime 0;\nstopAt endTime;\nendTime %.6g;\ndeltaT %.6g;\n"
+                  "adjustTimeStep yes;\nmaxCo %.4g;\nmaxDeltaT %.6g;\nwriteControl adjustableRunTime;\nwriteInterval %.6g;\npurgeWrite 1;\n"
+                  % (end_time, dt0, float(fl.get("max_courant") or 1.0), end_time / 50.0, end_time))
+    else:
+        end_time = iters
+        timing = ("application simpleFoam;\nstartFrom latestTime;\nstartTime 0;\nstopAt endTime;\nendTime %d;\ndeltaT 1;\n"
+                  "writeControl timeStep;\nwriteInterval %d;\npurgeWrite 1;\n" % (iters, iters))
+    wall_fos = "" if laminar else """    yPlus
+    {
+        type yPlus;
+        libs (fieldFunctionObjects);
+        writeControl writeTime;
+        log false;
+    }
+"""
+    foam_file(case, "system/controlDict", "dictionary", timing + """writeFormat ascii;
+writePrecision 7;
 timeFormat general;
 runTimeModifiable false;
 functions
@@ -1430,14 +1452,22 @@ functions
         rhoInf %.6g;
         CofR %s;
     }
-    surfaces
+    wallShearStress
+    {
+        type wallShearStress;
+        libs (fieldFunctionObjects);
+        patches (part);
+        writeControl writeTime;
+        log false;
+    }
+%s    surfaces
     {
         type surfaces;
         libs (sampling);
         writeControl onEnd;
         surfaceFormat vtk;
         formatOptions { vtk { legacy true; format ascii; } }
-        fields (p U);
+        fields (p U wallShearStress%s);
         interpolationScheme cellPoint;
         surfaces
         {
@@ -1446,25 +1476,43 @@ functions
         }
     }
 }
-""" % (iters, iters, medium["rho"], vec(cofr), vec(cen), vec(cut_n)))
-    foam_file(case, "system/fvSchemes", "dictionary", """ddtSchemes { default steadyState; }
+""" % (medium["rho"], vec(cofr), wall_fos, "" if laminar else " yPlus", vec(cen), vec(cut_n)))
+    foam_file(case, "system/fvSchemes", "dictionary", ("ddtSchemes { default Euler; }\n" if transient else "ddtSchemes { default steadyState; }\n") + """
 gradSchemes { default Gauss linear; grad(U) cellLimited Gauss linear 1; }
 divSchemes
 {
     default none;
-    div(phi,U) bounded Gauss linearUpwindV grad(U);
-    div(phi,k) bounded Gauss upwind;
-    div(phi,omega) bounded Gauss upwind;
-    div(phi,epsilon) bounded Gauss upwind;
+    div(phi,U) %sGauss linearUpwindV grad(U);
+    div(phi,k) %sGauss upwind;
+    div(phi,omega) %sGauss upwind;
+    div(phi,epsilon) %sGauss upwind;
     div((nuEff*dev2(T(grad(U))))) Gauss linear;
 }
 laplacianSchemes { default Gauss linear limited corrected 0.5; }
 interpolationSchemes { default linear; }
 snGradSchemes { default limited corrected 0.5; }
 wallDist { method meshWave; }
-""")
+""" % (("",) * 4 if transient else ("bounded ",) * 4))
     conv = float(fl["convergence"])
-    foam_file(case, "system/fvSolution", "dictionary", """solvers
+    if transient:
+        foam_file(case, "system/fvSolution", "dictionary", """solvers
+{
+    p { solver GAMG; smoother GaussSeidel; tolerance 1e-6; relTol 0.05; }
+    pFinal { $p; relTol 0; }
+    "(U|k|omega|epsilon)" { solver smoothSolver; smoother symGaussSeidel; tolerance 1e-7; relTol 0.1; }
+    "(U|k|omega|epsilon)Final" { $U; relTol 0; }
+}
+PIMPLE
+{
+    nOuterCorrectors 2;
+    nCorrectors 2;
+    nNonOrthogonalCorrectors 0;
+    momentumPredictor yes;
+}
+relaxationFactors { equations { ".*" 1; } }
+""")
+    else:
+        foam_file(case, "system/fvSolution", "dictionary", """solvers
 {
     p { solver GAMG; smoother GaussSeidel; tolerance 1e-7; relTol 0.05; }
     "(U|k|omega|epsilon)" { solver smoothSolver; smoother symGaussSeidel; tolerance 1e-8; relTol 0.1; }
@@ -1477,7 +1525,17 @@ SIMPLE
 }
 relaxationFactors { equations { U %s; ".*" 0.7; } fields { p 0.9; } }
 """ % (conv, conv / 10, conv / 10, "0.7" if rinfo else "0.9"))
+    # expert: raw OpenFOAM entries appended to the generated files (later entries win)
+    files = {"controlDict": "system/controlDict", "fvSchemes": "system/fvSchemes", "fvSolution": "system/fvSolution",
+             "snappyHexMeshDict": "system/snappyHexMeshDict", "transportProperties": "constant/transportProperties",
+             "blockMeshDict": "system/blockMeshDict"}
+    for key, txt in (fl.get("custom") or {}).items():
+        if txt and str(txt).strip() and key in files:
+            with open(os.path.join(case, files[key]), "a", newline="\n") as fh:
+                fh.write("\n// ---- entries added in Strata (expert settings)\n%s\n" % txt)
+    open(os.path.join(case, "case.foam"), "w").close()         # lets ParaView open the case directly
     return {"U": U, "d": d, "lift": lift_dir, "side": side_dir, "rho": medium["rho"], "L": L, "ax": ax, "rot": rinfo,
+            "transient": transient, "end_time": end_time, "bb": bb, "nu": nu, "detail": fl.get("flow_detail", "medium"),
             "ref_area": fl.get("ref_area"), "ref_length": fl.get("ref_length"), "cofr": cofr}
 
 
@@ -1621,16 +1679,29 @@ def _fluid(job, engine, req, inst=None):
             job.stage = "Snapping mesh to the part"
             job.progress = max(job.progress, 0.22)
     foam.run("snappyHexMesh", ["-overwrite"], snappy)
-    job.step("Solving flow (simpleFoam, up to %d iterations)" % iters, 0.27)
+    transient = info.get("transient")
+    app = "pimpleFoam" if transient else "simpleFoam"
+    endt = float(info.get("end_time") or iters)
+    job.step(("Solving flow over time (pimpleFoam, %.3g s of flow)" % endt) if transient else ("Solving flow (simpleFoam, up to %d iterations)" % iters), 0.27)
     job.series["residuals"] = {}
-    state = {"it": 0}
+    job.series["forces"] = {"drag": [], "lift": []}
+    state = {"it": 0, "t": 0.0}
 
     def solver(line):
-        m2 = re.match(r"^Time = (\d+)", line)
+        if 'Could not load "' in line:
+            state["libfail"] = True
+        m2 = re.match(r"^Time = ([0-9.eE+-]+)s?\s*$", line.strip())
         if m2:
-            state["it"] = int(m2.group(1))
+            try:
+                tv = float(m2.group(1))
+            except ValueError:
+                return
+            state["it"] += 1
+            state["t"] = tv
             job.live["iteration"] = state["it"]
-            job.progress = 0.27 + 0.68 * min(1.0, state["it"] / float(iters))
+            if transient:
+                job.live["flow_time"] = round(tv, 6)
+            job.progress = max(job.progress, 0.27 + 0.66 * min(1.0, tv / endt))
             return
         m2 = re.search(r"Solving for (\w+), Initial residual = ([0-9.eE+-]+)", line)
         if m2 and state["it"]:
@@ -1638,11 +1709,11 @@ def _fluid(job, engine, req, inst=None):
             if name in ("Uy", "Uz"):
                 return
             name = "U" if name == "Ux" else name
-            s = job.series["residuals"].setdefault(name, [])
-            if not s or s[-1][0] != state["it"]:
-                s.append([state["it"], float(m2.group(2))])
-                if len(s) > 400:
-                    del s[::2]
+            sr = job.series["residuals"].setdefault(name, [])
+            if not sr or sr[-1][0] != state["it"]:
+                sr.append([state["it"], float(m2.group(2))])
+                if len(sr) > 400:
+                    del sr[::2]
             return
         if "Sum of forces" in line or "Sum of moments" in line:
             state["forces"] = "forces" in line
@@ -1651,12 +1722,211 @@ def _fluid(job, engine, req, inst=None):
         if m2 and state["it"] and state.get("forces"):
             F = [float(x) for x in m2.group(1).split()]
             if len(F) == 3:
+                x = round(state["t"], 6) if transient else state["it"]
                 job.live["drag"] = vdot(F, info["d"])
+                for key, dvec in (("drag", info["d"]), ("lift", info["lift"])):
+                    ser = job.series["forces"][key]
+                    if not ser or ser[-1][0] != x:
+                        ser.append([x, round(vdot(F, dvec), 6)])
+                        if len(ser) > 400:
+                            del ser[::2]
         if "SIMPLE solution converged" in line:
             job.say("Converged at iteration %d" % state["it"])
-    foam.run("simpleFoam", [], solver)
-    job.step("Reading results", 0.96)
-    return fluid_results(job, case, info, solid)
+    foam.run(app, [], solver)
+    post = foam
+    if state.get("libfail") and inst["kind"] == "native":
+        # Smart App Control (or a partial install) can stop the Windows build loading its force / field
+        # libraries: the solve is fine, but forces, wall shear, y+ and the 3D flow would be missing.
+        # Finish those with OpenFOAM in WSL, and use WSL for the next runs (full force history).
+        winst = find_wsl_openfoam()
+        _NATIVE_OK[inst["bin"]] = False
+        BLOCKED[inst["bin"]] = "the Windows OpenFOAM build could not load its force and field libraries"
+        _FOAM_CACHE.update(t=0, v=None)
+        if winst:
+            job.say("The Windows OpenFOAM build could not load its force/field libraries; finishing the results with OpenFOAM in WSL (next runs use WSL)")
+            post = Foam(job, winst, case)
+            job.step("Forces, wall shear and y+ (OpenFOAM in WSL)", 0.93)
+            post.run(app, ["-postProcess", "-latestTime"], solver)
+        else:
+            job.say("The Windows OpenFOAM build could not load its force/field libraries, so forces and the 3D flow are missing. Installing OpenFOAM in WSL fixes this.")
+    job.step("Collecting the 3D flow for viewing", 0.94)
+    flow = None
+    try:
+        post.run("postProcess", ["-func", "writeCellCentres", "-latestTime"])
+        post.run("postProcess", ["-func", "writeCellVolumes", "-latestTime"])
+        flow = flow_grid(case, info, FLOW_GRID.get(info.get("detail") or "medium", FLOW_GRID["medium"]))
+        if flow:
+            job.say("3D flow kept on a %d x %d x %d grid (%.2f mm spacing)" % (tuple(flow["dims"]) + (flow["h"],)))
+    except FoamBlocked:
+        raise
+    except Exception as e:
+        traceback.print_exc()
+        job.say("Could not keep the 3D flow for viewing (%s); surface results only" % e)
+    job.step("Reading results", 0.97)
+    out = fluid_results(job, case, info, solid)
+    if flow:
+        out["flow"] = flow
+    return out
+
+
+def latest_time_dir(case):
+    best, bt = None, -1.0
+    for d in os.listdir(case):
+        try:
+            t = float(d)
+        except ValueError:
+            continue
+        if t > bt and os.path.isdir(os.path.join(case, d)):
+            best, bt = d, t
+    return os.path.join(case, best) if best else None
+
+
+def read_internal_field(path, ncomp):
+    """internalField of an ASCII OpenFOAM field file -> numpy array (n, ncomp) (or a single uniform value)."""
+    import numpy as np
+    with open(path, "r", errors="replace") as fh:
+        txt = fh.read()
+    i = txt.find("internalField")
+    if i < 0:
+        return None
+    m = re.match(r"internalField\s+uniform\s+(\([^)]*\)|[-+0-9.eE]+)", txt[i:])
+    if m:
+        v = np.array([float(x) for x in m.group(1).strip("()").split()])
+        return ("uniform", v)
+    m = re.match(r"internalField\s+nonuniform\s+List<\w+>\s*(\d+)\s*\(", txt[i:])
+    if not m:
+        return None
+    n = int(m.group(1))
+    start = i + m.end()
+    end = txt.find("\n)", start)
+    body = txt[start:end].replace("(", " ").replace(")", " ")
+    arr = np.array(body.split(), dtype=np.float64)
+    return arr.reshape(n, ncomp) if ncomp > 1 else arr.reshape(n, 1)
+
+
+def flow_grid(case, info, target):
+    """Resample the solved cell fields onto a regular grid around the part, for streamlines, slices,
+    arrows and iso-surfaces in the window. Cells bigger than a grid step fill every grid point they cover;
+    grid points inside the part (no cells) are NaN."""
+    import base64
+    import numpy as np
+    td = latest_time_dir(case)
+    if not td:
+        return None
+    need = {"C": 3, "V": 1, "U": 3, "p": 1}
+    data = {}
+    for name, nc in need.items():
+        path = os.path.join(td, name)
+        if not os.path.exists(path):
+            if name == "V":
+                continue
+            return None
+        data[name] = read_internal_field(path, nc)
+    for opt in ("k", "nut", "wallShearStress"):
+        path = os.path.join(td, opt)
+        if opt in ("k", "nut") and os.path.exists(path):
+            data[opt] = read_internal_field(path, 1)
+    C = data["C"]
+    if not isinstance(C, np.ndarray):
+        return None
+    n = C.shape[0]
+
+    def full(v, nc):
+        if isinstance(v, tuple):
+            return np.tile(v[1].reshape(1, -1)[:, :nc], (n, 1))
+        return v
+    U = full(data["U"], 3)
+    P = full(data["p"], 1)[:, 0] * info["rho"]
+    K = full(data["k"], 1)[:, 0] if "k" in data else None
+    V = full(data["V"], 1)[:, 0] if "V" in data else None
+    size = np.cbrt(V) if V is not None else np.full(n, 1e-9)
+    bb = info["bb"]
+    L = max(bb[3] - bb[0], bb[4] - bb[1], bb[5] - bb[2])
+    if info.get("rot"):
+        L = max(L, 2 * info["rot"]["radius"])
+    d = info["d"]
+    lo = np.array(bb[:3]) - 0.6 * L
+    hi = np.array(bb[3:]) + 0.6 * L
+    for k in range(3):                         # more room downstream for the wake
+        if d[k] > 0.3:
+            hi[k] += 1.8 * L * d[k]
+        elif d[k] < -0.3:
+            lo[k] += 1.8 * L * d[k]
+    ext = hi - lo
+    h = float(np.cbrt(ext.prod() / target))
+    dims = np.maximum(np.ceil(ext / h).astype(int), 2)
+    N = int(dims.prod())
+    # covered voxel range per cell
+    o = lo
+    i0 = np.ceil((C - size[:, None] / 2 - o) / h - 0.5).astype(int)
+    i1 = np.floor((C + size[:, None] / 2 - o) / h - 0.5).astype(int)
+    near = np.floor((C - o) / h).astype(int)
+    small = i1 < i0
+    i0 = np.where(small, near, i0)
+    i1 = np.where(small, near, i1)
+    keep = np.all((i1 >= 0) & (i0 < dims), axis=1)
+    i0, i1 = np.clip(i0[keep], 0, dims - 1), np.clip(i1[keep], 0, dims - 1)
+    vals = [U[keep, 0], U[keep, 1], U[keep, 2], P[keep]] + ([K[keep]] if K is not None else [])
+    span = np.clip((i1 - i0 + 1).max(axis=1), 1, 14)
+    acc = np.zeros((len(vals), N))
+    cnt = np.zeros(N)
+    vsize = np.zeros(N)                         # size of the cells filling each voxel (for smoothing)
+    for m in np.unique(span):
+        sel = np.where(span == m)[0]
+        a0, a1 = i0[sel], i1[sel]
+        for dx in range(m):
+            for dy in range(m):
+                for dz in range(m):
+                    ix = a0 + np.array([dx, dy, dz])
+                    ok = np.all(ix <= a1, axis=1)
+                    if not ok.any():
+                        continue
+                    flat = (ix[ok, 0] * dims[1] + ix[ok, 1]) * dims[2] + ix[ok, 2]
+                    cnt += np.bincount(flat, minlength=N)
+                    vsize += np.bincount(flat, weights=size[keep][sel][ok], minlength=N)
+                    for q, v in enumerate(vals):
+                        acc[q] += np.bincount(flat, weights=v[sel][ok], minlength=N)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        grid = acc / cnt
+    grid[:, cnt == 0] = np.nan
+    grid = smooth_flow_grid(grid, cnt > 0, vsize / np.maximum(cnt, 1) / h, dims)
+    enc = lambda a: base64.b64encode(np.ascontiguousarray(a, dtype=np.float32).tobytes()).decode()
+    fields = {"U": enc(grid[0:3].T.reshape(-1)), "p": enc(grid[3])}
+    if K is not None:
+        fields["k"] = enc(grid[4])
+    return {"origin": [round(float(v) * 1000, 4) for v in (o + h / 2)], "h": round(h * 1000, 5), "dims": [int(v) for v in dims],
+            "order": "x,y,z (z fastest)", "fields": fields, "Uinf": info["U"], "dir": [float(v) for v in info["d"]],
+            "rho": info["rho"]}
+
+
+def smooth_flow_grid(grid, valid, rel, dims):
+    """Big mesh cells fill many voxels with one value, which looks blocky. Blur those regions with a
+    masked box filter, more passes where the cells are bigger; fine cells near the part stay sharp."""
+    import numpy as np
+    passes = int(min(6, np.ceil(rel[valid].max() if valid.any() else 0) - 1))
+    if passes < 1:
+        return grid
+    F = grid.shape[0]
+    g = np.where(valid[None, :], grid, 0.0).reshape(F, *dims)
+    w = valid.astype(float).reshape(dims)
+    relg = rel.reshape(dims)
+    for k in range(passes):
+        gs, ws = g * w, w.copy()
+        for ax in range(3):
+            def box(a, axis):
+                pad = [(0, 0)] * a.ndim
+                pad[axis] = (1, 1)
+                b = np.pad(a, pad)
+                sl = lambda s0: tuple(slice(s0, s0 + a.shape[axis]) if i == axis else slice(None) for i in range(a.ndim))
+                return b[sl(0)] + b[sl(1)] + b[sl(2)]
+            gs, ws = box(gs, ax + 1), box(ws, ax)
+        upd = (relg > k + 1.2) & (w > 0)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            blurred = gs / np.maximum(ws, 1e-12)
+        g = np.where(upd[None], blurred, g)
+    out = g.reshape(F, -1)
+    out[:, ~valid] = np.nan
+    return out
 
 
 def fluid_results(job, case, info, solid):
@@ -1667,14 +1937,28 @@ def fluid_results(job, case, info, solid):
     last = lambda fs: max(fs, key=lambda f: float(os.path.basename(os.path.dirname(f)) or 0)) if fs else None
     rho = info["rho"]
     out = {"kind": "fluid", "verts": [], "tris": [], "disp": None, "fields": {}, "slice": None}
-    pf = last([f for f in part_files if "_p" in os.path.basename(f) or os.path.basename(f) == "partSurface.vtk"])
-    if pf:
+    # every field written on the part (one file per field, or all in one file, depending on the version)
+    lastdir = os.path.dirname(last(part_files)) if part_files else None
+    qinf = 0.5 * info["U"] ** 2
+    for pf in sorted(f for f in part_files if os.path.dirname(f) == lastdir):
         pts, polys, fields = read_vtk_legacy(pf)
+        if not out["verts"]:
+            out["verts"] = [round(v * 1000.0, 4) for v in pts]
+            out["tris"] = [i for t in polys for i in t]
+        elif len(pts) != len(out["verts"]):
+            continue
         p = point_field(pts, polys, fields, "p", 1)
-        out["verts"] = [round(v * 1000.0, 4) for v in pts]
-        out["tris"] = [i for t in polys for i in t]
-        if p:
+        if p and "pressure" not in out["fields"]:
             out["fields"]["pressure"] = [round(v * rho, 3) for v in p[1]]
+            if qinf > 0:
+                out["fields"]["cp"] = [round(v / qinf, 4) for v in p[1]]
+        w = point_field(pts, polys, fields, "wallShearStress", 3)
+        if w and "shear" not in out["fields"]:
+            vv = w[1]
+            out["fields"]["shear"] = [round(math.sqrt(vv[3 * i] ** 2 + vv[3 * i + 1] ** 2 + vv[3 * i + 2] ** 2) * rho, 5) for i in range(len(vv) // 3)]
+        y = point_field(pts, polys, fields, "yPlus", 1)
+        if y and "yplus" not in out["fields"]:
+            out["fields"]["yplus"] = [round(v, 3) for v in y[1]]
     sf = last([f for f in slice_files if "_U" in os.path.basename(f) or os.path.basename(f) == "slice.vtk"])
     if sf:
         pts, polys, fields = read_vtk_legacy(sf)
@@ -1683,6 +1967,7 @@ def fluid_results(job, case, info, solid):
             sp = [math.sqrt(u[1][3 * i] ** 2 + u[1][3 * i + 1] ** 2 + u[1][3 * i + 2] ** 2) for i in range(len(u[1]) // 3)]
             out["slice"] = {"verts": [round(v * 1000.0, 4) for v in pts], "tris": [i for t in polys for i in t], "fields": {"speed": [round(v, 4) for v in sp]}}
     F = M = None
+    hist = None
     for path in sorted(glob.glob(os.path.join(case, "postProcessing", "forces", "*", "*.dat"))):
         base = os.path.basename(path)
         if "force" in base or "moment" in base:
@@ -1694,6 +1979,12 @@ def fluid_results(job, case, info, solid):
                     M = nums[1:4]
                 else:
                     F = nums[1:4]
+                    step = max(1, len(rows) // 600)
+                    hist = []
+                    for r_ in rows[::step]:
+                        nn = [float(x) for x in re.findall(r"[-+0-9.eE]+", r_)]
+                        if len(nn) >= 4:
+                            hist.append((nn[0], nn[1:4]))
     if F is None:
         F = [0.0, 0.0, 0.0]
     if M is None:
@@ -1716,6 +2007,24 @@ def fluid_results(job, case, info, solid):
                       "speed": info["U"], "cells": job.live.get("cells"), "iterations": job.live.get("iteration"),
                       "time": round(time.time() - job.t0, 1), "maxPressure": max(out["fields"].get("pressure") or [0]),
                       "minPressure": min(out["fields"].get("pressure") or [0])}
+    if hist:
+        out["history"] = {"x": [round(h_[0], 6) for h_ in hist], "drag": [round(vdot(h_[1], info["d"]), 6) for h_ in hist],
+                          "lift": [round(vdot(h_[1], info["lift"]), 6) for h_ in hist], "unit": "s" if info.get("transient") else "iteration"}
+        if info.get("transient") and len(hist) > 20:
+            # mean forces over the second half, and the dominant lift frequency (vortex shedding)
+            half = hist[len(hist) // 2:]
+            ts = [h_[0] for h_ in half]
+            ls = [vdot(h_[1], info["lift"]) for h_ in half]
+            out["summary_extra"] = {"meanDrag": round(sum(vdot(h_[1], info["d"]) for h_ in half) / len(half), 5),
+                                    "meanLift": round(sum(ls) / len(ls), 5), "liftAmplitude": round((max(ls) - min(ls)) / 2, 5)}
+            mean = sum(ls) / len(ls)
+            crossings = [ts[i] for i in range(1, len(ls)) if (ls[i - 1] - mean) < 0 <= (ls[i] - mean)]
+            if len(crossings) >= 3:
+                f = (len(crossings) - 1) / (crossings[-1] - crossings[0])
+                out["summary_extra"]["sheddingHz"] = round(f, 4)
+                Lc = min((info["bb"][k + 3] - info["bb"][k]) for k in range(3) if abs(info["d"][k]) < 0.9) if info["U"] > 0 else 0
+                if info["U"] > 0 and Lc > 0:
+                    out["summary_extra"]["strouhal"] = round(f * Lc / info["U"], 4)
     rot = info.get("rot")
     if rot:   # propeller / fan / rotor performance
         ax_ = rot["axis"]
@@ -1737,9 +2046,52 @@ def fluid_results(job, case, info, solid):
         if power > 0 and thrust > 0:
             rs["figure_of_merit"] = round(thrust ** 1.5 / (power * math.sqrt(2 * rho * A)), 4)
         out["summary"]["rotor"] = rs
+    out["summary"].update(out.pop("summary_extra", None) or {})
+    if info.get("transient"):
+        out["summary"]["flowTime"] = info.get("end_time")
     if not out["verts"]:
         raise RuntimeError("OpenFOAM finished but wrote no surface results (see %s)" % case)
+    out["case"] = case
     return out
+
+
+def mock_flow_grid(lo, hi, d, U, rho):
+    """Preview engine: potential flow around an ellipsoid the size of the part, with a wake."""
+    import base64
+    import struct
+    L = max(hi[k] - lo[k] for k in range(3)) or 1.0
+    glo = [lo[k] - 0.6 * L + min(0.0, 1.8 * L * d[k]) for k in range(3)]
+    ghi = [hi[k] + 0.6 * L + max(0.0, 1.8 * L * d[k]) for k in range(3)]
+    h = (((ghi[0] - glo[0]) * (ghi[1] - glo[1]) * (ghi[2] - glo[2])) / 30000.0) ** (1 / 3.0)
+    dims = [max(2, int(math.ceil((ghi[k] - glo[k]) / h))) for k in range(3)]
+    cen = [(lo[k] + hi[k]) / 2 for k in range(3)]
+    ax = [max((hi[k] - lo[k]) / 2, 1e-6) for k in range(3)]
+    Uv, Pv = [], []
+    for i in range(dims[0]):
+        for j in range(dims[1]):
+            for k in range(dims[2]):
+                pnt = [glo[0] + (i + 0.5) * h, glo[1] + (j + 0.5) * h, glo[2] + (k + 0.5) * h]
+                rel = [(pnt[m] - cen[m]) / ax[m] for m in range(3)]
+                r2 = sum(v * v for v in rel)
+                if r2 < 1.0:
+                    Uv += [float("nan")] * 3
+                    Pv.append(float("nan"))
+                    continue
+                r = math.sqrt(r2)
+                ud = vdot(rel, d) / r
+                # sphere potential flow: u = U d + U/(2 r^3) (3 (d.r) r - d)  (r in radii)
+                f = 0.5 / (r ** 3)
+                u = [U * (d[m] + f * (3 * ud * rel[m] / r - d[m])) for m in range(3)]
+                if ud > 0:   # wake behind the body
+                    side2 = r2 - (ud * r) ** 2
+                    w = math.exp(-side2 * 1.5) * min(1.0, ud * r) * 0.75
+                    u = [u[m] * (1 - w) for m in range(3)]
+                sp2 = sum(v * v for v in u)
+                Uv += u
+                Pv.append(0.5 * rho * (U * U - sp2))
+    pack = lambda a: base64.b64encode(struct.pack("<%df" % len(a), *a)).decode()
+    return {"origin": [glo[k] + h / 2 for k in range(3)], "h": h, "dims": dims, "order": "x,y,z (z fastest)",
+            "fields": {"U": pack(Uv), "p": pack(Pv)}, "Uinf": U, "dir": d, "rho": rho, "approximate": True}
 
 
 def fluid_mock(job, engine, req):
@@ -1798,7 +2150,12 @@ def fluid_mock(job, engine, req):
             area *= (hi[k] - lo[k])
     drag = 0.9 * q * area * 0.85e-6
     job.step("Preview result ready", 0.95)
-    return {"kind": "fluid", "verts": verts, "tris": tris, "disp": None, "fields": {"pressure": pres},
+    flow = mock_flow_grid(lo, hi, d, U, rho)
+    hist = {"x": list(range(1, 101)), "drag": [round(drag * (1 + 0.5 * math.exp(-i / 15.0) * math.cos(i / 3.0)), 6) for i in range(1, 101)],
+            "lift": [round(0.1 * drag * math.exp(-i / 20.0) * math.sin(i / 2.0), 6) for i in range(1, 101)], "unit": "iteration"}
+    return {"kind": "fluid", "verts": verts, "tris": tris, "disp": None,
+            "fields": {"pressure": pres, "cp": [v / q for v in pres] if q else pres, "shear": [abs(v) * 0.002 for v in pres]},
+            "flow": flow, "history": hist,
             "slice": {"verts": sv, "tris": st, "fields": {"speed": ss}},
             "summary": {"drag": round(drag, 5), "lift": 0.0, "side": 0.0, "cd": 0.9, "area": round(area * 0.85, 2), "speed": U,
                         "cells": None, "time": round(time.time() - job.t0, 1), "approximate": True,
@@ -1888,6 +2245,24 @@ def dev_copy(q):
         shutil.copy2(os.path.join(src, f), os.path.join(dst, f))
         out.append(f)
     return out
+
+
+def dev_copytree(q):
+    """Copy a folder tree (skipping big mesh/time data unless all=1) for inspection."""
+    src, dst = os.path.expandvars(q.get("src", "")), os.path.expandvars(q.get("dst", ""))
+    big = q.get("all") == "1"
+    n = 0
+    for root, dirs, files in os.walk(src):
+        rel = os.path.relpath(root, src)
+        if not big and (rel.startswith("processor") or "polyMesh" in rel):
+            continue
+        os.makedirs(os.path.join(dst, rel), exist_ok=True)
+        for f in files:
+            fp = os.path.join(root, f)
+            if big or os.path.getsize(fp) < 3_000_000:
+                shutil.copy2(fp, os.path.join(dst, rel, f))
+                n += 1
+    return n
 
 
 def dev_imports(q):

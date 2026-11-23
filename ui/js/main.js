@@ -11,7 +11,8 @@ import { vp } from './viewport.js';
 import { icons } from './icons.js';
 import { api, clone, contextMenu, el, ico, modal, prompt, toast, uid } from './util.js';
 import { loadSlicers, startInsert, startTransform } from './actions.js';
-import { adoptSimJobs, loadSimCatalog, newSimTab, refreshSimViewport, simAction, simHover } from './simulation.js';
+import { clearFlow } from './flowviz.js';
+import { adoptSimJobs, setSimView, loadSimCatalog, newSimTab, refreshSimViewport, simAction, simHover } from './simulation.js';
 import { activeMateDialog, assemblyHandlers, bakePlacements, connectorFromHit, drawConnectors, solveAssembly, startMate } from './assembly.js';
 
 // ------------------------------------------------------------ mode helpers
@@ -33,7 +34,7 @@ function refreshToolbar() {
 let firstFit = true;
 function refreshViewport() {
   const t = activeTab();
-  if (t.type !== 'simulation') document.getElementById('simLegend')?.remove();
+  if (t.type !== 'simulation') { document.getElementById('simLegend')?.remove(); clearFlow(); }
   if (t.type === 'assembly') { vp.setSimResult(null); vp.setSimGlyphs([]); refreshAssembly(t); return; }
   if (vp.handlers === asmHandlers) vp.handlers = null;
   if (t.type === 'simulation') { refreshSimViewport(t); return; }
@@ -650,6 +651,7 @@ async function answerShot(req) {
       switchTab(req.tab);
       await new Promise((r) => setTimeout(r, 900));
     }
+    if (req.simView && activeTab().type === 'simulation') { setSimView(req.simView); app.emit('simjob'); await new Promise((r) => setTimeout(r, 400)); }
     const st = activeTab();
     if (st.type === 'partStudio' && !app.results[st.id]) await regenStudio(st);
     const saved = { q: vp.camera.quaternion.clone(), t: vp.target.clone(), h: vp.viewHeight, z: vp.camera.zoom };
