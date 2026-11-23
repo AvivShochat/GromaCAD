@@ -95,7 +95,8 @@ const latest = {};
 export async function regenStudio(st, { features, rollback, preview = false } = {}) {
   const my = ++seq;
   latest[st.id + (preview ? ':p' : '')] = my;
-  const body = { features: engineFeatures(features || st.features), rollback: rollback ?? rollbackIndex(st) };
+  const body = { features: engineFeatures(features || st.features), rollback: rollback ?? rollbackIndex(st),
+    key: `${app.clientId}|${st.id}${preview ? ':p' : ''}`, seq: my };   // the engine skips rebuilds a newer one replaced
   app.emit('busy', true);
   try {
     const res = await api('/api/regen', body);

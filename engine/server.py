@@ -103,7 +103,17 @@ def read_doc(name):
         return json.load(fh)
 
 
+REGEN_LOCK = threading.Lock()
+REGEN_LATEST = {}     # window + Part Studio -> newest rebuild request number
+DOC_LOCK = threading.RLock()   # document files (not the geometry engine: saving never waits for a rebuild)
+
+
 def write_doc(name, doc, writer):
+    with DOC_LOCK:
+        return _write_doc(name, doc, writer)
+
+
+def _write_doc(name, doc, writer):
     os.makedirs(DOC_DIR, exist_ok=True)
     p = doc_file(name)
     tmp = p + ".%d.tmp" % threading.get_ident()
@@ -710,7 +720,14 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if u.path == "/api/regen":
                 req = self.read_json()
+                key, seq = req.get("key"), req.get("seq")
+                if key is not None and seq is not None:
+                    with REGEN_LOCK:
+                        REGEN_LATEST[key] = max(REGEN_LATEST.get(key, -1), seq)
                 with ENGINE_LOCK:
+                    # a newer rebuild of the same Part Studio arrived while this one waited: skip the work
+                    if key is not None and seq is not None and REGEN_LATEST.get(key, -1) > seq:
+                        return self.send_json({"stale": True, "parts": [], "sketches": [], "planes": [], "errors": {}, "engine": ENGINE_NAME})
                     res = engine.regenerate(req.get("features", []), req.get("rollback"))
                 res["engine"] = ENGINE_NAME
                 return self.send_json(res)
@@ -719,7 +736,7 @@ class Handler(BaseHTTPRequestHandler):
                 name = (q.get("name") or ["Untitled"])[0]
                 client = (q.get("client") or ["ui"])[0]
                 base = q.get("base")
-                with ENGINE_LOCK:
+                with DOC_LOCK:
                     cur = DOC_REV.get(name) if os.path.exists(doc_file(name)) else None
                     # the window was editing an older copy than an agent just wrote: don't clobber it
                     if base is not None and cur and cur["writer"] != client and int(base[0]) < cur["rev"]:
