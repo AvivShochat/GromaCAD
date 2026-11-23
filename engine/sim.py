@@ -822,8 +822,12 @@ class Foam:
             libs = [lib, pst] + [d for d in glob_dirs(lib) if os.path.basename(d) not in ("mpi", "dummy", "msmpi", "sys-mpi")]
             third = [d for d in glob(os.path.join(os.path.dirname(root), "ThirdParty-*", "platforms", "*", "lib"))]
             msys = root.split(os.sep + "home" + os.sep)[0] if (os.sep + "msys64" + os.sep) in root else None
-            rt = [os.path.join(msys, "mingw64", "bin"), os.path.join(msys, "usr", "bin")] if msys else []
-            extra = [inst["bin"]] + libs + third + [d for d in rt if os.path.isdir(d)]
+            rt = [os.path.join(msys, "mingw64", "bin")] if msys else []
+            # Microsoft MPI runtime: a system install, or msmpi.dll unpacked next to OpenFOAM (no admin needed)
+            mpi = [p for p in (os.path.join(os.path.expandvars("%USERPROFILE%"), "OpenFOAM", "msmpi"),
+                               os.path.join(os.path.dirname(msys) if msys else root, "msmpi"),
+                               os.path.expandvars(r"%ProgramFiles%\Microsoft MPI\Bin")) if os.path.isdir(p)]
+            extra = [inst["bin"]] + libs + third + mpi + [d for d in rt if os.path.isdir(d)]
             self.env = dict(os.environ, WM_PROJECT_DIR=root, WM_PROJECT="OpenFOAM", WM_PROJECT_VERSION=inst.get("version", ""),
                             FOAM_ETC=os.path.join(root, "etc"), FOAM_SIGFPE="false",
                             PATH=os.pathsep.join(extra + [os.environ.get("PATH", "")]))
@@ -1389,6 +1393,14 @@ def pe_imports(path):
         out.append(d[q:d.index(b"\0", q)].decode())
         p += 20
     return out
+
+
+def dev_kill(q):
+    name = q.get("name", "")
+    if not re.match(r"^[\w.-]+\.exe$", name):
+        return "bad name"
+    r = subprocess.run(["taskkill", "/F", "/IM", name], capture_output=True, creationflags=0x08000000)
+    return (r.stdout + r.stderr).decode("utf-8", "ignore")
 
 
 def dev_imports(q):
