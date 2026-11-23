@@ -1063,9 +1063,35 @@ _NATIVE_OK = {}
 BLOCKED = {}
 
 
+def _native_note():
+    return os.path.join(tempfile.gettempdir(), "strata-sim", "native-openfoam-unusable.txt")
+
+
+def mark_native_unusable(inst, why):
+    """Remember (across engine restarts) that this Windows build can't do a full run here."""
+    _NATIVE_OK[inst["bin"]] = False
+    BLOCKED[inst["bin"]] = why
+    try:
+        os.makedirs(os.path.dirname(_native_note()), exist_ok=True)
+        with open(_native_note(), "a", encoding="utf-8") as fh:
+            fh.write("%s\t%s\n" % (inst["bin"], why))
+    except OSError:
+        pass
+
+
 def native_runs(inst):
     """The Windows build only counts if its programs start (Smart App Control blocks unsigned ones)."""
     key = inst["bin"]
+    if key not in _NATIVE_OK and shutil.which("wsl"):
+        try:
+            with open(_native_note(), encoding="utf-8") as fh:
+                for line in fh:
+                    b, _, why = line.rstrip("\n").partition("\t")
+                    if b == key:
+                        _NATIVE_OK[key] = False
+                        BLOCKED[key] = why
+        except OSError:
+            pass
     if key not in _NATIVE_OK:
         class J:
             cancelled = False
@@ -1199,7 +1225,7 @@ FLUID_DEFAULTS = {
     "custom": None,              # expert: raw OpenFOAM entries appended to {controlDict, fvSchemes, fvSolution, snappyHexMeshDict, transportProperties}
 }
 
-FLOW_GRID = {"low": 45000, "medium": 120000, "high": 320000}
+FLOW_GRID = {"low": 90000, "medium": 260000, "high": 700000}
 
 
 def fluid_settings(fl):
@@ -1213,7 +1239,7 @@ def rot_toward(d, other, deg):
     return unit([d[i] * math.cos(a) + other[i] * math.sin(a) for i in range(3)])
 
 
-def fluid_case(case, stl_name, bb, fl, iters):
+def fluid_case(case, stl_name, bb, fl, iters, thick=None, area=None):
     """Write a wind-tunnel case. bb: part bounding box in metres [x0,y0,z0,x1,y1,z1]."""
     fl = fluid_settings(fl)
     medium = dict(FLUIDS.get(fl["medium"], FLUIDS["air"]))
@@ -1254,6 +1280,21 @@ def fluid_case(case, stl_name, bb, fl, iters):
     n = [max(4, int(round((hi[i] - lo[i]) / h))) for i in range(3)]
     lvl = tuple(int(v) for v in fl["surface_level"]) if fl.get("surface_level") else \
         {"coarse": (2, 3), "medium": (3, 4), "fine": (4, 5)}.get(fl["quality"], (3, 4))
+    wake_lvl = max(1, lvl[0] - 1)
+    if not fl.get("surface_level") and thick and area:
+        # thin parts (tubes, blades, sheets) need cells several times smaller than their thickness,
+        # within a budget of cells on the surface so big parts don't explode the mesh
+        per, budget = {"coarse": (4, 12000), "medium": (6, 35000), "fine": (10, 110000)}.get(fl["quality"], (6, 35000))
+        cs = max(thick / per, math.sqrt(area / budget))
+        need = int(math.ceil(math.log2(max(h / cs, 1.0))))
+        need = min(max(need, lvl[0]), 8)
+        lvl = (need, need + 1 if need < 8 else need)
+        # the wake box: cells about L/40 (coarse L/25, fine L/60), capped by a cell budget
+        per_w, budget_w = {"coarse": (25, 40000), "medium": (40, 110000), "fine": (60, 300000)}.get(fl["quality"], (40, 110000))
+        wake_lvl = max(1, min(int(round(math.log2(max(h / (L / per_w), 1.0)))), lvl[0] - 1))
+        wvol = (L * 0.8 + L) * (L * 0.8 + size[(ax + 1) % 3]) * (L * 0.8 + size[(ax + 2) % 3]) + 2.5 * L * L * L
+        while wake_lvl > 1 and wvol / (h / 2 ** wake_lvl) ** 3 > budget_w:
+            wake_lvl -= 1
 
     # rotating zone (MRF) for propellers, fans and rotors
     rot = fl.get("rotation") or None
@@ -1321,7 +1362,7 @@ def fluid_case(case, stl_name, bb, fl, iters):
     regions = ""
     if fl["wake"]:
         geom += "    wake { type searchableBox; min %s; max %s; }\n" % (vec(wlo), vec(whi))
-        regions += "wake { mode inside; levels ((1E15 %d)); } " % max(1, lvl[0] - 1)
+        regions += "wake { mode inside; levels ((1E15 %d)); } " % wake_lvl
     if rinfo:
         geom += "    rotor { type searchableCylinder; point1 %s; point2 %s; radius %.9g; }\n" % (vec(p1), vec(p2), rinfo["radius"])
         surfs += " rotor { level (%d %d); faceZone rotor; cellZone rotor; cellZoneInside inside; }" % (max(1, lvl[0] - 1), max(1, lvl[0] - 1))
@@ -1536,7 +1577,8 @@ relaxationFactors { equations { U %s; ".*" 0.7; } fields { p 0.9; } }
     open(os.path.join(case, "case.foam"), "w").close()         # lets ParaView open the case directly
     return {"U": U, "d": d, "lift": lift_dir, "side": side_dir, "rho": medium["rho"], "L": L, "ax": ax, "rot": rinfo,
             "transient": transient, "end_time": end_time, "bb": bb, "nu": nu, "detail": fl.get("flow_detail", "medium"),
-            "ref_area": fl.get("ref_area"), "ref_length": fl.get("ref_length"), "cofr": cofr}
+            "ref_area": fl.get("ref_area"), "ref_length": fl.get("ref_length"), "cofr": cofr,
+            "levels": [lvl[0], lvl[1], h / 2 ** lvl[0] * 1000.0, wake_lvl], "thick": thick}
 
 
 def read_vtk_legacy(path):
@@ -1659,7 +1701,14 @@ def _fluid(job, engine, req, inst=None):
     iters = int(fl.get("iterations") or {"coarse": 300, "medium": 500, "fine": 900}.get(fl.get("quality", "medium"), 500))
     if (fl.get("rotation") or {}).get("rpm") and not fl.get("iterations"):
         iters = int(iters * 1.6)          # rotating zones converge more slowly
-    info = fluid_case(case, "part.stl", bb, fl, iters)
+    try:
+        thick_m = 4.0 * m.Volume / max(m.Area, 1e-18) if m.Volume > 0 else None   # tube: its diameter; plate: twice its thickness
+        area_m2 = m.Area
+    except Exception:
+        thick_m = area_m2 = None
+    info = fluid_case(case, "part.stl", bb, fl, iters, thick_m, area_m2)
+    if info.get("levels"):
+        job.say("Mesh refinement at the part: level %d-%d (cells about %.2f mm), wake level %d" % tuple(info["levels"]))
     if info.get("rot"):
         job.say("Rotating zone: %.0f rpm about %s, radius %.1f mm" % (info["rot"]["rpm"], info["rot"]["axis"], info["rot"]["radius"] * 1000))
     job.live.update(folder=case, openfoam=inst.get("version"), engine=inst["kind"])
@@ -1739,8 +1788,8 @@ def _fluid(job, engine, req, inst=None):
         # libraries: the solve is fine, but forces, wall shear, y+ and the 3D flow would be missing.
         # Finish those with OpenFOAM in WSL, and use WSL for the next runs (full force history).
         winst = find_wsl_openfoam()
-        _NATIVE_OK[inst["bin"]] = False
-        BLOCKED[inst["bin"]] = "the Windows OpenFOAM build could not load its force and field libraries"
+        if winst:
+            mark_native_unusable(inst, "the Windows OpenFOAM build could not load its force and field libraries")
         _FOAM_CACHE.update(t=0, v=None)
         if winst:
             job.say("The Windows OpenFOAM build could not load its force/field libraries; finishing the results with OpenFOAM in WSL (next runs use WSL)")
@@ -1756,7 +1805,8 @@ def _fluid(job, engine, req, inst=None):
         post.run("postProcess", ["-func", "writeCellVolumes", "-latestTime"])
         flow = flow_grid(case, info, FLOW_GRID.get(info.get("detail") or "medium", FLOW_GRID["medium"]))
         if flow:
-            job.say("3D flow kept on a %d x %d x %d grid (%.2f mm spacing)" % (tuple(flow["dims"]) + (flow["h"],)))
+            job.say("3D flow kept on a %d x %d x %d grid (%.2f mm spacing)%s" % (tuple(flow["dims"]) + (flow["h"],) + (
+                (", %.2f mm close to the part" % flow["fine"]["h"]) if flow.get("fine") else "",)))
     except FoamBlocked:
         raise
     except Exception as e:
@@ -1764,9 +1814,52 @@ def _fluid(job, engine, req, inst=None):
         job.say("Could not keep the 3D flow for viewing (%s); surface results only" % e)
     job.step("Reading results", 0.97)
     out = fluid_results(job, case, info, solid)
+    try:
+        remap_surface(out, solid)
+    except Exception:
+        traceback.print_exc()
     if flow:
         out["flow"] = flow
     return out
+
+
+def remap_surface(out, solid, k=4):
+    """Show the surface results on the part's own smooth shape instead of the CFD mesh surface
+    (snapped to the part, but jagged where cells are coarse): each display vertex takes an
+    inverse-distance average of the nearest CFD surface points."""
+    import MeshPart
+    import numpy as np
+    if not out.get("verts") or not out.get("fields"):
+        return
+    src = np.array(out["verts"], dtype=np.float64).reshape(-1, 3)
+    if len(src) < k:
+        return
+    diag = solid.BoundBox.DiagonalLength
+    mesh = MeshPart.meshFromShape(Shape=solid, LinearDeflection=max(diag / 1500.0, 0.005), AngularDeflection=0.2)
+    pts, faces = mesh.Topology
+    P = np.array([[p.x, p.y, p.z] for p in pts], dtype=np.float64)
+    if len(P) == 0:
+        return
+    vals = {name: np.array(v, dtype=np.float64) for name, v in out["fields"].items() if len(v) == len(src)}
+    idx = np.zeros((len(P), k), dtype=np.int64)
+    dist = np.zeros((len(P), k))
+    s2 = (src ** 2).sum(1)
+    chunk = max(64, int(4e6 // len(src)))
+    for a in range(0, len(P), chunk):
+        q = P[a:a + chunk]
+        d2 = (q ** 2).sum(1)[:, None] + s2[None, :] - 2 * q @ src.T
+        nn = np.argpartition(d2, k - 1, axis=1)[:, :k]
+        idx[a:a + chunk] = nn
+        dist[a:a + chunk] = np.sqrt(np.maximum(np.take_along_axis(d2, nn, 1), 0))
+    w = 1.0 / np.maximum(dist, 1e-6 * diag) ** 2
+    w /= w.sum(1, keepdims=True)
+    fields = {}
+    for name, v in vals.items():
+        nv = (v[idx] * w).sum(1)
+        fields[name] = [round(float(x), 5) for x in nv]
+    out["verts"] = [round(float(x), 4) for x in P.reshape(-1)]
+    out["tris"] = [int(i) for f in faces for i in f]
+    out["fields"] = fields
 
 
 def latest_time_dir(case):
@@ -1852,11 +1945,51 @@ def flow_grid(case, info, target):
             hi[k] += 1.8 * L * d[k]
         elif d[k] < -0.3:
             lo[k] += 1.8 * L * d[k]
+    vals = [U[:, 0], U[:, 1], U[:, 2], P] + ([K] if K is not None else [])
+    tris = None
+    stl = os.path.join(case, "constant", "triSurface", "part.stl")
+    if os.path.exists(stl):
+        try:
+            tris = read_stl(stl)
+        except Exception:
+            traceback.print_exc()
+    enc = lambda a: base64.b64encode(np.ascontiguousarray(a, dtype=np.float32).tobytes()).decode()
+
+    def pack(grid, o, h, dims):
+        fields = {"U": enc(grid[0:3].T.reshape(-1)), "p": enc(grid[3])}
+        if K is not None:
+            fields["k"] = enc(grid[4])
+        return {"origin": [round(float(v) * 1000, 4) for v in (o + h / 2)], "h": round(h * 1000, 5), "dims": [int(v) for v in dims],
+                "fields": fields}
+    out = pack(*resample_cells(C, size, vals, lo, hi, target, tris))
+    # a finer grid close to the part, so thin parts (tubes, blades) show their flow in detail
+    thick = float(info.get("thick") or 0) or 0.1 * L
+    m_ = max(0.12 * L, 3.0 * thick)
+    ilo = np.maximum(np.array(bb[:3]) - m_, lo)
+    ihi = np.minimum(np.array(bb[3:]) + m_, hi)
+    for k in range(3):
+        if d[k] > 0.3:
+            ihi[k] = min(hi[k], ihi[k] + 0.5 * L * d[k])
+        elif d[k] < -0.3:
+            ilo[k] = max(lo[k], ilo[k] + 0.5 * L * d[k])
+    h_out = out["h"] / 1000.0
+    h_in = float(np.cbrt((ihi - ilo).prod() / (target * 1.6)))
+    if h_in < 0.6 * h_out:
+        out["fine"] = pack(*resample_cells(C, size, vals, ilo, ihi, int(target * 1.6), tris))
+    out.update({"order": "x,y,z (z fastest)", "Uinf": info["U"], "dir": [float(v) for v in info["d"]],
+                "rho": info["rho"], "part_bb": [round(float(v) * 1000, 4) for v in info["bb"]]})
+    return out
+
+
+def resample_cells(C, size, vals, lo, hi, target, tris):
+    """Average cell values onto a regular grid over [lo, hi] (about `target` points). Cells bigger than a grid
+    step fill every grid point they cover; points no cell reached are filled from their neighbours; points
+    inside the part are NaN. Returns (grid (nfields, N), o, h, dims)."""
+    import numpy as np
     ext = hi - lo
     h = float(np.cbrt(ext.prod() / target))
     dims = np.maximum(np.ceil(ext / h).astype(int), 2)
     N = int(dims.prod())
-    # covered voxel range per cell
     o = lo
     i0 = np.ceil((C - size[:, None] / 2 - o) / h - 0.5).astype(int)
     i1 = np.floor((C + size[:, None] / 2 - o) / h - 0.5).astype(int)
@@ -1864,10 +1997,12 @@ def flow_grid(case, info, target):
     small = i1 < i0
     i0 = np.where(small, near, i0)
     i1 = np.where(small, near, i1)
-    keep = np.all((i1 >= 0) & (i0 < dims), axis=1)
+    span = (i1 - i0 + 1).max(axis=1)
+    keep = np.all((i1 >= 0) & (i0 < dims), axis=1) & (span <= 12)     # bigger cells: filled from neighbours below
     i0, i1 = np.clip(i0[keep], 0, dims - 1), np.clip(i1[keep], 0, dims - 1)
-    vals = [U[keep, 0], U[keep, 1], U[keep, 2], P[keep]] + ([K[keep]] if K is not None else [])
-    span = np.clip((i1 - i0 + 1).max(axis=1), 1, 14)
+    kv = [v[keep] for v in vals]
+    ks = size[keep]
+    span = np.clip((i1 - i0 + 1).max(axis=1), 1, 12)
     acc = np.zeros((len(vals), N))
     cnt = np.zeros(N)
     vsize = np.zeros(N)                         # size of the cells filling each voxel (for smoothing)
@@ -1883,20 +2018,108 @@ def flow_grid(case, info, target):
                         continue
                     flat = (ix[ok, 0] * dims[1] + ix[ok, 1]) * dims[2] + ix[ok, 2]
                     cnt += np.bincount(flat, minlength=N)
-                    vsize += np.bincount(flat, weights=size[keep][sel][ok], minlength=N)
-                    for q, v in enumerate(vals):
+                    vsize += np.bincount(flat, weights=ks[sel][ok], minlength=N)
+                    for q, v in enumerate(kv):
                         acc[q] += np.bincount(flat, weights=v[sel][ok], minlength=N)
     with np.errstate(invalid="ignore", divide="ignore"):
         grid = acc / cnt
-    grid[:, cnt == 0] = np.nan
-    grid = smooth_flow_grid(grid, cnt > 0, vsize / np.maximum(cnt, 1) / h, dims)
-    enc = lambda a: base64.b64encode(np.ascontiguousarray(a, dtype=np.float32).tobytes()).decode()
-    fields = {"U": enc(grid[0:3].T.reshape(-1)), "p": enc(grid[3])}
-    if K is not None:
-        fields["k"] = enc(grid[4])
-    return {"origin": [round(float(v) * 1000, 4) for v in (o + h / 2)], "h": round(h * 1000, 5), "dims": [int(v) for v in dims],
-            "order": "x,y,z (z fastest)", "fields": fields, "Uinf": info["U"], "dir": [float(v) for v in info["d"]],
-            "rho": info["rho"]}
+    solidmask = np.zeros(N, bool)
+    if tris is not None:
+        try:
+            solidmask = inside_mask(tris, o, h, dims).reshape(-1)
+        except Exception:
+            traceback.print_exc()
+    valid = (cnt > 0) & ~solidmask
+    grid[:, ~valid] = np.nan
+    rel = vsize / np.maximum(cnt, 1) / h
+    rel[~valid] = 6.0                           # filled-in points come from big cells: smooth them most
+    grid, valid = fill_flow_gaps(grid, valid, ~solidmask, dims, passes=60)
+    grid = smooth_flow_grid(grid, valid, rel, dims)
+    return grid, o, h, dims
+
+
+def read_stl(path):
+    """Triangles of an STL file (ASCII or binary) -> numpy (n, 3, 3)."""
+    import numpy as np
+    with open(path, "rb") as fh:
+        data = fh.read()
+    if data[:5].lower() == b"solid" and b"facet" in data[:400]:
+        nums = re.findall(rb"vertex\s+(\S+)\s+(\S+)\s+(\S+)", data)
+        return np.array(nums, dtype=np.float64).reshape(-1, 3, 3)
+    n = int(np.frombuffer(data[80:84], dtype="<u4")[0])
+    rec = np.frombuffer(data[84:84 + 50 * n], dtype=np.dtype([("n", "<f4", 3), ("v", "<f4", (3, 3)), ("a", "<u2")]))
+    return rec["v"].astype(np.float64)
+
+
+def inside_mask(tris, o, h, dims):
+    """Which voxel centres (o + (i + 0.5) h) are inside the closed surface: count ray crossings along X."""
+    import numpy as np
+    nx, ny, nz = (int(v) for v in dims)
+    # nudge the rays off the voxel centres so they don't run exactly through mesh edges
+    ys = o[1] + (np.arange(ny) + 0.5 + 0.0137) * h
+    zs = o[2] + (np.arange(nz) + 0.5 + 0.0291) * h
+    hits = [[] for _ in range(ny * nz)]
+    A, B, C = tris[:, 0], tris[:, 1], tris[:, 2]
+    ymin, ymax = tris[:, :, 1].min(1), tris[:, :, 1].max(1)
+    zmin, zmax = tris[:, :, 2].min(1), tris[:, :, 2].max(1)
+    j0 = np.searchsorted(ys, ymin)
+    j1 = np.searchsorted(ys, ymax, side="right")
+    k0 = np.searchsorted(zs, zmin)
+    k1 = np.searchsorted(zs, zmax, side="right")
+    for t in np.where((j1 > j0) & (k1 > k0))[0]:
+        jj, kk = np.meshgrid(np.arange(j0[t], j1[t]), np.arange(k0[t], k1[t]), indexing="ij")
+        py, pz = ys[jj], zs[kk]
+        a, b, c = A[t], B[t], C[t]
+        det = (b[1] - a[1]) * (c[2] - a[2]) - (c[1] - a[1]) * (b[2] - a[2])
+        if abs(det) < 1e-30:
+            continue
+        l1 = ((py - a[1]) * (c[2] - a[2]) - (c[1] - a[1]) * (pz - a[2])) / det
+        l2 = ((b[1] - a[1]) * (pz - a[2]) - (py - a[1]) * (b[2] - a[2])) / det
+        ok = (l1 >= 0) & (l2 >= 0) & (l1 + l2 <= 1)
+        if not ok.any():
+            continue
+        xs = a[0] + l1[ok] * (b[0] - a[0]) + l2[ok] * (c[0] - a[0])
+        for jy, kz, x in zip(jj[ok], kk[ok], xs):
+            hits[jy * nz + kz].append(x)
+    xc = o[0] + (np.arange(nx) + 0.5) * h
+    mask = np.zeros((nx, ny, nz), bool)
+    for r, xs in enumerate(hits):
+        if len(xs) >= 2:
+            cnt = np.searchsorted(np.sort(xs), xc)
+            mask[:, r // nz, r % nz] = (cnt % 2) == 1
+    return mask
+
+
+def fill_flow_gaps(grid, valid, fluid, dims, passes=6):
+    """Grid points in the fluid that no cell landed on (cut cells near the part are smaller than their box):
+    fill from their filled neighbours, a layer at a time."""
+    import numpy as np
+    F = grid.shape[0]
+    g = np.where(valid[None], grid, 0.0).reshape(F, *dims)
+    v = valid.reshape(dims).copy()
+    fl = fluid.reshape(dims)
+    for _ in range(passes):
+        todo = fl & ~v
+        if not todo.any():
+            break
+        acc = np.zeros_like(g)
+        cnt = np.zeros(dims)
+        for ax in range(3):
+            for sh in (1, -1):
+                vs = np.roll(v, sh, axis=ax)
+                gs = np.roll(g, sh, axis=ax + 1)
+                edge = [slice(None)] * 3
+                edge[ax] = 0 if sh == 1 else -1      # no wrap-around
+                vs[tuple(edge)] = False
+                acc += gs * vs[None]
+                cnt += vs
+        new = todo & (cnt > 0)
+        g = np.where(new[None], acc / np.maximum(cnt, 1)[None], g)
+        v = v | new
+    out = g.reshape(F, -1)
+    vv = v.reshape(-1)
+    out[:, ~vv] = np.nan
+    return out, vv
 
 
 def smooth_flow_grid(grid, valid, rel, dims):
@@ -2091,7 +2314,8 @@ def mock_flow_grid(lo, hi, d, U, rho):
                 Pv.append(0.5 * rho * (U * U - sp2))
     pack = lambda a: base64.b64encode(struct.pack("<%df" % len(a), *a)).decode()
     return {"origin": [glo[k] + h / 2 for k in range(3)], "h": h, "dims": dims, "order": "x,y,z (z fastest)",
-            "fields": {"U": pack(Uv), "p": pack(Pv)}, "Uinf": U, "dir": d, "rho": rho, "approximate": True}
+            "fields": {"U": pack(Uv), "p": pack(Pv)}, "Uinf": U, "dir": d, "rho": rho, "approximate": True,
+            "part_bb": list(lo) + list(hi)}
 
 
 def fluid_mock(job, engine, req):

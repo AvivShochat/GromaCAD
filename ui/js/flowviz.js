@@ -6,6 +6,7 @@ import { simColor, vp } from './viewport.js';
 
 // ------------------------------------------------------------ grid
 const cache = new WeakMap();
+const FINE = new WeakMap();     // coarse field array -> the same field on the fine grid
 
 function decode(b64) {
   const bin = atob(b64);
@@ -19,11 +20,30 @@ export function flowGrid(flow) {
   if (!flow) return null;
   let g = cache.get(flow);
   if (g) return g;
-  const [nx, ny, nz] = flow.dims;
-  g = { flow, nx, ny, nz, h: flow.h, o: flow.origin, U: decode(flow.fields.U), p: decode(flow.fields.p),
-    k: flow.fields.k ? decode(flow.fields.k) : null, Uinf: flow.Uinf || 1, dir: flow.dir || [1, 0, 0] };
+  g = makeGrid(flow, flow);
+  if (flow.fine) {
+    // a finer grid close to the part: samples inside it come from it
+    const f = makeGrid(flow, flow.fine);
+    g.fine = f;
+    g.pair = new Map([[g.U, f.U]]);
+    FINE.set(g.U, f.U);
+    const base = g.scalar;
+    g.scalar = (name) => {
+      const a = base(name);
+      if (!g.pair.has(a)) { g.pair.set(a, f.scalar(name)); FINE.set(a, f.scalar(name)); }
+      return a;
+    };
+  }
+  cache.set(flow, g);
+  return g;
+}
+
+function makeGrid(flow, sub) {
+  const [nx, ny, nz] = sub.dims;
+  const g = { flow, nx, ny, nz, h: sub.h, o: sub.origin, U: decode(sub.fields.U), p: decode(sub.fields.p),
+    k: sub.fields.k ? decode(sub.fields.k) : null, Uinf: flow.Uinf || 1, dir: flow.dir || [1, 0, 0] };
   g.idx = (i, j, k) => (i * ny + j) * nz + k;
-  g.max = [flow.origin[0] + (nx - 1) * g.h, flow.origin[1] + (ny - 1) * g.h, flow.origin[2] + (nz - 1) * g.h];
+  g.max = [sub.origin[0] + (nx - 1) * g.h, sub.origin[1] + (ny - 1) * g.h, sub.origin[2] + (nz - 1) * g.h];
   // derived per-voxel scalars, made on first use
   g.scalar = (name) => {
     g._s ||= {};
@@ -56,26 +76,36 @@ export function flowGrid(flow) {
     g._s[name] = out;
     return out;
   };
-  cache.set(flow, g);
   return g;
 }
 
 // trilinear sample of a per-voxel array with `comp` components; null inside the part / outside the grid
+const inGrid = (g, x, y, z) => x >= g.o[0] && y >= g.o[1] && z >= g.o[2] && x <= g.max[0] && y <= g.max[1] && z <= g.max[2];
+
 function sample(g, arr, comp, x, y, z, out) {
+  if (g.fine && inGrid(g.fine, x, y, z)) {
+    const fa = g.pair.get(arr);
+    if (fa) return sample1(g.fine, fa, comp, x, y, z, out);
+  }
+  return sample1(g, arr, comp, x, y, z, out);
+}
+
+function sample1(g, arr, comp, x, y, z, out) {
   const fx = (x - g.o[0]) / g.h, fy = (y - g.o[1]) / g.h, fz = (z - g.o[2]) / g.h;
   if (fx < 0 || fy < 0 || fz < 0 || fx > g.nx - 1 || fy > g.ny - 1 || fz > g.nz - 1) return null;
   const i = Math.min(Math.floor(fx), g.nx - 2), j = Math.min(Math.floor(fy), g.ny - 2), k = Math.min(Math.floor(fz), g.nz - 2);
   const tx = fx - i, ty = fy - j, tz = fz - k;
   for (let c = 0; c < comp; c++) out[c] = 0;
+  let ws = 0;
   for (let a = 0; a < 2; a++) for (let b = 0; b < 2; b++) for (let d = 0; d < 2; d++) {
     const w = (a ? tx : 1 - tx) * (b ? ty : 1 - ty) * (d ? tz : 1 - tz);
     const n = g.idx(i + a, j + b, k + d) * comp;
-    for (let c = 0; c < comp; c++) {
-      const v = arr[n + c];
-      if (Number.isNaN(v)) { if (w > 0.15) return null; continue; }
-      out[c] += w * v;
-    }
+    if (Number.isNaN(arr[n])) { if (w > 0.35) return null; continue; }
+    ws += w;
+    for (let c = 0; c < comp; c++) out[c] += w * arr[n + c];
   }
+  if (ws < 1e-6) return null;
+  for (let c = 0; c < comp; c++) out[c] /= ws;
   return out;
 }
 
@@ -95,7 +125,10 @@ function range(arr, opts) {
   if (opts && opts.min != null && opts.max != null && opts.max > opts.min) return [opts.min, opts.max];
   let lo = Infinity, hi = -Infinity;
   const vals = [];
-  for (let n = 0; n < arr.length; n += Math.max(1, Math.floor(arr.length / 20000))) if (!Number.isNaN(arr[n])) vals.push(arr[n]);
+  for (const a of [arr, FINE.get(arr)]) {
+    if (!a) continue;
+    for (let n = 0; n < a.length; n += Math.max(1, Math.floor(a.length / 20000))) if (!Number.isNaN(a[n])) vals.push(a[n]);
+  }
   vals.sort((a, b) => a - b);
   if (!vals.length) return [0, 1];
   lo = vals[Math.floor(vals.length * 0.01)]; hi = vals[Math.floor(vals.length * 0.99)];
@@ -151,39 +184,21 @@ function drawSlice(g, s) {
   const arr = g.scalar(field);
   const [lo, hi] = range(arr, s);
   const { a, u, v, coord } = slicePlane(g, s);
-  const dimsArr = [g.nx, g.ny, g.nz];
-  const nu = dimsArr[u], nv = dimsArr[v];
-  const pos = new Float32Array(nu * nv * 3), col = new Float32Array(nu * nv * 3), ok = new Uint8Array(nu * nv);
-  const c = new THREE.Color(), tmp = [0], P = [0, 0, 0];
-  for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) {
-    P[a] = coord; P[u] = g.o[u] + i * g.h; P[v] = g.o[v] + j * g.h;
-    const n = i * nv + j;
-    pos.set(P, 3 * n);
-    const r = sample(g, arr, 1, P[0], P[1], P[2], tmp);
-    if (r && !Number.isNaN(r[0])) { ok[n] = 1; colorOf(r[0], lo, hi, c); col.set([c.r, c.g, c.b], 3 * n); }
-  }
-  const idx = [];
-  for (let i = 0; i + 1 < nu; i++) for (let j = 0; j + 1 < nv; j++) {
-    const q = i * nv + j, r = q + nv;
-    if (ok[q] && ok[r] && ok[q + 1]) idx.push(q, r, q + 1);
-    if (ok[r] && ok[r + 1] && ok[q + 1]) idx.push(r, r + 1, q + 1);
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  geo.setIndex(idx);
-  const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, transparent: true, opacity: s.opacity ?? 0.92, depthWrite: false }));
-  mesh.renderOrder = 3;
-  group.add(mesh);
+  const R = 2, hs = g.h / R;
+  const F = g.fine && coord >= g.fine.o[a] && coord <= g.fine.max[a] ? g.fine : null;
+  sliceMesh(g, arr, lo, hi, s, a, u, v, coord, F);
+  if (F) sliceMesh(F, arr, lo, hi, s, a, u, v, coord, null, g);
   const out = [{ label: FLOW_FIELDS[field].label + ' (slice)', unit: FLOW_FIELDS[field].unit, min: lo, max: hi, digits: FLOW_FIELDS[field].digits }];
   if (s.vectors) {
-    const step = Math.max(1, Math.round(s.density || 3));
+    const nu = (g[['nx', 'ny', 'nz'][u]] - 1) * R + 1, nv = (g[['nx', 'ny', 'nz'][v]] - 1) * R + 1;
+    const c = new THREE.Color(), P = [0, 0, 0];
+    const step = Math.max(1, Math.round(s.density || 3)) * R;
     const sp = g.scalar('speed');
     const [slo, shi] = range(sp);
-    const L = g.h * step * 0.9 * (s.scale || 1);
+    const L = hs * step * 0.9 * (s.scale || 1);
     const segs = [], cols = [], Uv = [0, 0, 0], one = [0];
     for (let i = 0; i < nu; i += step) for (let j = 0; j < nv; j += step) {
-      P[a] = coord; P[u] = g.o[u] + i * g.h; P[v] = g.o[v] + j * g.h;
+      P[a] = coord; P[u] = g.o[u] + i * hs; P[v] = g.o[v] + j * hs;
       if (!sample(g, g.U, 3, P[0], P[1], P[2], Uv)) continue;
       const m = Math.hypot(...Uv);
       if (m < 1e-9) continue;
@@ -214,10 +229,42 @@ function drawSlice(g, s) {
   return out;
 }
 
+// one slice patch over grid gg (sampled at twice its resolution); skip the part covered by `hole` (the fine grid)
+function sliceMesh(gg, arr, lo, hi, s, a, u, v, coord, hole, parent) {
+  const g = parent || gg;
+  const R = 2, hs = gg.h / R;
+  const dimsArr = [gg.nx, gg.ny, gg.nz];
+  const nu = (dimsArr[u] - 1) * R + 1, nv = (dimsArr[v] - 1) * R + 1;
+  const pos = new Float32Array(nu * nv * 3), col = new Float32Array(nu * nv * 3), ok = new Uint8Array(nu * nv);
+  const c = new THREE.Color(), tmp = [0], P = [0, 0, 0];
+  for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) {
+    P[a] = coord; P[u] = gg.o[u] + i * hs; P[v] = gg.o[v] + j * hs;
+    const n = i * nv + j;
+    pos.set(P, 3 * n);
+    const r = sample(g, arr, 1, P[0], P[1], P[2], tmp);
+    if (r && !Number.isNaN(r[0])) { ok[n] = 1; colorOf(r[0], lo, hi, c); col.set([c.r, c.g, c.b], 3 * n); }
+  }
+  // drop a triangle only when all its corners are under the fine patch (a little overlap, no gaps)
+  const under = (q) => pos[3 * q + u] >= hole.o[u] && pos[3 * q + u] <= hole.max[u] && pos[3 * q + v] >= hole.o[v] && pos[3 * q + v] <= hole.max[v];
+  const inHole = (q, r, t) => !!hole && under(q) && under(r) && under(t);
+  const idx = [];
+  for (let i = 0; i + 1 < nu; i++) for (let j = 0; j + 1 < nv; j++) {
+    const q = i * nv + j, r = q + nv;
+    if (ok[q] && ok[r] && ok[q + 1] && !inHole(q, r, q + 1)) idx.push(q, r, q + 1);
+    if (ok[r] && ok[r + 1] && ok[q + 1] && !inHole(r, r + 1, q + 1)) idx.push(r, r + 1, q + 1);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  geo.setIndex(idx);
+  const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, transparent: true, opacity: s.opacity ?? 0.92, depthWrite: false }));
+  mesh.renderOrder = 3;
+  group.add(mesh);
+}
+
 function seeds(g, st, slice) {
-  const n = Math.max(4, Math.min(1200, st.count || 120));
+  const n = Math.max(4, Math.min(2000, st.count || 250));
   const pts = [];
-  const flow = g.flow;
   const d = g.dir;
   const fa = [0, 1, 2].reduce((b, x) => (Math.abs(d[x]) > Math.abs(d[b]) ? x : b), 0);
   const [u, v] = [0, 1, 2].filter((x) => x !== fa);
@@ -233,27 +280,65 @@ function seeds(g, st, slice) {
     }
     return pts;
   }
-  // upstream rake: a grid across the part's frontal area (plus a margin), just after the inlet edge of the grid
-  const spread = st.spread ?? 0.45;
-  const cu = g.o[u] + (dims[u] - 1) * g.h / 2, cv = g.o[v] + (dims[v] - 1) * g.h / 2;
-  const hu = (dims[u] - 1) * g.h * spread, hv = (dims[v] - 1) * g.h * spread;
+  if (st.seed === 'part' || !st.seed) {
+    // grid points just outside the part (a neighbour is inside it), spread evenly; traced both ways
+    const near = nearPart(g);
+    if (near.length) {
+      const stride = near.length / n;
+      for (let s = 0; s < n && s * stride < near.length; s++) {
+        const q = near[Math.floor(s * stride + stride * 0.37) % near.length];
+        const G = g.fine || g;
+        const k = q % G.nz, j = Math.floor(q / G.nz) % G.ny, i = Math.floor(q / (G.nz * G.ny));
+        pts.push([G.o[0] + i * G.h, G.o[1] + j * G.h, G.o[2] + k * G.h]);
+      }
+      pts.both = true;
+      return pts;
+    }
+  }
+  // upstream rake across the part's frontal area plus a margin, just after the inlet edge of the grid
+  const bb = g.flow.part_bb;
+  const spread = st.spread ?? 0.3;
+  let cu, cv, hu, hv;
+  if (bb) {
+    cu = (bb[u] + bb[u + 3]) / 2; cv = (bb[v] + bb[v + 3]) / 2;
+    const L = Math.max(bb[3] - bb[0], bb[4] - bb[1], bb[5] - bb[2]);
+    hu = (bb[u + 3] - bb[u]) / 2 + spread * L; hv = (bb[v + 3] - bb[v]) / 2 + spread * L;
+  } else {
+    cu = g.o[u] + (dims[u] - 1) * g.h / 2; cv = g.o[v] + (dims[v] - 1) * g.h / 2;
+    hu = (dims[u] - 1) * g.h * Math.min(0.5, spread); hv = (dims[v] - 1) * g.h * Math.min(0.5, spread);
+  }
   const xa = d[fa] > 0 ? g.o[fa] + 1.5 * g.h + (st.pos || 0) * (dims[fa] - 1) * g.h : g.max[fa] - 1.5 * g.h - (st.pos || 0) * (dims[fa] - 1) * g.h;
-  const m = Math.ceil(Math.sqrt(n));
-  for (let i = 0; i < m; i++) for (let j = 0; j < m; j++) {
+  const ratio = hu / Math.max(hv, 1e-9);
+  const mv = Math.max(1, Math.round(Math.sqrt(n / ratio))), mu = Math.max(1, Math.round(n / mv));
+  for (let i = 0; i < mu; i++) for (let j = 0; j < mv; j++) {
     const P = [0, 0, 0]; P[fa] = xa;
-    P[u] = cu + hu * (2 * (i + 0.5) / m - 1); P[v] = cv + hv * (2 * (j + 0.5) / m - 1);
+    P[u] = cu + hu * (2 * (i + 0.5) / mu - 1); P[v] = cv + hv * (2 * (j + 0.5) / mv - 1);
     pts.push(P);
   }
-  void flow;
   return pts;
 }
 
-function trace(g, P0, maxSteps) {
+function nearPart(g0) {
+  const g = g0.fine || g0;
+  if (g._near) return g._near;
+  const { nx, ny, nz } = g, U = g.U, out = [];
+  const bad = (n) => Number.isNaN(U[3 * n]);
+  for (let i = 1; i < nx - 1; i++) for (let j = 1; j < ny - 1; j++) for (let k = 1; k < nz - 1; k++) {
+    const n = g.idx(i, j, k);
+    if (bad(n)) continue;
+    if (bad(n + nz * ny) || bad(n - nz * ny) || bad(n + nz) || bad(n - nz) || bad(n + 1) || bad(n - 1)) out.push(n);
+  }
+  g._near = out;
+  return out;
+}
+
+function trace(g, P0, maxSteps, back = false) {
   const pts = [P0.slice()], spd = [];
   const U1 = [0, 0, 0], U2 = [0, 0, 0];
   let P = P0.slice();
-  const ds = g.h * 0.5;
+  const sgn = back ? -0.5 : 0.5;
   for (let s = 0; s < maxSteps; s++) {
+    const ds = (g.fine && inGrid(g.fine, P[0], P[1], P[2]) ? g.fine.h : g.h) * sgn;
     if (!sample(g, g.U, 3, P[0], P[1], P[2], U1)) break;
     const m1 = Math.hypot(...U1);
     if (s === 0) spd.push(m1);
@@ -273,8 +358,14 @@ function drawStreamlines(g, st, slice) {
   const field = st.field || 'speed';
   const arr = g.scalar(field);
   const [lo, hi] = range(arr, st);
-  const maxSteps = Math.ceil(2.5 * (g.nx + g.ny + g.nz));
-  const lines = seeds(g, st, slice).map((P) => trace(g, P, maxSteps)).filter((l) => l.pts.length > 3);
+  const maxSteps = Math.ceil(2.5 * (g.nx + g.ny + g.nz)) + (g.fine ? Math.ceil(2.5 * (g.fine.nx + g.fine.ny + g.fine.nz)) : 0);
+  const sd = seeds(g, st, slice);
+  const lines = sd.map((P) => {
+    const f = trace(g, P, maxSteps);
+    if (!sd.both) return f;
+    const b = trace(g, P, maxSteps, true);     // join: upstream part reversed, then downstream
+    return { pts: b.pts.slice(1).reverse().concat(f.pts), spd: b.spd.slice(1).reverse().concat(f.spd) };
+  }).filter((l) => l.pts.length > 3);
   const pos = [], col = [], c = new THREE.Color(), one = [0];
   for (const l of lines) {
     for (let i = 0; i + 1 < l.pts.length; i++) {
@@ -289,7 +380,7 @@ function drawStreamlines(g, st, slice) {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  const mesh = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: st.animate ? 0.35 : 0.95 }));
+  const mesh = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: st.animate ? 0.6 : 0.95 }));
   mesh.renderOrder = 4;
   group.add(mesh);
   if (st.animate && lines.length) animateParticles(g, lines, st);
@@ -341,12 +432,7 @@ export function isoDefault(g, field) {
   return 0.5;
 }
 
-function drawIso(g, s) {
-  const field = s.field || 'speed';
-  const arr = g.scalar(field);
-  const [lo, hi] = range(arr);
-  const level = lo + (hi - lo) * (s.level ?? isoDefault(g, field));
-  const pos = [];
+function isoCubes(g, arr, level, pos, hole) {
   const val = new Float32Array(8), P = new Array(8);
   const lerp = (a, b) => {
     const va = val[a], vb = val[b], t = (level - va) / (vb - va || 1e-12);
@@ -361,6 +447,10 @@ function drawIso(g, s) {
       val[c] = v; if (v > level) above++;
     }
     if (bad || above === 0 || above === 8) continue;
+    if (hole) {
+      const cx = g.o[0] + (i + 0.5) * g.h, cy = g.o[1] + (j + 0.5) * g.h, cz = g.o[2] + (k + 0.5) * g.h;
+      if (inGrid(hole, cx, cy, cz)) continue;
+    }
     for (let c = 0; c < 8; c++) { const [a, b, d] = CORNER[c]; P[c] = [g.o[0] + (i + a) * g.h, g.o[1] + (j + b) * g.h, g.o[2] + (k + d) * g.h]; }
     for (const t of TETS) {
       const ins = t.filter((q) => val[q] > level), outs = t.filter((q) => val[q] <= level);
@@ -375,6 +465,16 @@ function drawIso(g, s) {
       }
     }
   }
+}
+
+function drawIso(g, s) {
+  const field = s.field || 'speed';
+  const arr = g.scalar(field);
+  const [lo, hi] = range(arr);
+  const level = lo + (hi - lo) * (s.level ?? isoDefault(g, field));
+  const pos = [];
+  isoCubes(g, arr, level, pos, g.fine || null);
+  if (g.fine) isoCubes(g.fine, g.pair.get(arr), level, pos, null);
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geo.computeVertexNormals();

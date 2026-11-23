@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.16 — 2026-11-23
+- Airflow results look much better:
+  - The part shows its results on its own smooth shape, not the jagged CFD mesh surface.
+  - Thin parts (tubes, blades, sheets) get mesh cells several times smaller than their thickness.
+  - The 3D flow is kept on a second, finer grid close to the part. Slices are drawn at twice the
+    grid resolution and have no holes next to the part.
+  - Streamlines start around the part by default (traced both ways), 250 of them, and up to 1200.
+    The upstream rake now spans the part instead of the whole tunnel.
+- Once Strata finds that the Windows OpenFOAM build can't load its force libraries, it uses
+  OpenFOAM in WSL from then on, also after a restart.
+
 ## v0.15 — 2026-11-23
 - Airflow results in 3D: the solved flow is kept around the part, so you can show
   - a slice along X, Y or Z at any position, coloured by speed, pressure, Cp, vorticity and more,

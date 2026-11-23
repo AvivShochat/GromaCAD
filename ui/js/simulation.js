@@ -39,7 +39,7 @@ const ui = { field: 'stress', scale: null, showResults: true, logOpen: false,
   // what the airflow result shows; beginners use the toggles, experts open "Adjust"
   flow: { surface: 'pressure',
     slice: { on: true, axis: null, pos: 0.5, field: 'speed', vectors: false, density: 3, scale: 1, opacity: 0.92, min: null, max: null },
-    stream: { on: false, count: 120, seed: 'upstream', pos: 0, spread: 0.45, field: 'speed', animate: true, particles: 4, playback: 1 },
+    stream: { on: false, count: 250, seed: 'part', pos: 0, spread: 0.3, field: 'speed', animate: true, particles: 4, playback: 1 },
     iso: { on: false, field: 'speed', level: null, opacity: 0.45 } } };
 const jobs = {};          // tabId -> job status while running
 const results = {};       // tabId -> { result, sig }
@@ -599,14 +599,15 @@ function flowControls(t) {
   }
   if (F.stream.on) {
     box.append(el('div', { class: 'flow-sub' }, el('b', {}, 'Streamlines'),
-      row('How many', slider(F.stream.count, (v) => { F.stream.count = v; }, 10, 600, 10)),
+      row('How many', slider(F.stream.count, (v) => { F.stream.count = v; }, 20, 1200, 10)),
       el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: F.stream.animate, onchange: (e) => { F.stream.animate = e.target.checked; rerender(); } }), 'Moving particles'),
       adjust('stream',
         row('Start from', el('select', { onchange: (e) => { F.stream.seed = e.target.value; rerender(); } },
+          el('option', { value: 'part', selected: F.stream.seed === 'part' }, 'Around the part'),
           el('option', { value: 'upstream', selected: F.stream.seed === 'upstream' }, 'A rake upstream of the part'),
           el('option', { value: 'slice', selected: F.stream.seed === 'slice' }, 'The slice'))),
         row('Rake position', slider(F.stream.pos, (v) => { F.stream.pos = v; }, 0, 0.6, 0.01), 'How far downstream the seeds start'),
-        row('Rake width', slider(F.stream.spread, (v) => { F.stream.spread = v; }, 0.05, 0.5, 0.01)),
+        row('Rake width', slider(F.stream.spread, (v) => { F.stream.spread = v; }, 0, 2, 0.05), 'Extra width around the part (0 = just the part)'),
         row('Colour by', fieldSel(F.stream, ALL)),
         row('Particles per line', slider(F.stream.particles, (v) => { F.stream.particles = v; }, 1, 12, 1)),
         row('Playback speed', slider(F.stream.playback, (v) => { F.stream.playback = v; }, 0.1, 4, 0.1)))));

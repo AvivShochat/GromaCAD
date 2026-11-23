@@ -2163,13 +2163,20 @@ def flow_arrays(flow):
         return hit[1]
     dec = lambda b: struct.unpack("<%df" % (len(base64.b64decode(b)) // 4), base64.b64decode(b))
     arr = {k: dec(v) for k, v in flow["fields"].items()}
-    _FLOW_CACHE.clear()
+    if len(_FLOW_CACHE) > 6:
+        _FLOW_CACHE.clear()
     _FLOW_CACHE[key] = (flow, arr)
     return arr
 
 
 def flow_sample(flow, q):
-    """Air speed, velocity and pressure at a point (mm), trilinear on the kept 3D flow grid."""
+    """Air speed, velocity and pressure at a point (mm), trilinear on the kept 3D flow grid
+    (the finer grid near the part where it covers the point)."""
+    fine = flow.get("fine")
+    if fine:
+        fo, fh, fd = fine["origin"], fine["h"], fine["dims"]
+        if all(fo[k] <= q[k] <= fo[k] + (fd[k] - 1) * fh for k in range(3)):
+            return flow_sample(fine, q)
     A = flow_arrays(flow)
     nx, ny, nz = flow["dims"]
     o, h = flow["origin"], flow["h"]
