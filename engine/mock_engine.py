@@ -275,6 +275,9 @@ def regenerate(features, rollback=None):
                               "groups": g, "faces": fa, "edges": ed, "volume": 0}
                 order.append(pid)
         elif t == "plane":
+            if f.get("planeType", "offset") != "offset":
+                errors[f["id"]] = "This plane type needs the FreeCAD engine"
+                continue
             base = f.get("ref")
             name = base if isinstance(base, str) else (base or {}).get("name")
             did = isinstance(base, dict) and (base.get("datum") or (base.get("kind") == "datum" and base.get("id")))

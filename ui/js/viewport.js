@@ -699,6 +699,7 @@ class Viewport {
     const s = this.worldPerPixel();
     for (const m of this.manips) {
       if (!m.obj) continue;
+      if (m.kind === 'angle') { this.layoutAngleManip(m, s); continue; }
       const o = new THREE.Vector3(...m.o), d = new THREE.Vector3(...m.d).normalize();
       const tip = o.clone().addScaledVector(d, m.value);
       const len = 55 * s; // visual arrow length beyond the tip (constant on screen)
@@ -724,7 +725,44 @@ class Viewport {
     return null;
   }
 
+  // Rotating handle: m = { kind:'angle', o (axis point), axis (unit), r0 (vector from axis to the 0° position), value (deg) }
+  layoutAngleManip(m, s) {
+    const o = new THREE.Vector3(...m.o), ax = new THREE.Vector3(...m.axis).normalize();
+    const r0 = new THREE.Vector3(...m.r0);
+    const R = Math.max(r0.length(), 40 * s);
+    r0.setLength(R);
+    const at = (deg) => r0.clone().applyAxisAngle(ax, deg * Math.PI / 180).add(o);
+    const pts = [];
+    const n = 48;
+    for (let i = 0; i <= n; i++) pts.push(at(m.value * i / n));
+    m.obj.shaft.geometry.setFromPoints(pts);
+    const end = at(m.value);
+    const tan = ax.clone().cross(end.clone().sub(o)).normalize().multiplyScalar(Math.sign(m.value) || 1);
+    m.obj.cone.position.copy(end);
+    m.obj.cone.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), tan);
+    m.obj.cone.scale.setScalar(s * 4);
+    m.obj.ball.position.copy(at(0));
+    m.obj.ball.scale.setScalar(s * 3);
+    m.obj.mat.color.setHex(m.hot ? 0xf08c00 : 0x2f6fd6);
+    m._end = end;
+  }
+
+  angleValue(m, x, y) {
+    this.raycaster.setFromCamera(this.ndc(x, y), this.camera);
+    const o = new THREE.Vector3(...m.o), ax = new THREE.Vector3(...m.axis).normalize();
+    const pl = new THREE.Plane().setFromNormalAndCoplanarPoint(ax, o);
+    const hit = this.raycaster.ray.intersectPlane(pl, new THREE.Vector3());
+    if (!hit) return NaN;
+    const v = hit.sub(o), r0 = new THREE.Vector3(...m.r0);
+    let a = Math.atan2(ax.dot(r0.clone().cross(v)), r0.dot(v)) * 180 / Math.PI;
+    // keep turning past 180° smoothly: pick the branch closest to the current value
+    while (a - m.value > 180) a -= 360;
+    while (m.value - a > 180) a += 360;
+    return a;
+  }
+
   manipValue(m, x, y) {
+    if (m.kind === 'angle') return this.angleValue(m, x, y);
     this.raycaster.setFromCamera(this.ndc(x, y), this.camera);
     const ro = this.raycaster.ray.origin, rd = this.raycaster.ray.direction;
     const o = new THREE.Vector3(...m.o), d = new THREE.Vector3(...m.d).normalize();

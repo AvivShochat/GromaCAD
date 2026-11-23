@@ -306,3 +306,4 @@ input, select { font: inherit; color: var(--text); }
 .btn.sim-run:disabled { opacity: .55; cursor: default; }
 .sim-seg .seg { display: flex; align-items: center; justify-content: center; padding: 0; }
 .sim-field > label { flex: 0 0 80px; }
+.dim-label.preview { pointer-events: none; opacity: .85; border-style: dashed; }

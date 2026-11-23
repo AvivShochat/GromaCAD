@@ -53,15 +53,38 @@ def main():
         pg.wait_for_timeout(500)
         # Dimension rectangle width
         pg.keyboard.press("d")
-        pg.mouse.click(cx, cy - 100)          # top edge: one click dimensions it
+        pg.mouse.click(cx, cy - 100)          # top edge: the dimension appears and follows the mouse
+        pg.mouse.move(cx + 20, cy - 140); pg.wait_for_timeout(150)
+        assert pg.evaluate("!!document.querySelector('.dim-label.preview')"), "no live dimension preview"
+        shot("04a_dim_follow")
+        pg.mouse.click(cx + 20, cy - 140)     # place it
         pg.wait_for_timeout(200)
         pg.keyboard.type("80")
         pg.keyboard.press("Enter")
         pg.wait_for_timeout(200)
         pg.mouse.click(cx + 310, cy)          # circle -> diameter
+        pg.mouse.move(cx + 340, cy - 40); pg.wait_for_timeout(100)
+        pg.mouse.click(cx + 340, cy - 40)
         pg.wait_for_timeout(200)
         pg.keyboard.type("30")
         pg.keyboard.press("Enter")
+        pg.wait_for_timeout(200)
+        # vertex to vertex: two points, then place
+        pts = pg.evaluate("""() => { const s = window.strata.sketch.active; const P = s.d.f.sketch.points;
+            const ids = Object.keys(P).filter(k => k !== 'O');
+            return ids.map(k => { const v = window.strata.vp.project(window.strata.vp.sk2w(s.frame, [P[k].x, P[k].y]));
+              const r = window.strata.vp.canvas.getBoundingClientRect(); return [k, v.x + r.left, v.y + r.top]; }); }""")
+        ncons = pg.evaluate("window.strata.sketch.active.d.f.sketch.cons.length")
+        (ka, xa, ya), (kb, xb, yb) = pts[0], pts[2]
+        pg.mouse.click(xa, ya); pg.mouse.move(xb, yb); pg.wait_for_timeout(50); pg.mouse.click(xb, yb)
+        pg.mouse.move((xa + xb) / 2 + 80, (ya + yb) / 2); pg.wait_for_timeout(120)
+        shot("04b_dim_two_points")
+        pg.mouse.click((xa + xb) / 2 + 80, (ya + yb) / 2)
+        pg.wait_for_timeout(200)
+        pg.keyboard.press("Enter")
+        pg.wait_for_timeout(200)
+        assert pg.evaluate("window.strata.sketch.active.d.f.sketch.cons.length") == ncons + 1, "vertex-to-vertex dimension not added"
+        pg.keyboard.press("Control+z")        # keep the rest of the test on the original sketch
         pg.wait_for_timeout(200)
         pg.keyboard.press("Escape")
         # auto intersection: a line from the circle/rect crossing to the origin

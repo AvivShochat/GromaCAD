@@ -593,12 +593,107 @@ class Studio:
 
     # -- construction plane
     def f_plane(self, f):
-        base = f.get("ref")
-        if not base:
-            raise FeatureError("Select a plane or planar face")
-        o, x, y, n = self.resolve_frame(base)
-        d = float(f.get("offset", 0)) * (-1.0 if f.get("flip") else 1.0)
-        self.datums[f["id"]] = (o + n * d, x, y, n)
+        t = f.get("planeType", "offset")
+        if t == "offset":
+            base = f.get("ref")
+            if not base:
+                raise FeatureError("Select a plane or planar face")
+            o, x, y, n = self.resolve_frame(base)
+            d = float(f.get("offset", 0)) * (-1.0 if f.get("flip") else 1.0)
+            fr = (o + n * d, x, y, n)
+        elif t == "planePoint":      # parallel to a plane, through a point
+            if not f.get("ref") or not f.get("point"):
+                raise FeatureError("Select a plane and a point (vertex, edge or circle)")
+            o, x, y, n = self.resolve_frame(f["ref"])
+            p = self.point_of(f["point"])
+            fr = (o + n * n.dot(p - o), x, y, n)
+        elif t == "midPlane":        # halfway between two planes or faces
+            if not f.get("ref") or not f.get("ref2"):
+                raise FeatureError("Select two planes or planar faces")
+            o1, x, y, n = self.resolve_frame(f["ref"])
+            o2 = self.point_of(f["ref2"])
+            fr = (o1 + n * (n.dot(o2 - o1) / 2.0), x, y, n)
+        elif t == "lineAngle":       # through a line, rotated from a reference plane
+            if not f.get("line"):
+                raise FeatureError("Select a straight edge or sketch line")
+            if f["line"].get("kind") in ("skline", "skcurve"):
+                e = self.edge_of(f["line"])
+                p0 = e.Vertexes[0].Point
+                d = e.Vertexes[-1].Point - p0
+                d.normalize()
+            else:
+                p0, d = self.resolve_direction(f["line"])
+            if f.get("ref"):
+                n0 = self.resolve_frame(f["ref"])[3]
+            else:
+                n0 = V(0, 0, 1) if abs(d.z) < 0.9 else V(1, 0, 0)
+            n0 = n0 - d * n0.dot(d)
+            if n0.Length < 1e-9:
+                raise FeatureError("The line is perpendicular to the reference plane")
+            n0.normalize()
+            a = math.radians(float(f.get("angle", 0)) * (-1.0 if f.get("flip") else 1.0))
+            n = n0 * math.cos(a) + d.cross(n0) * math.sin(a)
+            n.normalize()
+            fr = (p0, d, n.cross(d), n)
+        elif t == "pointNormal":     # normal to an edge, at its start / middle / end
+            if not f.get("line"):
+                raise FeatureError("Select an edge")
+            e = self.edge_of(f["line"])
+            u = e.FirstParameter + (e.LastParameter - e.FirstParameter) * max(0.0, min(1.0, float(f.get("position", 50)) / 100.0))
+            p = e.valueAt(u)
+            n = e.tangentAt(u)
+            n.normalize()
+            ref = V(1, 0, 0) if abs(n.x) < 0.9 else V(0, 1, 0)
+            x = ref - n * ref.dot(n)
+            x.normalize()
+            fr = (p, x, n.cross(x), n)
+        elif t == "threePoint":
+            pts = [self.point_of(r) for r in (f.get("points") or [])]
+            if len(pts) < 3:
+                raise FeatureError("Select three points (vertices, edges, circles or faces)")
+            a, b, c = pts[:3]
+            n = (b - a).cross(c - a)
+            if n.Length < 1e-9:
+                raise FeatureError("The three points are in a line")
+            n.normalize()
+            x = b - a
+            x.normalize()
+            fr = (a, x, n.cross(x), n)
+        else:
+            raise FeatureError("Unknown plane type " + str(t))
+        o, x, y, n = fr
+        if t != "offset" and f.get("flipNormal"):
+            n, y = n * -1, y * -1
+        self.datums[f["id"]] = (o, x, y, n)
+
+    def edge_of(self, ref):
+        if ref.get("kind") in ("skline", "skcurve"):
+            sk = self.sketches.get(ref.get("sketch"))
+            if not sk:
+                raise FeatureError("Missing reference: sketch")
+            e = sk["curves"].get(ref.get("entity"))
+            if e is None:
+                raise FeatureError("Missing reference: sketch curve")
+            return e
+        return list(self.resolve_edges([ref]).values())[0][0]
+
+    def point_of(self, ref):
+        """A 3D point from a reference: vertex, circle centre, edge midpoint, face centre or plane origin."""
+        k = ref.get("kind")
+        if k == "vertex":
+            return vec(ref["p"])
+        if k in ("plane", "datum"):
+            return self.resolve_frame(ref)[0]
+        if k == "face":
+            return face_center(self.resolve_face(ref))
+        if k in ("edge", "skline", "skcurve"):
+            e = self.edge_of(ref)
+            if e.Curve.TypeId == "Part::GeomCircle":
+                return V(e.Curve.Center)
+            return edge_mid(e)
+        if "c" in ref:
+            return vec(ref["c"])
+        raise FeatureError("Cannot use that selection as a point")
 
     # -- shell: hollow a part, removing the selected faces
     def f_shell(self, f):

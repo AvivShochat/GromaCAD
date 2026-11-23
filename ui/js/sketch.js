@@ -815,70 +815,72 @@ function measure(k) {
   return 0;
 }
 
+// modern CAD-style: the first click picks an item and a live dimension follows the mouse; clicking another
+// point or curve turns it into a dimension between the two; clicking empty space places it.
+function dimCandidate(items, cur) {
+  const sk = SK();
+  const [a, b] = items;
+  const cv = (it) => (it.kind === 'cv' ? curveById(sk, it.id) : null);
+  const round = (c) => c && (c.type === 'circle' || c.type === 'arc');
+  if (!b) {
+    const c = cv(a);
+    if (!c) return null;
+    if (c.type === 'circle') return { type: 'diameter', c: c.id };
+    if (c.type === 'arc') return { type: 'radius', c: c.id };
+    if (c.type === 'line') return { type: 'length', l: c.id };
+    return null;
+  }
+  // circles and arcs take part through their centres
+  const asPt = (it) => (it.kind === 'pt' ? it.id : round(cv(it)) ? cv(it).c : null);
+  const pa = asPt(a), pb = asPt(b);
+  if (pa && pb) {
+    if (pa === pb) return null;
+    const A = P(pa), B = P(pb);
+    const inX = cur[0] > Math.min(A[0], B[0]) && cur[0] < Math.max(A[0], B[0]);
+    const inY = cur[1] > Math.min(A[1], B[1]) && cur[1] < Math.max(A[1], B[1]);
+    let type = 'distance';
+    if (Math.abs(A[0] - B[0]) < 1e-6) type = 'vDistance';
+    else if (Math.abs(A[1] - B[1]) < 1e-6) type = 'hDistance';
+    else if (inX && !inY) type = 'hDistance';
+    else if (inY && !inX) type = 'vDistance';
+    return { type, p: pa, q: pb };
+  }
+  if (pa && isLine(b)) return { type: 'pointLineDistance', pt: pa, l: b.id };
+  if (pb && isLine(a)) return { type: 'pointLineDistance', pt: pb, l: a.id };
+  if (isLine(a) && isLine(b) && a.id !== b.id) {
+    const la = curveById(sk, a.id), lb = curveById(sk, b.id);
+    const u = [P(la.p2)[0] - P(la.p1)[0], P(la.p2)[1] - P(la.p1)[1]], v = [P(lb.p2)[0] - P(lb.p1)[0], P(lb.p2)[1] - P(lb.p1)[1]];
+    const sinA = Math.abs(u[0] * v[1] - u[1] * v[0]) / (Math.hypot(...u) * Math.hypot(...v) || 1);
+    return sinA < 1e-3 ? { type: 'lineDistance', l1: la.id, l2: lb.id } : { type: 'angle', l1: la.id, l2: lb.id };
+  }
+  return null;
+}
+
 function dimensionClick(raw, ev) {
   const s = S();
   const pid = hitPoint(raw);
   const hc = pid ? null : hitCurve(raw);
   const item = pid ? { kind: 'pt', id: pid } : hc ? { kind: 'cv', id: hc.c.id } : null;
-  const first = s.pts[0];
-  if (!first) {
+  if (!s.pts.length) {
     if (!item) return;
-    if (item.kind === 'cv') {
-      const c = curveById(SK(), item.id);
-      if (c.type === 'circle') return createDim({ type: 'diameter', c: c.id }, raw, ev);
-      if (c.type === 'arc') return createDim({ type: 'radius', c: c.id }, raw, ev);
-    }
-    // one click: a line gets its length straight away; Shift+click to dimension between two items
-    if (item.kind === 'cv' && !ev.shiftKey) {
-      const c = curveById(SK(), item.id);
-      const a = P(c.p1), b = P(c.p2), d = [b[0] - a[0], b[1] - a[1]], L = Math.hypot(...d) || 1;
-      let n = [-d[1] / L, d[0] / L];
-      const m = mid(a, b);
-      if ((raw[0] - m[0]) * n[0] + (raw[1] - m[1]) * n[1] < 0) n = [-n[0], -n[1]];
-      return createDim({ type: 'length', l: item.id }, [m[0] + n[0] * tolW(22), m[1] + n[1] * tolW(22)], ev);
-    }
     s.pts = [item];
     s.selected.add(item.kind + ':' + item.id);
     draw();
     return;
   }
-  const second = s.pts[1];
-  if (!second) {
-    if (!item) {
-      // placement click with one line picked: line length
-      if (first.kind === 'cv') { s.pts = []; s.selected.clear(); return createDim({ type: 'length', l: first.id }, raw, ev); }
-      return;
-    }
-    if (first.kind === 'pt' && item.kind === 'pt') {
-      if (item.id === first.id) return;
-      s.pts.push(item); s.selected.add('pt:' + item.id); draw(); return; // wait for placement
-    }
-    s.pts = [];
-    s.selected.clear();
-    if (first.kind === 'pt' && isLine(item)) return createDim({ type: 'pointLineDistance', pt: first.id, l: item.id }, raw, ev);
-    if (item.kind === 'pt' && isLine(first)) return createDim({ type: 'pointLineDistance', pt: item.id, l: first.id }, raw, ev);
-    if (isLine(first) && isLine(item) && first.id !== item.id) {
-      const a = curveById(SK(), first.id), b = curveById(SK(), item.id);
-      const u = [P(a.p2)[0] - P(a.p1)[0], P(a.p2)[1] - P(a.p1)[1]], v = [P(b.p2)[0] - P(b.p1)[0], P(b.p2)[1] - P(b.p1)[1]];
-      const sinA = Math.abs(u[0] * v[1] - u[1] * v[0]) / (Math.hypot(...u) * Math.hypot(...v) || 1);
-      return createDim(sinA < 1e-3 ? { type: 'lineDistance', l1: a.id, l2: b.id } : { type: 'angle', l1: a.id, l2: b.id }, raw, ev);
-    }
-    if (isLine(first) && first.id === item.id) return createDim({ type: 'length', l: first.id }, raw, ev);
+  const first = s.pts[0];
+  if (item && s.pts.length === 1 && !(item.kind === first.kind && item.id === first.id) && dimCandidate([first, item], raw)) {
+    s.pts.push(item);
+    s.selected.add(item.kind + ':' + item.id);
     draw();
     return;
   }
-  // two points + placement click decides horizontal / vertical / aligned (modern CAD behaviour)
-  const a = P(first.id), b = P(second.id);
-  const inX = raw[0] > Math.min(a[0], b[0]) && raw[0] < Math.max(a[0], b[0]);
-  const inY = raw[1] > Math.min(a[1], b[1]) && raw[1] < Math.max(a[1], b[1]);
-  let type = 'distance';
-  if (Math.abs(a[0] - b[0]) < 1e-6) type = 'vDistance';
-  else if (Math.abs(a[1] - b[1]) < 1e-6) type = 'hDistance';
-  else if (inX && !inY) type = 'hDistance';
-  else if (inY && !inX) type = 'vDistance';
+  const k = dimCandidate(s.pts, raw);
   s.pts = [];
   s.selected.clear();
-  createDim({ type, p: first.id, q: second.id }, raw, ev);
+  s.dimPreview = null;
+  if (!k) { draw(); return; }
+  createDim(k, raw, ev);
 }
 
 function createDim(k, pos, ev) {
@@ -1039,9 +1041,10 @@ function drawNow() {
       document.getElementById('labels').append(tag); labelEls.push(tag);
     }
   }
-  if (s.tool === 'dimension' && s.pts.length === 2 && cur) {
-    addLine([P(s.pts[0].id), cur], SK_COLORS.preview, true);
-    addLine([P(s.pts[1].id), cur], SK_COLORS.preview, true);
+  s.dimPreview = null;
+  if (s.tool === 'dimension' && s.pts.length && s.mouse) {
+    const k = dimCandidate(s.pts, s.mouse);
+    if (k) { k.id = 'preview'; k.value = measure(k); k.pos = s.mouse; s.dimPreview = k; }
   }
   if (s.box) {
     const { a, b } = s.box;
@@ -1083,7 +1086,7 @@ function drawDimensions(g) {
     l.renderOrder = 9;
     g.add(l);
   };
-  for (const k of sk.cons) {
+  for (const k of s.dimPreview ? [...sk.cons, s.dimPreview] : sk.cons) {
     if (!isDim(k)) continue;
     let pos = k.pos;
     try {
@@ -1133,8 +1136,9 @@ function drawDimensions(g) {
     k.pos = pos;
     const sp = vp.project(vp.sk2w(s.frame, pos));
     const sel = s.selected.has('cn:' + k.id);
-    const lab = el('div', { class: 'dim-label' + (sel ? ' sel' : ''), title: 'Drag to move, double-click to edit' }, DIM_TEXT[k.type](k));
+    const lab = el('div', { class: 'dim-label' + (sel ? ' sel' : '') + (k.id === 'preview' ? ' preview' : ''), title: 'Drag to move, double-click to edit' }, DIM_TEXT[k.type](k));
     lab.style.left = sp.x + 'px'; lab.style.top = sp.y + 'px';
+    if (k.id === 'preview') { host.append(lab); labelEls.push(lab); continue; }
     lab.addEventListener('mousedown', (ev) => {
       ev.stopPropagation(); ev.preventDefault();
       if (ev.button === 0) dragLabel(k, ev);

@@ -855,14 +855,52 @@ def t_shell(host, a):
     return s.add_feature(f)
 
 
-@tool("create_plane", "Construction plane offset from a plane or planar face. Use its name as a sketch plane.",
-      {"from": PLANE, "offset": {"type": "number"}, "name": {"type": "string"}}, ["from", "offset"])
+POINT = {"description": "A point: {'part':..., 'edge': selector} (edge midpoint, or the centre of a circular edge), {'part':..., 'face': selector} (face centre), or a plane name."}
+
+
+@tool("create_plane", "Construction plane. type 'offset' (default): offset from a plane or planar face. 'through_point': parallel to 'from', "
+      "through 'point'. 'mid': halfway between 'from' and 'to' (e.g. the middle of a wall). 'line_angle': through a straight edge "
+      "('line'), rotated 'angle' degrees from 'from' (default horizontal). 'normal_to_edge': perpendicular to an edge ('line') at "
+      "'position' percent along it (sweep profiles). 'three_points': through 'points' (three point selectors). Use its name as a sketch plane.",
+      {"type": {"type": "string", "enum": ["offset", "through_point", "mid", "line_angle", "normal_to_edge", "three_points"]},
+       "from": PLANE, "offset": {"type": "number"}, "to": PLANE, "point": POINT, "points": {"type": "array", "items": {"type": "object"}},
+       "line": {"description": "{'part':..., 'edge': selector} for a straight edge"}, "angle": {"type": "number"},
+       "position": {"type": "number", "description": "0-100, default 50"}, "flip_normal": {"type": "boolean"}, "name": {"type": "string"}})
 def t_plane(host, a):
     s = Session(host, a)
-    _, ref = s.plane_ref(a["from"])
-    off = float(a["offset"])
-    f = {"id": uid("F"), "type": "plane", "name": a.get("name") or next_name(s.studio, "Plane"), "planeType": "offset",
-         "ref": ref, "offset": abs(off), "flip": off < 0}
+    typ = a.get("type", "offset")
+
+    def pt(spec):
+        if isinstance(spec, str):
+            return s.plane_ref(spec)[1]
+        if isinstance(spec, dict) and "edge" in spec:
+            e = s.edge_refs(spec.get("part"), spec["edge"])[0]
+            return e
+        if isinstance(spec, dict) and "face" in spec:
+            return s.face_refs(spec.get("part"), spec["face"])[0]
+        raise AgentError("A point must be {'part','edge'}, {'part','face'} or a plane name")
+    f = {"id": uid("F"), "type": "plane", "name": a.get("name") or next_name(s.studio, "Plane"), "flipNormal": bool(a.get("flip_normal"))}
+    if typ == "offset":
+        _, ref = s.plane_ref(a["from"])
+        off = float(a.get("offset", 0))
+        f.update(planeType="offset", ref=ref, offset=abs(off), flip=off < 0)
+    elif typ == "through_point":
+        f.update(planeType="planePoint", ref=s.plane_ref(a["from"])[1], point=pt(a["point"]))
+    elif typ == "mid":
+        f.update(planeType="midPlane", ref=s.plane_ref(a["from"])[1], ref2=s.plane_ref(a["to"])[1])
+    elif typ == "line_angle":
+        ang = float(a.get("angle", 0))
+        f.update(planeType="lineAngle", line=pt(a["line"]), angle=abs(ang), flip=ang < 0,
+                 ref=s.plane_ref(a["from"])[1] if a.get("from") else None)
+    elif typ == "normal_to_edge":
+        f.update(planeType="pointNormal", line=pt(a["line"]), position=float(a.get("position", 50)))
+    elif typ == "three_points":
+        pts = a.get("points") or []
+        if len(pts) != 3:
+            raise AgentError("three_points needs exactly three points")
+        f.update(planeType="threePoint", points=[pt(p) for p in pts])
+    else:
+        raise AgentError("Unknown plane type %r" % typ)
     return s.add_feature(f)
 
 

@@ -37,6 +37,7 @@ export class FeatureDialog {
     this.activeField = null;
     this.touched = new Set();
     this.preview = debounce(() => this.runPreview(), 120);
+    this.baseResult = app.results[studio.id];   // geometry the user picks from (before this feature)
   }
 
   open() {
@@ -359,6 +360,21 @@ FEATURES.revolve = {
     if (d.f.revType === 'one') d.number('Angle', 'angle', { flipKey: 'flip', unit: 'deg' });
     if (d.f.op !== 'new') d.checkbox('Merge with all', 'mergeAll');
   },
+  manipulators(d, res) {
+    const ax = d.f.axis, reg = (d.f.regions || [])[0];
+    if (d.f.revType !== 'one' || !ax?.a || !reg) return [];
+    const sk = (d.baseResult || res)?.sketches?.find((q) => q.id === ax.sketch);
+    if (!sk) return [];
+    const F = sk.frame, W = (p) => [0, 1, 2].map((i) => F.o[i] + F.x[i] * p[0] + F.y[i] * p[1]);
+    const A = W(ax.a), B = W(ax.b);
+    let dir = B.map((v, i) => v - A[i]);
+    const L = Math.hypot(...dir) || 1;
+    dir = dir.map((v) => v / L);
+    const c = reg.c || A;
+    const t = c.reduce((s2, v, i) => s2 + (v - A[i]) * dir[i], 0);
+    const foot = A.map((v, i) => v + dir[i] * t);
+    return [angleManip(d, 'angle', foot, dir, c.map((v, i) => v - foot[i]), { flipKey: 'flip' })];
+  },
   beforeOk(d) { if (d.f.revType === 'full') d.f.angle = 360; },
 };
 
@@ -371,6 +387,7 @@ FEATURES.fillet = {
     d.number('Radius', 'radius');
     d.checkbox('Tangent propagation', 'tangentPropagation');
   },
+  manipulators: edgeManips('radius'),
 };
 
 FEATURES.chamfer = {
@@ -381,19 +398,176 @@ FEATURES.chamfer = {
     d.selField('Edges or faces to chamfer', 'edges', ['edge', 'face']);
     d.number('Distance', 'distance');
   },
+  manipulators: edgeManips('distance'),
 };
 
 const partField = (d, label = 'Parts') => d.selField(label, 'parts', ['part', 'face', 'edge'], { asPart: true, placeholder: 'Select parts…' });
 
 FEATURES.plane = {
   label: 'Plane', icon: icons.plane,
-  defaults: () => ({ planeType: 'offset', ref: null, offset: 10, flip: false }),
+  defaults: () => ({ planeType: 'offset', ref: null, offset: 10, flip: false, ref2: null, point: null, line: null, angle: 45, position: 50, points: [], flipNormal: false }),
   build(d) {
-    d.select('Plane type', 'planeType', [['offset', 'Offset']]);
-    d.selField('Entities', 'ref', ['plane', 'face'], { single: true, filter: planarFace, placeholder: 'Select a plane or planar face…' });
-    d.number('Offset distance', 'offset', { flipKey: 'flip', min: -1e9 });
+    d.select('Plane type', 'planeType', [['offset', 'Offset'], ['planePoint', 'Plane point'], ['midPlane', 'Mid plane'],
+      ['lineAngle', 'Line angle'], ['pointNormal', 'Point normal'], ['threePoint', 'Three point']]);
+    const PT = ['edge', 'face', 'plane', 'skline', 'skcurve'];
+    switch (d.f.planeType) {
+      case 'planePoint':
+        d.selField('Plane or face', 'ref', ['plane', 'face'], { single: true, filter: planarFace, placeholder: 'Plane to copy…' });
+        d.selField('Through point', 'point', PT, { single: true, placeholder: 'Edge, circle (its centre) or face…' });
+        d.note('A plane parallel to the first selection, moved to pass through the point.');
+        break;
+      case 'midPlane':
+        d.selField('First plane or face', 'ref', ['plane', 'face'], { single: true, filter: planarFace });
+        d.selField('Second plane or face', 'ref2', ['plane', 'face'], { single: true, filter: planarFace });
+        d.note('Halfway between two parallel faces, e.g. the middle of a wall.');
+        break;
+      case 'lineAngle':
+        d.selField('Line', 'line', ['edge', 'skline'], { single: true, placeholder: 'Straight edge or sketch line…' });
+        d.selField('Measured from (optional)', 'ref', ['plane', 'face'], { single: true, filter: planarFace, placeholder: 'Default: the horizontal plane' });
+        d.number('Angle', 'angle', { flipKey: 'flip', unit: 'deg', min: -360 });
+        break;
+      case 'pointNormal':
+        d.selField('Edge or curve', 'line', ['edge', 'skline', 'skcurve'], { single: true, placeholder: 'Edge, e.g. a sweep path…' });
+        d.number('Position along it', 'position', { unit: '%', min: 0 });
+        d.note('Perpendicular to the edge: 0% = start, 50% = middle, 100% = end.');
+        break;
+      case 'threePoint':
+        d.selField('Three points', 'points', PT, { placeholder: 'Three edges, circles (centres) or faces…' });
+        break;
+      default:
+        d.selField('Entities', 'ref', ['plane', 'face'], { single: true, filter: planarFace, placeholder: 'Select a plane or planar face…' });
+        d.number('Offset distance', 'offset', { flipKey: 'flip', min: -1e9 });
+    }
+    if (d.f.planeType !== 'offset') d.checkbox('Flip normal', 'flipNormal');
+  },
+  manipulators(d, res) {
+    if (d.f.planeType === 'lineAngle' && d.f.line) {
+      const base = d.baseResult || res;
+      const L = lineOf(d.f.line, base);
+      if (!L) return [];
+      const n0 = d.f.ref ? refFrame(d.f.ref, base)?.n : null;
+      let r0 = n0 || (Math.abs(L.dir[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0]);
+      const k = r0.reduce((s2, v, i) => s2 + v * L.dir[i], 0);
+      r0 = r0.map((v, i) => v - L.dir[i] * k);
+      const mid = L.a.map((v, i) => (v + L.b[i]) / 2);
+      return [angleManip(d, 'angle', mid, L.dir, r0, { flipKey: 'flip', max: 180 })];
+    }
+    if (d.f.planeType !== 'offset' || !d.f.ref) return [];
+    const fr = refFrame(d.f.ref, res);
+    if (!fr) return [];
+    return [linearManip(d, 'offset', fr.o, fr.n, { flipKey: 'flip' })];
   },
 };
+
+// ---- drag arrows shared by several features
+// A plane/face reference's centre and normal from the current regeneration result.
+function refFrame(ref, res) {
+  if (ref.kind === 'face') return ref.c && ref.n ? { o: ref.c, n: ref.n } : null;
+  const N = { Top: [0, 0, 1], Front: [0, -1, 0], Right: [1, 0, 0] };
+  if (ref.kind === 'plane' && !ref.datum) return N[ref.name] ? { o: [0, 0, 0], n: N[ref.name] } : null;
+  const pl = res?.planes?.find((p) => p.id === (ref.datum || ref.id));
+  return pl ? { o: pl.frame.o, n: pl.frame.n } : null;
+}
+
+// One arrow that drags a length field. dir is the direction the value grows in.
+function linearManip(d, key, o, dir, { flipKey, scale = 1, min = 0.01 } = {}) {
+  const sign = flipKey && d.f[flipKey] ? -1 : 1;
+  const m = {
+    o, d: dir.map((x) => x * sign), value: (+d.f[key] || 0) * scale,
+    onChange(v) {
+      if (v < 0 && flipKey) { d.f[flipKey] = !d.f[flipKey]; d.rebuild(); m.d = m.d.map((x) => -x); v = -v; }
+      v = Math.max(v, min * scale);
+      v = Math.round(v * 100) / 100;
+      m.value = v;
+      d.setLive(key, v / scale);
+      vp.layoutManips(); vp.requestRender();
+    },
+  };
+  return m;
+}
+
+function partCenter(part) {
+  const bb = part?.bbox;
+  if (bb) return [(bb[0] + bb[3]) / 2, (bb[1] + bb[4]) / 2, (bb[2] + bb[5]) / 2];
+  const v = part?.verts;
+  if (!v?.length) return null;
+  const lo = [1e18, 1e18, 1e18], hi = [-1e18, -1e18, -1e18];
+  for (let i = 0; i < v.length; i++) { lo[i % 3] = Math.min(lo[i % 3], v[i]); hi[i % 3] = Math.max(hi[i % 3], v[i]); }
+  return lo.map((x, i) => (x + hi[i]) / 2);
+}
+
+// A rotating handle that drags an angle field (degrees) around an axis.
+function angleManip(d, key, o, axis, r0, { flipKey, min = 0, max = 360 } = {}) {
+  const sign = flipKey && d.f[flipKey] ? -1 : 1;
+  const m = {
+    kind: 'angle', o, axis: axis.map((x) => x * sign), r0, value: +d.f[key] || 0,
+    onChange(v) {
+      if (v < 0 && flipKey) { d.f[flipKey] = !d.f[flipKey]; d.rebuild(); m.axis = m.axis.map((x) => -x); v = -v; }
+      v = Math.min(Math.max(Math.round(v), min), max);
+      m.value = v;
+      d.setLive(key, v);
+      vp.layoutManips(); vp.requestRender();
+    },
+  };
+  return m;
+}
+
+// A straight edge or sketch line as world points + unit direction.
+function lineOf(ref, res) {
+  let a, b;
+  if (ref.kind === 'skline') {
+    const sk = res?.sketches?.find((q) => q.id === ref.sketch);
+    if (!sk || !ref.a) return null;
+    const F = sk.frame, W = (p) => [0, 1, 2].map((i) => F.o[i] + F.x[i] * p[0] + F.y[i] * p[1]);
+    a = W(ref.a); b = W(ref.b);
+  } else {
+    const pe = res?.parts?.find((q) => q.id === ref.part);
+    const e = pe?.edges?.[+String(ref.key || '').split('|')[2]];
+    if (e?.kind !== 'line') return null;
+    a = e.a; b = e.b;
+  }
+  const t = b.map((v, i) => v - a[i]);
+  const L = Math.hypot(...t) || 1;
+  return { a, b, dir: t.map((v) => v / L) };
+}
+
+const perpTo = (a) => {
+  const ref = Math.abs(a[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0];
+  const k = ref[0] * a[0] + ref[1] * a[1] + ref[2] * a[2];
+  const v = ref.map((x, i) => x - a[i] * k);
+  const L = Math.hypot(...v) || 1;
+  return v.map((x) => x / L);
+};
+
+// Where an edge sits and which way is "out" of its part (from the part's centre, square to the edge).
+function edgeArrow(ref, res) {
+  if (!ref?.c) return null;
+  const part = res?.parts?.find((p) => p.id === ref.part);
+  const ctr = partCenter(part);
+  if (!ctr) return null;
+  const idx = +String(ref.key || '').split('|')[2];
+  const e = Number.isFinite(idx) ? part.edges?.[idx] : null;
+  let out = ref.c.map((v, i) => v - ctr[i]);
+  if (e?.kind === 'line' && e.a && e.b) {
+    const t = e.b.map((v, i) => v - e.a[i]);
+    const tl = Math.hypot(...t) || 1;
+    const k = out.reduce((s, v, i) => s + v * t[i], 0) / (tl * tl);
+    out = out.map((v, i) => v - t[i] * k);
+  } else if (e?.kind === 'circle' && e.center) {
+    out = ref.c.map((v, i) => v - e.center[i]);
+  }
+  const L = Math.hypot(...out);
+  if (L < 1e-9) return null;
+  return { o: ref.c, d: out.map((v) => v / L) };
+}
+
+function edgeManips(key) {
+  return (d, res) => {
+    const first = (d.f.edges || []).find((r) => r.kind === 'edge');
+    const a = edgeArrow(first, d.baseResult || res);
+    return a ? [linearManip(d, key, a.o, a.d)] : [];
+  };
+}
 
 FEATURES.shell = {
   label: 'Shell', icon: icons.shell,
@@ -402,6 +576,12 @@ FEATURES.shell = {
     d.selField('Faces to remove', 'faces', ['face']);
     d.number('Thickness', 'thickness');
     d.checkbox('Shell outside', 'outward');
+  },
+  manipulators(d) {
+    const f = (d.f.faces || [])[0];
+    if (!f?.c || !f?.n) return [];
+    // the wall grows into the part (or outwards with "Shell outside")
+    return [linearManip(d, 'thickness', f.c, d.f.outward ? f.n : f.n.map((x) => -x))];
   },
 };
 
@@ -427,6 +607,22 @@ FEATURES.linearPattern = {
     d.seg('op', [['new', 'New'], ['add', 'Add']]);
   },
   beforeOk(d) { d.f.count = Math.round(d.f.count); },
+  manipulators(d, res) {
+    const dirRef = d.f.direction;
+    const p = (d.f.parts || [])[0];
+    const part = res?.parts?.find((q) => q.id === (p?.part || p));
+    const ctr = partCenter(part);
+    if (!dirRef || !ctr) return [];
+    let dir = dirRef.n;
+    if (!dir && dirRef.kind === 'edge') {
+      const pe = res.parts.find((q) => q.id === dirRef.part);
+      const e = pe?.edges?.[+String(dirRef.key || '').split('|')[2]];
+      if (e?.kind === 'line') { const t = e.b.map((v, i) => v - e.a[i]); const L = Math.hypot(...t) || 1; dir = t.map((v) => v / L); }
+      else if (e?.kind === 'circle') dir = e.axis;
+    }
+    if (!dir) return [];
+    return [linearManip(d, 'distance', ctr, dir, { flipKey: 'flip' })];
+  },
 };
 
 FEATURES.circularPattern = {
@@ -440,6 +636,23 @@ FEATURES.circularPattern = {
     d.seg('op', [['new', 'New'], ['add', 'Add']]);
   },
   beforeOk(d) { d.f.count = Math.round(d.f.count); },
+  manipulators(d, res) {
+    const ref = d.f.axis;
+    const base = d.baseResult || res;
+    const pe = base?.parts?.find((q) => q.id === ref?.part);
+    const e = pe?.edges?.[+String(ref?.key || '').split('|')[2]];
+    let o, axis;
+    if (e?.kind === 'circle') { o = e.center; axis = e.axis; }
+    else if (e?.kind === 'line') { o = e.a; const t = e.b.map((v, i) => v - e.a[i]); const L = Math.hypot(...t) || 1; axis = t.map((v) => v / L); }
+    if (!o || !axis) return [];
+    const p = (d.f.parts || [])[0];
+    const ctr = partCenter(base.parts.find((q) => q.id === (p?.part || p)));
+    let r0 = ctr ? ctr.map((v, i) => v - o[i]) : perpTo(axis);
+    const k = r0.reduce((s2, v, i) => s2 + v * axis[i], 0);
+    r0 = r0.map((v, i) => v - axis[i] * k);
+    if (Math.hypot(...r0) < 1e-6) r0 = perpTo(axis);
+    return [angleManip(d, 'angle', o, axis, r0, { flipKey: 'flip' })];
+  },
 };
 
 FEATURES.boolean = {

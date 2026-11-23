@@ -588,7 +588,7 @@ async function boot() {
   }
   loadSlicers();
   loadSimCatalog().then(() => { if (activeTab().type === 'simulation') renderPanel(); });
-  window.strata = { app, vp, run }; // handy for debugging in the console
+  window.strata = { app, vp, run, sketch }; // handy for debugging in the console
   // Live sync with AI agents (also the heartbeat: the engine stops itself when nothing talks to it)
   app.isEditing = () => !!activeDialog() || !!sketchState();
   app.on('external', () => toast('Updated by an AI agent — Ctrl+Z to undo'));

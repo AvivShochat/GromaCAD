@@ -178,10 +178,18 @@ Hollow a part, removing the selected faces.
 - `name`: (string)
 
 ### create_plane
-Construction plane offset from a plane or planar face. Use its name as a sketch plane.
+Construction plane. type 'offset' (default): offset from a plane or planar face. 'through_point': parallel to 'from', through 'point'. 'mid': halfway between 'from' and 'to' (e.g. the middle of a wall). 'line_angle': through a straight edge ('line'), rotated 'angle' degrees from 'from' (default horizontal). 'normal_to_edge': perpendicular to an edge ('line') at 'position' percent along it (sweep profiles). 'three_points': through 'points' (three point selectors). Use its name as a sketch plane.
 
-- `from`*: 'Top' (XY) | 'Front' (XZ) | 'Right' (YZ) | a plane feature name | {'part': ..., 'face': face selector}.
-- `offset`*: (number)
+- `type`: (string, one of "offset" | "through_point" | "mid" | "line_angle" | "normal_to_edge" | "three_points")
+- `from`: 'Top' (XY) | 'Front' (XZ) | 'Right' (YZ) | a plane feature name | {'part': ..., 'face': face selector}.
+- `offset`: (number)
+- `to`: 'Top' (XY) | 'Front' (XZ) | 'Right' (YZ) | a plane feature name | {'part': ..., 'face': face selector}.
+- `point`: A point: {'part':..., 'edge': selector} (edge midpoint, or the centre of a circular edge), {'part':..., 'face': selector} (face centre), or a plane name.
+- `points`: (array of object)
+- `line`: {'part':..., 'edge': selector} for a straight edge
+- `angle`: (number)
+- `position`: (number) 0-100, default 50
+- `flip_normal`: (boolean)
 - `name`: (string)
 
 ### linear_pattern
