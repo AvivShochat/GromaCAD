@@ -848,10 +848,34 @@ class Studio:
         if not profiles:
             raise FeatureError("Select profiles to sweep")
         path = self.resolve_path_edges(f.get("path"))
+        # tightest bend of the path: a profile wider than that would sweep through itself, and the
+        # kernel can spin for a very long time on such a shape, so refuse it up front
+        kmax = 0.0
+        for e in path.Edges:
+            try:
+                u0, u1 = e.ParameterRange
+                for i in range(81):
+                    try:
+                        kmax = max(kmax, abs(e.curvatureAt(u0 + (u1 - u0) * i / 80.0)))
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+        rmin = 1.0 / kmax if kmax > 1e-12 else None
         tools = []
         for ref in profiles:
             face = self.resolve_profile(ref)
             mode = f.get("profileControl", "frenet")
+            if rmin is not None:
+                try:
+                    start = min((v.Point for v in path.Vertexes), key=lambda q: face.distToShape(Part.Vertex(q))[0])
+                    reach = max((q - start).Length for q in face.OuterWire.discretize(64))
+                except Exception:
+                    reach = 0.0
+                if reach >= rmin * 0.995:
+                    raise FeatureError("The path bends too tightly for this profile: its tightest bend has a %.1f mm radius but the "
+                                       "profile reaches %.1f mm from the path, so the sweep would cut through itself. Make the "
+                                       "profile smaller or the path's curves gentler." % (rmin, reach))
             def sweep(wire):
                 ps = Part.BRepOffsetAPI.MakePipeShell(path)
                 ps.setFrenetMode(mode == "frenet")
