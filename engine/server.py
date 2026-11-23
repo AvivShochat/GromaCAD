@@ -9,26 +9,38 @@ Serves the UI and a small JSON API on http://127.0.0.1:8765
   POST /api/export   {"features": [...], "part": id, "format": "step"|"stl"} -> file
   GET  /api/status                  -> {"engine": "freecad"|"mock", "version": ...}
 
+AI agents (see /llms.txt and docs/AGENT_API.md):
+  GET  /api/agent/tools             -> tool list with JSON schemas
+  POST /api/agent/call  {"tool": name, "arguments": {...}} -> {"ok": true, "result": ...}
+  POST /mcp                         -> Model Context Protocol (streamable HTTP, JSON responses)
+  GET  /llms.txt, /llms-full.txt    -> docs written for language models
+
 Run with FreeCAD's Python (see scripts/run.bat) or `python server.py --mock`.
 """
+import base64
 import json
 import os
 import re
 import sys
 import tempfile
+import threading
 import time
 import traceback
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 ROOT = os.environ.get("STRATA_ROOT") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 UI_DIR = os.path.join(ROOT, "ui")
 DOC_DIR = os.path.join(ROOT, "documents")
+EXPORT_DIR = os.path.join(ROOT, "exports")
 PORT = int(os.environ.get("STRATA_PORT", "8765"))
 MOCK = "--mock" in sys.argv or os.environ.get("STRATA_MOCK") == "1"
 IDLE_EXIT = "--idle-exit" in sys.argv   # used by Strata.vbs: stop when no window has pinged for a while
 IDLE_SECONDS = 75
 last_ping = [time.time()]
+# OCCT is not thread-safe: every geometry call and every agent edit runs under this lock,
+# while the HTTP server itself is threaded so a waiting screenshot never blocks the UI.
+ENGINE_LOCK = threading.RLock()
 
 sys.path.insert(0, os.path.join(ROOT, "engine"))
 
@@ -53,6 +65,8 @@ def load_freecad():
     import FreeCAD  # noqa: F401
 
 
+import agent  # noqa: E402
+
 if MOCK:
     import mock_engine as engine
     engine.DOC_DIR = DOC_DIR
@@ -64,6 +78,235 @@ else:
     engine.DOC_DIR = DOC_DIR
     ENGINE_NAME = "freecad"
     ENGINE_VERSION = ".".join(FreeCAD.Version()[:3])
+
+# ---------------------------------------------------------------- documents, live sync, agent host
+DOC_REV = {}          # name -> {"rev": n, "writer": client id}
+UI_CLIENTS = {}       # client id -> {"doc": name, "seen": t}
+DEFAULT_DOC = [None]
+SHOTS = {}            # id -> {"doc", "view", "event", "png", "taken"}
+SHOT_LOCK = threading.Lock()
+
+
+def doc_file(name):
+    if not isinstance(name, str) or not SAFE_NAME.match(name):
+        raise ValueError("Bad document name %r (letters, digits, spaces, - and _ only)" % (name,))
+    return os.path.join(DOC_DIR, name + ".json")
+
+
+def read_doc(name):
+    p = doc_file(name)
+    if not os.path.exists(p):
+        return None
+    with open(p, "r", encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def write_doc(name, doc, writer):
+    os.makedirs(DOC_DIR, exist_ok=True)
+    p = doc_file(name)
+    tmp = p + ".%d.tmp" % threading.get_ident()
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(doc, fh, indent=1)
+    os.replace(tmp, p)
+    r = DOC_REV.setdefault(name, {"rev": 0, "writer": None})
+    r["rev"] += 1
+    r["writer"] = writer
+    return r["rev"]
+
+
+def list_docs():
+    os.makedirs(DOC_DIR, exist_ok=True)
+    out = []
+    for fn in os.listdir(DOC_DIR):
+        if fn.endswith(".json"):
+            out.append((os.path.getmtime(os.path.join(DOC_DIR, fn)), fn[:-5]))
+    return [n for _, n in sorted(out, reverse=True)]
+
+
+def open_in_ui():
+    now = time.time()
+    live = [(c["seen"], c["doc"]) for c in UI_CLIENTS.values()
+            if now - c["seen"] < 10 and c.get("doc") and os.path.exists(doc_file(c["doc"]))]
+    return max(live)[1] if live else None
+
+
+FOLLOW = {"doc": None, "t": 0}   # document the agent is working in; open windows switch to it
+
+
+def to_engine(features):
+    return [dict(f, entities=engine.sketch_to_entities(f["sketch"])) if f.get("type") == "sketch" and "sketch" in f else f
+            for f in features]
+
+
+class Host:
+    """What agent.py needs from the server."""
+
+    def active_document(self):
+        # a document the agent created (until the user opens another one), else the one open in the window
+        if DEFAULT_DOC[0] and os.path.exists(doc_file(DEFAULT_DOC[0])):
+            return DEFAULT_DOC[0]
+        ui = open_in_ui()
+        if ui:
+            return ui
+        docs = list_docs()
+        return docs[0] if docs else None
+
+    def list_documents(self):
+        return list_docs()
+
+    def open_in_app(self):
+        return open_in_ui()
+
+    def load_document(self, name):
+        return read_doc(name)
+
+    def save_document(self, name, doc):
+        doc["name"] = name
+        write_doc(name, doc, "agent")
+        FOLLOW.update(doc=name, t=time.time())
+
+    def set_default_document(self, name):
+        DEFAULT_DOC[0] = name
+
+    def regen(self, features, rollback):
+        with ENGINE_LOCK:
+            return engine.regenerate(to_engine(features), rollback)
+
+    def export(self, features, pid, fmt, name):
+        if MOCK:
+            raise agent.AgentError("Export needs the FreeCAD engine (the server is running with --mock)")
+        with ENGINE_LOCK:
+            shape = engine.build_part_shape(to_engine(features), pid)
+            if shape is None:
+                raise agent.AgentError("Part not found")
+            os.makedirs(EXPORT_DIR, exist_ok=True)
+            path = os.path.join(EXPORT_DIR, re.sub(r"[^\w\- ]", "_", name) + "." + fmt)
+            write_shape(shape, fmt, path)
+            return path
+
+    def screenshot(self, doc, view):
+        if not any(time.time() - c["seen"] < 10 for c in UI_CLIENTS.values()):
+            raise agent.AgentError("No Strata window is open. Open Strata (the app or http://127.0.0.1:%d) to take screenshots." % PORT)
+        sid = agent.uid("s")
+        ev = threading.Event()
+        with SHOT_LOCK:
+            SHOTS[sid] = {"doc": doc, "view": view, "event": ev, "png": None, "taken": False}
+        try:
+            if not ev.wait(20):
+                raise agent.AgentError("The Strata window did not answer the screenshot request")
+            png = SHOTS[sid]["png"]
+            if not png:
+                raise agent.AgentError(SHOTS[sid].get("error") or "Screenshot failed")
+            return png
+        finally:
+            with SHOT_LOCK:
+                SHOTS.pop(sid, None)
+
+
+HOST = Host()
+
+
+def write_shape(shape, fmt, path):
+    if fmt == "step":
+        shape.exportStep(path)
+    else:
+        import MeshPart
+        mesh = MeshPart.meshFromShape(Shape=shape, LinearDeflection=0.05, AngularDeflection=0.2)
+        mesh.write(path)
+
+
+def agent_call(name, args):
+    """Run one tool. Returns (ok, result_or_error)."""
+    try:
+        if name == "screenshot":      # waits for the UI: must not hold the engine lock
+            return True, agent.call(HOST, name, args)
+        with ENGINE_LOCK:
+            return True, agent.call(HOST, name, args)
+    except agent.AgentError as e:
+        return False, str(e)
+    except (KeyError, TypeError, ValueError, IndexError) as e:
+        traceback.print_exc()
+        return False, "Bad arguments for %s: %s: %s" % (name, type(e).__name__, e)
+    except Exception as e:
+        traceback.print_exc()
+        return False, "%s failed: %s" % (name, e)
+
+
+def json_result(res):
+    """Tool result -> plain JSON (images become base64)."""
+    if isinstance(res, dict) and "__image__" in res:
+        return {"image_png_base64": base64.b64encode(res["__image__"]).decode()}
+    return res
+
+
+def agent_setup():
+    """Copy-paste configs for popular AI tools, with this machine's paths filled in."""
+    py = sys.executable
+    if os.name == "nt" and py.lower().endswith("pythonw.exe"):
+        py = py[:-5] + ".exe"
+    bridge = os.path.join(ROOT, "mcp", "strata_mcp.py")
+    url = "http://127.0.0.1:%d/mcp" % PORT
+    stdio = {"command": py, "args": [bridge]}
+    j = lambda o: json.dumps(o, indent=2)
+    q = lambda x: '"%s"' % x
+    return {
+        "python": py, "bridge": bridge, "url": url, "engine": ENGINE_NAME,
+        "clients": [
+            {"name": "Claude Desktop", "where": "Settings > Developer > Edit Config (claude_desktop_config.json), then restart Claude",
+             "text": j({"mcpServers": {"strata": stdio}})},
+            {"name": "Claude Code", "where": "Run in a terminal",
+             "text": "claude mcp add strata --scope user -- %s %s" % (q(py), q(bridge))},
+            {"name": "Cursor", "where": "Settings > MCP > Add new MCP server (or ~/.cursor/mcp.json)",
+             "text": j({"mcpServers": {"strata": stdio}})},
+            {"name": "Gemini CLI", "where": "~/.gemini/settings.json",
+             "text": j({"mcpServers": {"strata": stdio}})},
+            {"name": "Any MCP client (HTTP)", "where": "Streamable HTTP endpoint (Strata must be running)",
+             "text": url},
+            {"name": "Grok, ChatGPT or any agent with a terminal", "where": "Paste this into the chat",
+             "text": "You can control my CAD app Strata. It runs on this computer at http://127.0.0.1:%d . "
+                     "Read http://127.0.0.1:%d/llms-full.txt first (curl it), then call tools with "
+                     "curl -s http://127.0.0.1:%d/api/agent/call -H \"Content-Type: application/json\" "
+                     "-d '{\"tool\": \"get_document\", \"arguments\": {}}'" % (PORT, PORT, PORT)},
+        ],
+    }
+
+
+# ---------------------------------------------------------------- MCP (streamable HTTP, JSON responses)
+MCP_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
+
+
+def mcp_handle(msg):
+    mid, method, params = msg.get("id"), msg.get("method"), msg.get("params") or {}
+    if mid is None:            # notification
+        return None
+    ok = lambda r: {"jsonrpc": "2.0", "id": mid, "result": r}
+    if method == "initialize":
+        v = params.get("protocolVersion")
+        return ok({"protocolVersion": v if v in MCP_VERSIONS else MCP_VERSIONS[0],
+                   "capabilities": {"tools": {"listChanged": False}},
+                   "serverInfo": {"name": "strata-cad", "version": "0.8"},
+                   "instructions": MCP_INSTRUCTIONS})
+    if method == "ping":
+        return ok({})
+    if method == "tools/list":
+        return ok({"tools": agent.tool_list()})
+    if method == "tools/call":
+        good, res = agent_call(params.get("name"), params.get("arguments") or {})
+        if not good:
+            return ok({"content": [{"type": "text", "text": "Error: " + res}], "isError": True})
+        if isinstance(res, dict) and "__image__" in res:
+            return ok({"content": [{"type": "image", "data": base64.b64encode(res["__image__"]).decode(), "mimeType": "image/png"}]})
+        return ok({"content": [{"type": "text", "text": json.dumps(res, indent=1)}], "structuredContent": res if isinstance(res, dict) else {"result": res}})
+    if method in ("resources/list", "prompts/list"):
+        return ok({method.split("/")[0]: []})
+    return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": "Method not found: %s" % method}}
+
+
+MCP_INSTRUCTIONS = (
+    "Strata is a parametric CAD app (modern CAD-style, FreeCAD engine). Units are mm, world is Z-up. "
+    "Start with get_document. Build parts the way a person would: create_sketch on a plane or face, then extrude/revolve, "
+    "then fillet/chamfer/shell/pattern. Everything you create is a normal editable feature with real sketch dimensions; "
+    "change things later with update_feature / update_sketch instead of rebuilding. Read /llms-full.txt on the server for the full guide.")
 
 MIME = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml",
         ".png": "image/png", ".json": "application/json", ".ico": "image/x-icon"}
@@ -95,14 +338,27 @@ class Handler(BaseHTTPRequestHandler):
         return os.path.join(DOC_DIR, name + ".json")
 
     def do_GET(self):
+        last_ping[0] = time.time()   # any client (window or agent) keeps the engine alive
         u = urlparse(self.path)
         q = parse_qs(u.query)
         try:
             if u.path == "/api/status":
                 return self.send_json({"engine": ENGINE_NAME, "version": ENGINE_VERSION})
             if u.path == "/api/ping":
-                last_ping[0] = time.time()
                 return self.send_json({"ok": True})
+            if u.path == "/api/ui/poll":
+                return self.ui_poll(q)
+            if u.path == "/api/agent/setup":
+                return self.send_json(agent_setup())
+            if u.path == "/api/agent/tools":
+                return self.send_json({"tools": agent.tool_list()})
+            if u.path in ("/llms.txt", "/llms-full.txt"):
+                return self.serve_file(os.path.join(ROOT, "docs", u.path.lstrip("/")), "text/plain; charset=utf-8")
+            if u.path == "/mcp":
+                self.send_response(405)
+                self.send_header("Allow", "POST")
+                self.end_headers()
+                return
             if u.path == "/api/docs":
                 os.makedirs(DOC_DIR, exist_ok=True)
                 docs = []
@@ -112,14 +368,49 @@ class Handler(BaseHTTPRequestHandler):
                         docs.append({"name": fn[:-5], "modified": os.path.getmtime(p)})
                 return self.send_json(docs)
             if u.path == "/api/doc":
-                p = self.doc_path(q)
-                if not os.path.exists(p):
+                name = (q.get("name") or ["Untitled"])[0]
+                d = read_doc(name)
+                if d is None:
                     return self.send_json({"error": "not found"}, 404)
-                with open(p, "r", encoding="utf-8") as fh:
-                    return self.send_json(json.load(fh))
+                d["_rev"] = DOC_REV.get(name, {}).get("rev", 0)
+                return self.send_json(d)
             return self.serve_static(u.path)
         except Exception as e:
             return self.send_json({"error": str(e)}, 500)
+
+    def ui_poll(self, q):
+        cid = (q.get("client") or [""])[0]
+        name = (q.get("doc") or [""])[0]
+        if cid:
+            prev = UI_CLIENTS.get(cid, {}).get("doc")
+            if prev and prev != name and name != DEFAULT_DOC[0]:
+                DEFAULT_DOC[0] = None      # the user opened another document: agents follow the window again
+            UI_CLIENTS[cid] = {"doc": name, "seen": time.time()}
+        shot = None
+        with SHOT_LOCK:
+            for sid, r in SHOTS.items():
+                if not r["taken"] and (not r["doc"] or r["doc"] == name):
+                    r["taken"] = True
+                    shot = {"id": sid, "view": r["view"]}
+                    break
+        r = DOC_REV.get(name, {"rev": 0, "writer": None})
+        follow = FOLLOW["doc"] if FOLLOW["doc"] and FOLLOW["doc"] != name and time.time() - FOLLOW["t"] < 30 \
+            and os.path.exists(doc_file(FOLLOW["doc"])) else None
+        return self.send_json({"rev": r["rev"], "writer": r["writer"], "shot": shot, "open": follow})
+
+    def serve_file(self, full, ctype):
+        if not os.path.isfile(full):
+            self.send_response(404)
+            self.end_headers()
+            return
+        with open(full, "rb") as fh:
+            body = fh.read()
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        self.wfile.write(body)
 
     def serve_static(self, path):
         if path == "/":
@@ -139,22 +430,46 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_POST(self):
+        last_ping[0] = time.time()
         u = urlparse(self.path)
         q = parse_qs(u.query)
         try:
             if u.path == "/api/regen":
                 req = self.read_json()
-                res = engine.regenerate(req.get("features", []), req.get("rollback"))
+                with ENGINE_LOCK:
+                    res = engine.regenerate(req.get("features", []), req.get("rollback"))
                 res["engine"] = ENGINE_NAME
                 return self.send_json(res)
             if u.path == "/api/doc":
                 doc = self.read_json()
-                os.makedirs(DOC_DIR, exist_ok=True)
-                p = self.doc_path(q)
-                tmp = p + ".tmp"
-                with open(tmp, "w", encoding="utf-8") as fh:
-                    json.dump(doc, fh, indent=1)
-                os.replace(tmp, p)
+                name = (q.get("name") or ["Untitled"])[0]
+                client = (q.get("client") or ["ui"])[0]
+                base = q.get("base")
+                with ENGINE_LOCK:
+                    cur = DOC_REV.get(name) if os.path.exists(doc_file(name)) else None
+                    # the window was editing an older copy than an agent just wrote: don't clobber it
+                    if base is not None and cur and cur["writer"] != client and int(base[0]) < cur["rev"]:
+                        return self.send_json({"error": "conflict", "rev": cur["rev"]}, 409)
+                    doc.pop("_rev", None)
+                    rev = write_doc(name, doc, client)
+                return self.send_json({"ok": True, "rev": rev})
+            if u.path == "/api/agent/call":
+                req = self.read_json()
+                good, res = agent_call(req.get("tool") or req.get("name"), req.get("arguments") or req.get("args") or {})
+                if good:
+                    return self.send_json({"ok": True, "result": json_result(res)})
+                return self.send_json({"ok": False, "error": res}, 400)
+            if u.path == "/mcp":
+                return self.mcp()
+            if u.path == "/api/ui/shot":
+                req = self.read_json()
+                with SHOT_LOCK:
+                    r = SHOTS.get(req.get("id"))
+                    if r:
+                        data = req.get("png") or ""
+                        r["png"] = base64.b64decode(data.split(",", 1)[-1]) if data else None
+                        r["error"] = req.get("error")
+                        r["event"].set()
                 return self.send_json({"ok": True})
             if u.path == "/api/rename":
                 src = self.doc_path({"name": q.get("from", [""])})
@@ -163,6 +478,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json({"error": "A document with that name already exists"}, 409)
                 if os.path.exists(src):
                     os.replace(src, dst)
+                    DOC_REV[q.get("to", [""])[0]] = DOC_REV.pop(q.get("from", [""])[0], {"rev": 0, "writer": None})
                 return self.send_json({"ok": True})
             if u.path == "/api/export":
                 return self.export(self.read_json())
@@ -171,23 +487,36 @@ class Handler(BaseHTTPRequestHandler):
             traceback.print_exc()
             return self.send_json({"error": str(e)}, 500)
 
+    def mcp(self):
+        origin = self.headers.get("Origin")
+        if origin and not re.match(r"^https?://(127\.0\.0\.1|localhost)(:\d+)?$", origin):
+            return self.send_json({"error": "forbidden origin"}, 403)   # DNS-rebinding guard
+        try:
+            msg = self.read_json()
+        except ValueError:
+            return self.send_json({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}, 400)
+        out = [r for r in (mcp_handle(m) for m in msg) if r] if isinstance(msg, list) else mcp_handle(msg)
+        if not out:
+            self.send_response(202)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        return self.send_json(out)
+
     def export(self, req):
         if MOCK:
             return self.send_json({"error": "Export needs the FreeCAD engine"}, 400)
         fmt = req.get("format", "step").lower()
-        shape = engine.build_part_shape(req.get("features", []), req.get("part"))
+        with ENGINE_LOCK:
+            shape = engine.build_part_shape(req.get("features", []), req.get("part"))
         if shape is None:
             return self.send_json({"error": "Part not found"}, 404)
         ext = {"step": ".step", "stl": ".stl"}[fmt]
         fd, path = tempfile.mkstemp(suffix=ext)
         os.close(fd)
         try:
-            if fmt == "step":
-                shape.exportStep(path)
-            else:
-                import MeshPart
-                mesh = MeshPart.meshFromShape(Shape=shape, LinearDeflection=0.05, AngularDeflection=0.2)
-                mesh.write(path)
+            with ENGINE_LOCK:
+                write_shape(shape, fmt, path)
             with open(path, "rb") as fh:
                 body = fh.read()
         finally:
@@ -202,17 +531,19 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    srv = HTTPServer(("127.0.0.1", PORT), Handler)  # single-threaded: OCCT is not thread-safe
-    srv.timeout = 5
+    srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)   # geometry is serialised by ENGINE_LOCK
+    srv.daemon_threads = True
     print("Strata engine (%s %s) on http://127.0.0.1:%d" % (ENGINE_NAME, ENGINE_VERSION, PORT), flush=True)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
         while True:
-            srv.handle_request()
+            time.sleep(2)
             if IDLE_EXIT and time.time() - last_ping[0] > IDLE_SECONDS:
-                print("No Strata window for %ds, stopping." % IDLE_SECONDS, flush=True)
+                print("No Strata window or agent for %ds, stopping." % IDLE_SECONDS, flush=True)
                 break
     except KeyboardInterrupt:
         pass
+    srv.shutdown()
     srv.server_close()
 
 

@@ -1,5 +1,5 @@
 // Strata — app bootstrap and wiring.
-import { activeTab, app, commit, displayResult, loadDoc, newDoc, partName, redo, regenAll, regenStudio,
+import { activeTab, app, commit, displayResult, loadDoc, newDoc, pullExternal, partName, redo, regenAll, regenStudio,
   scheduleSave, setDoc, setMigrator, studios, tabById, undo } from './state.js';
 import { activeDialog, editFeature, FeatureDialog, refFromHit, startFeature } from './dialogs.js';
 import { deleteFeatures, instanceMenu, partMenu, renderPanel } from './featurePanel.js';
@@ -381,11 +381,27 @@ async function docMenu(e) {
     } },
     { label: 'Rename document', icon: 'rename', action: () => renameDoc() },
     { label: 'Create version…', icon: 'versions', action: () => createVersion() },
+    { label: 'Connect an AI agent…', icon: 'sparkle', action: () => showAgentSetup() },
     '-',
     { header: 'Recent documents' },
     ...docs.slice(0, 12).map((d) => ({ label: d.name, icon: 'partStudio', disabled: d.name === app.docName,
       action: async () => { scheduleSave.flush(); await loadDoc(d.name); } })),
   ]);
+}
+
+async function showAgentSetup() {
+  let s;
+  try { s = await api('/api/agent/setup'); } catch (e) { toast(e.message); return; }
+  const body = el('div', { class: 'agent-setup' },
+    el('p', {}, 'Claude, Cursor, Gemini, Grok and other AI tools can build and edit models here. Everything they make is a normal, editable feature that shows up live in this window (Ctrl+Z undoes each step). Add Strata to your AI tool:'));
+  for (const c of s.clients) {
+    const pre = el('pre', {}, c.text);
+    const btn = el('button', { class: 'btn', onclick: () => { navigator.clipboard?.writeText(c.text); btn.textContent = 'Copied'; setTimeout(() => { btn.textContent = 'Copy'; }, 1200); } }, 'Copy');
+    body.append(el('div', { class: 'agent-client' }, el('div', { class: 'ac-head' }, el('b', {}, c.name), el('span', {}, c.where), btn), pre));
+  }
+  body.append(el('p', { class: 'muted' }, 'Docs for the AI: ', el('a', { href: '/llms-full.txt', target: '_blank' }, 'llms-full.txt'),
+    ' · Tools: ', el('a', { href: '/api/agent/tools', target: '_blank' }, '/api/agent/tools')));
+  modal('Connect an AI agent', body);
 }
 
 async function renameDoc() {
@@ -540,9 +556,57 @@ async function boot() {
     scheduleSave();
   }
   window.strata = { app, vp, run }; // handy for debugging in the console
-  // heartbeat: the engine (started by Strata.vbs) stops itself when no window is open
-  setInterval(() => fetch('/api/ping').catch(() => {}), 15000);
-  fetch('/api/ping').catch(() => {});
+  // Live sync with AI agents (also the heartbeat: the engine stops itself when nothing talks to it)
+  app.isEditing = () => !!activeDialog() || !!sketchState();
+  app.on('external', () => toast('Updated by an AI agent — Ctrl+Z to undo'));
+  setInterval(pollEngine, 1000);
+}
+
+let polling = false;
+let followed = null;
+async function pollEngine() {
+  if (polling || !app.doc) return;
+  polling = true;
+  try {
+    const r = await api(`/api/ui/poll?client=${app.clientId}&doc=${encodeURIComponent(app.docName)}`);
+    if (r.open && r.open !== followed && !app.isEditing()) {   // an agent is building in another document: show it
+      followed = r.open;
+      scheduleSave.flush();
+      await loadDoc(r.open);
+      vp.setView('iso', false); vp.fit(false);
+      localStorage.setItem('strata.lastDoc', r.open);
+      toast(`An AI agent is working in “${r.open}”`);
+      polling = false;
+      return;
+    }
+    if (r.rev > app.rev && r.writer !== app.clientId && !app.isEditing()) await pullExternal();
+    if (r.shot) await answerShot(r.shot);
+  } catch { /* engine restarting */ }
+  polling = false;
+}
+
+// Screenshot for an agent: render the requested view, read the canvas, put the camera back.
+async function answerShot(req) {
+  const body = { id: req.id };
+  try {
+    const st = activeTab();
+    if (st.type === 'partStudio' && !app.results[st.id]) await regenStudio(st);
+    const saved = { q: vp.camera.quaternion.clone(), t: vp.target.clone(), h: vp.viewHeight, z: vp.camera.zoom };
+    if (req.view && req.view !== 'current') { vp.setView(req.view, false); vp.fit(false); }
+    vp.renderer.render(vp.scene, vp.camera);
+    vp.updateLabels?.();
+    const c2 = document.createElement('canvas');
+    c2.width = vp.canvas.width; c2.height = vp.canvas.height;
+    const g2 = c2.getContext('2d');
+    g2.fillStyle = '#ffffff'; g2.fillRect(0, 0, c2.width, c2.height);
+    g2.drawImage(vp.canvas, 0, 0);
+    body.png = c2.toDataURL('image/png');
+    vp.target.copy(saved.t); vp.viewHeight = saved.h; vp.camera.zoom = saved.z;
+    vp.camera.updateProjectionMatrix();
+    vp.placeCamera(saved.q);
+    vp.requestRender();
+  } catch (e) { body.error = String(e.message || e); }
+  await api('/api/ui/shot', body);
 }
 
 boot();

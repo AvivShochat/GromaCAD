@@ -1,0 +1,119 @@
+"""Strata MCP bridge for clients that only speak stdio (Claude Desktop, some Gemini/Grok setups).
+
+It forwards every JSON-RPC message to the Strata engine's HTTP MCP endpoint
+(http://127.0.0.1:8765/mcp) and starts the engine in the background if it isn't running.
+Standard library only, so FreeCAD's bundled python.exe can run it:
+
+    "C:\\Program Files\\FreeCAD 1.1\\bin\\python.exe" C:\\path\\to\\strata\\mcp\\strata_mcp.py
+
+Environment: STRATA_PORT (default 8765), FREECAD_DIR (if FreeCAD is installed somewhere unusual).
+"""
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+PORT = int(os.environ.get("STRATA_PORT", "8765"))
+URL = "http://127.0.0.1:%d" % PORT
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def log(*a):
+    sys.stderr.write("[strata-mcp] " + " ".join(str(x) for x in a) + "\n")
+    sys.stderr.flush()
+
+
+def engine_up():
+    try:
+        urllib.request.urlopen(URL + "/api/status", timeout=1.5).read()
+        return True
+    except Exception:
+        return False
+
+
+def freecad_python():
+    """A python that can import FreeCAD: this one, $FREECAD_DIR, or a standard install."""
+    here = os.path.dirname(sys.executable)
+    if os.path.exists(os.path.join(here, "FreeCAD.pyd")) or os.path.exists(os.path.join(here, "FreeCAD.so")):
+        return sys.executable
+    cands = []
+    if os.environ.get("FREECAD_DIR"):
+        cands.append(os.environ["FREECAD_DIR"])
+    for base in (os.environ.get("ProgramFiles", r"C:\Program Files"), os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs")):
+        for v in ("FreeCAD 26.3", "FreeCAD 1.1", "FreeCAD 1.0"):
+            cands.append(os.path.join(base, v))
+    for c in cands:
+        exe = os.path.join(c, "bin", "python.exe")
+        if os.path.exists(exe):
+            return exe
+    return None
+
+
+def start_engine():
+    py = freecad_python()
+    args = [py or sys.executable, os.path.join(ROOT, "engine", "server.py"), "--idle-exit"]
+    if py is None:
+        log("FreeCAD not found; starting the approximate mock engine. Install FreeCAD 1.1 for real geometry.")
+        args.append("--mock")
+    flags = 0x08000000 if os.name == "nt" else 0   # CREATE_NO_WINDOW
+    logf = open(os.path.join(ROOT, "engine.log"), "ab")
+    subprocess.Popen(args, cwd=os.path.join(ROOT, "engine"), stdout=logf, stderr=logf, stdin=subprocess.DEVNULL,
+                     creationflags=flags, close_fds=True)
+    for _ in range(60):
+        if engine_up():
+            log("engine started")
+            return True
+        time.sleep(0.5)
+    return False
+
+
+def forward(msg):
+    data = json.dumps(msg).encode()
+    for attempt in range(2):
+        try:
+            req = urllib.request.Request(URL + "/mcp", data, {"Content-Type": "application/json",
+                                                              "Accept": "application/json, text/event-stream"})
+            with urllib.request.urlopen(req, timeout=300) as r:
+                body = r.read()
+                return json.loads(body) if body.strip() else None
+        except urllib.error.HTTPError as e:
+            body = e.read()
+            try:
+                return json.loads(body)
+            except ValueError:
+                raise
+        except (urllib.error.URLError, ConnectionError, OSError):
+            if attempt == 0 and not engine_up():
+                start_engine()
+                continue
+            raise
+
+
+def main():
+    if not engine_up():
+        start_engine()
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            continue
+        try:
+            out = forward(msg)
+        except Exception as e:
+            mid = msg.get("id") if isinstance(msg, dict) else None
+            if mid is None:
+                continue
+            out = {"jsonrpc": "2.0", "id": mid, "error": {"code": -32000, "message": "Strata engine unreachable: %s" % e}}
+        if out is not None:
+            sys.stdout.write(json.dumps(out) + "\n")
+            sys.stdout.flush()
+
+
+if __name__ == "__main__":
+    main()

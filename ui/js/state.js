@@ -13,6 +13,9 @@ export const app = {
   engineVersion: '',
   undoStack: [],
   redoStack: [],
+  clientId: uid('w'),    // identifies this window to the engine (live sync with AI agents)
+  rev: 0,                // server revision of the open document we last saw
+  isEditing: () => false, // set by main.js: true while a dialog or sketch is open
   _ls: {},
   on(evt, fn) { (this._ls[evt] ||= []).push(fn); },
   emit(evt, ...a) { (this._ls[evt] || []).forEach((f) => f(...a)); },
@@ -141,23 +144,52 @@ function setEngineState(state, msg) {
 export const scheduleSave = debounce(async () => {
   app.emit('save', 'saving');
   try {
-    await api(`/api/doc?name=${encodeURIComponent(app.docName)}`, app.doc);
+    const r = await api(`/api/doc?name=${encodeURIComponent(app.docName)}&client=${app.clientId}&base=${app.rev}`, app.doc);
+    if (r.rev) app.rev = r.rev;
     localStorage.setItem('strata.lastDoc', app.docName);
     app.emit('save', 'saved');
   } catch (e) {
+    if (e.message === 'conflict') { await pullExternal(); app.emit('save', 'saved'); return; }
     app.emit('save', 'error');
   }
 }, 800);
 
 export async function loadDoc(name) {
   const d = await api(`/api/doc?name=${encodeURIComponent(name)}`);
+  const rev = d._rev || 0;
+  delete d._rev;
   setDoc(d, name);
+  app.rev = rev;
+}
+
+// An AI agent (or another window) changed the open document: take its version as one undoable step,
+// keeping the camera, the active tab and everything else about the session.
+export async function pullExternal() {
+  const d = await api(`/api/doc?name=${encodeURIComponent(app.docName)}`);
+  const rev = d._rev || 0;
+  delete d._rev;
+  for (const t of d.tabs) for (const f of t.features || []) if (f.type === 'sketch') migrate(f);
+  if (JSON.stringify(d) !== JSON.stringify(app.doc)) {
+    app.undoStack.push(JSON.stringify(app.doc));
+    if (app.undoStack.length > 200) app.undoStack.shift();
+    app.redoStack = [];
+    const tab = app.activeTabId;
+    app.doc = d;
+    app.activeTabId = d.tabs.some((t) => t.id === tab) ? tab : d.tabs[0].id;
+    app.selection = [];
+    app.emit('doc');
+    app.rev = rev;
+    app.emit('external');
+    await regenAll();
+  }
+  app.rev = rev;
 }
 
 export function setDoc(d, name) {
   for (const t of d.tabs) for (const f of t.features || []) if (f.type === 'sketch') migrate(f);
   app.doc = d;
   app.docName = name;
+  app.rev = 0;
   app.activeTabId = d.activeTab && d.tabs.some((t) => t.id === d.activeTab) ? d.activeTab : d.tabs[0].id;
   app.undoStack = []; app.redoStack = [];
   app.results = {}; app.preview = null; app.selection = [];

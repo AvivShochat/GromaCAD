@@ -231,3 +231,13 @@ input, select { font: inherit; color: var(--text); }
 .tool .caret { display: inline-flex; width: 12px; height: 24px; align-items: flex-end; padding-bottom: 2px; color: var(--text-dim); }
 .tool .caret svg { width: 10px; height: 10px; }
 .tool .caret:hover { color: var(--accent); }
+
+/* Connect an AI agent */
+.modal:has(.agent-setup) { width: 640px; }
+.agent-setup p { margin: 0 0 10px; line-height: 1.45; }
+.agent-setup .muted { color: var(--text-dim, #6b7178); margin-top: 6px; }
+.agent-client { border: 1px solid var(--border-soft); border-radius: 3px; margin-bottom: 8px; }
+.agent-client .ac-head { display: flex; align-items: center; gap: 8px; padding: 6px 8px; background: var(--bg-soft, #f6f7f8); }
+.agent-client .ac-head span { flex: 1; color: var(--text-dim, #6b7178); font-size: 11px; }
+.agent-client .ac-head .btn { height: 22px; padding: 0 10px; }
+.agent-client pre { margin: 0; padding: 8px; font: 11px/1.4 ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-all; max-height: 230px; overflow: auto; }

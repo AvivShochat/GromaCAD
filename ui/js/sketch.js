@@ -802,7 +802,7 @@ function measure(k) {
     case 'lineDistance': { const [a, b] = L(k.l1); const [c] = L(k.l2); const d = [b[0] - a[0], b[1] - a[1]]; return Math.abs(d[0] * (c[1] - a[1]) - d[1] * (c[0] - a[0])) / (len(d) || 1); }
     case 'diameter': case 'radius': {
       const c = curveById(sk, k.c);
-      const r = c.type === 'circle' ? c.r : dist(P(c.s), P(c.c));
+      const r = c.type === 'circle' || c.type === 'ellipse' ? c.r : dist(P(c.s), P(c.c));
       return k.type === 'diameter' ? 2 * r : r;
     }
     case 'angle': {
@@ -1103,9 +1103,14 @@ function drawDimensions(g) {
         arrowHeads(line, A, B);
       } else if (k.type === 'diameter' || k.type === 'radius') {
         const c = curveById(sk, k.c);
-        const C = P(c.c), r = c.type === 'circle' ? c.r : dist(P(c.s), C);
+        const C = P(c.c), r = c.type === 'circle' || c.type === 'ellipse' ? c.r : dist(P(c.s), C);
         pos ||= [C[0] + r * 0.8, C[1] + r * 0.8];
-        const d = [pos[0] - C[0], pos[1] - C[1]], L = Math.hypot(...d) || 1, u = [d[0] / L, d[1] / L];
+        let d = [pos[0] - C[0], pos[1] - C[1]], L = Math.hypot(...d) || 1, u = [d[0] / L, d[1] / L];
+        if (c.type === 'ellipse') { // minor radius: always drawn along the minor axis, on the side of the label
+          const A = P(c.a), m = [-(A[1] - C[1]), A[0] - C[0]], mL = Math.hypot(...m) || 1;
+          const s = Math.sign(m[0] * d[0] + m[1] * d[1]) || 1;
+          u = [s * m[0] / mL, s * m[1] / mL];
+        }
         const rim = [C[0] + u[0] * r, C[1] + u[1] * r];
         if (k.type === 'diameter') line([[C[0] - u[0] * r, C[1] - u[1] * r], pos]); else line([C, pos]);
         arrowHeads(line, k.type === 'diameter' ? [C[0] - u[0] * r, C[1] - u[1] * r] : C, rim, k.type === 'radius');

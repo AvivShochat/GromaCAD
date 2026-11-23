@@ -128,6 +128,14 @@ function residuals(sk, g, k) {
     case 'tangent': { // line l tangent to circle/arc c
       const { a, d } = lineVec(sk, g, k.l);
       const c = curveById(sk, k.c);
+      // line and arc share an endpoint: tangent <=> radius at that point is perpendicular to the line.
+      // (Same solution set, but well-conditioned: the plain distance form has a zero gradient for
+      // the endpoint sliding along the arc, which left slots and tangent arcs "under-defined".)
+      if (c.type === 'arc') {
+        const l = curveById(sk, k.l);
+        const shared = [l.p1, l.p2].find((p) => p === c.s || p === c.e);
+        if (shared) return [dot(sub(g.P(shared), g.P(c.c)), d) / Math.max(len(d), 1e-9)];
+      }
       const dist = Math.abs(cross(d, sub(g.P(c.c), a))) / Math.max(len(d), 1e-9);
       return [dist - g.R(k.c)];
     }

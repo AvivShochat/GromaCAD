@@ -27,6 +27,7 @@ export const icons = {
   redo: wrap(`<path d="M15 5l5 5-5 5"/><path d="M20 10H9a5 5 0 0 0 0 10h4"/>`),
   menu: wrap(`<path d="M4 7h16M4 12h16M4 17h16"/>`),
   help: wrap(`<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.7"/><circle cx="12" cy="17" r=".6" fill="${S}"/>`),
+  sparkle: wrap(`<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 16l.7 1.8 1.8.7-1.8.7L19 21l-.7-1.8-1.8-.7 1.8-.7z" stroke="${A}"/>`),
   versions: wrap(`<circle cx="6" cy="6" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="12" r="2" stroke="${A}"/><path d="M6 8v8M6 12h4a6 6 0 0 0 6 0" /><path d="M8 6h3a5 5 0 0 1 5 5" stroke="${A}"/>`),
   check: wrap(`<path d="M5 12.5l4.5 4.5L19 7" stroke="currentColor" stroke-width="2.2"/>`),
   x: wrap(`<path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2"/>`),

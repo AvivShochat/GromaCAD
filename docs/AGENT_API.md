@@ -1,0 +1,80 @@
+# Strata Agent API: letting AI build CAD
+
+Any AI tool (Claude, Cursor, Gemini, Grok, ChatGPT, local models...) can create and edit models in
+Strata: sketches, extrudes, revolves, fillets, shells, patterns, sweeps, lofts, booleans, exports.
+
+What the AI makes is indistinguishable from hand-made work:
+- sketches are constraint sketches with real dimensions (double-click a sketch: everything is black
+  and every value is an editable dimension, exactly as if you had drawn it);
+- features are ordinary features ("Extrude 1", "Fillet 2") with the usual dialogs;
+- each AI step appears live in the open Strata window and is one Ctrl+Z.
+
+## Connect your AI tool
+
+Easiest: in Strata open the document menu (top left) > **Connect an AI agent…**. It shows these
+configs with the paths on your computer already filled in, each with a Copy button.
+
+The stdio bridge `mcp/strata_mcp.py` needs only the Python that ships with FreeCAD, and starts the
+Strata engine in the background if it isn't running. Replace the paths below with yours
+(`FREECAD` = e.g. `C:\Program Files\FreeCAD 1.1`, `STRATA` = the Strata folder).
+
+**Claude Desktop** — Settings > Developer > Edit Config, add, restart Claude:
+```json
+{ "mcpServers": { "strata": { "command": "FREECAD\\bin\\python.exe", "args": ["STRATA\\mcp\\strata_mcp.py"] } } }
+```
+
+**Claude Code**
+```
+claude mcp add strata --scope user -- "FREECAD\bin\python.exe" "STRATA\mcp\strata_mcp.py"
+```
+
+**Cursor** — Settings > MCP > Add new MCP server (`~/.cursor/mcp.json`): same JSON as Claude Desktop.
+Or, while Strata is running: `{ "mcpServers": { "strata": { "url": "http://127.0.0.1:8765/mcp" } } }`
+
+**Gemini CLI** — `~/.gemini/settings.json`: same JSON as Claude Desktop
+(or `"httpUrl": "http://127.0.0.1:8765/mcp"` while Strata is running).
+
+**Grok, ChatGPT, or any agent that can run commands or fetch URLs** — no setup; paste:
+> You can control my CAD app Strata at http://127.0.0.1:8765. Read http://127.0.0.1:8765/llms-full.txt
+> first, then call tools with `curl -s http://127.0.0.1:8765/api/agent/call -H "Content-Type: application/json" -d '{"tool": "get_document", "arguments": {}}'`
+
+(Cloud-only chatbots cannot reach `127.0.0.1` on your PC; they need a local agent/CLI.)
+
+## Endpoints
+
+| | |
+|---|---|
+| `POST /mcp` | Model Context Protocol, streamable HTTP transport (JSON responses). initialize, tools/list, tools/call, ping |
+| `GET /api/agent/tools` | tool list with JSON Schemas |
+| `POST /api/agent/call` | `{"tool": name, "arguments": {...}}` → `{"ok": true, "result": ...}` / HTTP 400 `{"ok": false, "error": ...}` |
+| `GET /llms.txt`, `/llms-full.txt` | documentation written for language models (index / complete guide) |
+| `GET /api/agent/setup` | the configs shown in the "Connect an AI agent" dialog |
+
+The engine only listens on 127.0.0.1 and rejects MCP requests from web pages on other origins.
+
+## Tools
+
+list_documents, create_document, get_document, get_part_geometry, get_feature, create_sketch,
+update_sketch, extrude, revolve, fillet, chamfer, shell, create_plane, linear_pattern,
+circular_pattern, mirror, boolean, split, sweep, loft, update_feature, delete_feature,
+set_part_properties, export_part, screenshot. Arguments and conventions: `docs/llms-full.txt`.
+
+## How it works (for developers)
+
+- `engine/agent.py` — the tools. `SketchBuilder` turns simple shapes (rect, circle, slot, polygon...)
+  into the same constraint model the sketcher uses (`points`/`curves`/`cons`), adding the
+  constraints and dimensions a person would (H/V, equal, tangent, sizes, positions from the
+  origin) so every sketch is fully defined. Region/face/edge/plane references use the same
+  geometric-signature format as the UI. Each tool regenerates to validate; a failing feature is
+  not added and its error is returned.
+- `engine/server.py` — threaded HTTP server; all geometry and agent edits run under one lock
+  (OpenCASCADE is not thread-safe). Document saves carry a revision number and writer id.
+- UI (`ui/js/main.js` `pollEngine`, `ui/js/state.js` `pullExternal`): the window polls
+  `/api/ui/poll` every second; when an agent wrote the open document it loads the new version as
+  one undo step (deferred while a dialog or sketch is open), follows the agent to a document it
+  created, and answers screenshot requests by rendering the canvas. Saves from a window holding
+  an older revision get HTTP 409 and the window pulls the agent's version instead of overwriting it.
+- `mcp/strata_mcp.py` — stdlib stdio↔HTTP bridge that starts the engine on demand.
+- Docs: edit `docs/llms-guide.md`, then `python scripts/gen_llms.py` regenerates `docs/llms-full.txt`
+  with the tool reference taken from the live schemas.
+- Test: `python tests/agent_smoke.py` (mock server + Playwright).

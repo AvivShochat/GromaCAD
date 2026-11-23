@@ -277,6 +277,10 @@ class Studio:
 
     def resolve_direction(self, ref):
         """Direction (and a point on the axis) from an edge or planar face reference."""
+        if ref.get("kind") == "axis":
+            d = vec(ref["d"])
+            d.normalize()
+            return vec(ref.get("o", [0, 0, 0])), d
         if ref.get("kind") == "face":
             face = self.resolve_face(ref)
             n = face_normal(face)

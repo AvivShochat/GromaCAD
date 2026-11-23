@@ -297,7 +297,9 @@ def regenerate(features, rollback=None):
             xforms = []
             if t == "linearPattern":
                 dref = f.get("direction") or {}
-                if dref.get("kind") == "edge" and dref.get("a") and dref.get("b"):
+                if dref.get("kind") == "axis":
+                    d = tuple(dref["d"])
+                elif dref.get("kind") == "edge" and dref.get("a") and dref.get("b"):
                     d = sub(dref["b"], dref["a"])
                 else:
                     d = tuple(dref.get("n") or (1, 0, 0))
