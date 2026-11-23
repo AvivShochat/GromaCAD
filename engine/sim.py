@@ -344,6 +344,11 @@ def structural(job, engine, req):
             vol_by_ent[ent] = vol_by_ent.get(ent, 0.0) + abs(tet_volume([nodes[i] for i in el[:4]]))
         core_entities = classify_core_entities(core_vols, vol_by_ent)
         job.live.update(core_volumes=len(core_entities))
+        cn, wn = set(), set()
+        for ent, el in tets:
+            (cn if ent in core_entities else wn).update(el[:4])
+        job.say("Mesh volumes %s; core entities %s; wall/core shared corner nodes: %d"
+                % ({k: round(v, 1) for k, v in vol_by_ent.items()}, sorted(core_entities), len(cn & wn)))
 
     # 3 ---- loads -> nodes
     job.step("Applying supports and loads", 0.45)
