@@ -22,6 +22,7 @@ export const icons = {
   transform: wrap(`<path d="M12 3v18M3 12h18" /><path d="M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3" stroke="${A}"/>`),
   pattern: wrap(`<rect x="3" y="3" width="6" height="6" fill="${F}"/><rect x="15" y="3" width="6" height="6" stroke="${A}"/><rect x="3" y="15" width="6" height="6" stroke="${A}"/><rect x="15" y="15" width="6" height="6" stroke="${A}"/>`),
   mirror: wrap(`<path d="M12 2v20" stroke="${A}" stroke-dasharray="2 2"/><path d="M9 6L3 18h6z" fill="${F}"/><path d="M15 6l6 12h-6z"/>`),
+  variable: wrap(`<rect x="3" y="4" width="18" height="16" rx="2" fill="${F}"/><path d="M9 7l-1.5 10M15 7l-1.5 10M6.5 10.5h11M6 14h11" stroke="${A}"/>`),
   plane: wrap(`<path d="M3 16l6-9h12l-6 9z" fill="#f6e6c6" stroke="#b9822a"/>`),
   undo: wrap(`<path d="M9 5L4 10l5 5"/><path d="M4 10h11a5 5 0 0 1 0 10h-4"/>`),
   redo: wrap(`<path d="M15 5l5 5-5 5"/><path d="M20 10H9a5 5 0 0 0 0 10h4"/>`),
@@ -109,5 +110,5 @@ export const featureIcon = (type) => ({
   sketch: icons.sketch, extrude: icons.extrude, revolve: icons.revolve, fillet: icons.fillet,
   chamfer: icons.chamfer, plane: icons.plane, origin: icons.origin, shell: icons.shell, mirror: icons.mirror,
   linearPattern: icons.pattern, circularPattern: icons.circularPattern, boolean: icons.boolean,
-  sweep: icons.sweep, loft: icons.loft, split: icons.split, derived: icons.derived,
+  sweep: icons.sweep, loft: icons.loft, split: icons.split, derived: icons.derived, variable: icons.variable,
 }[type] || icons.part);

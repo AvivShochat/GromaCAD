@@ -10,8 +10,12 @@ Coordinates are millimetres. World is Z-up. Sketch planes (modern CAD convention
   Front = XZ plane, sketch x -> world X, sketch y -> world Z, normal -Y
   Right = YZ plane, sketch x -> world Y, sketch y -> world Z, normal +X
 """
+import copy
+import json
 import math
 import uuid
+
+import mathx
 
 
 class AgentError(Exception):
@@ -43,7 +47,8 @@ class SketchBuilder:
     """Turns simple shape descriptions into a Strata constraint sketch (points/curves/cons)
     with the constraints and dimensions a careful human would add."""
 
-    def __init__(self, existing=None):
+    def __init__(self, existing=None, env=None):
+        self.env = dict(env or {})     # document variables (+ the call's own 'vars') for "=expr" values
         self.points = {"O": {"x": 0.0, "y": 0.0, "fixed": True}}
         self.curves = []
         self.cons = []
@@ -100,12 +105,29 @@ class SketchBuilder:
         self.located[pid] = True
 
     # -- shapes
+    EXPR_KEYS = {"type", "naca", "fx", "fy", "f", "name", "as"}
+
+    def numbers(self, v, key=None):
+        """Entity values may be numbers or expressions ("=2*r", "r/2", "sind(30)*L") over variables."""
+        if isinstance(v, str) and key not in self.EXPR_KEYS:
+            try:
+                return mathx.evaluate(v, self.env)
+            except mathx.MathError as e:
+                raise AgentError("Expression %r: %s" % (v, e))
+        if isinstance(v, list):
+            return [self.numbers(x) for x in v]
+        if isinstance(v, dict):
+            return {k: self.numbers(x, k) for k, x in v.items()}
+        return v
+
     def add(self, e):
         t = e.get("type")
+        e = self.numbers(e)
         cons = bool(e.get("construction"))
         fn = getattr(self, "s_" + str(t), None)
         if fn is None:
-            raise AgentError("Unknown sketch entity type %r. Use rect, circle, line, polyline, arc, polygon, slot, ellipse or spline." % t)
+            raise AgentError("Unknown sketch entity type %r. Use rect, circle, line, polyline, arc, polygon, slot, ellipse, spline, "
+                             "airfoil, parametric or function." % t)
         fn(e, cons)
 
     def s_rect(self, e, cons):
@@ -323,6 +345,80 @@ class SketchBuilder:
         for p in ids:
             self.locate(p)
 
+    # -- generated curves (math): a spline through computed points, held by a Fix constraint (delete it to edit freely)
+    def fitted(self, pts, cons, closed, source, as_polyline=False):
+        pts = [(float(x), float(y)) for x, y in pts]
+        if any(not (math.isfinite(x) and math.isfinite(y)) for x, y in pts):
+            raise AgentError("The curve has non-finite points (check the formula and its range)")
+        ded = [pts[0]]
+        for q in pts[1:]:
+            if math.hypot(q[0] - ded[-1][0], q[1] - ded[-1][1]) > 1e-6:
+                ded.append(q)
+        if closed and len(ded) > 2 and math.hypot(ded[0][0] - ded[-1][0], ded[0][1] - ded[-1][1]) < 1e-6:
+            ded.pop()
+        if len(ded) < 2:
+            raise AgentError("The curve collapsed to a point")
+        ids = [self.pt(x, y) for x, y in ded]
+        if as_polyline:
+            chain = ids + ([ids[0]] if closed else [])
+            for i in range(len(chain) - 1):
+                if chain[i] != chain[i + 1]:
+                    self.curve(type="line", p1=chain[i], p2=chain[i + 1], construction=cons)
+            cv = None
+        else:
+            cv = self.curve(type="spline", pts=ids, closed=bool(closed) and len(ids) >= 3, construction=cons)
+            cv["source"] = source
+        fix = [i for i in dict.fromkeys(ids) if i != "O"]
+        for i in fix:
+            self.points[i]["fixed"] = True
+            self.located[i] = True
+        if fix:
+            self.con(type="fixMarker", pts=fix)
+        return ids, cv
+
+    def s_airfoil(self, e, cons):
+        """{type:'airfoil', naca:'2412' | coords:[[x,y],...], chord, x, y, angle, pivot, mirror, points}"""
+        chord = float(e.get("chord", 50))
+        if chord <= 0:
+            raise AgentError("airfoil chord must be > 0")
+        try:
+            base = mathx.airfoil_points(e, n=int(e.get("points", 36)))
+        except mathx.MathError as err:
+            raise AgentError(str(err))
+        pts = mathx.place_airfoil(base, chord, float(e.get("x", 0)), float(e.get("y", 0)), float(e.get("angle", 0)),
+                                  float(e.get("pivot", 0.25)), bool(e.get("mirror")))
+        src = {k: v for k, v in e.items() if k != "coords"}
+        ids, _ = self.fitted(pts, cons, False, dict(src, generator="airfoil"))
+        if ids[0] != ids[-1]:                  # finite trailing edge: close it with a line
+            self.curve(type="line", p1=ids[-1], p2=ids[0], construction=cons)
+
+    def s_parametric(self, e, cons):
+        """{type:'parametric', fx:'expr in t', fy:'expr in t', t0, t1, samples, closed, as:'spline'|'polyline'}"""
+        n = max(3, min(int(e.get("samples", 48)), 2000))
+        t0, t1 = float(e.get("t0", 0)), float(e.get("t1", 1))
+        pts = []
+        try:
+            for i in range(n):
+                t = t0 + (t1 - t0) * i / (n - 1)
+                env = dict(self.env, t=t)
+                pts.append((mathx.evaluate(e["fx"], env), mathx.evaluate(e["fy"], env)))
+        except mathx.MathError as err:
+            raise AgentError("parametric curve: %s" % err)
+        self.fitted(pts, cons, bool(e.get("closed")), dict(e, generator="parametric"), e.get("as") == "polyline")
+
+    def s_function(self, e, cons):
+        """{type:'function', f:'expr in x', x0, x1, samples} -> y = f(x)"""
+        n = max(3, min(int(e.get("samples", 48)), 2000))
+        x0, x1 = float(e.get("x0", 0)), float(e.get("x1", 1))
+        pts = []
+        try:
+            for i in range(n):
+                x = x0 + (x1 - x0) * i / (n - 1)
+                pts.append((x, mathx.evaluate(e["f"], dict(self.env, x=x))))
+        except mathx.MathError as err:
+            raise AgentError("function curve: %s" % err)
+        self.fitted(pts, cons, False, dict(e, generator="function"), e.get("as") == "polyline")
+
     def result(self):
         return {"points": self.points, "curves": self.curves, "cons": self.cons}
 
@@ -368,6 +464,15 @@ class Session:
             if want in (t["id"], t["name"]):
                 return t
         raise AgentError("Part Studio %r not found. Available: %s" % (want, ", ".join(t["name"] for t in studios)))
+
+    # -- variables
+    def env(self, a=None):
+        env = mathx.variables_of(self.studio["features"])
+        for k, v in ((a or {}).get("vars") or {}).items():
+            if not mathx.valid_name(k):
+                raise AgentError("Bad variable name %r" % k)
+            env[k] = v
+        return env
 
     # -- regeneration
     def result(self, refresh=False):
@@ -672,6 +777,11 @@ def t_get(host, a):
     out["rollback_index"] = s.studio.get("rollback")
     out["part_studios"] = [t["name"] for t in s.doc["tabs"] if t["type"] == "partStudio"]
     out["planes"] = [{"name": f["name"], "id": f["id"]} for f in s.studio["features"] if f["type"] == "plane"]
+    res_f = {f["id"]: f for f in mathx.resolve_features(s.studio["features"])}
+    out["variables"] = [{"name": f["varName"], "expression": f.get("expr"), "value": res_f[f["id"]].get("value"),
+                         "feature": f["name"]} for f in s.studio["features"] if f["type"] == "variable"]
+    out["tabs"] = [{"name": t["name"], "id": t["id"], "type": {"partStudio": "part_studio"}.get(t["type"], t["type"])} for t in s.doc["tabs"]]
+    out["versions"] = [v["name"] for v in s.doc.get("versions", [])]
     return out
 
 
@@ -703,16 +813,22 @@ SKETCH_ENTITY_DOC = (
     "{type:'polyline', points:[[x,y],...], closed:true}; {type:'arc', cx, cy, r, start, end} (degrees, counter-clockwise); "
     "{type:'polygon', cx, cy, r, sides, rotation}; {type:'slot', x1, y1, x2, y2, width}; "
     "{type:'ellipse', cx, cy, rx, ry, angle}; {type:'spline', points:[[x,y],...], closed}. "
+    "Math curves: {type:'airfoil', naca:'2412' (4-digit) or coords:[[x,y],...] (any .dat order), chord, x, y (pivot position), "
+    "angle (deg, CCW), pivot (fraction of chord, default 0.25), mirror (leading edge toward +x; default it points to -x)}; "
+    "{type:'parametric', fx:'expr of t', fy:'expr of t', t0, t1, samples, closed}; {type:'function', f:'expr of x', x0, x1, samples}. "
+    "Math curves become splines held by a Fix constraint. Any number may be an expression string over document variables "
+    "and the call's 'vars', e.g. 'r/2' or 'cosd(30)*L'. "
     "Add construction:true for construction geometry. Nested closed shapes make holes (a circle inside a rect = plate with a hole).")
+VARS = {"type": "object", "description": "Extra named numbers for expressions in this call only, e.g. {'r': 12}."}
 
 
 @tool("create_sketch", "Create a sketch from simple shapes. The sketch gets real constraints and editable dimensions, exactly like one drawn by hand. Returns the closed regions you can extrude.",
       {"plane": PLANE, "entities": {"type": "array", "items": {"type": "object"}, "description": SKETCH_ENTITY_DOC},
-       "name": {"type": "string"}}, ["plane", "entities"])
+       "vars": VARS, "name": {"type": "string"}}, ["plane", "entities"])
 def t_sketch(host, a):
     s = Session(host, a)
     plane, ref = s.plane_ref(a["plane"])
-    b = SketchBuilder()
+    b = SketchBuilder(env=s.env(a))
     for e in a["entities"]:
         b.add(e)
     f = {"id": uid("F"), "type": "sketch", "name": a.get("name") or next_name(s.studio, "Sketch"), "plane": plane,
@@ -725,13 +841,14 @@ def t_sketch(host, a):
 
 
 @tool("update_sketch", "Replace a sketch's shapes (keeps its plane). Features built on it update automatically.",
-      {"sketch": {"type": "string"}, "entities": {"type": "array", "items": {"type": "object"}, "description": SKETCH_ENTITY_DOC}}, ["sketch", "entities"])
+      {"sketch": {"type": "string"}, "entities": {"type": "array", "items": {"type": "object"}, "description": SKETCH_ENTITY_DOC},
+       "vars": VARS}, ["sketch", "entities"])
 def t_upsketch(host, a):
     s = Session(host, a)
     f = s.find_feature(a["sketch"])
     if f["type"] != "sketch":
         raise AgentError("%r is not a sketch" % a["sketch"])
-    b = SketchBuilder()
+    b = SketchBuilder(env=s.env(a))
     for e in a["entities"]:
         b.add(e)
     old = f["sketch"]
@@ -1037,11 +1154,20 @@ def t_export(host, a):
     return {"path": path, "part": s.part_name(p["id"])}
 
 
-@tool("screenshot", "PNG image of the model as shown in the Strata window (the document must be open there).",
-      {"view": {"type": "string", "enum": ["current", "iso", "top", "front", "right", "back", "left", "bottom"]}})
+@tool("screenshot", "PNG image of the model as shown in the Strata window (the document must be open there). "
+      "Pass tab to show another tab first, e.g. a Simulation tab to see its result colours.",
+      {"view": {"type": "string", "enum": ["current", "iso", "top", "front", "right", "back", "left", "bottom"]},
+       "tab": {"type": "string", "description": "Tab name or id to switch the window to (Part Studio, Assembly or Simulation)."}})
 def t_shot(host, a):
     name = a.get("document") or host.active_document()
-    png = host.screenshot(name, a.get("view", "iso"))
+    tab = None
+    if a.get("tab"):
+        doc = host.load_document(name)
+        t = next((t for t in (doc or {}).get("tabs", []) if a["tab"] in (t["id"], t["name"])), None)
+        if t is None:
+            raise AgentError("Tab %r not found" % a["tab"])
+        tab = t["id"]
+    png = host.screenshot(name, a.get("view", "iso"), tab)
     return {"__image__": png}
 
 
@@ -1131,11 +1257,8 @@ def t_update_sim(host, a):
 def t_run_sim(host, a):
     s = Session(host, a)
     t = find_sim(s, a.get("simulation"))
-    st = next((x for x in s.doc["tabs"] if x["id"] == t["studio"]), None)
-    if st is None:
-        raise AgentError("The simulation's Part Studio no longer exists")
-    req = {"kind": t["kind"], "features": st["features"], "parts": t.get("parts"), "material": t.get("material"), "print": t.get("print"),
-           "loads": [L for L in t.get("loads", []) if not L.get("suppressed")], "mesh": t.get("mesh"), "fluid": t.get("fluid")}
+    req = sim_req(s, t)
+    req["_sig"] = sim_sig(req)
     if t["kind"] == "structural":
         if not any(L["type"] == "fixed" for L in req["loads"]):
             raise AgentError("Add a fixed support first (add_simulation_load type 'fixed')")
@@ -1146,6 +1269,893 @@ def t_run_sim(host, a):
         raise AgentError("Simulation failed: %s" % out.get("error"))
     out["simulation"] = t["name"]
     return out
+
+
+
+# ======================================================================== math & variables
+@tool("compute", "Run a small calculation (sandboxed Python subset: assignments, def, lambda, for/if/while, lists, comprehensions, "
+      "and math functions sin cos tan (radians), sind cosd tand asind acosd atand atan2d (degrees), sqrt exp log log10 pow hypot "
+      "abs min max round floor ceil sum mean linspace range interp(x, xs, ys) trapz cumsum polyval solve(f, lo, hi), constants pi e g0). "
+      "The document's variables are available by name. Returns every variable assigned plus the value of the last expression. "
+      "Use it instead of doing arithmetic yourself.",
+      {"program": {"type": "string", "description": "e.g. \"R = 120\\nchords = [30*(1 - r/R) + 8 for r in linspace(20, R, 6)]\\nchords\""}},
+      ["program"])
+def t_compute(host, a):
+    env = {}
+    try:
+        env = Session(host, a).env(a)
+    except AgentError:
+        pass
+    try:
+        scope, last = mathx.run_program(a["program"], env)
+    except mathx.MathError as e:
+        raise AgentError(str(e))
+    out = {k: mathx.jsonable(v) for k, v in scope.items() if k not in env and not callable(v)}
+    return {"variables": out, "result": mathx.jsonable(last)}
+
+
+@tool("set_variable", "Create or change a document variable (a Variable feature, like modern CAD's #name). Any number field of a feature "
+      "can then be an expression string starting with '=' that uses it, e.g. update_feature changes {'depth': '=L/2'}, and sketch entity "
+      "numbers can use it too. Changing the variable later updates every feature that uses it. Units: mm and degrees.",
+      {"name": {"type": "string", "description": "Identifier, e.g. 'L' or 'blade_len'"},
+       "value": {"description": "Number or expression over earlier variables, e.g. 40 or '2*L + 5'"},
+       "description": {"type": "string"}}, ["name", "value"])
+def t_setvar(host, a):
+    s = Session(host, a)
+    name = a["name"].lstrip("#").strip()
+    if not mathx.valid_name(name):
+        raise AgentError("%r is not a valid variable name (letters, digits, _; not a built-in function)" % name)
+    expr = a["value"]
+    expr = repr(expr) if isinstance(expr, (int, float)) else str(expr).lstrip("=").strip()
+    f = next((f for f in s.studio["features"] if f["type"] == "variable" and f.get("varName") == name), None)
+    if f is None:
+        f = {"id": uid("F"), "type": "variable", "name": "#" + name, "varName": name, "expr": expr}
+        if a.get("description"):
+            f["description"] = a["description"]
+        feats = s.studio["features"]
+        k = max([i + 1 for i, g in enumerate(feats) if g["type"] == "variable"], default=0)   # variables stay together at the top
+        feats.insert(k, f)
+        rb = s.studio.get("rollback")
+        if rb is not None and k <= rb:
+            s.studio["rollback"] = rb + 1
+        res = s.result(refresh=True)
+        if f["id"] in res.get("errors", {}):
+            feats.remove(f)
+            if rb is not None:
+                s.studio["rollback"] = rb
+            raise AgentError("Variable failed: %s" % res["errors"][f["id"]])
+    else:
+        old = f["expr"]
+        f["expr"] = expr
+        if a.get("description"):
+            f["description"] = a["description"]
+        res = s.result(refresh=True)
+        if f["id"] in res.get("errors", {}):
+            f["expr"] = old
+            raise AgentError("Variable failed: %s" % res["errors"][f["id"]])
+    s.save()
+    out = s.summary(feature=f)
+    out["variables"] = mathx.variables_of(s.studio["features"])
+    return out
+
+
+@tool("design_propeller", "Design a minimum-induced-loss (maximum efficiency) propeller with the Adkins-Liebeck method. Pure math, "
+      "nothing is drawn: returns blade stations (radius, chord, pitch_angle in mm/deg) and predicted thrust, power, torque, efficiency. "
+      "Pass the result's stations to build_propeller (or build_blade).",
+      {"diameter": {"type": "number", "description": "mm"}, "rpm": {"type": "number"},
+       "speed": {"type": "number", "description": "Design flight/inflow speed, m/s (> 0; for hover use the induced velocity ~ sqrt(T/(2*rho*A)))"},
+       "thrust": {"type": "number", "description": "N (give thrust or power)"}, "power": {"type": "number", "description": "W"},
+       "blades": {"type": "integer"}, "hub_diameter": {"type": "number", "description": "mm, default 15% of diameter"},
+       "stations": {"type": "integer", "description": "Sections along the blade, default 10"},
+       "airfoil": {"type": "string", "description": "NACA 4-digit code used for alpha estimate, default '4412'"},
+       "cl": {"type": "number", "description": "Design lift coefficient, default 0.7"}, "cd": {"type": "number", "description": "Section drag coefficient, default 0.012"},
+       "alpha": {"type": "number", "description": "Section angle of attack at cl, deg (default: estimated from the NACA camber)"},
+       "medium": {"type": "string", "enum": ["air", "water"]}, "min_chord": {"type": "number", "description": "mm, floor for the tip chord (printability)"}},
+      ["diameter", "rpm", "speed"])
+def t_designprop(host, a):
+    kw = {k: a[k] for k in ("thrust", "power", "blades", "hub_diameter", "cl", "cd", "alpha", "airfoil", "medium", "min_chord") if a.get(k) is not None}
+    try:
+        return mathx.design_propeller(a["diameter"], a["rpm"], a["speed"], stations=a.get("stations", 10), **kw)
+    except mathx.MathError as e:
+        raise AgentError(str(e))
+
+
+def atomic(fn):
+    """Composite tools: if any step fails, put the Part Studio back as it was."""
+    def run(host, a):
+        s = Session(host, a)
+        before = copy.deepcopy(s.studio)
+        try:
+            return fn(host, a, s)
+        except Exception:
+            s.studio.clear()
+            s.studio.update(before)
+            s._res = None
+            s.save()
+            raise
+    run.__name__ = fn.__name__
+    return run
+
+
+STATIONS = {"type": "array", "items": {"type": "object"},
+            "description": "Sections in order: {offset (mm from the plane along its normal; for build_propeller use radius), chord (mm), "
+                           "pitch (deg; positive lifts the leading edge toward +sketch y), x, y (mm, moves the pivot: sweep / dihedral), "
+                           "airfoil (NACA code, overrides the default)}"}
+
+
+def build_sections(s, plane_spec, stations, airfoil, pivot, mirror, prefix, coords=None):
+    """Offset planes + one airfoil sketch per station. Returns the sketch features."""
+    _, base_ref = s.plane_ref(plane_spec)
+    sketches = []
+    for i, st in enumerate(stations):
+        st = {k: (mathx.evaluate(v, s.env()) if isinstance(v, str) and k != "airfoil" else v) for k, v in st.items()}
+        off = float(st.get("offset", st.get("radius", 0)))
+        if abs(off) < 1e-9:
+            plane_ref = plane_spec
+        else:
+            pf = {"id": uid("F"), "type": "plane", "name": next_name(s.studio, "%s plane" % prefix), "planeType": "offset",
+                  "ref": base_ref, "offset": abs(off), "flip": off < 0, "flipNormal": False, "visible": False}
+            s.add_feature(pf)
+            plane_ref = pf["name"]
+        pitch = float(st.get("pitch", st.get("pitch_angle", 0)))
+        ent = {"type": "airfoil", "chord": float(st["chord"]), "x": float(st.get("x", 0)), "y": float(st.get("y", 0)),
+               "pivot": pivot, "mirror": mirror, "angle": pitch if mirror else -pitch, "points": 30}
+        if coords and not st.get("airfoil"):
+            ent["coords"] = coords
+        else:
+            ent["naca"] = str(st.get("airfoil") or airfoil)
+        plane, _ = s.plane_ref(plane_ref)
+        b = SketchBuilder(env=s.env())
+        b.add(ent)
+        f = {"id": uid("F"), "type": "sketch", "name": next_name(s.studio, "%s section" % prefix), "plane": plane,
+             "sketch": b.result(), "visible": False}
+        s.add_feature(f)
+        sketches.append(f)
+    return sketches
+
+
+@tool("build_blade", "Loft a blade or wing through airfoil sections on planes offset from one base plane. Creates ordinary, editable "
+      "features: offset planes, one airfoil sketch per station, and a loft. On the 'Right' plane the span runs along +X, chord along "
+      "Y (leading edge toward -Y) and thickness along Z.",
+      {"plane": PLANE, "stations": STATIONS, "airfoil": {"type": "string", "description": "NACA 4-digit, default '4412'"},
+       "coords": {"type": "array", "items": {"type": "array"}, "description": "Custom airfoil coordinates instead of NACA (any chord, Selig or Lednicer order)"},
+       "pivot": {"type": "number", "description": "Twist axis as a fraction of chord, default 0.25"},
+       "mirror": {"type": "boolean", "description": "Leading edge toward +sketch x"}, "ruled": {"type": "boolean"},
+       "operation": OP, "name": {"type": "string"}}, ["stations"])
+@atomic
+def t_blade(host, a, s):
+    st = a["stations"]
+    if len(st) < 2:
+        raise AgentError("A blade needs at least two stations")
+    sks = build_sections(s, a.get("plane", "Right"), st, a.get("airfoil", "4412"), float(a.get("pivot", 0.25)),
+                         bool(a.get("mirror")), a.get("name") or "Blade", a.get("coords"))
+    refs = [s.region_refs(f, "largest")[0] for f in sks]
+    f = {"id": uid("F"), "type": "loft", "name": a.get("name") or next_name(s.studio, "Blade"), "op": a.get("operation", "new"),
+         "profiles": refs, "ruled": bool(a.get("ruled")), "closed": False, "mergeAll": True}
+    out = s.add_feature(f)
+    out["sections"] = [f["name"] for f in sks]
+    return out
+
+
+@tool("build_propeller", "Model a complete propeller: hub (with bore), one lofted blade through airfoil sections, a circular pattern "
+      "and a union. Axis = Z, thrust toward +Z, blades along X/Y. Every step is an ordinary editable feature. Typical use: "
+      "design_propeller, then build_propeller with its stations.",
+      {"stations": {"type": "array", "items": {"type": "object"}, "description": "From design_propeller (radius, chord, pitch_angle) or written by hand."},
+       "blades": {"type": "integer", "description": "Default 2"}, "airfoil": {"type": "string", "description": "NACA 4-digit, default '4412'"},
+       "hub_diameter": {"type": "number", "description": "mm (default: about 0.9 x the first station radius x 2)"},
+       "hub_length": {"type": "number", "description": "mm along the axis (default: covers the root section)"},
+       "bore": {"type": "number", "description": "Shaft hole diameter, mm (0 = none, default 5)"},
+       "hand": {"type": "string", "enum": ["right", "left"], "description": "right (default) = turns clockwise seen from behind (from -Z), "
+                "the usual tractor propeller; left = counter-clockwise"},
+       "min_chord": {"type": "number", "description": "mm; tip sections narrower than this are widened"},
+       "name": {"type": "string"}}, ["stations"])
+@atomic
+def t_prop(host, a, s):
+    sts = [dict(x) for x in a["stations"]]
+    if len(sts) < 2:
+        raise AgentError("A propeller needs at least two stations")
+    for x in sts:
+        x.setdefault("offset", x.get("radius"))
+        x.setdefault("pitch", x.get("pitch_angle", 0))
+        if x.get("offset") is None:
+            raise AgentError("Each station needs radius (or offset)")
+        if a.get("min_chord"):
+            x["chord"] = max(float(x["chord"]), float(a["min_chord"]))
+    sts.sort(key=lambda x: float(x["offset"]))
+    r0 = float(sts[0]["offset"])
+    hub_d = float(a.get("hub_diameter") or 2 * r0 * 0.95)
+    root = sts[0]
+    proj = float(root["chord"]) * abs(math.sin(math.radians(float(root["pitch"])))) + 0.12 * float(root["chord"])
+    hub_len = float(a.get("hub_length") or max(proj * 1.15, hub_d * 0.6))
+    # root section continues inside the hub so the union is solid
+    inner = dict(root, offset=max(hub_d / 2 * 0.55, 0.5))
+    if inner["offset"] < r0 - 0.5:
+        sts = [inner] + sts
+    name = a.get("name") or "Propeller"
+    mirror = a.get("hand", "right") == "right"
+    nb = int(a.get("blades", 2))
+    # hub
+    b = SketchBuilder(env=s.env())
+    b.add({"type": "circle", "cx": 0, "cy": 0, "d": hub_d})
+    bore = float(a.get("bore", 5) or 0)
+    if bore > 0:
+        b.add({"type": "circle", "cx": 0, "cy": 0, "d": bore})
+    hub_sk = {"id": uid("F"), "type": "sketch", "name": next_name(s.studio, name + " hub sketch"), "plane": "Top", "sketch": b.result(), "visible": False}
+    s.add_feature(hub_sk)
+    hub_regions = s.region_refs(hub_sk, [[hub_d / 2 * 0.5 + bore / 4, 0]] if bore > 0 else "all")
+    hub = {"id": uid("F"), "type": "extrude", "name": name + " hub", "op": "new", "endType": "symmetric", "depth": hub_len,
+           "flip": False, "regions": hub_regions, "mergeAll": True, "targets": []}
+    s.add_feature(hub)
+    hub_pid = s.result()["parts"][-1]["id"]
+    # blade
+    sks = build_sections(s, "Right", sts, a.get("airfoil", "4412"), 0.33, mirror, name)
+    refs = [s.region_refs(f, "largest")[0] for f in sks]
+    loft = {"id": uid("F"), "type": "loft", "name": name + " blade", "op": "new", "profiles": refs, "ruled": False, "closed": False, "mergeAll": True}
+    s.add_feature(loft)
+    blade_pid = s.result()["parts"][-1]["id"]
+    parts = [hub_pid, blade_pid]
+    if nb > 1:
+        cp = {"id": uid("F"), "type": "circularPattern", "name": name + " blades", "parts": [s.part_ref(blade_pid)],
+              "axis": s.direction_ref("z"), "angle": 360.0, "count": nb, "flip": False, "op": "new"}
+        s.add_feature(cp)
+        parts = [p["id"] for p in s.result()["parts"]]
+    bf = {"id": uid("F"), "type": "boolean", "name": name + " union", "op": "union",
+          "tools": [s.part_ref(p) for p in parts], "targets": [], "keepTools": False}
+    out = s.add_feature(bf, keep_on_error=True)
+    pid = s.result()["parts"][-1]["id"]
+    s.studio.setdefault("partNames", {})[pid] = name
+    s.save()
+    out = s.summary(feature=bf)
+    out["hub"] = {"diameter": round(hub_d, 3), "length": round(hub_len, 3), "bore": bore}
+    out["hand"] = a.get("hand", "right")
+    return out
+
+
+# ======================================================================== feature order, tabs, versions
+@tool("move_feature", "Reorder a feature (like dragging it in the feature list). Give to_index (0-based) or before/after another feature.",
+      {"feature": {"type": "string"}, "to_index": {"type": "integer"}, "before": {"type": "string"}, "after": {"type": "string"}}, ["feature"])
+def t_move(host, a):
+    s = Session(host, a)
+    f = s.find_feature(a["feature"])
+    feats = s.studio["features"]
+    old = list(feats)
+    feats.remove(f)
+    if a.get("before"):
+        k = feats.index(s.find_feature(a["before"]))
+    elif a.get("after"):
+        k = feats.index(s.find_feature(a["after"])) + 1
+    elif a.get("to_index") is not None:
+        k = max(0, min(int(a["to_index"]), len(feats)))
+    else:
+        raise AgentError("Give to_index, before or after")
+    feats.insert(k, f)
+    res = s.result(refresh=True)
+    if f["id"] in res.get("errors", {}):
+        s.studio["features"][:] = old
+        raise AgentError("%s cannot go there: %s" % (f["name"], res["errors"][f["id"]]))
+    s.save()
+    return dict(s.summary(), order=[g["name"] for g in feats])
+
+
+@tool("set_rollback", "Move the rollback bar: features after it are not built (new features are inserted at the bar). "
+      "Give after (feature name), index (number of features kept), or 'end'.",
+      {"after": {"type": "string"}, "index": {"type": "integer"}, "end": {"type": "boolean"}})
+def t_rollback(host, a):
+    s = Session(host, a)
+    if a.get("end") or (a.get("after") is None and a.get("index") is None):
+        s.studio["rollback"] = None
+    elif a.get("after") is not None:
+        s.studio["rollback"] = s.studio["features"].index(s.find_feature(a["after"])) + 1
+    else:
+        s.studio["rollback"] = max(0, min(int(a["index"]), len(s.studio["features"])))
+    if s.studio["rollback"] == len(s.studio["features"]):
+        s.studio["rollback"] = None
+    s.result(refresh=True)
+    s.save()
+    return dict(s.summary(), rollback_index=s.studio["rollback"])
+
+
+def find_tab(s, sel, typ=None):
+    for t in s.doc["tabs"]:
+        if sel in (t["id"], t["name"]) and (typ is None or t["type"] == typ):
+            return t
+    raise AgentError("Tab %r not found. Tabs: %s" % (sel, ", ".join(t["name"] for t in s.doc["tabs"])))
+
+
+@tool("create_tab", "Add a Part Studio or Assembly tab (simulations: create_simulation).",
+      {"type": {"type": "string", "enum": ["part_studio", "assembly"]}, "name": {"type": "string"}}, ["type"])
+def t_newtab(host, a):
+    s = Session(host, a)
+    if a["type"] == "part_studio":
+        n = sum(1 for t in s.doc["tabs"] if t["type"] == "partStudio") + 1
+        t = {"id": uid("T"), "type": "partStudio", "name": a.get("name") or "Part Studio %d" % n, "features": [], "rollback": None,
+             "partNames": {}, "partColors": {}, "hidden": {}}
+    else:
+        n = sum(1 for t in s.doc["tabs"] if t["type"] == "assembly") + 1
+        t = {"id": uid("T"), "type": "assembly", "name": a.get("name") or "Assembly %d" % n, "instances": [], "mates": []}
+    s.doc["tabs"].append(t)
+    s.save()
+    return {"tab": t["name"], "id": t["id"]}
+
+
+@tool("edit_tab", "Rename, duplicate (Part Studios) or delete a tab.",
+      {"tab": {"type": "string"}, "action": {"type": "string", "enum": ["rename", "duplicate", "delete"]}, "name": {"type": "string"}},
+      ["tab", "action"])
+def t_edittab(host, a):
+    s = Session(host, a)
+    t = find_tab(s, a["tab"])
+    act = a["action"]
+    if act == "rename":
+        if not a.get("name"):
+            raise AgentError("name is required")
+        t["name"] = a["name"]
+    elif act == "duplicate":
+        if t["type"] != "partStudio":
+            raise AgentError("Only Part Studios can be duplicated")
+        c = copy.deepcopy(t)
+        c["id"] = uid("T")
+        c["name"] = a.get("name") or t["name"] + " (copy)"
+        s.doc["tabs"].insert(s.doc["tabs"].index(t) + 1, c)
+    elif act == "delete":
+        if len(s.doc["tabs"]) < 2:
+            raise AgentError("A document needs at least one tab")
+        s.doc["tabs"].remove(t)
+        if s.doc.get("activeTab") == t["id"]:
+            s.doc["activeTab"] = s.doc["tabs"][0]["id"]
+    s.save()
+    return {"tabs": [{"name": x["name"], "id": x["id"], "type": x["type"]} for x in s.doc["tabs"]]}
+
+
+@tool("versions", "Document versions (named snapshots), as in the Versions panel: list, create, restore (the current state is replaced; "
+      "make a version first if you may want it back), or delete.",
+      {"action": {"type": "string", "enum": ["list", "create", "restore", "delete"]}, "name": {"type": "string", "description": "Version name"}},
+      ["action"])
+def t_versions(host, a):
+    s = Session(host, a)
+    vs = s.doc.setdefault("versions", [])
+    act = a["action"]
+    import time as _t
+    if act == "create":
+        snap = copy.deepcopy(s.doc)
+        snap.pop("versions", None)
+        vs.append({"id": uid("V"), "name": a.get("name") or "V%d" % (len(vs) + 1), "time": int(_t.time() * 1000), "snapshot": snap})
+        s.save()
+    elif act in ("restore", "delete"):
+        v = next((v for v in vs if a.get("name") in (v["id"], v["name"])), None)
+        if v is None:
+            raise AgentError("Version %r not found. Versions: %s" % (a.get("name"), ", ".join(v["name"] for v in vs)))
+        if act == "restore":
+            keep = vs
+            s.doc.clear()
+            s.doc.update(copy.deepcopy(v["snapshot"]))
+            s.doc["versions"] = keep
+        else:
+            vs.remove(v)
+        s.save()
+    return {"versions": [{"name": v["name"], "id": v["id"], "time": v.get("time")} for v in s.doc.get("versions", [])]}
+
+
+# ======================================================================== assemblies
+def m_mul(A, B):
+    return [[sum(A[i][k] * B[k][j] for k in range(4)) for j in range(4)] for i in range(4)]
+
+
+def m_inv(M):
+    R = [[M[j][i] for j in range(3)] for i in range(3)]
+    t = [-sum(R[i][k] * M[k][3] for k in range(3)) for i in range(3)]
+    return [R[0] + [t[0]], R[1] + [t[1]], R[2] + [t[2]], [0, 0, 0, 1]]
+
+
+def m_rot(axis, ang):
+    c, s_ = math.cos(ang), math.sin(ang)
+    if axis == "x":
+        return [[1, 0, 0, 0], [0, c, -s_, 0], [0, s_, c, 0], [0, 0, 0, 1]]
+    if axis == "y":
+        return [[c, 0, s_, 0], [0, 1, 0, 0], [-s_, 0, c, 0], [0, 0, 0, 1]]
+    return [[c, -s_, 0, 0], [s_, c, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]
+
+
+def m_trans(t):
+    return [[1, 0, 0, t[0]], [0, 1, 0, t[1]], [0, 0, 1, t[2]], [0, 0, 0, 1]]
+
+
+def placement_matrix(pl):
+    t = (pl or {}).get("t") or [0, 0, 0]
+    r = [math.radians(v) for v in ((pl or {}).get("r") or [0, 0, 0])]
+    return m_mul(m_trans(t), m_mul(m_rot("x", r[0]), m_mul(m_rot("y", r[1]), m_rot("z", r[2]))))   # three.js Euler 'XYZ'
+
+
+def matrix_placement(M):
+    m13 = max(-1.0, min(1.0, M[0][2]))
+    ry = math.asin(m13)
+    if abs(m13) < 0.9999999:
+        rx, rz = math.atan2(-M[1][2], M[2][2]), math.atan2(-M[0][1], M[0][0])
+    else:
+        rx, rz = math.atan2(M[2][1], M[1][1]), 0.0
+    r6 = lambda v: round(v, 6)
+    return {"t": [r6(M[i][3]) for i in range(3)], "r": [r6(math.degrees(x)) for x in (rx, ry, rz)]}
+
+
+def connector_matrix(c):
+    z = c["z"]
+    L = norm(z) or 1.0
+    z = [v / L for v in z]
+    x = c.get("x") or ([1, 0, 0] if abs(z[0]) < 0.9 else [0, 1, 0])
+    d = dot(x, z)
+    x = [x[i] - z[i] * d for i in range(3)]
+    L = norm(x)
+    x = [v / L for v in x]
+    y = [z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]]
+    o = c["o"]
+    return [[x[0], y[0], z[0], o[0]], [x[1], y[1], z[1], o[1]], [x[2], y[2], z[2], o[2]], [0, 0, 0, 1]]
+
+
+def mate_transform(m):
+    ang = math.radians(((m.get("value") or 0) if m.get("type") == "revolute" else 0) + 90 * (m.get("rot") or 0))
+    M = m_rot("z", ang)
+    if m.get("type") == "slider":
+        M = m_mul(M, m_trans([0, 0, m.get("value") or 0]))
+    if not m.get("flip"):
+        M = m_mul(M, m_rot("x", math.pi))
+    return M
+
+
+def solve_assembly(asm):
+    """Python twin of ui/js/assembly.js solveAssembly: instance id -> world matrix."""
+    insts = asm.get("instances", [])
+    ids = {i["id"] for i in insts}
+    mates = [m for m in asm.get("mates", []) if not m.get("suppressed") and (m.get("a") or {}).get("inst") in ids and (m.get("b") or {}).get("inst") in ids]
+    mats = {}
+    roots = [i for i in insts if i.get("fixed")] or insts[:1]
+    for r in roots:
+        mats[r["id"]] = placement_matrix(r.get("placement"))
+    progress = True
+    while progress:
+        progress = False
+        for m in mates:
+            A, B = mats.get(m["a"]["inst"]), mats.get(m["b"]["inst"])
+            T = m_mul(m_mul(connector_matrix(m["a"]), mate_transform(m)), m_inv(connector_matrix(m["b"])))
+            if A and not B:
+                mats[m["b"]["inst"]] = m_mul(A, T)
+                progress = True
+            elif B and not A:
+                Ti = m_inv_full(T)
+                mats[m["a"]["inst"]] = m_mul(B, Ti)
+                progress = True
+        if not progress:
+            loose = next((i for i in insts if i["id"] not in mats and any(m["a"]["inst"] == i["id"] or m["b"]["inst"] == i["id"] for m in mates)), None)
+            if loose:
+                mats[loose["id"]] = placement_matrix(loose.get("placement"))
+                progress = True
+    for i in insts:
+        mats.setdefault(i["id"], placement_matrix(i.get("placement")))
+    return mats
+
+
+def m_inv_full(M):
+    return m_inv(M)    # rigid transforms only
+
+
+def find_asm(s, sel):
+    asms = [t for t in s.doc["tabs"] if t["type"] == "assembly"]
+    if not asms:
+        raise AgentError("This document has no Assembly. Call create_tab type 'assembly'.")
+    if sel in (None, ""):
+        act = next((t for t in asms if t["id"] == s.doc.get("activeTab")), None)
+        return act or asms[0]
+    return find_tab(s, sel, "assembly")
+
+
+def find_inst(asm, sel):
+    for i in asm["instances"]:
+        if sel in (i["id"], i["name"]):
+            return i
+    raise AgentError("Instance %r not found. Instances: %s" % (sel, ", ".join(i["name"] for i in asm["instances"])))
+
+
+ASM = {"type": "string", "description": "Assembly tab name or id. Default: the active one, else the first."}
+
+
+@tool("get_assembly", "Instances (part, studio, solved world position/rotation, fixed), mates and their values.", {"assembly": ASM})
+def t_getasm(host, a):
+    s = Session(host, a)
+    asm = find_asm(s, a.get("assembly"))
+    mats = solve_assembly(asm)
+    names = {t["id"]: t["name"] for t in s.doc["tabs"]}
+    insts = []
+    for i in asm["instances"]:
+        pl = matrix_placement(mats[i["id"]])
+        insts.append({"id": i["id"], "name": i["name"], "part": i["part"], "part_studio": names.get(i["studio"]), "fixed": bool(i.get("fixed")),
+                      "position": pl["t"], "rotation_deg": pl["r"]})
+    mates = [{"id": m["id"], "name": m.get("name"), "type": m["type"], "value": m.get("value"), "flip": bool(m.get("flip")),
+              "quarter_turns": m.get("rot", 0), "suppressed": bool(m.get("suppressed")),
+              "first": {"instance": next((i["name"] for i in asm["instances"] if i["id"] == m["a"]["inst"]), None), "connector": m["a"].get("label")},
+              "second": {"instance": next((i["name"] for i in asm["instances"] if i["id"] == m["b"]["inst"]), None), "connector": m["b"].get("label")}}
+             for m in asm.get("mates", [])]
+    return {"assembly": asm["name"], "instances": insts, "mates": mates}
+
+
+@tool("add_instance", "Insert a part into an assembly. Part coordinates are those of its Part Studio. The first instance is fixed.",
+      {"assembly": ASM, "part": PART, "part_studio": {"type": "string", "description": "Studio that holds the part (default: active)"},
+       "position": {"type": "array", "items": {"type": "number"}, "description": "[x,y,z] mm (default: placed beside the others)"},
+       "rotation": {"type": "array", "items": {"type": "number"}, "description": "[rx,ry,rz] degrees, applied X then Y then Z"},
+       "fixed": {"type": "boolean"}, "name": {"type": "string"}}, ["part"])
+def t_addinst(host, a):
+    s = Session(host, a)
+    asm = find_asm(s, a.get("assembly"))
+    p = s.find_part(a.get("part"))
+    count = sum(1 for i in asm["instances"] if i["part"] == p["id"] and i["studio"] == s.studio["id"]) + 1
+    pos = a.get("position")
+    if pos is None:
+        mats = solve_assembly(asm)
+        right = -1e18
+        for i in asm["instances"]:
+            st = next((t for t in s.doc["tabs"] if t["id"] == i["studio"]), None)
+            if st is None:
+                continue
+            res = host.regen(st["features"], st.get("rollback"))
+            q = next((x for x in res["parts"] if x["id"] == i["part"]), None)
+            if q and q.get("bbox"):
+                right = max(right, q["bbox"][3] + mats[i["id"]][0][3])
+        bb = p.get("bbox") or [0, 0, 0, 0, 0, 0]
+        pos = [right + 10 - bb[0] if right > -1e17 else 0, 0, 0]
+    inst = {"id": uid("I"), "studio": s.studio["id"], "part": p["id"], "name": a.get("name") or "%s <%d>" % (s.part_name(p["id"]), count),
+            "placement": {"t": [float(v) for v in pos], "r": [float(v) for v in (a.get("rotation") or [0, 0, 0])]}}
+    if a.get("fixed") or not asm["instances"]:
+        inst["fixed"] = True
+    asm["instances"].append(inst)
+    s.save()
+    return {"assembly": asm["name"], "instance": inst["name"], "id": inst["id"]}
+
+
+@tool("transform_instance", "Move/rotate an instance (absolute placement), or fix/unfree it. Mated instances follow their mates instead.",
+      {"assembly": ASM, "instance": {"type": "string"}, "position": {"type": "array", "items": {"type": "number"}},
+       "rotation": {"type": "array", "items": {"type": "number"}}, "fixed": {"type": "boolean"}, "name": {"type": "string"}}, ["instance"])
+def t_xform(host, a):
+    s = Session(host, a)
+    asm = find_asm(s, a.get("assembly"))
+    i = find_inst(asm, a["instance"])
+    pl = i.setdefault("placement", {"t": [0, 0, 0], "r": [0, 0, 0]})
+    if a.get("position") is not None:
+        pl["t"] = [float(v) for v in a["position"]]
+    if a.get("rotation") is not None:
+        pl["r"] = [float(v) for v in a["rotation"]]
+    if a.get("fixed") is not None:
+        if a["fixed"]:
+            i["fixed"] = True
+        else:
+            i.pop("fixed", None)
+    if a.get("name"):
+        i["name"] = a["name"]
+    s.save()
+    return t_getasm(host, {k: a.get(k) for k in ("document", "assembly")})
+
+
+def connector_for(host, s, asm, spec):
+    if not isinstance(spec, dict) or not spec.get("instance"):
+        raise AgentError("A mate connector is {'instance': name, 'face': selector} or {'instance': name, 'edge': selector}")
+    inst = find_inst(asm, spec["instance"])
+    st = next((t for t in s.doc["tabs"] if t["id"] == inst["studio"]), None)
+    if st is None:
+        raise AgentError("The instance's Part Studio no longer exists")
+    ps = Session(host, {"document": s.doc_name, "part_studio": st["id"]})
+    if spec.get("face") is not None:
+        f = ps.face_refs(inst["part"], spec["face"])[0]
+        return {"inst": inst["id"], "o": f["c"], "z": f["n"], "label": "Face center" if f.get("planar") else "Face"}
+    if spec.get("edge") is not None:
+        p = ps.find_part(inst["part"])
+        e = ps.edge_refs(inst["part"], spec["edge"])[0]
+        idx = int(e["key"].split("|")[-1])
+        E = p["edges"][idx]
+        if E.get("kind") == "circle":
+            return {"inst": inst["id"], "o": E["center"], "z": E["axis"], "label": "Circular edge"}
+        if E.get("kind") == "line":
+            d = sub(E["b"], E["a"])
+            L = norm(d) or 1.0
+            return {"inst": inst["id"], "o": [(E["a"][k] + E["b"][k]) / 2 for k in range(3)], "z": [v / L for v in d], "label": "Edge midpoint"}
+        raise AgentError("Mate to a straight or circular edge, or a face")
+    if spec.get("origin") is not None:
+        return {"inst": inst["id"], "o": spec["origin"], "z": spec.get("z") or [0, 0, 1], "label": "Point"}
+    raise AgentError("Give face or edge for the mate connector")
+
+
+CONNECTOR = {"type": "object", "description": "{'instance': name, 'face': face selector} or {'instance': name, 'edge': edge selector} "
+             "(circular edge = its centre and axis). Selectors as in get_part_geometry."}
+
+
+@tool("add_mate", "Mate two instances, modern CAD style: the connectors' Z axes are made to face each other (flip = same direction). "
+      "fastened = rigid; revolute = free rotation about the connector axis (value = angle, deg); slider = translation along it (value = mm).",
+      {"assembly": ASM, "type": {"type": "string", "enum": ["fastened", "revolute", "slider"]}, "first": CONNECTOR, "second": CONNECTOR,
+       "value": {"type": "number"}, "flip": {"type": "boolean"}, "quarter_turns": {"type": "integer", "description": "Extra 90-degree turns about the axis"},
+       "name": {"type": "string"}}, ["type", "first", "second"])
+def t_mate(host, a):
+    s = Session(host, a)
+    asm = find_asm(s, a.get("assembly"))
+    A = connector_for(host, s, asm, a["first"])
+    B = connector_for(host, s, asm, a["second"])
+    if A["inst"] == B["inst"]:
+        raise AgentError("Pick connectors on two different instances")
+    n = sum(1 for m in asm.get("mates", []) if m["type"] == a["type"]) + 1
+    m = {"id": uid("M"), "type": a["type"], "name": a.get("name") or "%s %d" % (a["type"].capitalize(), n), "a": A, "b": B,
+         "value": float(a.get("value", 0) or 0)}
+    if a.get("flip"):
+        m["flip"] = True
+    if a.get("quarter_turns"):
+        m["rot"] = int(a["quarter_turns"]) % 4
+    asm.setdefault("mates", []).append(m)
+    s.save()
+    return t_getasm(host, {k: a.get(k) for k in ("document", "assembly")})
+
+
+@tool("edit_assembly", "Change or delete a mate or instance: changes on a mate {value, flip, quarter_turns, suppressed, type, name}; "
+      "delete:true removes it (deleting an instance removes its mates).",
+      {"assembly": ASM, "mate": {"type": "string"}, "instance": {"type": "string"}, "changes": {"type": "object"}, "delete": {"type": "boolean"}})
+def t_editasm(host, a):
+    s = Session(host, a)
+    asm = find_asm(s, a.get("assembly"))
+    if a.get("mate"):
+        m = next((m for m in asm.get("mates", []) if a["mate"] in (m["id"], m.get("name"))), None)
+        if m is None:
+            raise AgentError("Mate %r not found" % a["mate"])
+        if a.get("delete"):
+            asm["mates"].remove(m)
+        for k, v in (a.get("changes") or {}).items():
+            key = {"quarter_turns": "rot"}.get(k, k)
+            if key in ("value", "flip", "rot", "suppressed", "type", "name"):
+                m[key] = v
+    elif a.get("instance"):
+        i = find_inst(asm, a["instance"])
+        if a.get("delete"):
+            asm["instances"].remove(i)
+            asm["mates"] = [m for m in asm.get("mates", []) if i["id"] not in (m["a"]["inst"], m["b"]["inst"])]
+        else:
+            return t_xform(host, dict(a, **(a.get("changes") or {})))
+    else:
+        raise AgentError("Give mate or instance")
+    s.save()
+    return t_getasm(host, {k: a.get(k) for k in ("document", "assembly")})
+
+
+@tool("open_in_slicer", "Export parts (or a whole assembly, as placed) as STL and open them in an installed slicer "
+      "(Bambu Studio, OrcaSlicer, PrusaSlicer, Cura, Creality Print, ElegooSlicer, SuperSlicer). Call without slicer to list them.",
+      {"slicer": {"type": "string", "description": "Slicer id from the list"}, "parts": PARTS, "assembly": ASM,
+       "whole_assembly": {"type": "boolean", "description": "Send every instance of the assembly instead of parts"}})
+def t_slicer(host, a):
+    found = host.slicers()
+    if not a.get("slicer"):
+        return {"slicers": found}
+    s = Session(host, a)
+    items = []
+    if a.get("whole_assembly"):
+        asm = find_asm(s, a.get("assembly"))
+        mats = solve_assembly(asm)
+        for i in asm["instances"]:
+            st = next((t for t in s.doc["tabs"] if t["id"] == i["studio"]), None)
+            if st is None:
+                continue
+            M = mats[i["id"]]
+            items.append({"features": st["features"][:st["rollback"]] if st.get("rollback") is not None else st["features"],
+                          "part": i["part"], "name": i["name"], "matrix": [M[r][c] for c in range(4) for r in range(4)]})
+    else:
+        feats = s.studio["features"][:s.studio["rollback"]] if s.studio.get("rollback") is not None else s.studio["features"]
+        for r in s.parts_refs(a.get("parts", "all")):
+            items.append({"features": feats, "part": r["part"], "name": r["label"]})
+    return host.open_in_slicer({"slicer": a["slicer"], "items": items})
+
+
+# ======================================================================== simulation: full access
+def sim_req(s, t):
+    st = next((x for x in s.doc["tabs"] if x["id"] == t["studio"]), None)
+    if st is None:
+        raise AgentError("The simulation's Part Studio no longer exists")
+    feats = st["features"][:st["rollback"]] if st.get("rollback") is not None else st["features"]
+    return {"kind": t["kind"], "features": feats, "parts": t.get("parts"), "material": t.get("material"), "print": t.get("print"),
+            "loads": [L for L in t.get("loads", []) if not L.get("suppressed")], "mesh": t.get("mesh"), "fluid": t.get("fluid")}
+
+
+def sim_sig(req):
+    """Fingerprint of what a simulation result depends on: the built geometry inputs and the settings.
+    Sketches count by their solved geometry, and display-only fields are ignored, so opening the
+    document in the app (which may tidy sketches) does not make a result stale."""
+    import hashlib
+    from mock_engine import sketch_to_entities     # pure Python twin, no FreeCAD needed
+
+    def rnd(v):
+        if isinstance(v, float):
+            return round(v, 5)
+        if isinstance(v, list):
+            return [rnd(x) for x in v]
+        return v
+
+    def geo(f):
+        g = {k: v for k, v in f.items() if k not in ("visible", "name", "description", "sketch", "entities")}
+        if f.get("type") == "sketch":
+            ents = sketch_to_entities(f["sketch"]) if f.get("sketch") else f.get("entities", [])
+            g["entities"] = [{k: rnd(v) for k, v in e.items() if k != "id"} for e in ents]
+        return g
+    body = {k: v for k, v in req.items() if not k.startswith("_")}
+    body["features"] = [geo(f) for f in req.get("features", [])]
+    return hashlib.sha1(json.dumps(body, sort_keys=True, default=str).encode()).hexdigest()[:16]
+
+
+def find_load(t, sel):
+    for i, L in enumerate(t.get("loads", [])):
+        if sel in (L["id"], L.get("name")) or (isinstance(sel, int) and sel == i) or str(sel) == str(i):
+            return L
+    raise AgentError("Load %r not found. Loads: %s" % (sel, [(i, L["type"], L.get("name") or L["id"]) for i, L in enumerate(t.get("loads", []))]))
+
+
+def describe_load(i, L):
+    return {"index": i, "id": L["id"], "name": L.get("name") or "", "type": L["type"], "value": L.get("value"),
+            "unit": {"force": "N", "pressure": "MPa", "gravity": "g", "fixed": None}.get(L["type"]),
+            "direction": L.get("direction"), "suppressed": bool(L.get("suppressed")),
+            "faces": [{"center": r3(f["c"]), "normal": r3(f["n"]) if f.get("n") else None, "part": f.get("part")} for f in L.get("faces") or []]}
+
+
+@tool("get_simulation", "Everything about a simulation: kind, parts, material, 3D-print settings, mesh, fluid settings, loads (with faces), "
+      "the last run's state and summary, and whether that result is stale (model or settings changed since). Without a name, lists all simulations.",
+      {"simulation": SIM})
+def t_getsim(host, a):
+    s = Session(host, a)
+    sims = [t for t in s.doc["tabs"] if t["type"] == "simulation"]
+    if not a.get("simulation") and len(sims) != 1:
+        return {"simulations": [{"name": t["name"], "id": t["id"], "kind": t["kind"]} for t in sims]}
+    t = find_sim(s, a.get("simulation"))
+    st = next((x for x in s.doc["tabs"] if x["id"] == t["studio"]), None)
+    out = {"name": t["name"], "id": t["id"], "kind": t["kind"], "part_studio": st["name"] if st else None,
+           "parts": t.get("parts") or "all", "material": t.get("material"), "mesh": t.get("mesh")}
+    if t["kind"] == "structural":
+        out["print"] = t.get("print")
+        out["loads"] = [describe_load(i, L) for i, L in enumerate(t.get("loads", []))]
+    else:
+        out["fluid"] = t.get("fluid")
+    last = host.sim_last(s.doc_name, t["id"])
+    if last:
+        out["last_run"] = {k: last[k] for k in ("state", "stage", "progress", "elapsed", "error") if k in last}
+        if last.get("summary"):
+            out["last_run"]["summary"] = last["summary"]
+        if last.get("sig"):
+            out["last_run"]["stale"] = last["sig"] != sim_sig(sim_req(s, t))
+    return out
+
+
+@tool("edit_simulation_load", "Change, suppress or delete one load/support of a structural simulation (by index, id or name). "
+      "changes may include value, direction, name, suppressed, and faces (a face selector, with part).",
+      {"simulation": SIM, "load": {"description": "Index, id or name (see get_simulation)"}, "changes": {"type": "object"},
+       "part": PART, "delete": {"type": "boolean"}}, ["load"])
+def t_editload(host, a):
+    s = Session(host, a)
+    t = find_sim(s, a.get("simulation"))
+    L = find_load(t, a["load"])
+    if a.get("delete"):
+        t["loads"].remove(L)
+    else:
+        for k, v in (a.get("changes") or {}).items():
+            if k == "faces":
+                s.studio = next(x for x in s.doc["tabs"] if x["id"] == t["studio"])
+                s._res = None
+                L["faces"] = [{k2: f[k2] for k2 in ("kind", "part", "c", "n", "planar", "key", "label")}
+                              for f in s.face_refs((a.get("changes") or {}).get("part", a.get("part")), v)]
+            elif k in ("value", "direction", "name", "suppressed", "type"):
+                L[k] = float(v) if k == "value" else v
+    s.save()
+    return {"simulation": t["name"], "loads": [describe_load(i, x) for i, x in enumerate(t["loads"])]}
+
+
+@tool("simulation_status", "Progress of a running (or the last) simulation: stage, percent, elapsed, recent log lines, mesh/solver "
+      "numbers and the latest residuals (fluid). Use with run_simulation wait=false.", {"simulation": SIM})
+def t_simstatus(host, a):
+    s = Session(host, a)
+    t = find_sim(s, a.get("simulation"))
+    st = host.sim_last(s.doc_name, t["id"])
+    if not st:
+        return {"simulation": t["name"], "state": "never run"}
+    out = {k: st.get(k) for k in ("state", "stage", "progress", "elapsed", "log", "live", "error")}
+    ser = (st.get("series") or {}).get("residuals") or {}
+    if ser:
+        out["residuals_latest"] = {k: v[-1][1] for k, v in ser.items() if v}
+        out["iterations"] = max((v[-1][0] for v in ser.values() if v), default=0)
+    out["simulation"] = t["name"]
+    return out
+
+
+@tool("cancel_simulation", "Stop a running simulation.", {"simulation": SIM})
+def t_simcancel(host, a):
+    s = Session(host, a)
+    t = find_sim(s, a.get("simulation"))
+    return {"simulation": t["name"], "cancelled": host.sim_cancel(s.doc_name, t["id"])}
+
+
+FIELDS = {"structural": {"stress": ("MPa", "max"), "disp": ("mm", "max"), "fos": ("", "min")},
+          "fluid": {"pressure": ("Pa", "max")}}
+
+
+@tool("get_simulation_results", "Read the last result in detail. Always returns the summary. Options: stats (min/max/mean of every "
+      "field, share of the surface under safety factor 1, 1.5, 2), hotspots (the N worst separate locations of a field), probe (values "
+      "at given points: nearest surface node; fluid also samples the flow-speed slice). Fields: structural stress (von Mises, MPa), "
+      "disp (mm), fos (safety factor, with failure mode); fluid pressure (Pa, gauge), slice speed (m/s).",
+      {"simulation": SIM, "stats": {"type": "boolean"}, "hotspots": {"type": "integer", "description": "How many, e.g. 5"},
+       "field": {"type": "string", "description": "Field for hotspots (default: fos for structural, pressure for fluid)"},
+       "probe": {"type": "array", "items": {"type": "array"}, "description": "[[x,y,z], ...] mm"}})
+def t_simres(host, a):
+    s = Session(host, a)
+    t = find_sim(s, a.get("simulation"))
+    last = host.sim_last(s.doc_name, t["id"], full=True)
+    if not last or last.get("state") != "done" or not last.get("result"):
+        state = (last or {}).get("state", "never run")
+        raise AgentError("No finished result (state: %s). Call run_simulation first%s." % (state, " and wait" if state == "running" else ""))
+    res = last["result"]
+    out = {"simulation": t["name"], "kind": res.get("kind"), "summary": res.get("summary")}
+    if last.get("sig"):
+        out["stale"] = last["sig"] != sim_sig(sim_req(s, t))
+    V = res.get("verts") or []
+    P = [V[i:i + 3] for i in range(0, len(V), 3)]
+    fields = res.get("fields") or {}
+    units = {"stress": "MPa", "disp": "mm", "fos": "", "pressure": "Pa"}
+    if a.get("stats"):
+        st = {}
+        for k, arr in fields.items():
+            if k == "mode" or not arr:
+                continue
+            st[k] = {"min": round(min(arr), 5), "max": round(max(arr), 5), "mean": round(sum(arr) / len(arr), 5), "unit": units.get(k)}
+        if "fos" in fields and fields["fos"]:
+            n = len(fields["fos"])
+            st["fos"]["share_below"] = {str(x): round(sum(1 for v in fields["fos"] if v < x) / n, 4) for x in (1, 1.5, 2)}
+        if res.get("slice") and res["slice"].get("fields", {}).get("speed"):
+            sp = res["slice"]["fields"]["speed"]
+            st["slice_speed"] = {"min": round(min(sp), 4), "max": round(max(sp), 4), "mean": round(sum(sp) / len(sp), 4), "unit": "m/s"}
+        out["stats"] = st
+    if a.get("hotspots"):
+        fld = a.get("field") or ("fos" if res.get("kind") == "structural" else "pressure")
+        arr = fields.get(fld)
+        if not arr:
+            raise AgentError("Field %r not in this result. Fields: %s" % (fld, [k for k in fields if k != "mode"]))
+        lo = fld == "fos"
+        order = sorted(range(len(arr)), key=lambda i: arr[i], reverse=not lo)
+        xs = [p[0] for p in P] or [0]
+        ys = [p[1] for p in P] or [0]
+        zs = [p[2] for p in P] or [0]
+        diag = math.sqrt((max(xs) - min(xs)) ** 2 + (max(ys) - min(ys)) ** 2 + (max(zs) - min(zs)) ** 2) or 1.0
+        picked = []
+        for i in order:
+            if all(norm(sub(P[i], P[j])) > 0.08 * diag for j in picked):
+                picked.append(i)
+            if len(picked) >= int(a["hotspots"]):
+                break
+        hs = []
+        for i in picked:
+            h = {"at": r3(P[i]), fld: arr[i]}
+            if res.get("kind") == "structural":
+                h.update(stress=fields["stress"][i], fos=fields["fos"][i], disp=fields["disp"][i])
+                if fields.get("mode"):
+                    h["fos_mode"] = "layer adhesion" if fields["mode"][i] == 1 else "material"
+            hs.append(h)
+        out["hotspots"] = {"field": fld, "unit": units.get(fld), "locations": hs}
+    if a.get("probe"):
+        probes = []
+        sl = res.get("slice") or {}
+        SV = sl.get("verts") or []
+        SP = [SV[i:i + 3] for i in range(0, len(SV), 3)]
+        for q in a["probe"]:
+            q = [float(v) for v in q]
+            d = {"point": q}
+            if P:
+                i = min(range(len(P)), key=lambda k: (P[k][0] - q[0]) ** 2 + (P[k][1] - q[1]) ** 2 + (P[k][2] - q[2]) ** 2)
+                d["surface"] = {"node": r3(P[i]), "distance": round(norm(sub(P[i], q)), 3)}
+                for k, arr in fields.items():
+                    if arr:
+                        d["surface"][k] = arr[i] if k != "mode" else ("layer adhesion" if arr[i] == 1 else "material")
+            if SP:
+                j = min(range(len(SP)), key=lambda k: (SP[k][0] - q[0]) ** 2 + (SP[k][1] - q[1]) ** 2 + (SP[k][2] - q[2]) ** 2)
+                d["flow"] = {"node": r3(SP[j]), "distance": round(norm(sub(SP[j], q)), 3), "speed": sl["fields"]["speed"][j]}
+            probes.append(d)
+        out["probe"] = probes
+    return out
+
+
+@tool("list_materials", "Materials, infill patterns and fluids the simulator knows (strengths, stiffness, density).", {})
+def t_materials(host, a):
+    return host.sim_catalog()
 
 
 def call(host, name, args):

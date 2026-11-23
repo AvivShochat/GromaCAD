@@ -307,6 +307,12 @@ def structural(job, engine, req):
     size = diag / {"coarse": 14.0, "medium": 24.0, "fine": 40.0}.get(quality, 24.0)
     if split:
         size = min(size, max(t * 4.0, diag / 60.0))
+    try:   # thin parts (blades, ribs): about two elements through the typical thickness
+        thin = 2.0 * solid.Volume / max(solid.Area, 1e-9)
+        if thin * 3.0 < size:
+            size = max(thin * 3.0, diag / 90.0)
+    except Exception:
+        pass
     d = workdir("fea")
     job.live.update(folder=d, element_size=round(size, 3))
     model.exportBrep(os.path.join(d, "model.brep"))
@@ -314,7 +320,7 @@ def structural(job, engine, req):
     with open(os.path.join(d, "model.geo"), "w") as fh:
         fh.write('SetFactory("OpenCASCADE");\nMerge "model.brep";\nCoherence;\n'
                  "Mesh.MeshSizeMax = %g;\nMesh.MeshSizeMin = %g;\nMesh.MeshSizeFromCurvature = 12;\n"
-                 "Mesh.ElementOrder = 2;\nMesh.SecondOrderLinear = 0;\nMesh.Optimize = 1;\n"
+                 "Mesh.ElementOrder = 2;\nMesh.SecondOrderLinear = 1;\nMesh.Optimize = 1;\n"
                  "Mesh.Algorithm = 6;\nMesh.Algorithm3D = 1;\nGeneral.NumThreads = %d;\nMesh.MshFileVersion = 2.2;\n"
                  % (size, size / 20.0, threads))
     job.step("Meshing (element size %.2f mm)" % size, 0.1)
@@ -1518,3 +1524,9 @@ def dev_imports(q):
 
 def dev_jobs(q):
     return [dict(j.status(), log=[l.replace("\x00", "") for l in j.log[-25:]]) for j in list(JOBS.values())[-int(q.get("n", 3)):]]
+
+
+def dev_exit(q):
+    """Stop this engine process (dev engines on a test port)."""
+    threading.Timer(0.5, lambda: os._exit(0)).start()
+    return "stopping"

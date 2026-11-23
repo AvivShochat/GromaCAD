@@ -54,10 +54,23 @@ The engine only listens on 127.0.0.1 and rejects MCP requests from web pages on 
 
 ## Tools
 
-list_documents, create_document, get_document, get_part_geometry, get_feature, create_sketch,
-update_sketch, extrude, revolve, fillet, chamfer, shell, create_plane, linear_pattern,
-circular_pattern, mirror, boolean, split, sweep, loft, update_feature, delete_feature,
-set_part_properties, export_part, screenshot. Arguments and conventions: `docs/llms-full.txt`.
+Modelling: list_documents, create_document, get_document, get_part_geometry, get_feature,
+create_sketch, update_sketch, extrude, revolve, fillet, chamfer, shell, create_plane (6 types),
+linear_pattern, circular_pattern, mirror, boolean, split, sweep, loft, update_feature,
+delete_feature, move_feature, set_rollback, set_part_properties, export_part, screenshot (any tab).
+
+Math: compute (sandboxed calculations), set_variable (#variables usable as "=expr" in any number
+field), math sketch curves (airfoil, parametric, function), design_propeller (Adkins-Liebeck
+minimum-induced-loss design), build_propeller, build_blade.
+
+Assemblies and document: get_assembly, add_instance, transform_instance, add_mate, edit_assembly,
+create_tab, edit_tab, versions, open_in_slicer.
+
+Simulation: create_simulation, get_simulation, update_simulation, add_simulation_load,
+edit_simulation_load, run_simulation, simulation_status, cancel_simulation,
+get_simulation_results (stats, hotspots, probes), list_materials.
+
+Arguments and conventions: `docs/llms-full.txt`.
 
 ## How it works (for developers)
 
@@ -67,6 +80,9 @@ set_part_properties, export_part, screenshot. Arguments and conventions: `docs/l
   origin) so every sketch is fully defined. Region/face/edge/plane references use the same
   geometric-signature format as the UI. Each tool regenerates to validate; a failing feature is
   not added and its error is returned.
+- `engine/mathx.py` — the expression language (also `ui/js/mathx.js`), Variable features (resolved
+  before every rebuild, so `=expr` fields work for the app, agents, exports and simulations alike),
+  NACA airfoils and the propeller design method.
 - `engine/server.py` — threaded HTTP server; all geometry and agent edits run under one lock
   (OpenCASCADE is not thread-safe). Document saves carry a revision number and writer id.
 - UI (`ui/js/main.js` `pollEngine`, `ui/js/state.js` `pullExternal`): the window polls

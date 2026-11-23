@@ -8,6 +8,8 @@ import json
 import math
 import os
 
+import mathx
+
 DOC_DIR = None
 
 
@@ -191,12 +193,18 @@ def prism(loop, d):
 
 def regenerate(features, rollback=None):
     rollback = len(features) if rollback is None else rollback
+    features = mathx.resolve_features(features)
     parts, order, sketches, errors, datums = {}, [], {}, {}, {}
     counter = [0]
     for i, f in enumerate(features):
         if i >= rollback or f.get("suppressed"):
             continue
         t = f["type"]
+        if f.get("__exprError"):
+            errors[f["id"]] = "Expression error: " + f["__exprError"]
+            continue
+        if t == "variable":
+            continue
         if t == "sketch":
             plane = f.get("plane")
             if isinstance(plane, dict) and plane.get("kind") == "plane":

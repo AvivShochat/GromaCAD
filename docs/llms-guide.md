@@ -79,6 +79,15 @@ of regions).
 | slot | x1, y1, x2, y2 (arc centres), width | straight slot, tangent arcs, radius + centre distance dimensions |
 | ellipse | cx, cy, rx, ry, angle | major/minor dimensions |
 | spline | points [[x,y],...], closed | interpolating spline through the points |
+| airfoil | naca "2412" (4-digit) or coords [[x,y],...] (any chord, Selig or Lednicer order), chord, x, y (pivot position), angle (deg, CCW), pivot (fraction of chord, default 0.25), mirror | closed airfoil section: spline + trailing-edge line, held by a Fix constraint |
+| parametric | fx, fy (expressions of t), t0, t1, samples, closed, as ("spline" or "polyline") | curve x = fx(t), y = fy(t) |
+| function | f (expression of x), x0, x1, samples | curve y = f(x) |
+
+Any number in an entity can be an expression string using the document's variables and the call's
+`vars`: {"type": "circle", "cx": 0, "cy": 0, "r": "D/2 - wall"}. Expressions are evaluated when
+the sketch is made; to change a sketch later call update_sketch again. Math curves (airfoil,
+parametric, function) become splines through computed points with a Fix constraint (the user can
+delete the constraint to drag them by hand).
 
 Closed shapes form regions. Shapes that overlap are split into separate regions like in any CAD
 sketcher, and a shape fully inside another makes a hole region. A point exactly at (0, 0) is the
@@ -135,6 +144,49 @@ Changing a design: update_feature "Extrude 1" {"depth": 12}; update_feature "Fil
 {"radius": 2}; update_sketch "Plate" with new entities (downstream features follow);
 update_feature X {"suppressed": true}; delete_feature X.
 
+## Math, variables and expressions
+
+You do not need to do arithmetic in your head:
+
+- compute {"program": "..."}: a sandboxed Python subset (assignments, def, lambda, for/if/while,
+  lists, comprehensions) with math functions. Trig functions take radians; sind, cosd, tand,
+  asind, acosd, atand, atan2d use degrees. Also linspace, interp(x, xs, ys), trapz, cumsum,
+  polyval, solve(f, lo, hi) (root by bisection), mean, sum, min, max. Returns the variables you
+  assigned and the last expression. Document variables are available by name.
+- set_variable {"name": "L", "value": 80} (or an expression such as "2*W + 5") creates a Variable
+  feature (#L in the feature list, at the top). Number fields of features can then hold
+  expressions starting with "=": update_feature "Extrude 1" {"depth": "=L/2"}. Changing the
+  variable later (set_variable again) rebuilds everything that uses it, exactly like the user
+  editing #L in the app. Expressions are in mm and degrees.
+
+Bolt circle example: compute "pts = [[round(40*cosd(a), 3), round(40*sind(a), 3)] for a in range(0, 360, 60)]",
+then create_sketch with one circle per point.
+
+## Propellers, fans, wings and blades
+
+- design_propeller {diameter (mm), rpm, speed (m/s, design flight or inflow speed > 0), thrust (N)
+  or power (W), blades, hub_diameter, stations, cl, cd, airfoil, medium "air"|"water", min_chord}
+  runs the Adkins-Liebeck minimum-induced-loss method (the classic "maximum efficiency for this
+  operating point" design). It returns blade stations (radius, chord, pitch_angle) and the predicted
+  thrust, power, torque, efficiency, advance ratio J, Ct, Cp, tip Mach and geometric pitch, with
+  notes about tip speed and low Reynolds numbers. For a hovering drone use the induced velocity
+  sqrt(T / (2·rho·A)) as speed. Lower cd and a sensible cl (0.5 to 0.8) give higher efficiency;
+  more diameter at lower rpm is almost always more efficient.
+- build_propeller {stations from design_propeller, blades, airfoil, hub_diameter, hub_length, bore,
+  hand "right"|"left", min_chord} models it: hub with a bore, one lofted blade through airfoil
+  sections (offset planes + airfoil sketches + loft), a circular pattern and a union. Axis Z,
+  thrust toward +Z. "right" turns clockwise seen from behind (the usual tractor propeller).
+  Every step is an ordinary feature: change a section's sketch, the pattern count or the hub
+  afterwards like any other feature. Use min_chord (e.g. 5 mm) for printable tips.
+- build_blade {plane, stations [{offset, chord, pitch, x, y, airfoil}], airfoil or coords} lofts any
+  blade or wing (fan blades, wings with sweep via x, dihedral via y, wind turbine blades).
+- Check the result: get_part_geometry / screenshot; then a structural simulation (fixed at the
+  bore, a force on the blade) and, for airflow, a fluid simulation.
+
+Typical sequence for "design an efficient 10 inch propeller for 8 N at 15 m/s, 8000 rpm":
+design_propeller {"diameter": 254, "rpm": 8000, "speed": 15, "thrust": 8, "blades": 2} ->
+build_propeller {"stations": <stations>, "min_chord": 5, "bore": 5} -> screenshot.
+
 ## Simulation
 
 Structural (CalculiX, runs on the user's PC in seconds): create_simulation kind "structural" with a
@@ -150,11 +202,35 @@ direction, fillets at the stress hot spot, or a thicker section, then run again.
 Fluid (OpenFOAM, minutes): create_simulation kind "fluid" with fluid {medium, speed m/s,
 direction of the flow, ground}. run_simulation returns drag, lift and side force (N) and Cd.
 
+Everything a person can do in the Simulation tab is available:
+- get_simulation: all settings, loads with their faces, the last run's state, summary and whether
+  it is stale (the model or settings changed since). Without a name it lists the simulations.
+- update_simulation (settings), add_simulation_load, edit_simulation_load (change value,
+  direction, faces, suppress, or delete a load).
+- run_simulation (wait true, or wait false then simulation_status for progress, mesh size,
+  log and residuals), cancel_simulation.
+- get_simulation_results: summary plus stats (min/max/mean per field and the share of the surface
+  below safety factor 1, 1.5 and 2), hotspots (N worst separate locations of a field) and probe
+  (values at points you give, e.g. at a fillet you want to check; fluid also samples the
+  flow-speed slice). Results survive an engine restart.
+- list_materials: strengths and stiffness of every material.
+- screenshot {"tab": "Simulation 1"} shows the coloured result in the window.
+
 Example: a printed cantilever bracket
 1. create_simulation {"kind": "structural", "material": "PETG", "print": {"infill": 25, "walls": 3}}
 2. add_simulation_load {"type": "fixed", "faces": "left"}
 3. add_simulation_load {"type": "force", "faces": "right", "value": 50, "direction": "-z"}
 4. run_simulation -> {"summary": {"minFos": 1.4, "fosMode": "layer adhesion", ...}}
+
+## Assemblies, tabs, versions, order
+
+- get_assembly; add_instance {part, part_studio, position, rotation, fixed}; transform_instance;
+  add_mate {type "fastened"|"revolute"|"slider", first {instance, face|edge}, second {...}, value,
+  flip, quarter_turns}; edit_assembly (change or delete a mate or instance). Mates work as in
+  modern CAD: connector Z axes face each other; a circular edge gives its centre and axis.
+- create_tab, edit_tab (rename, duplicate, delete), versions (list, create, restore, delete).
+- move_feature (reorder), set_rollback (build only up to a feature; new features go there).
+- open_in_slicer: send parts or a placed assembly to Bambu Studio, Orca, Prusa, Cura and others.
 
 ## Good habits
 
@@ -167,3 +243,5 @@ Example: a printed cantilever bracket
 - Fix mistakes with update_feature / update_sketch / delete_feature, not by starting over.
 - Fillets: start with small radii; if a fillet fails, try fewer edges or a smaller radius.
 - Do not assume face/edge indices are stable after upstream edits; reselect with words or points.
+- Use compute for every calculation and set_variable for the key dimensions you expect the user
+  to tweak (wall thickness, length, hole size), then reference them with "=name".

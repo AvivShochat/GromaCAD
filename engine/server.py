@@ -33,6 +33,7 @@ ROOT = os.environ.get("STRATA_ROOT") or os.path.dirname(os.path.dirname(os.path.
 UI_DIR = os.path.join(ROOT, "ui")
 DOC_DIR = os.path.join(ROOT, "documents")
 EXPORT_DIR = os.path.join(ROOT, "exports")
+SIM_DIR = os.path.join(ROOT, "sim-results")
 PORT = int(os.environ.get("STRATA_PORT", "8765"))
 MOCK = "--mock" in sys.argv or os.environ.get("STRATA_MOCK") == "1"
 IDLE_EXIT = "--idle-exit" in sys.argv   # used by Strata.vbs: stop when no window has pinged for a while
@@ -108,7 +109,14 @@ def write_doc(name, doc, writer):
     tmp = p + ".%d.tmp" % threading.get_ident()
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump(doc, fh, indent=1)
-    os.replace(tmp, p)
+    for k in range(40):        # Windows: the file may be open for reading in another thread for a moment
+        try:
+            os.replace(tmp, p)
+            break
+        except PermissionError:
+            if k == 39:
+                raise
+            time.sleep(0.05)
     r = DOC_REV.setdefault(name, {"rev": 0, "writer": None})
     r["rev"] += 1
     r["writer"] = writer
@@ -187,8 +195,8 @@ class Host:
 
     def run_simulation(self, doc, tab_id, req, wait):
         req["features"] = to_engine(req["features"])
+        req["_doc"], req["_tab"] = doc, tab_id
         job = start_sim(req)
-        SIM_RUNS[(doc, tab_id)] = job.id
         if not wait:
             return job.status()
         while job.state == "running":
@@ -200,15 +208,56 @@ class Host:
         st.pop("series", None)
         return st
 
-    def screenshot(self, doc, view):
+    def sim_last(self, doc, tab_id, full=False):
+        """Status (+ result when full) of the latest run for a simulation tab, live or from disk."""
+        jid = SIM_RUNS.get((doc, tab_id))
+        j = sim.JOBS.get(jid) if jid else None
+        if j is not None:
+            st = j.status(full=full)
+            st["sig"] = SIM_SIGS.get(jid)
+            return st
+        stored = load_sim_result(doc, tab_id)
+        if not stored:
+            return None
+        st = dict(stored.get("status") or {}, state="done", sig=stored.get("sig"))
+        if full:
+            st["result"] = stored.get("result")
+        else:
+            st["summary"] = (stored.get("result") or {}).get("summary")
+        return st
+
+    def sim_cancel(self, doc, tab_id):
+        j = sim.JOBS.get(SIM_RUNS.get((doc, tab_id)) or "")
+        if j is not None and j.state == "running":
+            j.cancel()
+            return True
+        return False
+
+    def sim_catalog(self):
+        c = sim.catalog()
+        c["tools"] = sim_tools()
+        return c
+
+    def slicers(self):
+        return [{"id": x["id"], "name": x["name"]} for x in find_slicers()]
+
+    def open_in_slicer(self, req):
+        for it in req.get("items", []):
+            it["features"] = to_engine(it["features"])
+        try:
+            return open_in_slicer(req)
+        except ValueError as e:
+            raise agent.AgentError(str(e))
+
+    def screenshot(self, doc, view, tab=None):
         if not any(time.time() - c["seen"] < 10 for c in UI_CLIENTS.values()):
             raise agent.AgentError("No Strata window is open. Open Strata (the app or http://127.0.0.1:%d) to take screenshots." % PORT)
         sid = agent.uid("s")
         ev = threading.Event()
         with SHOT_LOCK:
-            SHOTS[sid] = {"doc": doc, "view": view, "event": ev, "png": None, "taken": False}
+            SHOTS[sid] = {"doc": doc, "view": view, "tab": tab, "event": ev, "png": None, "taken": False}
         try:
-            if not ev.wait(20):
+            if not ev.wait(25):
                 raise agent.AgentError("The Strata window did not answer the screenshot request")
             png = SHOTS[sid]["png"]
             if not png:
@@ -231,10 +280,22 @@ def write_shape(shape, fmt, path):
         mesh.write(path)
 
 
+BUSY = [0]   # agent calls in progress
+
+
 def agent_call(name, args):
     """Run one tool. Returns (ok, result_or_error)."""
+    BUSY[0] += 1
     try:
-        if name in ("screenshot", "run_simulation"):      # long waits: must not hold the engine lock
+        return _agent_call(name, args)
+    finally:
+        BUSY[0] -= 1
+        last_ping[0] = time.time()
+
+
+def _agent_call(name, args):
+    try:
+        if name in ("screenshot", "run_simulation", "build_propeller"):      # long waits: must not hold the engine lock
             return True, agent.call(HOST, name, args)
         with ENGINE_LOCK:
             return True, agent.call(HOST, name, args)
@@ -298,14 +359,94 @@ def sim_tools():
 SIM_RUNS = {}   # (document, simulation tab id) -> job id of the latest agent run, so open windows show it
 
 
+SIM_SIGS = {}   # job id -> settings signature at run time (to tell stale results)
+
+
+def sim_file(doc, tab):
+    return os.path.join(SIM_DIR, re.sub(r"[^\w\- ]", "_", doc) + "__" + re.sub(r"[^\w\-]", "_", tab) + ".json")
+
+
+def load_sim_result(doc, tab):
+    path = sim_file(doc, tab)
+    if not os.path.exists(path):
+        return None
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            return json.load(fh)
+    except Exception:
+        return None
+
+
+def stored_job(jid):
+    """A finished run from a previous engine session, by job id."""
+    if not os.path.isdir(SIM_DIR):
+        return None
+    for fn in os.listdir(SIM_DIR):
+        if fn.endswith(".json"):
+            try:
+                with open(os.path.join(SIM_DIR, fn), "r", encoding="utf-8") as fh:
+                    d = json.load(fh)
+            except Exception:
+                continue
+            if d.get("job") == jid:
+                return d
+    return None
+
+
+def restore_sim_runs():
+    if not os.path.isdir(SIM_DIR):
+        return
+    for fn in os.listdir(SIM_DIR):
+        if fn.endswith(".json"):
+            try:
+                with open(os.path.join(SIM_DIR, fn), "r", encoding="utf-8") as fh:
+                    d = json.load(fh)
+                SIM_RUNS.setdefault((d["doc"], d["tab"]), d["job"])
+            except Exception:
+                pass
+
+
+def ui_sim_sig(doc, tab):
+    """Signature of a simulation's current settings, computed the agent's way from the saved document."""
+    try:
+        d = read_doc(doc)
+        t = next(x for x in d["tabs"] if x["id"] == tab)
+        s = agent.Session.__new__(agent.Session)
+        s.doc = d
+        return agent.sim_sig(agent.sim_req(s, t))
+    except Exception:
+        return None
+
+
 def start_sim(req):
     req["_lock"] = ENGINE_LOCK
+    doc, tab, sig = req.pop("_doc", None) or req.pop("doc", None), req.pop("_tab", None) or req.pop("tab", None), req.pop("_sig", None)
     kind = req.get("kind", "structural")
     if kind == "fluid":
         fn = getattr(sim, "fluid_mock" if MOCK else "fluid")
     else:
         fn = sim.structural_mock if MOCK else sim.structural
-    return sim.start(kind, fn, engine, req)
+    if not doc or not tab:
+        return sim.start(kind, fn, engine, req)
+    if sig is None:
+        sig = ui_sim_sig(doc, tab)
+
+    def run_and_store(job, eng, r):
+        res = fn(job, eng, r)
+        try:
+            os.makedirs(SIM_DIR, exist_ok=True)
+            st = job.status()
+            st.update(state="done", stage="Done", progress=1.0)
+            st.pop("series", None)
+            with open(sim_file(doc, tab), "w", encoding="utf-8") as fh:
+                json.dump({"doc": doc, "tab": tab, "job": job.id, "sig": sig, "time": time.time(), "status": st, "result": res}, fh)
+        except Exception:
+            traceback.print_exc()
+        return res
+    job = sim.start(kind, run_and_store, engine, req)
+    SIM_RUNS[(doc, tab)] = job.id
+    SIM_SIGS[job.id] = sig
+    return job
 
 
 # ---------------------------------------------------------------- slicers
@@ -455,8 +596,12 @@ class Handler(BaseHTTPRequestHandler):
                 c["tools"] = sim_tools()
                 return self.send_json(c)
             if u.path == "/api/sim/job":
-                j = sim.JOBS.get((q.get("id") or [""])[0])
+                jid = (q.get("id") or [""])[0]
+                j = sim.JOBS.get(jid)
                 if not j:
+                    d = stored_job(jid)
+                    if d:
+                        return self.send_json(dict(d.get("status") or {}, id=jid, state="done", result=d.get("result")))
                     return self.send_json({"error": "unknown job"}, 404)
                 return self.send_json(j.status(full=True))
             if u.path == "/api/dev/call" and os.environ.get("STRATA_DEV"):
@@ -516,7 +661,7 @@ class Handler(BaseHTTPRequestHandler):
             for sid, r in SHOTS.items():
                 if not r["taken"] and (not r["doc"] or r["doc"] == name):
                     r["taken"] = True
-                    shot = {"id": sid, "view": r["view"]}
+                    shot = {"id": sid, "view": r["view"], "tab": r.get("tab")}
                     break
         r = DOC_REV.get(name, {"rev": 0, "writer": None})
         follow = FOLLOW["doc"] if FOLLOW["doc"] and FOLLOW["doc"] != name and time.time() - FOLLOW["t"] < 30 \
@@ -684,10 +829,13 @@ def main():
     srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)   # geometry is serialised by ENGINE_LOCK
     srv.daemon_threads = True
     print("Strata engine (%s %s) on http://127.0.0.1:%d" % (ENGINE_NAME, ENGINE_VERSION, PORT), flush=True)
+    restore_sim_runs()
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
         while True:
             time.sleep(2)
+            if BUSY[0] > 0 or any(j.state == "running" for j in list(sim.JOBS.values())):
+                last_ping[0] = time.time()      # an agent call or a simulation is still working
             if IDLE_EXIT and time.time() - last_ping[0] > IDLE_SECONDS:
                 print("No Strata window or agent for %ds, stopping." % IDLE_SECONDS, flush=True)
                 break

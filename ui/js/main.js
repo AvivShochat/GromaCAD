@@ -33,6 +33,7 @@ function refreshToolbar() {
 let firstFit = true;
 function refreshViewport() {
   const t = activeTab();
+  if (t.type !== 'simulation') document.getElementById('simLegend')?.remove();
   if (t.type === 'assembly') { vp.setSimResult(null); vp.setSimGlyphs([]); refreshAssembly(t); return; }
   if (vp.handlers === asmHandlers) vp.handlers = null;
   if (t.type === 'simulation') { refreshSimViewport(t); return; }
@@ -623,6 +624,10 @@ async function pollEngine() {
 async function answerShot(req) {
   const body = { id: req.id };
   try {
+    if (req.tab && req.tab !== app.activeTabId && tabById(req.tab)) {   // the agent asked to look at another tab
+      switchTab(req.tab);
+      await new Promise((r) => setTimeout(r, 900));
+    }
     const st = activeTab();
     if (st.type === 'partStudio' && !app.results[st.id]) await regenStudio(st);
     const saved = { q: vp.camera.quaternion.clone(), t: vp.target.clone(), h: vp.viewHeight, z: vp.camera.zoom };

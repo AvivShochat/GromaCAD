@@ -1,5 +1,30 @@
 # Changelog
 
+## v0.11 — 2026-11-23
+- Variables: the # toolbar button adds a variable (`L = 80`, or an expression of earlier ones).
+  Any number field of a feature accepts `=expression` (e.g. `=L/2 + 3`); change the variable and
+  every feature that uses it rebuilds. Works for agents, exports and simulations too.
+- Math for AI agents:
+  - compute: a sandboxed calculator/program runner (Python subset with math functions), so models
+    never guess arithmetic.
+  - set_variable, and expressions in sketch numbers.
+  - Equation sketch curves: NACA 4-digit or custom-coordinate airfoils, parametric x(t)/y(t)
+    curves and y = f(x).
+  - design_propeller: maximum-efficiency (Adkins-Liebeck minimum induced loss) propeller design
+    from diameter, rpm, speed and thrust or power. Predicts thrust, power, torque and efficiency.
+  - build_propeller / build_blade: hub, airfoil sections, loft, circular pattern; all ordinary,
+    editable features.
+- AI agents can now do what a person can: assemblies (instances, mates, moving), tabs (create,
+  rename, duplicate, delete), versions (create, restore), feature order and rollback bar, open
+  in slicer, screenshots of any tab, and full simulation access (all settings, edit or delete
+  loads, progress and residuals, cancel, detailed results with stats, hotspots and probes,
+  stale-result detection, materials list).
+- Simulation results are saved and come back after Strata restarts.
+- Structural meshes use straight-sided quadratic elements: thin curved parts such as propeller
+  blades no longer fail with "nonpositive jacobian".
+- The engine no longer stops for being idle while an agent call or a simulation is still running.
+- Simulation view hides construction planes; the results legend no longer stays on other tabs.
+
 ## v0.10 — 2026-11-23
 - Sketch dimensions: the dimension appears right after the first click and follows the mouse; the
   next click places it. Clicking a second point (or circle centre / line) instead dimensions

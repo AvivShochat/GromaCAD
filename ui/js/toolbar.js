@@ -30,6 +30,7 @@ export const TOOLSETS = {
     ['tool.mirror', 'mirror', 'Mirror'],
     '|',
     ['tool.plane', 'plane', 'Plane'],
+    ['tool.variable', 'variable', 'Variable (#name = value, use as =name in any number field)'],
     ['tool.derived', 'derived', 'Derived (parts from another document)'],
     ['soon', 'measure', 'Measure'],
   ],

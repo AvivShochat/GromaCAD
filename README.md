@@ -26,6 +26,9 @@ left with a rollback bar, feature dialogs with live preview, and the same mouse 
 Sketches are fully constraint-based: blue geometry is under-defined, black is fully defined.
 Dimensions drive the geometry. Edit any sketch later and everything downstream updates.
 
+Variables: the **#** button in the toolbar adds a variable (e.g. `L = 80`). Type `=L/2` (or any
+expression) into a number field of a feature; change the variable and the model follows.
+
 ## Status
 
 See `docs/ROADMAP.md`.
@@ -33,5 +36,7 @@ See `docs/ROADMAP.md`.
 ## AI agents
 
 Claude, Cursor, Gemini, Grok and other AI tools can build and edit models in Strata through MCP or
-plain HTTP; what they make is ordinary, editable, fully dimensioned features. In Strata open the
+plain HTTP; what they make is ordinary, editable, fully dimensioned features. They can do what you
+can (assemblies, versions, simulations and their results) and have math tools on top: a calculator,
+equation curves, airfoils and a maximum-efficiency propeller designer. In Strata open the
 document menu > "Connect an AI agent", or see [docs/AGENT_API.md](docs/AGENT_API.md).

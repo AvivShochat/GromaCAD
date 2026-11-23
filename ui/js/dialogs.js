@@ -5,6 +5,7 @@ import { api, clone, debounce, el, ico, parseLength, uid } from './util.js';
 import { icons } from './icons.js';
 import { vp } from './viewport.js';
 import { emptySketch } from './solver.js';
+import { evaluate, fieldValue, isExpr, variablesBefore } from './mathx.js';
 
 export const FEATURES = {};
 let current = null;
@@ -108,20 +109,35 @@ export class FeatureDialog {
     this.body.append(el('div', { class: 'field' }, el('label', {}, label), el('div', { class: 'grow' }, sel)));
   }
 
+  // variables visible to this feature, and a field's number value (fields may hold "=expression")
+  env() { return variablesBefore(this.studio.features, this.index); }
+  num(key) { return fieldValue(this.f[key], this.env()); }
+
   number(label, key, { flipKey, unit = 'mm', min = 0 } = {}) {
     const v = this.f[key];
-    const inp = el('input', { type: 'text', value: `${+(+v).toFixed(4)} ${unit}` });
+    const show = (x) => (isExpr(x) ? x : `${+(+x).toFixed(4)} ${unit}`);
+    const inp = el('input', { type: 'text', value: show(v), title: isExpr(v) ? `= ${+this.num(key).toFixed(4)} ${unit}` : 'Type a value, or =expression using variables (e.g. =L/2)' });
     const apply = () => {
-      const n = unit === 'deg' ? parseFloat(inp.value) : parseLength(inp.value);
-      if (Number.isFinite(n) && n >= min) { this.set(key, n); inp.value = `${+n.toFixed(4)} ${unit}`; inp.style.borderColor = ''; }
+      const txt = inp.value.trim();
+      if (/^[=#]/.test(txt)) {          // expression over variables: stored as text, evaluated at rebuild
+        const ex = '=' + txt.replace(/^[=#]\s*/, '');
+        try {
+          const n = evaluate(ex, this.env());
+          if (n < min) throw new Error('too small');
+          this.set(key, ex); inp.value = ex; inp.title = `= ${+n.toFixed(4)} ${unit}`; inp.style.borderColor = '';
+        } catch { inp.style.borderColor = 'var(--error)'; }
+        return;
+      }
+      const n = unit === 'deg' ? parseFloat(txt) : parseLength(txt);
+      if (Number.isFinite(n) && n >= min) { this.set(key, n); inp.value = show(n); inp.title = ''; inp.style.borderColor = ''; }
       else inp.style.borderColor = 'var(--error)';
     };
     inp.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') { apply(); inp.blur(); e.preventDefault(); e.stopPropagation(); } // a second Enter accepts the dialog
       if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
         const step = e.shiftKey ? 10 : 1;
-        const n = (+this.f[key] || 0) + (e.key === 'ArrowUp' ? step : -step);
-        if (n >= min) { this.set(key, n); inp.value = `${+n.toFixed(4)} ${unit}`; }
+        const n = (this.num(key) || 0) + (e.key === 'ArrowUp' ? step : -step);
+        if (n >= min) { this.set(key, n); inp.value = show(n); }
         e.preventDefault();
       }
       if (e.key === 'Escape') inp.blur();
@@ -135,6 +151,15 @@ export class FeatureDialog {
         onclick: () => this.set(flipKey, !this.f[flipKey], { rebuild: true }) }));
     }
     this.body.append(el('div', { class: 'field' }, el('label', {}, label), row));
+    return inp;
+  }
+
+  text(label, key, { placeholder = '', onApply } = {}) {
+    const inp = el('input', { type: 'text', value: this.f[key] ?? '', placeholder });
+    const apply = () => { const v = inp.value.trim(); if (onApply ? onApply(v, inp) !== false : true) this.set(key, v); };
+    inp.addEventListener('change', apply);
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { apply(); inp.blur(); e.preventDefault(); e.stopPropagation(); } });
+    this.body.append(el('div', { class: 'field' }, el('label', {}, label), el('div', { class: 'grow' }, inp)));
     return inp;
   }
 
@@ -249,7 +274,7 @@ export class FeatureDialog {
 
   ok() {
     if (current !== this) return;
-    this.spec.beforeOk?.(this);
+    try { this.spec.beforeOk?.(this); } catch (e) { this.errBox.textContent = e.message; this.errBox.hidden = false; this.errBox.parentElement.hidden = false; return; }
     const f = clone(this.f);
     const st = this.studio;
     commit(() => {
@@ -333,7 +358,7 @@ FEATURES.extrude = {
     const dir = n.map((x) => x * sign);
     const sym = d.f.endType === 'symmetric';
     const m = {
-      o: c, d: dir, value: sym ? d.f.depth / 2 : d.f.depth,
+      o: c, d: dir, value: sym ? d.num('depth') / 2 : d.num('depth'),
       onChange(v) {
         if (v < 0) { d.f.flip = !d.f.flip; d.rebuild(); m.d = m.d.map((x) => -x); v = -v; }
         v = Math.max(v, 0.01);
@@ -376,6 +401,29 @@ FEATURES.revolve = {
     return [angleManip(d, 'angle', foot, dir, c.map((v, i) => v - foot[i]), { flipKey: 'flip' })];
   },
   beforeOk(d) { if (d.f.revType === 'full') d.f.angle = 360; },
+};
+
+FEATURES.variable = {
+  label: 'Variable', icon: icons.variable,
+  defaults: () => ({ varName: '', expr: '10', description: '' }),
+  build(d) {
+    d.text('Name', 'varName', { placeholder: 'e.g. L', onApply: (v, inp) => {
+      const ok = /^[A-Za-z][A-Za-z0-9_]*$/.test(v);
+      inp.style.borderColor = ok ? '' : 'var(--error)';
+      return ok;
+    } });
+    d.text('Value', 'expr', { placeholder: 'number or expression, e.g. 2*W + 5', onApply: (v, inp) => {
+      try { evaluate(v, d.env()); inp.style.borderColor = ''; return true; } catch { inp.style.borderColor = 'var(--error)'; return false; }
+    } });
+    let val = '';
+    try { val = d.f.expr ? `= ${+evaluate(d.f.expr, d.env()).toFixed(6)}` : ''; } catch (e) { val = e.message; }
+    d.note(`${val}  ·  Use it in any number field as =${d.f.varName || 'name'}`);
+    d.text('Description', 'description', { placeholder: 'optional' });
+  },
+  beforeOk(d) {
+    if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(d.f.varName || '')) throw new Error('Give the variable a name (letters, digits, _)');
+    d.f.name = '#' + d.f.varName;
+  },
 };
 
 FEATURES.fillet = {
@@ -473,7 +521,7 @@ function refFrame(ref, res) {
 function linearManip(d, key, o, dir, { flipKey, scale = 1, min = 0.01 } = {}) {
   const sign = flipKey && d.f[flipKey] ? -1 : 1;
   const m = {
-    o, d: dir.map((x) => x * sign), value: (+d.f[key] || 0) * scale,
+    o, d: dir.map((x) => x * sign), value: (d.num(key) || 0) * scale,
     onChange(v) {
       if (v < 0 && flipKey) { d.f[flipKey] = !d.f[flipKey]; d.rebuild(); m.d = m.d.map((x) => -x); v = -v; }
       v = Math.max(v, min * scale);
@@ -500,7 +548,7 @@ function partCenter(part) {
 function angleManip(d, key, o, axis, r0, { flipKey, min = 0, max = 360 } = {}) {
   const sign = flipKey && d.f[flipKey] ? -1 : 1;
   const m = {
-    kind: 'angle', o, axis: axis.map((x) => x * sign), r0, value: +d.f[key] || 0,
+    kind: 'angle', o, axis: axis.map((x) => x * sign), r0, value: d.num(key) || 0,
     onChange(v) {
       if (v < 0 && flipKey) { d.f[flipKey] = !d.f[flipKey]; d.rebuild(); m.axis = m.axis.map((x) => -x); v = -v; }
       v = Math.min(Math.max(Math.round(v), min), max);
@@ -606,7 +654,7 @@ FEATURES.linearPattern = {
     d.number('Instance count', 'count', { unit: '', min: 2 });
     d.seg('op', [['new', 'New'], ['add', 'Add']]);
   },
-  beforeOk(d) { d.f.count = Math.round(d.f.count); },
+  beforeOk(d) { if (!isExpr(d.f.count)) d.f.count = Math.round(d.f.count); },
   manipulators(d, res) {
     const dirRef = d.f.direction;
     const p = (d.f.parts || [])[0];
@@ -635,7 +683,7 @@ FEATURES.circularPattern = {
     d.number('Instance count', 'count', { unit: '', min: 2 });
     d.seg('op', [['new', 'New'], ['add', 'Add']]);
   },
-  beforeOk(d) { d.f.count = Math.round(d.f.count); },
+  beforeOk(d) { if (!isExpr(d.f.count)) d.f.count = Math.round(d.f.count); },
   manipulators(d, res) {
     const ref = d.f.axis;
     const base = d.baseResult || res;

@@ -11,6 +11,8 @@ import math
 import FreeCAD as App
 import Part
 
+import mathx
+
 V = App.Vector
 
 PLANES = {
@@ -203,7 +205,7 @@ def load_studio_features(doc, tab):
 class Studio:
     def __init__(self, features, rollback=None, depth=0):
         self.depth = depth
-        self.features = features
+        self.features = mathx.resolve_features(features)
         self.rollback = len(features) if rollback is None else int(rollback)
         self.parts = {}        # partId -> shape (ordered by insertion)
         self.part_order = []
@@ -240,9 +242,11 @@ class Studio:
         for i, f in enumerate(self.features):
             if i >= self.rollback:
                 break
-            if f.get("suppressed"):
+            if f.get("suppressed") or f.get("type") == "variable" and not f.get("__exprError"):
                 continue
             try:
+                if f.get("__exprError"):
+                    raise FeatureError("Expression error: " + f["__exprError"])
                 fn = getattr(self, "f_" + f["type"], None)
                 if fn is None:
                     raise FeatureError("Unsupported feature type: %s" % f["type"])

@@ -64,7 +64,8 @@ export function refreshSimViewport(t) {
   if (!st) { vp.setStudio(null); vp.setSimResult(null); return; }
   if (!app.results[st.id]) { regenStudio(st); return; }
   vp.setStudio(displayResult(st.id), { colors: {}, hidden: Object.fromEntries((displayResult(st.id)?.parts || [])
-    .filter((p) => t.parts && !t.parts.includes(p.id)).map((p) => [p.id, true])) });
+    .filter((p) => t.parts && !t.parts.includes(p.id)).map((p) => [p.id, true])),
+    datumNames: Object.fromEntries(st.features.filter((f) => f.type === 'plane').map((f) => [f.id, { name: f.name, hidden: true }])) });
   vp.setPlanesVisible({ Top: false, Front: false, Right: false });
   const r = results[t.id];
   const showing = r && ui.showResults && !app.simDialog;
@@ -374,7 +375,7 @@ export async function runSim(t) {
   const st = tabById(t.studio);
   if (!st) { toast('Choose a Part Studio'); return; }
   const req = { kind: t.kind, features: engineFeatures(st.features), parts: t.parts, material: t.material, print: t.print,
-    loads: t.loads.filter((L) => !L.suppressed), mesh: t.mesh, fluid: t.fluid };
+    loads: t.loads.filter((L) => !L.suppressed), mesh: t.mesh, fluid: t.fluid, doc: app.docName, tab: t.id };
   if (t.kind === 'structural') {
     if (!req.loads.some((L) => L.type === 'fixed')) { toast('Add a Fixed support first'); return; }
     if (!req.loads.some((L) => L.type !== 'fixed')) { toast('Add a Force, Pressure or Gravity load'); return; }

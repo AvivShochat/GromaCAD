@@ -5,6 +5,7 @@ import { featureIcon, icons } from './icons.js';
 import { contextMenu, el, ico, prompt, toast } from './util.js';
 import { exportPart, slicerMenuForAssembly, slicerMenuForPart, startTransform } from './actions.js';
 import { renderSimPanel } from './simulation.js';
+import { variablesBefore } from './mathx.js';
 import { bakePlacements, MATE_TYPES, solveAssembly, startMate } from './assembly.js';
 
 const panel = () => document.getElementById('leftPanel');
@@ -65,7 +66,7 @@ function renderStudio(st, p) {
       if (app.selection.some((s) => s.kind === 'feature' && s.id === f.id)) cls.push('selected');
       const row = el('div', { class: cls.join(' '), title: errors[f.id] || '' },
         el('span', { class: 'ico', html: errors[f.id] && i < rb ? icons.error : featureIcon(f.type) }),
-        el('span', { class: 'name' }, f.name),
+        el('span', { class: 'name' }, f.name, f.type === 'variable' ? el('span', { class: 'varval' }, ` = ${f.expr}${(() => { const v = variablesBefore(st.features, i + 1)[f.varName]; return v === undefined || String(v) === String(f.expr) ? '' : ` (${+v.toFixed(4)})`; })()}`) : null),
         f.type === 'sketch' || f.type === 'plane' ? eye(f.visible === false, () => commit(() => { tabById(st.id).features[i].visible = f.visible === false; }, { regen: false })) : null);
       row.dataset.index = i;
       row.addEventListener('click', (e) => selectRow(e, { kind: 'feature', id: f.id, key: 'F|' + f.id, label: f.name }));

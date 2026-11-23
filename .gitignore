@@ -4,3 +4,4 @@ documents/*.json
 engine.log
 exports/
 engine-test.log
+sim-results/

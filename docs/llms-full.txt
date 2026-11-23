@@ -79,6 +79,15 @@ of regions).
 | slot | x1, y1, x2, y2 (arc centres), width | straight slot, tangent arcs, radius + centre distance dimensions |
 | ellipse | cx, cy, rx, ry, angle | major/minor dimensions |
 | spline | points [[x,y],...], closed | interpolating spline through the points |
+| airfoil | naca "2412" (4-digit) or coords [[x,y],...] (any chord, Selig or Lednicer order), chord, x, y (pivot position), angle (deg, CCW), pivot (fraction of chord, default 0.25), mirror | closed airfoil section: spline + trailing-edge line, held by a Fix constraint |
+| parametric | fx, fy (expressions of t), t0, t1, samples, closed, as ("spline" or "polyline") | curve x = fx(t), y = fy(t) |
+| function | f (expression of x), x0, x1, samples | curve y = f(x) |
+
+Any number in an entity can be an expression string using the document's variables and the call's
+`vars`: {"type": "circle", "cx": 0, "cy": 0, "r": "D/2 - wall"}. Expressions are evaluated when
+the sketch is made; to change a sketch later call update_sketch again. Math curves (airfoil,
+parametric, function) become splines through computed points with a Fix constraint (the user can
+delete the constraint to drag them by hand).
 
 Closed shapes form regions. Shapes that overlap are split into separate regions like in any CAD
 sketcher, and a shape fully inside another makes a hole region. A point exactly at (0, 0) is the
@@ -122,14 +131,16 @@ Raw JSON of one feature (same format the app stores). Useful before update_featu
 Create a sketch from simple shapes. The sketch gets real constraints and editable dimensions, exactly like one drawn by hand. Returns the closed regions you can extrude.
 
 - `plane`*: 'Top' (XY) | 'Front' (XZ) | 'Right' (YZ) | a plane feature name | {'part': ..., 'face': face selector}.
-- `entities`*: (array of object) List of shapes in sketch coordinates (mm). Types: {type:'rect', x, y, w, h} (corner) or {type:'rect', cx, cy, w, h} (centred); {type:'circle', cx, cy, r} (or d); {type:'line', x1, y1, x2, y2}; {type:'polyline', points:[[x,y],...], closed:true}; {type:'arc', cx, cy, r, start, end} (degrees, counter-clockwise); {type:'polygon', cx, cy, r, sides, rotation}; {type:'slot', x1, y1, x2, y2, width}; {type:'ellipse', cx, cy, rx, ry, angle}; {type:'spline', points:[[x,y],...], closed}. Add construction:true for construction geometry. Nested closed shapes make holes (a circle inside a rect = plate with a hole).
+- `entities`*: (array of object) List of shapes in sketch coordinates (mm). Types: {type:'rect', x, y, w, h} (corner) or {type:'rect', cx, cy, w, h} (centred); {type:'circle', cx, cy, r} (or d); {type:'line', x1, y1, x2, y2}; {type:'polyline', points:[[x,y],...], closed:true}; {type:'arc', cx, cy, r, start, end} (degrees, counter-clockwise); {type:'polygon', cx, cy, r, sides, rotation}; {type:'slot', x1, y1, x2, y2, width}; {type:'ellipse', cx, cy, rx, ry, angle}; {type:'spline', points:[[x,y],...], closed}. Math curves: {type:'airfoil', naca:'2412' (4-digit) or coords:[[x,y],...] (any .dat order), chord, x, y (pivot position), angle (deg, CCW), pivot (fraction of chord, default 0.25), mirror (leading edge toward +x; default it points to -x)}; {type:'parametric', fx:'expr of t', fy:'expr of t', t0, t1, samples, closed}; {type:'function', f:'expr of x', x0, x1, samples}. Math curves become splines held by a Fix constraint. Any number may be an expression string over document variables and the call's 'vars', e.g. 'r/2' or 'cosd(30)*L'. Add construction:true for construction geometry. Nested closed shapes make holes (a circle inside a rect = plate with a hole).
+- `vars`: (object) Extra named numbers for expressions in this call only, e.g. {'r': 12}.
 - `name`: (string)
 
 ### update_sketch
 Replace a sketch's shapes (keeps its plane). Features built on it update automatically.
 
 - `sketch`*: (string)
-- `entities`*: (array of object) List of shapes in sketch coordinates (mm). Types: {type:'rect', x, y, w, h} (corner) or {type:'rect', cx, cy, w, h} (centred); {type:'circle', cx, cy, r} (or d); {type:'line', x1, y1, x2, y2}; {type:'polyline', points:[[x,y],...], closed:true}; {type:'arc', cx, cy, r, start, end} (degrees, counter-clockwise); {type:'polygon', cx, cy, r, sides, rotation}; {type:'slot', x1, y1, x2, y2, width}; {type:'ellipse', cx, cy, rx, ry, angle}; {type:'spline', points:[[x,y],...], closed}. Add construction:true for construction geometry. Nested closed shapes make holes (a circle inside a rect = plate with a hole).
+- `entities`*: (array of object) List of shapes in sketch coordinates (mm). Types: {type:'rect', x, y, w, h} (corner) or {type:'rect', cx, cy, w, h} (centred); {type:'circle', cx, cy, r} (or d); {type:'line', x1, y1, x2, y2}; {type:'polyline', points:[[x,y],...], closed:true}; {type:'arc', cx, cy, r, start, end} (degrees, counter-clockwise); {type:'polygon', cx, cy, r, sides, rotation}; {type:'slot', x1, y1, x2, y2, width}; {type:'ellipse', cx, cy, rx, ry, angle}; {type:'spline', points:[[x,y],...], closed}. Math curves: {type:'airfoil', naca:'2412' (4-digit) or coords:[[x,y],...] (any .dat order), chord, x, y (pivot position), angle (deg, CCW), pivot (fraction of chord, default 0.25), mirror (leading edge toward +x; default it points to -x)}; {type:'parametric', fx:'expr of t', fy:'expr of t', t0, t1, samples, closed}; {type:'function', f:'expr of x', x0, x1, samples}. Math curves become splines held by a Fix constraint. Any number may be an expression string over document variables and the call's 'vars', e.g. 'r/2' or 'cosd(30)*L'. Add construction:true for construction geometry. Nested closed shapes make holes (a circle inside a rect = plate with a hole).
+- `vars`: (object) Extra named numbers for expressions in this call only, e.g. {'r': 12}.
 
 ### extrude
 Extrude sketch regions into a solid (or add/cut/intersect).
@@ -279,9 +290,10 @@ Export a part as STEP or STL into the Strata 'exports' folder; returns the file 
 - `format`*: (string, one of "step" | "stl")
 
 ### screenshot
-PNG image of the model as shown in the Strata window (the document must be open there).
+PNG image of the model as shown in the Strata window (the document must be open there). Pass tab to show another tab first, e.g. a Simulation tab to see its result colours.
 
 - `view`: (string, one of "current" | "iso" | "top" | "front" | "right" | "back" | "left" | "bottom")
+- `tab`: (string) Tab name or id to switch the window to (Part Studio, Assembly or Simulation).
 
 ### create_simulation
 Add a Simulation tab for a Part Studio. kind 'structural' = static stress analysis with CalculiX (3D-print aware: walls + infill, build direction, layer adhesion); kind 'fluid' = wind tunnel with OpenFOAM.
@@ -316,6 +328,188 @@ Run a simulation and return the results summary (structural: lowest safety facto
 
 - `simulation`: (string) Simulation tab name or id. Default: the last one.
 - `wait`: (boolean) Wait for the result (default true).
+
+### compute
+Run a small calculation (sandboxed Python subset: assignments, def, lambda, for/if/while, lists, comprehensions, and math functions sin cos tan (radians), sind cosd tand asind acosd atand atan2d (degrees), sqrt exp log log10 pow hypot abs min max round floor ceil sum mean linspace range interp(x, xs, ys) trapz cumsum polyval solve(f, lo, hi), constants pi e g0). The document's variables are available by name. Returns every variable assigned plus the value of the last expression. Use it instead of doing arithmetic yourself.
+
+- `program`*: (string) e.g. "R = 120\nchords = [30*(1 - r/R) + 8 for r in linspace(20, R, 6)]\nchords"
+
+### set_variable
+Create or change a document variable (a Variable feature, like modern CAD's #name). Any number field of a feature can then be an expression string starting with '=' that uses it, e.g. update_feature changes {'depth': '=L/2'}, and sketch entity numbers can use it too. Changing the variable later updates every feature that uses it. Units: mm and degrees.
+
+- `name`*: (string) Identifier, e.g. 'L' or 'blade_len'
+- `value`*: Number or expression over earlier variables, e.g. 40 or '2*L + 5'
+- `description`: (string)
+
+### design_propeller
+Design a minimum-induced-loss (maximum efficiency) propeller with the Adkins-Liebeck method. Pure math, nothing is drawn: returns blade stations (radius, chord, pitch_angle in mm/deg) and predicted thrust, power, torque, efficiency. Pass the result's stations to build_propeller (or build_blade).
+
+- `diameter`*: (number) mm
+- `rpm`*: (number)
+- `speed`*: (number) Design flight/inflow speed, m/s (> 0; for hover use the induced velocity ~ sqrt(T/(2*rho*A)))
+- `thrust`: (number) N (give thrust or power)
+- `power`: (number) W
+- `blades`: (integer)
+- `hub_diameter`: (number) mm, default 15% of diameter
+- `stations`: (integer) Sections along the blade, default 10
+- `airfoil`: (string) NACA 4-digit code used for alpha estimate, default '4412'
+- `cl`: (number) Design lift coefficient, default 0.7
+- `cd`: (number) Section drag coefficient, default 0.012
+- `alpha`: (number) Section angle of attack at cl, deg (default: estimated from the NACA camber)
+- `medium`: (string, one of "air" | "water")
+- `min_chord`: (number) mm, floor for the tip chord (printability)
+
+### build_blade
+Loft a blade or wing through airfoil sections on planes offset from one base plane. Creates ordinary, editable features: offset planes, one airfoil sketch per station, and a loft. On the 'Right' plane the span runs along +X, chord along Y (leading edge toward -Y) and thickness along Z.
+
+- `plane`: 'Top' (XY) | 'Front' (XZ) | 'Right' (YZ) | a plane feature name | {'part': ..., 'face': face selector}.
+- `stations`*: (array of object) Sections in order: {offset (mm from the plane along its normal; for build_propeller use radius), chord (mm), pitch (deg; positive lifts the leading edge toward +sketch y), x, y (mm, moves the pivot: sweep / dihedral), airfoil (NACA code, overrides the default)}
+- `airfoil`: (string) NACA 4-digit, default '4412'
+- `coords`: (array of array) Custom airfoil coordinates instead of NACA (any chord, Selig or Lednicer order)
+- `pivot`: (number) Twist axis as a fraction of chord, default 0.25
+- `mirror`: (boolean) Leading edge toward +sketch x
+- `ruled`: (boolean)
+- `operation`: (string, one of "new" | "add" | "remove" | "intersect") new = separate part, add = merge into touching parts, remove = cut, intersect = keep overlap. Default new (add when sketching on a part face).
+- `name`: (string)
+
+### build_propeller
+Model a complete propeller: hub (with bore), one lofted blade through airfoil sections, a circular pattern and a union. Axis = Z, thrust toward +Z, blades along X/Y. Every step is an ordinary editable feature. Typical use: design_propeller, then build_propeller with its stations.
+
+- `stations`*: (array of object) From design_propeller (radius, chord, pitch_angle) or written by hand.
+- `blades`: (integer) Default 2
+- `airfoil`: (string) NACA 4-digit, default '4412'
+- `hub_diameter`: (number) mm (default: about 0.9 x the first station radius x 2)
+- `hub_length`: (number) mm along the axis (default: covers the root section)
+- `bore`: (number) Shaft hole diameter, mm (0 = none, default 5)
+- `hand`: (string, one of "right" | "left") right (default) = turns clockwise seen from behind (from -Z), the usual tractor propeller; left = counter-clockwise
+- `min_chord`: (number) mm; tip sections narrower than this are widened
+- `name`: (string)
+
+### move_feature
+Reorder a feature (like dragging it in the feature list). Give to_index (0-based) or before/after another feature.
+
+- `feature`*: (string)
+- `to_index`: (integer)
+- `before`: (string)
+- `after`: (string)
+
+### set_rollback
+Move the rollback bar: features after it are not built (new features are inserted at the bar). Give after (feature name), index (number of features kept), or 'end'.
+
+- `after`: (string)
+- `index`: (integer)
+- `end`: (boolean)
+
+### create_tab
+Add a Part Studio or Assembly tab (simulations: create_simulation).
+
+- `type`*: (string, one of "part_studio" | "assembly")
+- `name`: (string)
+
+### edit_tab
+Rename, duplicate (Part Studios) or delete a tab.
+
+- `tab`*: (string)
+- `action`*: (string, one of "rename" | "duplicate" | "delete")
+- `name`: (string)
+
+### versions
+Document versions (named snapshots), as in the Versions panel: list, create, restore (the current state is replaced; make a version first if you may want it back), or delete.
+
+- `action`*: (string, one of "list" | "create" | "restore" | "delete")
+- `name`: (string) Version name
+
+### get_assembly
+Instances (part, studio, solved world position/rotation, fixed), mates and their values.
+
+- `assembly`: (string) Assembly tab name or id. Default: the active one, else the first.
+
+### add_instance
+Insert a part into an assembly. Part coordinates are those of its Part Studio. The first instance is fixed.
+
+- `assembly`: (string) Assembly tab name or id. Default: the active one, else the first.
+- `part`*: Part id, part name, index, or 'last'. Default 'last'.
+- `position`: (array of number) [x,y,z] mm (default: placed beside the others)
+- `rotation`: (array of number) [rx,ry,rz] degrees, applied X then Y then Z
+- `fixed`: (boolean)
+- `name`: (string)
+
+### transform_instance
+Move/rotate an instance (absolute placement), or fix/unfree it. Mated instances follow their mates instead.
+
+- `assembly`: (string) Assembly tab name or id. Default: the active one, else the first.
+- `instance`*: (string)
+- `position`: (array of number)
+- `rotation`: (array of number)
+- `fixed`: (boolean)
+- `name`: (string)
+
+### add_mate
+Mate two instances, modern CAD style: the connectors' Z axes are made to face each other (flip = same direction). fastened = rigid; revolute = free rotation about the connector axis (value = angle, deg); slider = translation along it (value = mm).
+
+- `assembly`: (string) Assembly tab name or id. Default: the active one, else the first.
+- `type`*: (string, one of "fastened" | "revolute" | "slider")
+- `first`*: (object) {'instance': name, 'face': face selector} or {'instance': name, 'edge': edge selector} (circular edge = its centre and axis). Selectors as in get_part_geometry.
+- `second`*: (object) {'instance': name, 'face': face selector} or {'instance': name, 'edge': edge selector} (circular edge = its centre and axis). Selectors as in get_part_geometry.
+- `value`: (number)
+- `flip`: (boolean)
+- `quarter_turns`: (integer) Extra 90-degree turns about the axis
+- `name`: (string)
+
+### edit_assembly
+Change or delete a mate or instance: changes on a mate {value, flip, quarter_turns, suppressed, type, name}; delete:true removes it (deleting an instance removes its mates).
+
+- `assembly`: (string) Assembly tab name or id. Default: the active one, else the first.
+- `mate`: (string)
+- `instance`: (string)
+- `changes`: (object)
+- `delete`: (boolean)
+
+### open_in_slicer
+Export parts (or a whole assembly, as placed) as STL and open them in an installed slicer (Bambu Studio, OrcaSlicer, PrusaSlicer, Cura, Creality Print, ElegooSlicer, SuperSlicer). Call without slicer to list them.
+
+- `slicer`: (string) Slicer id from the list
+- `parts`: List of parts (ids/names), or 'all'.
+- `assembly`: (string) Assembly tab name or id. Default: the active one, else the first.
+- `whole_assembly`: (boolean) Send every instance of the assembly instead of parts
+
+### get_simulation
+Everything about a simulation: kind, parts, material, 3D-print settings, mesh, fluid settings, loads (with faces), the last run's state and summary, and whether that result is stale (model or settings changed since). Without a name, lists all simulations.
+
+- `simulation`: (string) Simulation tab name or id. Default: the last one.
+
+### edit_simulation_load
+Change, suppress or delete one load/support of a structural simulation (by index, id or name). changes may include value, direction, name, suppressed, and faces (a face selector, with part).
+
+- `simulation`: (string) Simulation tab name or id. Default: the last one.
+- `load`*: Index, id or name (see get_simulation)
+- `changes`: (object)
+- `part`: Part id, part name, index, or 'last'. Default 'last'.
+- `delete`: (boolean)
+
+### simulation_status
+Progress of a running (or the last) simulation: stage, percent, elapsed, recent log lines, mesh/solver numbers and the latest residuals (fluid). Use with run_simulation wait=false.
+
+- `simulation`: (string) Simulation tab name or id. Default: the last one.
+
+### cancel_simulation
+Stop a running simulation.
+
+- `simulation`: (string) Simulation tab name or id. Default: the last one.
+
+### get_simulation_results
+Read the last result in detail. Always returns the summary. Options: stats (min/max/mean of every field, share of the surface under safety factor 1, 1.5, 2), hotspots (the N worst separate locations of a field), probe (values at given points: nearest surface node; fluid also samples the flow-speed slice). Fields: structural stress (von Mises, MPa), disp (mm), fos (safety factor, with failure mode); fluid pressure (Pa, gauge), slice speed (m/s).
+
+- `simulation`: (string) Simulation tab name or id. Default: the last one.
+- `stats`: (boolean)
+- `hotspots`: (integer) How many, e.g. 5
+- `field`: (string) Field for hotspots (default: fos for structural, pressure for fluid)
+- `probe`: (array of array) [[x,y,z], ...] mm
+
+### list_materials
+Materials, infill patterns and fluids the simulator knows (strengths, stiffness, density).
+
+- (no arguments besides document / part_studio)
 
 
 Results: most tools return `{document, part_studio, feature: {id, name, type}, parts: [{id, name,
@@ -358,6 +552,49 @@ Changing a design: update_feature "Extrude 1" {"depth": 12}; update_feature "Fil
 {"radius": 2}; update_sketch "Plate" with new entities (downstream features follow);
 update_feature X {"suppressed": true}; delete_feature X.
 
+## Math, variables and expressions
+
+You do not need to do arithmetic in your head:
+
+- compute {"program": "..."}: a sandboxed Python subset (assignments, def, lambda, for/if/while,
+  lists, comprehensions) with math functions. Trig functions take radians; sind, cosd, tand,
+  asind, acosd, atand, atan2d use degrees. Also linspace, interp(x, xs, ys), trapz, cumsum,
+  polyval, solve(f, lo, hi) (root by bisection), mean, sum, min, max. Returns the variables you
+  assigned and the last expression. Document variables are available by name.
+- set_variable {"name": "L", "value": 80} (or an expression such as "2*W + 5") creates a Variable
+  feature (#L in the feature list, at the top). Number fields of features can then hold
+  expressions starting with "=": update_feature "Extrude 1" {"depth": "=L/2"}. Changing the
+  variable later (set_variable again) rebuilds everything that uses it, exactly like the user
+  editing #L in the app. Expressions are in mm and degrees.
+
+Bolt circle example: compute "pts = [[round(40*cosd(a), 3), round(40*sind(a), 3)] for a in range(0, 360, 60)]",
+then create_sketch with one circle per point.
+
+## Propellers, fans, wings and blades
+
+- design_propeller {diameter (mm), rpm, speed (m/s, design flight or inflow speed > 0), thrust (N)
+  or power (W), blades, hub_diameter, stations, cl, cd, airfoil, medium "air"|"water", min_chord}
+  runs the Adkins-Liebeck minimum-induced-loss method (the classic "maximum efficiency for this
+  operating point" design). It returns blade stations (radius, chord, pitch_angle) and the predicted
+  thrust, power, torque, efficiency, advance ratio J, Ct, Cp, tip Mach and geometric pitch, with
+  notes about tip speed and low Reynolds numbers. For a hovering drone use the induced velocity
+  sqrt(T / (2·rho·A)) as speed. Lower cd and a sensible cl (0.5 to 0.8) give higher efficiency;
+  more diameter at lower rpm is almost always more efficient.
+- build_propeller {stations from design_propeller, blades, airfoil, hub_diameter, hub_length, bore,
+  hand "right"|"left", min_chord} models it: hub with a bore, one lofted blade through airfoil
+  sections (offset planes + airfoil sketches + loft), a circular pattern and a union. Axis Z,
+  thrust toward +Z. "right" turns clockwise seen from behind (the usual tractor propeller).
+  Every step is an ordinary feature: change a section's sketch, the pattern count or the hub
+  afterwards like any other feature. Use min_chord (e.g. 5 mm) for printable tips.
+- build_blade {plane, stations [{offset, chord, pitch, x, y, airfoil}], airfoil or coords} lofts any
+  blade or wing (fan blades, wings with sweep via x, dihedral via y, wind turbine blades).
+- Check the result: get_part_geometry / screenshot; then a structural simulation (fixed at the
+  bore, a force on the blade) and, for airflow, a fluid simulation.
+
+Typical sequence for "design an efficient 10 inch propeller for 8 N at 15 m/s, 8000 rpm":
+design_propeller {"diameter": 254, "rpm": 8000, "speed": 15, "thrust": 8, "blades": 2} ->
+build_propeller {"stations": <stations>, "min_chord": 5, "bore": 5} -> screenshot.
+
 ## Simulation
 
 Structural (CalculiX, runs on the user's PC in seconds): create_simulation kind "structural" with a
@@ -373,11 +610,35 @@ direction, fillets at the stress hot spot, or a thicker section, then run again.
 Fluid (OpenFOAM, minutes): create_simulation kind "fluid" with fluid {medium, speed m/s,
 direction of the flow, ground}. run_simulation returns drag, lift and side force (N) and Cd.
 
+Everything a person can do in the Simulation tab is available:
+- get_simulation: all settings, loads with their faces, the last run's state, summary and whether
+  it is stale (the model or settings changed since). Without a name it lists the simulations.
+- update_simulation (settings), add_simulation_load, edit_simulation_load (change value,
+  direction, faces, suppress, or delete a load).
+- run_simulation (wait true, or wait false then simulation_status for progress, mesh size,
+  log and residuals), cancel_simulation.
+- get_simulation_results: summary plus stats (min/max/mean per field and the share of the surface
+  below safety factor 1, 1.5 and 2), hotspots (N worst separate locations of a field) and probe
+  (values at points you give, e.g. at a fillet you want to check; fluid also samples the
+  flow-speed slice). Results survive an engine restart.
+- list_materials: strengths and stiffness of every material.
+- screenshot {"tab": "Simulation 1"} shows the coloured result in the window.
+
 Example: a printed cantilever bracket
 1. create_simulation {"kind": "structural", "material": "PETG", "print": {"infill": 25, "walls": 3}}
 2. add_simulation_load {"type": "fixed", "faces": "left"}
 3. add_simulation_load {"type": "force", "faces": "right", "value": 50, "direction": "-z"}
 4. run_simulation -> {"summary": {"minFos": 1.4, "fosMode": "layer adhesion", ...}}
+
+## Assemblies, tabs, versions, order
+
+- get_assembly; add_instance {part, part_studio, position, rotation, fixed}; transform_instance;
+  add_mate {type "fastened"|"revolute"|"slider", first {instance, face|edge}, second {...}, value,
+  flip, quarter_turns}; edit_assembly (change or delete a mate or instance). Mates work as in
+  modern CAD: connector Z axes face each other; a circular edge gives its centre and axis.
+- create_tab, edit_tab (rename, duplicate, delete), versions (list, create, restore, delete).
+- move_feature (reorder), set_rollback (build only up to a feature; new features go there).
+- open_in_slicer: send parts or a placed assembly to Bambu Studio, Orca, Prusa, Cura and others.
 
 ## Good habits
 
@@ -390,3 +651,5 @@ Example: a printed cantilever bracket
 - Fix mistakes with update_feature / update_sketch / delete_feature, not by starting over.
 - Fillets: start with small radii; if a fillet fails, try fewer edges or a smaller radius.
 - Do not assume face/edge indices are stable after upstream edits; reselect with words or points.
+- Use compute for every calculation and set_variable for the key dimensions you expect the user
+  to tweak (wall thickness, length, hole size), then reference them with "=name".
