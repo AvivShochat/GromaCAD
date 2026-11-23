@@ -86,6 +86,13 @@ Files created on the PC itself are fine. If a launcher is blocked: file Properti
    `featureIcon` map in icons.js.
 5. Test with the mock UI, then against real FreeCAD.
 
+## Releases
+
+Versions are git tags (v0.1 … v0.6) with notes in CHANGELOG.md. Builds are published on the
+"Download Strata" page (a claude.ai artifact owned by Aviv). To release: tag, add a CHANGELOG entry,
+zip a clean clone of the repo as StrataCAD-vX.Y.zip, upload it as an asset of that artifact, and add
+an entry at the top of the page's versions.json (version, date, url, size, changes).
+
 ## Conventions
 
 See CLAUDE.md (units mm, Z-up, modern CAD plane conventions, geometric references, no bundler,
