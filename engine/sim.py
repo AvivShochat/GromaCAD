@@ -106,7 +106,7 @@ class Job:
             if not line or "nested virtualization" in line:
                 continue
             tail.append(line)
-            if len(tail) > 60:
+            if len(tail) > 400:
                 tail.pop(0)
             if on_line:
                 on_line(line)
@@ -116,7 +116,10 @@ class Job:
         code = self.proc.wait()
         self.proc = None
         if code != 0:
-            raise RuntimeError("%s failed (exit %s): %s" % (os.path.basename(args[0]), code, " | ".join(tail[-6:])))
+            fatal = next((i for i, l in enumerate(tail) if "FATAL" in l), None)
+            msg = tail[fatal:fatal + 10] if fatal is not None else tail[-6:]
+            who = os.path.basename(args[0]) if os.path.basename(args[0]).lower() not in ("wsl", "wsl.exe") else args[-1].split("&&")[-1].strip().split()[0]
+            raise RuntimeError("%s failed (exit %s): %s" % (who, code, " | ".join(l.strip() for l in msg if l.strip())))
         return tail
 
     def cancel(self):
