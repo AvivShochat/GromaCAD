@@ -29,3 +29,9 @@ Dimensions drive the geometry. Edit any sketch later and everything downstream u
 ## Status
 
 See `docs/ROADMAP.md`.
+
+## AI agents
+
+Claude, Cursor, Gemini, Grok and other AI tools can build and edit models in Strata through MCP or
+plain HTTP; what they make is ordinary, editable, fully dimensioned features. In Strata open the
+document menu > "Connect an AI agent", or see [docs/AGENT_API.md](docs/AGENT_API.md).

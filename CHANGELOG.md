@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.8 — 2026-11-23
+- AI agents can build and edit models: MCP server (HTTP at /mcp, plus a stdio bridge in
+  mcp/strata_mcp.py) and a plain HTTP tool API, for Claude, Cursor, Gemini, Grok or any agent.
+- 25 tools: documents, sketches (rect, circle, line, polyline, arc, polygon, slot, ellipse, spline),
+  extrude, revolve, fillet, chamfer, shell, planes, patterns, mirror, boolean, split, sweep, loft,
+  edit/delete features, part names and colours, STEP/STL export, screenshots.
+- What agents make is identical to hand-made work: fully defined sketches with real dimensions,
+  normal features; changes appear live in the open window, one Ctrl+Z per step; the window
+  follows an agent into a new document.
+- Docs for LLMs at /llms.txt and /llms-full.txt; docs/AGENT_API.md; menu > "Connect an AI agent".
+- Sketcher: tangent line+arc sharing an endpoint is now fully defined (slots no longer stay blue);
+  ellipse minor-radius dimension.
+- Engine server is threaded (geometry serialised), so screenshots and polling never block.
+
 ## v0.7 — 2026-11-23
 - Sketch: offset (with distance dimension), mirror about a line, linear and circular patterns.
 - Sketch shapes: slot, polygon (3–9 sides), ellipse, spline, tangent arc, centre-point arc.

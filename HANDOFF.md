@@ -26,6 +26,11 @@ v0.7 (2026-11-23) added: sketch offset/mirror/linear+circular pattern, slot, pol
 spline, tangent + centre-point arcs, symmetric/normal/pierce constraints, sweep, loft, split,
 derived parts. All verified on real FreeCAD 1.1.4.
 
+v0.8 (2026-11-23) added the AI agent API (engine/agent.py, MCP at /mcp, mcp/strata_mcp.py stdio
+bridge, live sync into the window, docs/llms*.txt, docs/AGENT_API.md). Verified on real FreeCAD 1.1.4.
+When adding a Part Studio feature, also add an agent tool for it in engine/agent.py and rerun
+`python scripts/gen_llms.py`.
+
 Known gaps / next steps (priority order):
 1. Fillet radius drag handle (extrude already has one in dialogs.js `manipulators`).
 2. Hole feature; thicken; draft; more plane types (3-point, midplane, angle).
@@ -54,6 +59,7 @@ Files created on the PC itself are fine. If a launcher is blocked: file Properti
 ## Tests
 
 - `node tests/solver.test.mjs` — sketch solver (fast, no browser).
+- `python tests/agent_smoke.py` — agent API + live sync + MCP (mock server on 8765).
 - UI smoke tests need a mock server running and Python Playwright + Chrome:
   `python tests/ui_smoke.py <outdir>` then `tests/asm_smoke.py`, `tests/features_smoke.py`.
   They drive the real UI with the mouse and save screenshots; look at them.
@@ -92,7 +98,7 @@ Files created on the PC itself are fine. If a launcher is blocked: file Properti
 
 ## Releases
 
-Versions are git tags (v0.1 … v0.6) with notes in CHANGELOG.md. Builds are published on the
+Versions are git tags (v0.1 … v0.8) with notes in CHANGELOG.md. Builds are published on the
 "Download Strata" page (a claude.ai artifact owned by Aviv). To release: tag, add a CHANGELOG entry,
 zip a clean clone of the repo as StrataCAD-vX.Y.zip, upload it as an asset of that artifact, and add
 an entry at the top of the page's versions.json (version, date, url, size, changes).

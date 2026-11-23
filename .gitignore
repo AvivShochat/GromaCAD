@@ -2,3 +2,5 @@ __pycache__/
 documents/*.json
 *.tmp
 engine.log
+exports/
+engine-test.log

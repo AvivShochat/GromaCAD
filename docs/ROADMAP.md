@@ -21,11 +21,15 @@
   edges, fastened / revolute / slider mates, drag parts along their free motion.
   Studio edits flow into assemblies.
 - Export STEP / STL per part.
+- AI agent API (v0.8): MCP + HTTP tools, fully dimensioned sketches, live sync, LLM docs.
 
 ## Verified
 - 2026-11-22: every engine feature (sketch regions, extrude new/remove/through-all, sketch on face,
   fillet, chamfer, plane, sketch on plane, mirror, linear/circular pattern, shell, revolve, boolean),
   regen timing (~0.1 s) and STEP/STL export checked against real FreeCAD 1.1.4 on Windows.
+
+- 2026-11-23: agent API on real FreeCAD 1.1.4: plate + holes, face-sketch pocket cut, fillet,
+  chamfer, offset plane, revolve, circular pattern, parametric edit, STEP export, screenshot.
 
 ## Next
 - (v0.7 added sketch offset/mirror/pattern, slot/polygon/ellipse/spline/arcs, symmetric/normal/pierce,
