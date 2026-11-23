@@ -271,6 +271,71 @@ def agent_setup():
     }
 
 
+# ---------------------------------------------------------------- slicers
+SLICERS = [
+    ("bambu", "Bambu Studio", [r"%ProgramFiles%\Bambu Studio\bambu-studio.exe"]),
+    ("orca", "OrcaSlicer", [r"%ProgramFiles%\OrcaSlicer\orca-slicer.exe", r"%LOCALAPPDATA%\Programs\OrcaSlicer\orca-slicer.exe"]),
+    ("prusa", "PrusaSlicer", [r"%ProgramFiles%\Prusa3D\PrusaSlicer\prusa-slicer.exe"]),
+    ("cura", "UltiMaker Cura", [r"%ProgramFiles%\UltiMaker Cura *\UltiMaker-Cura.exe", r"%ProgramFiles%\Ultimaker Cura *\Cura.exe"]),
+    ("creality", "Creality Print", [r"%ProgramFiles%\Creality\Creality Print*\CrealityPrint.exe"]),
+    ("elegoo", "ElegooSlicer", [r"%ProgramFiles%\ElegooSlicer\elegoo-slicer.exe"]),
+    ("super", "SuperSlicer", [r"%ProgramFiles%\SuperSlicer\superslicer.exe"]),
+]
+
+
+def find_slicers():
+    import glob
+    out = []
+    for sid, name, pats in SLICERS:
+        for pat in pats:
+            hits = sorted(glob.glob(os.path.expandvars(pat)))
+            if hits:
+                out.append({"id": sid, "name": name, "exe": hits[-1]})
+                break
+    return out
+
+
+def open_in_slicer(req):
+    """Export the given parts (with optional assembly placement) as STL and open them in a slicer."""
+    if MOCK:
+        raise ValueError("Opening a slicer needs the FreeCAD engine")
+    sl = next((x for x in find_slicers() if x["id"] == req.get("slicer")), None)
+    if sl is None:
+        raise ValueError("Slicer not found")
+    import FreeCAD
+    import subprocess
+    folder = os.path.join(EXPORT_DIR, "slicer", time.strftime("%Y%m%d-%H%M%S"))
+    os.makedirs(folder, exist_ok=True)
+    files, used = [], set()
+    cache = {}
+    for it in req.get("items", []):
+        key = json.dumps(it.get("features", []), sort_keys=True)
+        with ENGINE_LOCK:   # regenerate each Part Studio once, however many instances use it
+            if key not in cache:
+                cache[key] = engine.Studio(it.get("features", [])).run()
+            shape = cache[key].parts.get(it.get("part"))
+        if shape is None:
+            continue
+        m = it.get("matrix")
+        if m:   # three.js Matrix4.elements (column-major)
+            shape = shape.copy()
+            shape.transformShape(FreeCAD.Matrix(m[0], m[4], m[8], m[12], m[1], m[5], m[9], m[13],
+                                                m[2], m[6], m[10], m[14], 0, 0, 0, 1), True)
+        base = re.sub(r"[^\w\- ]", "_", it.get("name") or "part").strip() or "part"
+        name, k = base, 2
+        while name.lower() in used:
+            name, k = "%s %d" % (base, k), k + 1
+        used.add(name.lower())
+        path = os.path.join(folder, name + ".stl")
+        with ENGINE_LOCK:
+            write_shape(shape, "stl", path)
+        files.append(path)
+    if not files:
+        raise ValueError("Nothing to send")
+    subprocess.Popen([sl["exe"]] + files, cwd=folder, close_fds=True)
+    return {"ok": True, "slicer": sl["name"], "files": files}
+
+
 # ---------------------------------------------------------------- MCP (streamable HTTP, JSON responses)
 MCP_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 
@@ -348,6 +413,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"ok": True})
             if u.path == "/api/ui/poll":
                 return self.ui_poll(q)
+            if u.path == "/api/slicers":
+                return self.send_json([{"id": x["id"], "name": x["name"]} for x in find_slicers()])
             if u.path == "/api/agent/setup":
                 return self.send_json(agent_setup())
             if u.path == "/api/agent/tools":
@@ -453,6 +520,11 @@ class Handler(BaseHTTPRequestHandler):
                     doc.pop("_rev", None)
                     rev = write_doc(name, doc, client)
                 return self.send_json({"ok": True, "rev": rev})
+            if u.path == "/api/slicer/open":
+                try:
+                    return self.send_json(open_in_slicer(self.read_json()))
+                except ValueError as e:
+                    return self.send_json({"error": str(e)}, 400)
             if u.path == "/api/agent/call":
                 req = self.read_json()
                 good, res = agent_call(req.get("tool") or req.get("name"), req.get("arguments") or req.get("args") or {})

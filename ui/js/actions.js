@@ -15,6 +15,41 @@ export async function exportPart(st, pid, format) {
   } catch (e) { toast('Export failed: ' + e.message); }
 }
 
+// ---- slicers: export STL and open it in an installed slicer (Bambu Studio, Orca, Prusa, Cura...)
+let slicerList = null;
+export async function loadSlicers() {
+  try { slicerList = await fetch('/api/slicers').then((r) => r.json()); } catch { slicerList = []; }
+  return slicerList;
+}
+
+async function sendToSlicer(slicer, items) {
+  toast(`Opening in ${slicer.name}…`, 4000);
+  try {
+    const r = await fetch('/api/slicer/open', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ slicer: slicer.id, items }) });
+    const j = await r.json();
+    if (!r.ok) toast(j.error || 'Could not open the slicer');
+  } catch (e) { toast('Could not open the slicer: ' + e.message); }
+}
+
+// Menu entries for one Part Studio part
+export function slicerMenuForPart(st, pid) {
+  return (slicerList || []).map((s) => ({ label: `Open in ${s.name}`, icon: 'print', action: () =>
+    sendToSlicer(s, [{ features: engineFeatures(st.features), part: pid, name: partName(st, pid) }]) }));
+}
+
+// Menu entries for a whole assembly (every instance at its solved position) or one instance
+export function slicerMenuForAssembly(as, mats, only) {
+  const items = () => as.instances.filter((i) => !only || i.id === only).map((i) => {
+    const st = tabById(i.studio);
+    return st && { features: engineFeatures(st.features), part: i.part, name: i.name.replace(/[<>]/g, '').trim(),
+      matrix: mats.get(i.id)?.elements ? Array.from(mats.get(i.id).elements) : null };
+  }).filter(Boolean);
+  return (slicerList || []).flatMap((s) => [
+    { label: `Open assembly in ${s.name}`, icon: 'print', action: () => sendToSlicer(s, items()) },
+  ].concat(only ? [{ label: `Open this part in ${s.name}`, icon: 'print', action: () => sendToSlicer(s, items()) }] : []));
+}
+
 // Simple floating dialog with the same look as feature dialogs
 function miniDialog(title, iconName, body, onOk, onCancel) {
   const host = document.getElementById('dialogHost');

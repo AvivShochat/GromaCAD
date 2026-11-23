@@ -10,7 +10,7 @@ import { initViewCube } from './viewcube.js';
 import { vp } from './viewport.js';
 import { icons } from './icons.js';
 import { api, clone, contextMenu, el, ico, modal, prompt, toast, uid } from './util.js';
-import { startInsert, startTransform } from './actions.js';
+import { loadSlicers, startInsert, startTransform } from './actions.js';
 import { activeMateDialog, assemblyHandlers, bakePlacements, connectorFromHit, drawConnectors, solveAssembly, startMate } from './assembly.js';
 
 // ------------------------------------------------------------ mode helpers
@@ -555,6 +555,7 @@ async function boot() {
     setDoc(newDoc(), 'Untitled document');
     scheduleSave();
   }
+  loadSlicers();
   window.strata = { app, vp, run }; // handy for debugging in the console
   // Live sync with AI agents (also the heartbeat: the engine stops itself when nothing talks to it)
   app.isEditing = () => !!activeDialog() || !!sketchState();

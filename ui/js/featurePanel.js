@@ -3,7 +3,7 @@ import { activeTab, app, commit, displayResult, partName, regenStudio, rollbackI
 import { activeDialog, editFeature } from './dialogs.js';
 import { featureIcon, icons } from './icons.js';
 import { contextMenu, el, ico, prompt, toast } from './util.js';
-import { exportPart, startTransform } from './actions.js';
+import { exportPart, slicerMenuForAssembly, slicerMenuForPart, startTransform } from './actions.js';
 import { bakePlacements, MATE_TYPES, solveAssembly, startMate } from './assembly.js';
 
 const panel = () => document.getElementById('leftPanel');
@@ -193,6 +193,7 @@ export function partMenu(e, st, pid) {
     '-',
     { label: 'Export STEP…', icon: 'export', action: () => exportPart(st, pid, 'step') },
     { label: 'Export STL…', icon: 'export', action: () => exportPart(st, pid, 'stl') },
+    ...slicerMenuForPart(st, pid),
   ]);
 }
 
@@ -252,6 +253,11 @@ export function instanceMenu(e, as, inst) {
       if (n) commit(() => { tabById(as.id).instances.find((x) => x.id === inst.id).name = n; }, { regen: false });
     } },
     { label: 'Open in Part Studio', icon: 'partStudio', action: () => { app.activeTabId = inst.studio; app.emit('tab'); } },
+    ...(() => {
+      const mats = solveAssembly(tabById(as.id)).mats;
+      const all = slicerMenuForAssembly(as, mats), one = slicerMenuForAssembly(as, mats, inst.id).filter((m) => m.label.startsWith('Open this'));
+      return all.length ? ['-', ...all, ...one] : [];
+    })(),
     '-',
     { label: 'Delete', icon: 'trash', action: () => commit(() => { const a = tabById(as.id); a.instances = a.instances.filter((x) => x.id !== inst.id); }, { regen: false }) },
   ]);
