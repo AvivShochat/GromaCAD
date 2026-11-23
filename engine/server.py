@@ -284,6 +284,25 @@ class Host:
 HOST = Host()
 
 
+# ---------------------------------------------------------------- developer engine (testing without touching the user's window)
+def dev_allowed():
+    """Test engines can be started over HTTP only when the Strata folder holds a .strata-dev file (or this is one)."""
+    return bool(os.environ.get("STRATA_DEV")) or os.path.exists(os.path.join(ROOT, ".strata-dev"))
+
+
+def spawn_dev_engine(port, replacing=False):
+    import subprocess
+    if port == PORT and not replacing:
+        return {"error": "That is this engine's port"}
+    env = dict(os.environ, STRATA_PORT=str(port), STRATA_DEV="1", STRATA_ROOT=ROOT)
+    log = open(os.path.join(ROOT, "engine-test.log" if port != 8765 else "engine.log"), "a")
+    flags = 0x00000008 | 0x00000200 | 0x08000000 if os.name == "nt" else 0   # detached, own group, no window
+    p = subprocess.Popen([sys.executable, os.path.abspath(__file__), "--idle-exit"] + (["--mock"] if MOCK else []),
+                         env=env, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                         creationflags=flags, close_fds=True)
+    return {"ok": True, "pid": p.pid, "port": port}
+
+
 def write_shape(shape, fmt, path):
     if fmt == "step":
         shape.exportStep(path)
@@ -744,11 +763,22 @@ class Handler(BaseHTTPRequestHandler):
                     doc.pop("_rev", None)
                     rev = write_doc(name, doc, client)
                 return self.send_json({"ok": True, "rev": rev})
+            if u.path == "/api/dev/spawn" and dev_allowed():
+                return self.send_json(spawn_dev_engine(int((q.get("port") or ["8766"])[0])))
+            if u.path == "/api/dev/restart" and os.environ.get("STRATA_DEV"):
+                info = spawn_dev_engine(PORT, replacing=True)
+                threading.Timer(0.4, lambda: os._exit(0)).start()
+                return self.send_json(info)
             if u.path == "/api/dev/reload" and os.environ.get("STRATA_DEV"):
                 import importlib
                 importlib.reload(sim)
                 importlib.reload(agent)
-                return self.send_json({"ok": True, "reloaded": ["sim", "agent"]})
+                if not MOCK:
+                    import mathx
+                    importlib.reload(mathx)
+                    importlib.reload(engine)
+                    engine.DOC_DIR = DOC_DIR
+                return self.send_json({"ok": True, "reloaded": ["sim", "agent"] + ([] if MOCK else ["mathx", "regen"])})
             if u.path == "/api/sim/run":
                 req = self.read_json()
                 return self.send_json(start_sim(req).status())
@@ -846,7 +876,14 @@ def main():
             ctypes.windll.kernel32.SetErrorMode(0x0001 | 0x0002 | 0x8000)
         except Exception:
             pass
-    srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)   # geometry is serialised by ENGINE_LOCK
+    for attempt in range(40):    # a restarting dev engine may still hold the port for a moment
+        try:
+            srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)   # geometry is serialised by ENGINE_LOCK
+            break
+        except OSError:
+            if attempt == 39 or not os.environ.get("STRATA_DEV"):
+                raise
+            time.sleep(0.25)
     srv.daemon_threads = True
     print("Strata engine (%s %s) on http://127.0.0.1:%d" % (ENGINE_NAME, ENGINE_VERSION, PORT), flush=True)
     restore_sim_runs()

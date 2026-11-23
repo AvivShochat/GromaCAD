@@ -5,3 +5,4 @@ engine.log
 exports/
 engine-test.log
 sim-results/
+.strata-dev

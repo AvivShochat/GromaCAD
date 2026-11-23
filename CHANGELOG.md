@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.13 — 2026-11-23
+- Much faster rebuilds:
+  - Parts are meshed for display with an angle limit as well as a size limit. A swept tube went
+    from 204,000 triangles and 6 s to 20,000 triangles and 0.4 s.
+  - Incremental rebuilds: Strata remembers the model after every feature, so editing a feature (or
+    previewing it in its dialog) only rebuilds from that feature on. Unchanged parts keep their mesh.
+  - Rebuilds that a newer edit replaced are skipped; saving never waits for a rebuild.
+- A "Rebuilding…" indicator (with seconds) and a moving bar at the top of the view while the engine
+  works, and features that take 0.3 s or more show their rebuild time in the feature list.
+- Sweep refuses a path that bends tighter than the profile (the sweep would cut through itself).
+- Developers: an engine can start a test engine on another port without any window, if the Strata
+  folder has a .strata-dev file; test engines can restart themselves.
+
 ## v0.12 — 2026-11-23
 - Sweep: sketch curves (lines, arcs, splines) can be picked in the 3D view, so sweep paths and
   other curve fields can be selected.

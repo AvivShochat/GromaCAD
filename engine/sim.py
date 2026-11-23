@@ -1925,3 +1925,35 @@ def dev_exit(q):
     """Stop this engine process (dev engines on a test port)."""
     threading.Timer(0.5, lambda: os._exit(0)).start()
     return "stopping"
+
+
+def dev_tess(q):
+    """Time tessellation strategies on a document's parts (diagnostics)."""
+    import json as _j
+    import MeshPart
+    import regen
+    root = os.environ.get("STRATA_ROOT") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with open(os.path.join(root, "documents", q.get("doc", "") + ".json"), encoding="utf-8") as fh:
+        d = _j.load(fh)
+    feats = [dict(f, entities=regen.sketch_to_entities(f["sketch"])) if f.get("type") == "sketch" and "sketch" in f else f
+             for f in d["tabs"][0]["features"]]
+    extra = q.get("extra")
+    if extra:
+        feats.append(_j.loads(extra))
+    st = regen.Studio(feats).run()
+    out = {"errors": st.errors, "parts": []}
+    for pid in st.part_order:
+        shape = st.parts[pid]
+        diag = max(shape.BoundBox.DiagonalLength, 1.0)
+        tol = max(0.01, diag * 0.0015)
+        info = {"faces": len(shape.Faces), "tol": tol, "surf": [f.Surface.TypeId for f in shape.Faces]}
+        try:
+            info["knots"] = [(len(f.Surface.getUKnots()), len(f.Surface.getVKnots()), f.Surface.UDegree, f.Surface.VDegree) for f in shape.Faces if "BSpline" in f.Surface.TypeId]
+        except Exception as e:
+            info["knots"] = str(e)
+        t0 = time.time(); n = sum(len(f.tessellate(tol)[1]) for f in shape.Faces); info["face_tess"] = (n, round(time.time() - t0, 3))
+        for ang in (0.5, 0.3):
+            t0 = time.time(); m = MeshPart.meshFromShape(Shape=shape, LinearDeflection=tol, AngularDeflection=ang, Relative=False)
+            info["meshpart_%s" % ang] = (m.CountFacets, round(time.time() - t0, 3))
+        out["parts"].append(info)
+    return out

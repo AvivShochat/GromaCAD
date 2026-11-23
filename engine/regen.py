@@ -13,6 +13,11 @@ import Part
 
 import mathx
 
+try:
+    import MeshPart as _MeshPart
+except Exception:   # pragma: no cover
+    _MeshPart = None
+
 V = App.Vector
 
 PLANES = {
@@ -202,6 +207,26 @@ def load_studio_features(doc, tab):
 
 # ---------------------------------------------------------------- regenerator
 
+# ---------------------------------------------------------------- incremental rebuilds
+# State after each feature, keyed by a hash of every feature up to and including it. Editing feature k
+# (or previewing it in its dialog) then only rebuilds from k on: everything before comes from here.
+import collections
+import hashlib
+import json as _json
+import time as _time
+
+_PREFIX = collections.OrderedDict()
+_PREFIX_MAX = 160
+_MESH = collections.OrderedDict()      # id(shape) -> (shape, tessellation) for unchanged parts
+_MESH_MAX = 400
+
+
+def _feature_hash(prev, f):
+    h = hashlib.sha1(prev.encode())
+    h.update(_json.dumps(f, sort_keys=True, default=str).encode())
+    return h.hexdigest()
+
+
 class Studio:
     def __init__(self, features, rollback=None, depth=0):
         self.depth = depth
@@ -214,6 +239,17 @@ class Studio:
         self.sketches = {}     # featureId -> {"frame":..., "regions":[(face, center, area)]}
         self.datums = {}       # featureId -> frame (construction planes)
         self.errors = {}
+        self.timings = {}      # featureId -> seconds this rebuild spent on it (0 when it came from the cache)
+        self.reused = 0        # how many leading features came from the cache
+
+    def snapshot(self):
+        return (dict(self.parts), list(self.part_order), self.part_counter, dict(self.part_default_names),
+                dict(self.sketches), dict(self.datums), dict(self.errors))
+
+    def restore(self, snap):
+        (parts, order, counter, names, sketches, datums, errors) = snap
+        self.parts, self.part_order, self.part_counter = dict(parts), list(order), counter
+        self.part_default_names, self.sketches, self.datums, self.errors = dict(names), dict(sketches), dict(datums), dict(errors)
 
     # -- part bookkeeping
     def add_part(self, pid, shape):
@@ -239,23 +275,49 @@ class Studio:
 
     # -- run
     def run(self):
-        for i, f in enumerate(self.features):
-            if i >= self.rollback:
+        n = min(self.rollback, len(self.features))
+        keys = []
+        h = "studio"
+        cacheable = True
+        for i in range(n):
+            f = self.features[i]
+            if f.get("type") == "derived":     # depends on another document: never reuse past it
+                cacheable = False
+            h = _feature_hash(h, f)
+            keys.append(h if cacheable else None)
+        start = 0
+        for i in range(n - 1, -1, -1):
+            if keys[i] and keys[i] in _PREFIX:
+                self.restore(_PREFIX[keys[i]])
+                _PREFIX.move_to_end(keys[i])
+                start = i + 1
                 break
-            if f.get("suppressed") or f.get("type") == "variable" and not f.get("__exprError"):
-                continue
-            try:
-                if f.get("__exprError"):
-                    raise FeatureError("Expression error: " + f["__exprError"])
-                fn = getattr(self, "f_" + f["type"], None)
-                if fn is None:
-                    raise FeatureError("Unsupported feature type: %s" % f["type"])
-                fn(f)
-            except FeatureError as e:
-                self.errors[f["id"]] = str(e)
-            except Exception as e:  # kernel failure
-                self.errors[f["id"]] = "Regeneration failed: %s" % e
+        self.reused = start
+        for i in range(start, n):
+            f = self.features[i]
+            t0 = _time.time()
+            self.run_one(f)
+            self.timings[f["id"]] = round(_time.time() - t0, 3)
+            if keys[i]:
+                _PREFIX[keys[i]] = self.snapshot()
+                while len(_PREFIX) > _PREFIX_MAX:
+                    _PREFIX.popitem(last=False)
         return self
+
+    def run_one(self, f):
+        if f.get("suppressed") or f.get("type") == "variable" and not f.get("__exprError"):
+            return
+        try:
+            if f.get("__exprError"):
+                raise FeatureError("Expression error: " + f["__exprError"])
+            fn = getattr(self, "f_" + f["type"], None)
+            if fn is None:
+                raise FeatureError("Unsupported feature type: %s" % f["type"])
+            fn(f)
+        except FeatureError as e:
+            self.errors[f["id"]] = str(e)
+        except Exception as e:  # kernel failure
+            self.errors[f["id"]] = "Regeneration failed: %s" % e
 
     # -- reference resolution
     def resolve_frame(self, plane):
@@ -967,10 +1029,21 @@ def tessellate_part(shape):
     tol = max(0.01, diag * 0.0015)
     verts, idx, groups, faces = [], [], [], []
     for fi, face in enumerate(shape.Faces):
-        try:
-            pts, tris = face.tessellate(tol)
-        except Exception:
-            continue
+        pts = tris = None
+        if _MeshPart is not None:
+            # linear AND angular deflection: plain face.tessellate() only bounds the chord error and
+            # over-refines high-degree B-spline faces (a swept tube gave 200k triangles in 6 s)
+            try:
+                m = _MeshPart.meshFromShape(Shape=face, LinearDeflection=tol, AngularDeflection=0.4, Relative=False)
+                pts, tris = m.Topology
+                pts = [V(p[0], p[1], p[2]) for p in pts]
+            except Exception:
+                pts = tris = None
+        if not tris:
+            try:
+                pts, tris = face.tessellate(tol)
+            except Exception:
+                continue
         if not tris:
             continue
         base = len(verts) // 3
@@ -1027,12 +1100,27 @@ def tessellate_face_flat(face):
     return verts, idx
 
 
+def cached_mesh(shape):
+    k = id(shape)
+    hit = _MESH.get(k)
+    if hit is not None and hit[0] is shape:
+        _MESH.move_to_end(k)
+        return hit[1]
+    d = tessellate_part(shape)
+    _MESH[k] = (shape, d)
+    while len(_MESH) > _MESH_MAX:
+        _MESH.popitem(last=False)
+    return d
+
+
 def regenerate(features, rollback=None):
+    t0 = _time.time()
     st = Studio(features, rollback).run()
+    t1 = _time.time()
     parts = []
     for pid in st.part_order:
         shape = st.parts[pid]
-        d = tessellate_part(shape)
+        d = dict(cached_mesh(shape))
         d["id"] = pid
         d["defaultName"] = st.part_default_names[pid]
         parts.append(d)
@@ -1041,14 +1129,21 @@ def regenerate(features, rollback=None):
         o, x, y, n = sk["frame"]
         regs = []
         for (face, center, area) in sk["regions"]:
-            verts, idx = tessellate_face_flat(face)
+            k = ("r", id(face))
+            hit = _MESH.get(k)
+            if hit is not None and hit[0] is face:
+                verts, idx = hit[1]
+            else:
+                verts, idx = tessellate_face_flat(face)
+                _MESH[k] = (face, (verts, idx))
             regs.append({"c": arr(center), "a": round(area, 4), "verts": verts, "idx": idx})
         sketches.append({"id": sid, "frame": {"o": arr(o), "x": arr(x, 6), "y": arr(y, 6), "n": arr(n, 6)},
                          "regions": regs})
     planes = []
     for pid, (o, x, y, n) in st.datums.items():
         planes.append({"id": pid, "frame": {"o": arr(o), "x": arr(x, 6), "y": arr(y, 6), "n": arr(n, 6)}})
-    return {"parts": parts, "sketches": sketches, "planes": planes, "errors": st.errors}
+    return {"parts": parts, "sketches": sketches, "planes": planes, "errors": st.errors,
+            "timings": st.timings, "reused": st.reused, "buildTime": round(t1 - t0, 3), "totalTime": round(_time.time() - t0, 3)}
 
 
 def build_part_shape(features, part_id):

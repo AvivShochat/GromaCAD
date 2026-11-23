@@ -549,6 +549,20 @@ async function boot() {
   app.on('doc', refreshAll);
   app.on('tab', () => { firstFit = true; refreshAll(); if (activeTab().type === 'assembly') setTimeout(() => vp.fit(false), 60); });
   app.on('selection', () => { renderPanel(); vp.applyHighlight(); updateSelCount(); });
+  // rebuild indicator: shows after a short moment so quick rebuilds don't flicker
+  let busyN = 0, busyT0 = 0, busyTimer = null;
+  const chip = document.getElementById('rebuildChip');
+  const paintBusy = () => {
+    const secs = (Date.now() - busyT0) / 1000;
+    chip.hidden = !(busyN > 0 && secs > 0.25);
+    chip.querySelector('.txt').textContent = secs < 2 ? 'Rebuilding…' : `Rebuilding… ${secs.toFixed(0)} s`;
+    document.body.classList.toggle('rebuilding', !chip.hidden);
+  };
+  app.on('busy', (on) => {
+    if (on) { if (busyN++ === 0) { busyT0 = Date.now(); clearInterval(busyTimer); busyTimer = setInterval(paintBusy, 250); } }
+    else if (--busyN <= 0) { busyN = 0; clearInterval(busyTimer); }
+    paintBusy();
+  });
   app.on('results', (id) => {
     const t = activeTab();
     if (id === t.id || t.type === 'assembly' || (t.type === 'simulation' && t.studio === id)) { refreshViewport(); renderPanel(); }

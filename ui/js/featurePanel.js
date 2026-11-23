@@ -67,6 +67,7 @@ function renderStudio(st, p) {
       const row = el('div', { class: cls.join(' '), title: errors[f.id] || '' },
         el('span', { class: 'ico', html: errors[f.id] && i < rb ? icons.error : featureIcon(f.type) }),
         el('span', { class: 'name' }, f.name, f.type === 'variable' ? el('span', { class: 'varval' }, ` = ${f.expr}${(() => { const v = variablesBefore(st.features, i + 1)[f.varName]; return v === undefined || String(v) === String(f.expr) ? '' : ` (${+v.toFixed(4)})`; })()}`) : null),
+        (app.featureTimes?.[f.id] ?? 0) >= 0.3 && i < rb ? el('span', { class: 'ftime' + (app.featureTimes[f.id] >= 2 ? ' slow' : ''), title: 'Time this feature takes to rebuild' }, `${app.featureTimes[f.id] < 10 ? app.featureTimes[f.id].toFixed(1) : Math.round(app.featureTimes[f.id])} s`) : null,
         f.type === 'sketch' || f.type === 'plane' ? eye(f.visible === false, () => commit(() => { tabById(st.id).features[i].visible = f.visible === false; }, { regen: false })) : null);
       row.dataset.index = i;
       row.addEventListener('click', (e) => selectRow(e, { kind: 'feature', id: f.id, key: 'F|' + f.id, label: f.name }));

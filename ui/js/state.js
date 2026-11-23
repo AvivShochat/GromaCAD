@@ -100,6 +100,7 @@ export async function regenStudio(st, { features, rollback, preview = false } = 
   app.emit('busy', true);
   try {
     const res = await api('/api/regen', body);
+    if (res.timings) Object.assign(app.featureTimes ||= {}, Object.fromEntries(Object.entries(res.timings).filter(([, v]) => v > 0)));
     if (latest[st.id + (preview ? ':p' : '')] !== my) return null; // stale
     if (preview) { app.preview = { studioId: st.id, result: res }; }
     else {
