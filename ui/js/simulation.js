@@ -368,7 +368,7 @@ function residualChart(series) {
 }
 
 // ------------------------------------------------------------ running
-let pollTimer = null;
+const pollTimers = {};
 export async function runSim(t) {
   if (jobs[t.id]?.state === 'running') return;
   const st = tabById(t.studio);
@@ -389,7 +389,7 @@ export async function runSim(t) {
 }
 
 async function poll(tabId) {
-  clearTimeout(pollTimer);
+  clearTimeout(pollTimers[tabId]);
   const j = jobs[tabId];
   if (!j || j.state !== 'running') return;
   try {
@@ -403,8 +403,10 @@ async function poll(tabId) {
       toast('Simulation finished');
     }
     app.emit('simjob');
-  } catch { /* engine busy or restarting */ }
-  if (jobs[tabId]?.state === 'running') pollTimer = setTimeout(() => poll(tabId), 500);
+  } catch (e) {
+    if (/unknown job/.test(e.message)) { delete jobs[tabId]; app.emit('simjob'); return; }   // engine restarted
+  }
+  if (jobs[tabId]?.state === 'running') pollTimers[tabId] = setTimeout(() => poll(tabId), 500);
 }
 
 // a run started elsewhere (an AI agent): follow it like our own
