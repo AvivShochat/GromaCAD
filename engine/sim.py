@@ -788,7 +788,9 @@ def find_openfoam():
         for root in sorted(glob.glob(os.path.expandvars(pat)), reverse=True):
             bins = glob.glob(os.path.join(root, "platforms", "*", "bin", "simpleFoam*"))
             if bins:
-                return {"kind": "native", "root": root, "bin": os.path.dirname(bins[0]), "version": os.path.basename(root)}
+                inst = {"kind": "native", "root": root, "bin": os.path.dirname(bins[0]), "version": os.path.basename(root)}
+                if native_runs(inst):
+                    return inst
     if os.name == "nt" and shutil.which("wsl"):
         try:
             r = subprocess.run(["wsl", "-e", "bash", "-lc", "ls -d /usr/lib/openfoam/openfoam*/etc/bashrc /opt/openfoam*/etc/bashrc "
@@ -800,6 +802,30 @@ def find_openfoam():
         except Exception:
             pass
     return None
+
+
+_NATIVE_OK = {}
+BLOCKED = {}
+
+
+def native_runs(inst):
+    """The Windows build only counts if its programs start (Smart App Control blocks unsigned ones)."""
+    key = inst["bin"]
+    if key not in _NATIVE_OK:
+        class J:
+            cancelled = False
+            proc = None
+        f = Foam(J(), inst, tempfile.gettempdir())
+        try:
+            r = subprocess.run([os.path.join(inst["bin"], "blockMesh.exe"), "-help"], capture_output=True, env=f.env, timeout=30,
+                               creationflags=0x08000000)
+            _NATIVE_OK[key] = r.returncode == 0
+            if r.returncode & 0xFFFFFFFF == 0xC0E90002:
+                BLOCKED[key] = "Windows Smart App Control blocks the OpenFOAM Windows programs on this PC"
+        except Exception as e:
+            _NATIVE_OK[key] = False
+            BLOCKED[key] = str(e)
+    return _NATIVE_OK[key]
 
 
 def wsl_path(p):
@@ -1421,6 +1447,18 @@ def dev_foam(q):
     r = subprocess.run([exe] + (q.get("args") or "").split(), cwd=case, capture_output=True, env=env, timeout=60, creationflags=0x08000000)
     return {"code": r.returncode, "hex": hex(r.returncode & 0xFFFFFFFF), "out": (r.stdout + r.stderr).decode("utf-8", "ignore")[-3000:],
             "path": env.get("PATH", "")[:600]}
+
+
+def dev_wsl(q):
+    """Run a root shell script inside WSL as a background job (diagnostics / setup). Returns the job id."""
+    script = q.get("script", "")
+
+    def fn(job, *_):
+        job.step("WSL: running", 0.1)
+        lines = []
+        job.run_proc(["wsl", "-u", "root", "-e", "bash", "-lc", script], tempfile.gettempdir(), lambda l: (lines.append(l), job.say(l[:300])))
+        return {"tail": lines[-40:]}
+    return start("dev", fn).id
 
 
 def dev_copy(q):
