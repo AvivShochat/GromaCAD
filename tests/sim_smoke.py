@@ -42,7 +42,7 @@ with sync_playwright() as p:
     pg.screenshot(path=os.path.join(OUT, "01_sim_tab.png"))
 
     def add_load(tool, face_x):
-        pg.locator("#toolbar button[title^='%s']" % tool).first.click()
+        pg.locator(".sim-addloads .btn", has_text=tool.split()[0]).click()
         pg.wait_for_timeout(300)
         pg.evaluate("""(x) => { const st = strata.app.doc.tabs.find(t => t.type === 'partStudio');
             const p = strata.app.results[st.id].parts[0];
@@ -74,7 +74,7 @@ with sync_playwright() as p:
     pg.screenshot(path=os.path.join(OUT, "06_fos.png"))
     print("progress seen:", seen_progress)
     # fluid study on the same part (preview engine without OpenFOAM)
-    pg.select_option(".sim-field select >> nth=0", "fluid")
+    pg.locator('.sim-seg .seg', has_text='Airflow').click()
     pg.wait_for_timeout(500)
     pg.screenshot(path=os.path.join(OUT, "07_fluid_setup.png"))
     pg.locator(".sim-run").click()

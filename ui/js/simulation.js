@@ -2,7 +2,7 @@
 import { app, commit, displayResult, engineFeatures, partName, regenStudio, tabById } from './state.js';
 import { refFromHit } from './dialogs.js';
 import { icons } from './icons.js';
-import { api, clone, el, toast, uid } from './util.js';
+import { api, clone, contextMenu, el, toast, uid } from './util.js';
 import { simColor, vp } from './viewport.js';
 
 export const SIM_TOOLS = [
@@ -183,14 +183,18 @@ export function renderSimPanel(t, p) {
   const select = (val, opts, onset) => el('select', { onchange: (e) => onset(e.target.value) },
     ...opts.map(([k, l]) => el('option', { value: k, selected: k === val }, l)));
 
-  p.append(el('div', { class: 'panel-head' }, el('span', {}, t.kind === 'fluid' ? 'Fluid simulation' : 'Structural simulation')));
+  p.append(el('div', { class: 'panel-head' }, el('span', {}, 'Simulation')));
   const body = el('div', { class: 'sim-panel' });
   p.append(body);
 
-  // study
-  body.append(el('div', { class: 'sim-sec' }, 'Study'),
-    field('Type', select(t.kind, [['structural', 'Structural (static)'], ['fluid', 'Fluid (wind tunnel)']], (v) => set((x) => { x.kind = v; }))),
-    field('Part Studio', select(t.studio, studios.map((s) => [s.id, s.name]), (v) => set((x) => { x.studio = v; x.parts = null; x.loads = []; }))));
+  // study type: one click
+  const seg = el('div', { class: 'sim-seg' },
+    ...[['structural', 'Strength'], ['fluid', 'Airflow']].map(([k, l]) => el('button', { class: 'seg' + (t.kind === k ? ' on' : ''),
+      onclick: () => { if (t.kind !== k) set((x) => { x.kind = k; }); } }, l)));
+  body.append(seg);
+  if (studios.length > 1) {
+    body.append(field('Part Studio', select(t.studio, studios.map((s) => [s.id, s.name]), (v) => set((x) => { x.studio = v; x.parts = null; x.loads = []; }))));
+  }
   const parts = displayResult(t.studio)?.parts || [];
   if (parts.length > 1) {
     const box = el('div', { class: 'sim-parts' });
@@ -204,62 +208,80 @@ export function renderSimPanel(t, p) {
     }
     body.append(field('Parts', box, 'Touching parts are bonded together'));
   }
+  const advanced = (key, ...kids) => el('details', { class: 'sim-adv', open: !!ui[key], ontoggle: (e) => { ui[key] = e.target.open; } },
+    el('summary', {}, 'More settings'), ...kids);
 
   if (t.kind === 'structural') {
+    // 1. material
     const mats = catalog?.materials || [];
     const mat = mats.find((m) => m.id === t.material);
-    body.append(el('div', { class: 'sim-sec' }, 'Material'),
-      field('Material', select(t.material, mats.map((m) => [m.id, m.name + (m.printed ? '  (FDM)' : '')]), (v) => set((x) => { x.material = v; }))));
-    if (mat) body.append(el('div', { class: 'sim-note' }, `E ${mat.E.toLocaleString()} MPa · strength ${mat.Sxy} MPa` + (mat.printed ? ` (across layers ${mat.Sz})` : '')));
+    const msel = el('select', { onchange: (e) => set((x) => { x.material = e.target.value; }) },
+      ...[['3D printing', mats.filter((m) => m.printed)], ['Resin, metal, wood', mats.filter((m) => !m.printed)]].map(([g, list]) =>
+        el('optgroup', { label: g }, ...list.map((m) => el('option', { value: m.id, selected: m.id === t.material }, m.name)))));
+    body.append(el('div', { class: 'sim-sec' }, el('span', { class: 'step' }, '1'), 'Material'), field('Material', msel));
+
+    // 2. how it's printed: presets + orientation, details tucked away
     if (mat?.printed) {
       const pr = t.print;
       const P = (fn) => set((x) => fn(x.print));
-      body.append(el('div', { class: 'sim-sec' }, el('label', { class: 'check' },
-        el('input', { type: 'checkbox', checked: pr.enabled, onchange: (e) => P((q) => { q.enabled = e.target.checked; }) }), '3D print settings')));
-      if (pr.enabled) {
-        body.append(
+      const PRESETS = { light: { infill: 10, walls: 2, shells: 3 }, standard: { infill: 15, walls: 2, shells: 4 }, strong: { infill: 40, walls: 4, shells: 5 }, solid: { infill: 100, walls: 2, shells: 4 } };
+      const cur = Object.entries(PRESETS).find(([, v]) => v.infill === pr.infill && v.walls === pr.walls && v.shells === pr.shells)?.[0] || 'custom';
+      const ORIENT = [['z', 'Flat (as modelled)'], ['x', 'On its side (X up)'], ['y', 'On its side (Y up)'], ['-z', 'Upside down']];
+      body.append(el('div', { class: 'sim-sec' }, el('span', { class: 'step' }, '2'), 'How it is printed'),
+        field('Strength', select(pr.enabled ? cur : 'off', [['light', 'Light (10% infill, 2 walls)'], ['standard', 'Standard (15%, 2 walls)'],
+          ['strong', 'Strong (40%, 4 walls)'], ['solid', 'Solid (100%)'], ...(cur === 'custom' ? [['custom', `Custom (${pr.infill}%, ${pr.walls} walls)`]] : []),
+          ['off', 'Ignore print settings (solid material)']], (v) => P((q) => { if (v === 'off') q.enabled = false; else { q.enabled = true; Object.assign(q, PRESETS[v] || {}); } }))),
+        pr.enabled ? field('Orientation', select(pr.buildDir, ORIENT.some(([k]) => k === pr.buildDir) ? ORIENT : [...ORIENT, [pr.buildDir, `${pr.buildDir.toUpperCase()} up`]],
+          (v) => P((q) => { q.buildDir = v; })), 'Which way the part sits on the print bed. Layers are weakest when pulled apart.') : '',
+        pr.enabled ? advanced('advPrint',
           field('Infill %', num(pr.infill, (v) => P((q) => { q.infill = Math.max(0, Math.min(100, v)); }), { min: 0, max: 100, step: 5 })),
-          field('Pattern', select(pr.pattern, (catalog?.patterns || ['gyroid']).map((k) => [k, k[0].toUpperCase() + k.slice(1)]), (v) => P((q) => { q.pattern = v; }))),
+          field('Infill pattern', select(pr.pattern, (catalog?.patterns || ['gyroid']).map((k) => [k, k[0].toUpperCase() + k.slice(1)]), (v) => P((q) => { q.pattern = v; }))),
           field('Walls', num(pr.walls, (v) => P((q) => { q.walls = Math.max(1, Math.round(v)); }), { min: 1, step: 1 })),
-          field('Line width', num(pr.lineWidth, (v) => P((q) => { q.lineWidth = v; }), { min: 0.1, step: 0.02 })),
           field('Top/bottom layers', num(pr.shells, (v) => P((q) => { q.shells = Math.max(0, Math.round(v)); }), { min: 0, step: 1 })),
-          field('Layer height', num(pr.layerHeight, (v) => P((q) => { q.layerHeight = v; }), { min: 0.04, step: 0.04 })),
-          field('Build direction', select(pr.buildDir, [['z', 'Z up (as modelled)'], ['-z', 'Z down'], ['x', 'X up'], ['-x', '−X up'], ['y', 'Y up'], ['-y', '−Y up']],
-            (v) => P((q) => { q.buildDir = v; })), 'Which model axis points up on the print bed. Layers are weakest across this direction.'));
-      }
+          field('Line width (mm)', num(pr.lineWidth, (v) => P((q) => { q.lineWidth = v; }), { min: 0.1, step: 0.02 })),
+          field('Layer height (mm)', num(pr.layerHeight, (v) => P((q) => { q.layerHeight = v; }), { min: 0.04, step: 0.04 })),
+          field('Up direction', select(pr.buildDir, [['z', '+Z'], ['-z', '−Z'], ['x', '+X'], ['-x', '−X'], ['y', '+Y'], ['-y', '−Y']], (v) => P((q) => { q.buildDir = v; })))) : '');
     }
-    body.append(el('div', { class: 'sim-sec' }, 'Loads and supports'));
+
+    // 3. loads: buttons right here, faces picked in the model
+    const n = mat?.printed ? '3' : '2';
+    body.append(el('div', { class: 'sim-sec' }, el('span', { class: 'step' }, n), 'Hold it and load it'));
+    body.append(el('div', { class: 'sim-addloads' }, ...['fixed', 'force', 'pressure', 'gravity'].map((ty) =>
+      el('button', { class: 'btn', title: ty === 'gravity' ? 'Weight of the part' : 'Select faces in the model, then click', onclick: () => openLoadDialog(t, ty) },
+        el('span', { class: 'ico', html: icons[LOAD_META[ty].icon] }), LOAD_META[ty].label))));
     const list = el('div', { class: 'sim-loads' });
-    if (!t.loads.length) list.append(el('div', { class: 'sim-note' }, 'Add a Fixed support and a Force, Pressure or Gravity from the toolbar.'));
+    if (!t.loads.length) list.append(el('div', { class: 'sim-note' }, 'Fix the faces that are bolted or held, then add a force where it is pushed.'));
     t.loads.forEach((L, i) => {
       const meta = LOAD_META[L.type];
       const desc = L.type === 'fixed' ? `${(L.faces || []).length} face(s)` : L.type === 'gravity' ? `${L.value} g, ${L.direction}`
         : `${L.value} ${meta.unit} on ${(L.faces || []).length} face(s)`;
       const row = el('div', { class: 'row' + (L.suppressed ? ' suppressed' : ''), ondblclick: () => openLoadDialog(t, L.type, i) },
-        el('span', { class: 'ico', html: icons[meta.icon] }), el('span', { class: 'name' }, L.name || meta.label), el('span', { class: 'muted' }, desc));
+        el('span', { class: 'ico', html: icons[meta.icon] }), el('span', { class: 'name' }, L.name || meta.label), el('span', { class: 'muted' }, desc),
+        el('span', { class: 'x', title: 'Delete', html: icons.xs, onclick: (e) => { e.stopPropagation(); set((x) => { x.loads.splice(i, 1); }); } }));
       row.addEventListener('contextmenu', (e) => {
         e.preventDefault();
-        import('./util.js').then(({ contextMenu }) => contextMenu(e.clientX, e.clientY, [
+        contextMenu(e.clientX, e.clientY, [
           { label: 'Edit…', icon: 'edit', action: () => openLoadDialog(t, L.type, i) },
           { label: L.suppressed ? 'Unsuppress' : 'Suppress', icon: 'suppress', action: () => set((x) => { x.loads[i].suppressed = !L.suppressed; }) },
           { label: 'Delete', icon: 'trash', action: () => set((x) => { x.loads.splice(i, 1); }) },
-        ]));
+        ]);
       });
       list.append(row);
     });
-    body.append(list);
-    body.append(el('div', { class: 'sim-sec' }, 'Mesh'),
-      field('Quality', select(t.mesh, [['coarse', 'Coarse (fast)'], ['medium', 'Medium'], ['fine', 'Fine (slow)']], (v) => set((x) => { x.mesh = v; }))));
+    body.append(list, advanced('advMesh',
+      field('Mesh', select(t.mesh, [['coarse', 'Coarse (fastest)'], ['medium', 'Medium'], ['fine', 'Fine (most accurate)']], (v) => set((x) => { x.mesh = v; })))));
   } else {
     const fl = t.fluid;
     const F = (fn) => set((x) => fn(x.fluid));
-    body.append(el('div', { class: 'sim-sec' }, 'Flow'),
+    body.append(el('div', { class: 'sim-sec' }, el('span', { class: 'step' }, '1'), 'Flow'),
       field('Fluid', select(fl.medium, (catalog?.fluids || []).map((f) => [f.id, f.name]), (v) => F((q) => { q.medium = v; }))),
-      field('Speed (m/s)', num(fl.speed, (v) => F((q) => { q.speed = v; }), { min: 0, step: 1 })),
-      field('Flow direction', select(fl.direction, [['x', '+X'], ['-x', '−X'], ['y', '+Y'], ['-y', '−Y'], ['z', '+Z'], ['-z', '−Z']], (v) => F((q) => { q.direction = v; }))),
-      el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: fl.ground, onchange: (e) => F((q) => { q.ground = e.target.checked; }) }), 'Ground under the part (like a car on a road)'),
-      field('Mesh', select(fl.quality, [['coarse', 'Coarse (fast)'], ['medium', 'Medium'], ['fine', 'Fine (slow)']], (v) => F((q) => { q.quality = v; }))));
-    if (!catalog?.tools?.openfoam) body.append(el('div', { class: 'sim-warn' }, 'OpenFOAM was not found on this computer. Install OpenFOAM for Windows to run fluid simulations.'));
+      field('Speed', el('div', { class: 'sim-unit' }, num(fl.speed, (v) => F((q) => { q.speed = v; }), { min: 0, step: 1 }), el('span', {}, 'm/s'),
+        el('span', { class: 'muted' }, `≈ ${Math.round(fl.speed * 3.6)} km/h`))),
+      field('Flows toward', select(fl.direction, [['x', '+X'], ['-x', '−X'], ['y', '+Y'], ['-y', '−Y'], ['z', '+Z (upward)'], ['-z', '−Z (downward)']], (v) => F((q) => { q.direction = v; }))),
+      advanced('advFluid',
+        el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: fl.ground, onchange: (e) => F((q) => { q.ground = e.target.checked; }) }), 'Ground under the part (car on a road)'),
+        field('Mesh', select(fl.quality, [['coarse', 'Coarse (fastest)'], ['medium', 'Medium'], ['fine', 'Fine (most accurate)']], (v) => F((q) => { q.quality = v; })))));
+    if (!catalog?.tools?.openfoam) body.append(el('div', { class: 'sim-warn' }, catalog?.tools?.openfoamNote || 'OpenFOAM was not found on this computer, so airflow uses a rough preview.'));
   }
 
   // run + progress + results
@@ -276,7 +298,11 @@ export function renderSimPanel(t, p) {
       job.series?.residuals ? residualChart(job.series) : '',
       el('button', { class: 'btn', onclick: () => cancelRun(t) }, 'Cancel')));
   } else {
-    body.append(el('button', { class: 'btn primary sim-run', onclick: () => runSim(t) }, el('span', { html: icons.simRun }), r ? 'Run again' : 'Run simulation'));
+    const need = t.kind === 'structural' && (!t.loads.some((L) => L.type === 'fixed' && !L.suppressed) ? 'Add a Fixed support'
+      : !t.loads.some((L) => L.type !== 'fixed' && !L.suppressed) ? 'Add a Force, Pressure or Gravity' : null);
+    body.append(el('button', { class: 'btn primary sim-run', disabled: !!need, title: need || '', onclick: () => runSim(t) },
+      el('span', { html: icons.simRun }), r ? 'Run again' : 'Run simulation'));
+    if (need) body.append(el('div', { class: 'sim-note center' }, need + ' to run.'));
     if (job?.state === 'error') body.append(el('div', { class: 'sim-warn' }, job.error));
   }
   if (job) {
