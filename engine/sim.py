@@ -875,7 +875,8 @@ class Foam:
             if not os.path.exists(exe):
                 exe = os.path.join(self.inst["bin"], app)
             return self.job.run_proc([exe, "-case", self.case] + list(args), self.case, on_line, env=self.env)
-        cmd = "source %s >/dev/null 2>&1; cd '%s' && %s %s" % (self.inst["bashrc"], wsl_path(self.case), app, " ".join(args))
+        # WM_MPLIB=dummy: serial runs need no MPI installed
+        cmd = "source %s WM_MPLIB=dummy >/dev/null 2>&1; cd '%s' && %s %s" % (self.inst["bashrc"], wsl_path(self.case), app, " ".join(args))
         return self.job.run_proc(["wsl", "-e", "bash", "-lc", cmd], self.case, on_line)
 
 
