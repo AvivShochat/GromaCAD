@@ -567,6 +567,11 @@ class Handler(BaseHTTPRequestHandler):
                     doc.pop("_rev", None)
                     rev = write_doc(name, doc, client)
                 return self.send_json({"ok": True, "rev": rev})
+            if u.path == "/api/dev/reload" and os.environ.get("STRATA_DEV"):
+                import importlib
+                importlib.reload(sim)
+                importlib.reload(agent)
+                return self.send_json({"ok": True, "reloaded": ["sim", "agent"]})
             if u.path == "/api/sim/run":
                 req = self.read_json()
                 return self.send_json(start_sim(req).status())
