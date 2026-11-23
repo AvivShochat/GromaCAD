@@ -1271,8 +1271,11 @@ def fluid(job, engine, req):
                 if len(s) > 400:
                     del s[::2]
             return
+        if "Sum of forces" in line or "Sum of moments" in line:
+            state["forces"] = "forces" in line
+            return
         m2 = re.search(r"Total\s*:\s*\(([^)]+)\)", line)
-        if m2 and state["it"]:
+        if m2 and state["it"] and state.get("forces"):
             F = [float(x) for x in m2.group(1).split()]
             if len(F) == 3:
                 job.live["drag"] = vdot(F, info["d"])
