@@ -1354,3 +1354,65 @@ def fluid_mock(job, engine, req):
             "summary": {"drag": round(drag, 5), "lift": 0.0, "side": 0.0, "cd": 0.9, "area": round(area * 0.85, 2), "speed": U,
                         "cells": None, "time": round(time.time() - job.t0, 1), "approximate": True,
                         "maxPressure": max(pres), "minPressure": min(pres)}}
+
+
+# --------------------------------------------------------------------------- diagnostics (STRATA_DEV only)
+def pe_imports(path):
+    """DLL names imported by a Windows PE file."""
+    import struct
+    d = open(path, "rb").read()
+    pe = struct.unpack_from("<I", d, 0x3C)[0]
+    nsec = struct.unpack_from("<H", d, pe + 6)[0]
+    opt = pe + 24
+    magic = struct.unpack_from("<H", d, opt)[0]
+    dd = opt + (112 if magic == 0x20B else 96)
+    imp_rva = struct.unpack_from("<I", d, dd + 8)[0]
+    secs = []
+    so = opt + struct.unpack_from("<H", d, pe + 20)[0]
+    for i in range(nsec):
+        va, vs, rawsz, rawp = struct.unpack_from("<IIII", d, so + 40 * i + 8)[0], 0, 0, 0
+        vsize, va, rawsz, rawp = struct.unpack_from("<IIII", d, so + 40 * i + 8)
+        secs.append((va, max(vsize, rawsz), rawp))
+
+    def off(rva):
+        for va, sz, rp in secs:
+            if va <= rva < va + sz:
+                return rva - va + rp
+        return None
+    out = []
+    p = off(imp_rva)
+    while p is not None:
+        name_rva = struct.unpack_from("<I", d, p + 12)[0]
+        if not name_rva:
+            break
+        q = off(name_rva)
+        out.append(d[q:d.index(b"\0", q)].decode())
+        p += 20
+    return out
+
+
+def dev_imports(q):
+    path = os.path.expandvars(q.get("path", ""))
+    res = {}
+    seen = set()
+    todo = [path]
+    folder = os.path.dirname(path)
+    missing = set()
+    while todo and len(seen) < 200:
+        f = todo.pop()
+        if f in seen:
+            continue
+        seen.add(f)
+        try:
+            imps = pe_imports(f)
+        except Exception as e:
+            res[os.path.basename(f)] = repr(e)
+            continue
+        res[os.path.basename(f)] = imps
+        for n in imps:
+            cand = os.path.join(folder, n)
+            if os.path.exists(cand):
+                todo.append(cand)
+            elif not os.path.exists(os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", n)) and not n.lower().startswith("api-ms-"):
+                missing.add(n)
+    return {"missing": sorted(missing), "checked": len(seen)}

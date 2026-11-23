@@ -459,6 +459,12 @@ class Handler(BaseHTTPRequestHandler):
                 if not j:
                     return self.send_json({"error": "unknown job"}, 404)
                 return self.send_json(j.status(full=True))
+            if u.path == "/api/dev/call" and os.environ.get("STRATA_DEV"):
+                fn = getattr(sim, "dev_" + (q.get("fn") or [""])[0], None)
+                try:
+                    return self.send_json({"result": fn({k: v[0] for k, v in q.items()})} if fn else {"error": "no such fn"})
+                except Exception as e:
+                    return self.send_json({"error": repr(e)})
             if u.path == "/api/dev/ls" and os.environ.get("STRATA_DEV"):
                 pth = os.path.expandvars((q.get("path") or ["%USERPROFILE%"])[0])
                 try:
@@ -669,6 +675,12 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
+    if os.name == "nt":   # child tools (gmsh, ccx, OpenFOAM) must fail with an exit code, never a blocking error dialog
+        try:
+            import ctypes
+            ctypes.windll.kernel32.SetErrorMode(0x0001 | 0x0002 | 0x8000)
+        except Exception:
+            pass
     srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)   # geometry is serialised by ENGINE_LOCK
     srv.daemon_threads = True
     print("Strata engine (%s %s) on http://127.0.0.1:%d" % (ENGINE_NAME, ENGINE_VERSION, PORT), flush=True)
