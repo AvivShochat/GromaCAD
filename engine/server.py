@@ -298,7 +298,11 @@ def spawn_dev_engine(port, replacing=False):
     env = dict(os.environ, STRATA_PORT=str(port), STRATA_ROOT=ROOT, STRATA_RESTARTED="1")
     if port != PORT or os.environ.get("STRATA_DEV"):
         env["STRATA_DEV"] = "1"       # test engines; a restarted main engine stays a normal engine
-    log = open(os.path.join(ROOT, "engine.log" if port == 8765 else "engine-test.log"), "a")
+    name = "engine.log" if port == 8765 else "engine-test.log"
+    try:
+        log = open(os.path.join(ROOT, name), "a")
+    except OSError:      # the launcher keeps engine.log open while its engine runs
+        log = open(os.path.join(ROOT, name.replace(".log", "-%d.log" % (int(time.time()) % 100000))), "a")
     flags = 0x00000008 | 0x00000200 | 0x08000000 if os.name == "nt" else 0   # detached, own group, no window
     p = subprocess.Popen([sys.executable, os.path.abspath(__file__), "--idle-exit"] + (["--mock"] if MOCK else []),
                          env=env, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,

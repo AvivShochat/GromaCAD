@@ -1957,3 +1957,30 @@ def dev_tess(q):
             info["meshpart_%s" % ang] = (m.CountFacets, round(time.time() - t0, 3))
         out["parts"].append(info)
     return out
+
+
+def dev_takeover(q):
+    """Replace the engine on a port (default 8765) with a fresh one running the current code:
+    stop the process listening there, then start a normal engine. Used to restart the user's engine
+    when the old one cannot restart itself."""
+    port = int(q.get("port", 8765))
+    r = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True, text=True, creationflags=0x08000000)
+    pids = set()
+    for line in r.stdout.splitlines():
+        parts = line.split()
+        if len(parts) >= 5 and parts[1].endswith(":%d" % port) and parts[3] == "LISTENING":
+            pids.add(parts[4])
+    if str(os.getpid()) in pids:
+        return "refusing to stop myself"
+    for pid in pids:
+        subprocess.run(["taskkill", "/F", "/PID", pid], capture_output=True, creationflags=0x08000000)
+    time.sleep(1.0)
+    root = os.environ.get("STRATA_ROOT") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = dict(os.environ, STRATA_PORT=str(port), STRATA_ROOT=root, STRATA_RESTARTED="1")
+    env.pop("STRATA_DEV", None)
+    logp = os.path.join(root, "engine-%d.log" % (int(time.time()) % 100000))
+    log = open(logp, "a")
+    p = subprocess.Popen([sys.executable, os.path.join(root, "engine", "server.py"), "--idle-exit"], env=env, cwd=root,
+                         stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                         creationflags=0x00000008 | 0x00000200 | 0x08000000, close_fds=True)
+    return {"stopped": sorted(pids), "started": p.pid, "log": logp}

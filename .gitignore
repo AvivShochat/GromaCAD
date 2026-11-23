@@ -6,3 +6,4 @@ exports/
 engine-test.log
 sim-results/
 .strata-dev
+engine-*.log
