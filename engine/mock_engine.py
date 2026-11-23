@@ -191,7 +191,7 @@ def prism(loop, d):
     return verts, idx, groups, faces, edges
 
 
-def regenerate(features, rollback=None):
+def regenerate(features, rollback=None, detail="fine"):
     rollback = len(features) if rollback is None else rollback
     features = mathx.resolve_features(features)
     parts, order, sketches, errors, datums = {}, [], {}, {}, {}

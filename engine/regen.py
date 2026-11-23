@@ -938,9 +938,17 @@ class Studio:
                     raise FeatureError("The path bends too tightly for this profile: its tightest bend has a %.1f mm radius but the "
                                        "profile reaches %.1f mm from the path, so the sweep would cut through itself. Make the "
                                        "profile smaller or the path's curves gentler." % (rmin, reach))
+            pn = face_normal(face)
+            p0 = path.Vertexes[0].Point if path.Vertexes else face_center(face)
+
             def sweep(wire):
                 ps = Part.BRepOffsetAPI.MakePipeShell(path)
-                ps.setFrenetMode(mode == "frenet")
+                if mode == "fixed":
+                    ps.setTrihedronMode(p0, pn)          # keep the profile's orientation
+                else:
+                    # "follow path": corrected Frenet. Pure Frenet flips the profile at every inflection of
+                    # the path (an S-curve came out as separate twisted segments).
+                    ps.setFrenetMode(False)
                 ps.add(wire, False, False)
                 if not ps.isReady():
                     raise FeatureError("Sweep could not be built for this profile and path")
@@ -955,7 +963,7 @@ class Studio:
             except FeatureError:
                 raise
             except Exception:
-                solid = path.makePipeShell([face.OuterWire], True, mode == "frenet")
+                solid = path.makePipeShell([face.OuterWire], True, False)
             tools.append(solid)
         tool = tools[0] if len(tools) == 1 else tools[0].fuse(tools[1:]).removeSplitter()
         if not solids_of(tool):
@@ -1024,9 +1032,13 @@ class Studio:
 
 # ---------------------------------------------------------------- output
 
-def tessellate_part(shape):
+MESH_LEVELS = {"coarse": (4.0, 0.8), "fine": (1.0, 0.4)}   # (size factor, angle limit in radians)
+
+
+def tessellate_part(shape, level="fine"):
     diag = max(shape.BoundBox.DiagonalLength, 1.0)
-    tol = max(0.01, diag * 0.0015)
+    k, ang = MESH_LEVELS.get(level, MESH_LEVELS["fine"])
+    tol = max(0.01, diag * 0.0015) * k
     verts, idx, groups, faces = [], [], [], []
     for fi, face in enumerate(shape.Faces):
         pts = tris = None
@@ -1034,7 +1046,7 @@ def tessellate_part(shape):
             # linear AND angular deflection: plain face.tessellate() only bounds the chord error and
             # over-refines high-degree B-spline faces (a swept tube gave 200k triangles in 6 s)
             try:
-                m = _MeshPart.meshFromShape(Shape=face, LinearDeflection=tol, AngularDeflection=0.4, Relative=False)
+                m = _MeshPart.meshFromShape(Shape=face, LinearDeflection=tol, AngularDeflection=ang, Relative=False)
                 pts, tris = m.Topology
                 pts = [V(p[0], p[1], p[2]) for p in pts]
             except Exception:
@@ -1100,27 +1112,27 @@ def tessellate_face_flat(face):
     return verts, idx
 
 
-def cached_mesh(shape):
-    k = id(shape)
+def cached_mesh(shape, level="fine"):
+    k = (id(shape), level)
     hit = _MESH.get(k)
     if hit is not None and hit[0] is shape:
         _MESH.move_to_end(k)
         return hit[1]
-    d = tessellate_part(shape)
+    d = tessellate_part(shape, level)
     _MESH[k] = (shape, d)
     while len(_MESH) > _MESH_MAX:
         _MESH.popitem(last=False)
     return d
 
 
-def regenerate(features, rollback=None):
+def regenerate(features, rollback=None, detail="fine"):
     t0 = _time.time()
     st = Studio(features, rollback).run()
     t1 = _time.time()
     parts = []
     for pid in st.part_order:
         shape = st.parts[pid]
-        d = dict(cached_mesh(shape))
+        d = dict(cached_mesh(shape, detail))
         d["id"] = pid
         d["defaultName"] = st.part_default_names[pid]
         parts.append(d)
@@ -1143,7 +1155,7 @@ def regenerate(features, rollback=None):
     for pid, (o, x, y, n) in st.datums.items():
         planes.append({"id": pid, "frame": {"o": arr(o), "x": arr(x, 6), "y": arr(y, 6), "n": arr(n, 6)}})
     return {"parts": parts, "sketches": sketches, "planes": planes, "errors": st.errors,
-            "timings": st.timings, "reused": st.reused, "buildTime": round(t1 - t0, 3), "totalTime": round(_time.time() - t0, 3)}
+            "timings": st.timings, "reused": st.reused, "detail": detail, "buildTime": round(t1 - t0, 3), "totalTime": round(_time.time() - t0, 3)}
 
 
 def build_part_shape(features, part_id):

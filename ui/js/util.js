@@ -22,7 +22,7 @@ export const ico = (name, cls = 'ico') => el('span', { class: cls, html: icons[n
 export function debounce(fn, ms) {
   let t;
   const d = (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
-  d.flush = (...a) => { clearTimeout(t); fn(...a); };
+  d.flush = (...a) => { clearTimeout(t); return fn(...a); };
   d.cancel = () => clearTimeout(t);
   return d;
 }

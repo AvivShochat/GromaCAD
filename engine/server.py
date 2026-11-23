@@ -282,6 +282,7 @@ class Host:
 
 
 HOST = Host()
+BOOT_ID = "%x" % int(time.time() * 1000)   # changes when the engine restarts: open windows reload to pick up new code
 
 
 # ---------------------------------------------------------------- developer engine (testing without touching the user's window)
@@ -294,8 +295,10 @@ def spawn_dev_engine(port, replacing=False):
     import subprocess
     if port == PORT and not replacing:
         return {"error": "That is this engine's port"}
-    env = dict(os.environ, STRATA_PORT=str(port), STRATA_DEV="1", STRATA_ROOT=ROOT)
-    log = open(os.path.join(ROOT, "engine-test.log" if port != 8765 else "engine.log"), "a")
+    env = dict(os.environ, STRATA_PORT=str(port), STRATA_ROOT=ROOT, STRATA_RESTARTED="1")
+    if port != PORT or os.environ.get("STRATA_DEV"):
+        env["STRATA_DEV"] = "1"       # test engines; a restarted main engine stays a normal engine
+    log = open(os.path.join(ROOT, "engine.log" if port == 8765 else "engine-test.log"), "a")
     flags = 0x00000008 | 0x00000200 | 0x08000000 if os.name == "nt" else 0   # detached, own group, no window
     p = subprocess.Popen([sys.executable, os.path.abspath(__file__), "--idle-exit"] + (["--mock"] if MOCK else []),
                          env=env, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
@@ -699,7 +702,7 @@ class Handler(BaseHTTPRequestHandler):
         follow = FOLLOW["doc"] if FOLLOW["doc"] and FOLLOW["doc"] != name and time.time() - FOLLOW["t"] < 30 \
             and os.path.exists(doc_file(FOLLOW["doc"])) else None
         sims = {tab: jid for (doc, tab), jid in SIM_RUNS.items() if doc == name}
-        return self.send_json({"rev": r["rev"], "writer": r["writer"], "shot": shot, "open": follow, "sims": sims})
+        return self.send_json({"rev": r["rev"], "writer": r["writer"], "shot": shot, "open": follow, "sims": sims, "boot": BOOT_ID})
 
     def serve_file(self, full, ctype):
         if not os.path.isfile(full):
@@ -747,7 +750,7 @@ class Handler(BaseHTTPRequestHandler):
                     # a newer rebuild of the same Part Studio arrived while this one waited: skip the work
                     if key is not None and seq is not None and REGEN_LATEST.get(key, -1) > seq:
                         return self.send_json({"stale": True, "parts": [], "sketches": [], "planes": [], "errors": {}, "engine": ENGINE_NAME})
-                    res = engine.regenerate(req.get("features", []), req.get("rollback"))
+                    res = engine.regenerate(req.get("features", []), req.get("rollback"), req.get("detail") or "fine")
                 res["engine"] = ENGINE_NAME
                 return self.send_json(res)
             if u.path == "/api/doc":
@@ -765,7 +768,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"ok": True, "rev": rev})
             if u.path == "/api/dev/spawn" and dev_allowed():
                 return self.send_json(spawn_dev_engine(int((q.get("port") or ["8766"])[0])))
-            if u.path == "/api/dev/restart" and os.environ.get("STRATA_DEV"):
+            if u.path == "/api/dev/restart" and dev_allowed():
                 info = spawn_dev_engine(PORT, replacing=True)
                 threading.Timer(0.4, lambda: os._exit(0)).start()
                 return self.send_json(info)
@@ -881,7 +884,7 @@ def main():
             srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)   # geometry is serialised by ENGINE_LOCK
             break
         except OSError:
-            if attempt == 39 or not os.environ.get("STRATA_DEV"):
+            if attempt == 39 or not (os.environ.get("STRATA_DEV") or os.environ.get("STRATA_RESTARTED")):
                 raise
             time.sleep(0.25)
     srv.daemon_threads = True

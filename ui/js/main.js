@@ -628,6 +628,14 @@ async function pollEngine() {
       return;
     }
     if (r.rev > app.rev && r.writer !== app.clientId && !app.isEditing()) await pullExternal();
+    if (r.boot) {   // the engine restarted with new code: reload the window too (once nothing is being edited)
+      app.engineBoot ||= r.boot;
+      if (r.boot !== app.engineBoot && !app.isEditing()) {
+        await scheduleSave.flush?.();
+        location.reload();
+        return;
+      }
+    }
     if (r.sims) adoptSimJobs(r.sims);
     if (r.shot) await answerShot(r.shot);
   } catch { /* engine restarting */ }

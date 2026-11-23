@@ -94,14 +94,12 @@ const latest = {};
 
 export async function regenStudio(st, { features, rollback, preview = false } = {}) {
   const my = ++seq;
-  latest[st.id + (preview ? ':p' : '')] = my;
-  const body = { features: engineFeatures(features || st.features), rollback: rollback ?? rollbackIndex(st),
-    key: `${app.clientId}|${st.id}${preview ? ':p' : ''}`, seq: my };   // the engine skips rebuilds a newer one replaced
-  app.emit('busy', true);
-  try {
-    const res = await api('/api/regen', body);
+  const lk = st.id + (preview ? ':p' : '');
+  latest[lk] = my;
+  const key = `${app.clientId}|${st.id}${preview ? ':p' : ''}`;
+  const body = { features: engineFeatures(features || st.features), rollback: rollback ?? rollbackIndex(st), key, seq: my };
+  const apply = (res) => {
     if (res.timings) Object.assign(app.featureTimes ||= {}, Object.fromEntries(Object.entries(res.timings).filter(([, v]) => v > 0)));
-    if (latest[st.id + (preview ? ':p' : '')] !== my) return null; // stale
     if (preview) { app.preview = { studioId: st.id, result: res }; }
     else {
       app.results[st.id] = res;
@@ -109,14 +107,30 @@ export async function regenStudio(st, { features, rollback, preview = false } = 
       if (app.preview?.studioId === st.id && !app.previewOwner) app.preview = null;
     }
     app.emit('results', st.id);
+  };
+  app.emit('busy', true);
+  let res;
+  try {
+    // 1. fast: a light display mesh, so the model responds right away
+    res = await api('/api/regen', { ...body, detail: 'coarse' });
+    if (latest[lk] !== my || res.stale) return null; // a newer rebuild replaced this one
+    apply(res);
     setEngineState(res.engine === 'mock' ? 'mock' : 'freecad');
-    return res;
   } catch (e) {
     setEngineState('down', e.message);
     return null;
   } finally {
     app.emit('busy', false);
   }
+  // 2. then the full-detail mesh in the background (the model itself is already built and cached)
+  if (res.engine !== 'mock' && (res.parts || []).length) {
+    api('/api/regen', { ...body, seq: my + 0.5, detail: 'fine' }).then((fine) => {
+      if (latest[lk] !== my || fine.stale) return;
+      if (preview && app.preview?.studioId !== st.id) return;   // the dialog closed meanwhile
+      apply(fine);
+    }).catch(() => {});
+  }
+  return res;
 }
 
 export async function regenAll() {
