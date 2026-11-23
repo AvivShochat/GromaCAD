@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.9 — 2026-11-23
+- Simulation tab (+ menu > Create Simulation), set up in a few clicks:
+  - Strength: static stress analysis with CalculiX + Gmsh (both come with FreeCAD). Made for 3D
+    printing: the part is modelled as solid walls around a weaker infill core, layers are weaker
+    across the print direction, and the safety factor says whether the material or the layer bond
+    gives way first. Print presets (light/standard/strong/solid) and orientation, details on demand.
+    Fixed supports, forces, pressure, gravity; stress / displacement / safety-factor contours on the
+    deformed part, probe readout, live progress with mesh size and solver log.
+  - Airflow: OpenFOAM wind tunnel (snappyHexMesh + simpleFoam, k-omega SST): drag, lift, Cd,
+    surface pressure and a flow-speed slice, with live residual plot. Runs through WSL when the
+    Windows build of OpenFOAM is blocked (e.g. by Smart App Control).
+- AI agents can run simulations too: create_simulation, add_simulation_load, update_simulation,
+  run_simulation (results appear in the open window).
+- Open parts and assemblies straight in an installed slicer (Bambu Studio, OrcaSlicer, PrusaSlicer,
+  Cura, Creality Print, ElegooSlicer, SuperSlicer): right-click a part or an assembly instance.
+- Solver tools never pop up blocking error dialogs on Windows.
+
 ## v0.8 — 2026-11-23
 - AI agents can build and edit models: MCP server (HTTP at /mcp, plus a stdio bridge in
   mcp/strata_mcp.py) and a plain HTTP tool API, for Claude, Cursor, Gemini, Grok or any agent.
