@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.12 — 2026-11-23
+- Sweep: sketch curves (lines, arcs, splines) can be picked in the 3D view, so sweep paths and
+  other curve fields can be selected.
+- Simulation of assemblies: pick an Assembly as the model; parts sit where their mates put them
+  and are bonded where they touch, so one part can pull on another. Each part can have its own
+  material, plus a custom material (modulus, Poisson ratio, density, strengths). Results list each
+  part's safety factor and name the weakest one.
+- Airflow keeps the simple setup and adds every setting under More settings / Expert: spinning
+  parts (propellers, fans: rpm, axis, rotor radius; results give thrust, torque, power, efficiency,
+  figure of merit), angle of attack, yaw, turbulence model, intensity, iterations, convergence,
+  tunnel size, refinement levels, wake refinement, boundary layers, custom fluid, reference area.
+- Strength: element size setting.
+- Airflow no longer fails when Windows Smart App Control blocks some OpenFOAM programs: Strata
+  switches to OpenFOAM in WSL.
+- AI agents: assembly simulations, per-part and custom materials, all the new airflow settings.
+
 ## v0.11 — 2026-11-23
 - Variables: the # toolbar button adds a variable (`L = 80`, or an expression of earlier ones).
   Any number field of a feature accepts `=expression` (e.g. `=L/2 + 3`); change the variable and

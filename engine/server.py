@@ -194,7 +194,10 @@ class Host:
             return path
 
     def run_simulation(self, doc, tab_id, req, wait):
-        req["features"] = to_engine(req["features"])
+        if req.get("features") is not None:
+            req["features"] = to_engine(req["features"])
+        for b in req.get("bodies") or []:
+            b["features"] = to_engine(b["features"])
         req["_doc"], req["_tab"] = doc, tab_id
         job = start_sim(req)
         if not wait:

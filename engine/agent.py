@@ -1187,13 +1187,28 @@ def find_sim(s, sel):
 SIM = {"type": "string", "description": "Simulation tab name or id. Default: the last one."}
 
 
+def resolve_part_materials(s, t, spec):
+    """{'part or instance name/id': material} -> {part id or instance id: MATERIAL}."""
+    out = {}
+    asm = next((x for x in s.doc["tabs"] if x["id"] == t.get("assembly")), None) if t.get("assembly") else None
+    for k, v in (spec or {}).items():
+        key = find_inst(asm, k)["id"] if asm else s.find_part(k)["id"]
+        if v:
+            out[key] = str(v).upper()
+    return out
+
+
 @tool("create_simulation", "Add a Simulation tab for a Part Studio. kind 'structural' = static stress analysis with CalculiX "
       "(3D-print aware: walls + infill, build direction, layer adhesion); kind 'fluid' = wind tunnel with OpenFOAM.",
       {"kind": {"type": "string", "enum": ["structural", "fluid"]}, "name": {"type": "string"},
        "parts": PARTS, "material": {"type": "string", "description": "PLA, PETG, ABS, ASA, PA, PLA-CF, PETG-CF, PA-CF, TPU, RESIN, AL6061, STEEL, SS304, WOOD. Default PLA."},
        "print": {"type": "object", "description": "3D print settings: {enabled, infill (%), pattern (gyroid|grid|rectilinear|triangles|cubic|honeycomb|lines|lightning), walls, lineWidth, shells (top/bottom layers), layerHeight, buildDir ('z'|'-z'|'x'|'-x'|'y'|'-y' = model axis pointing up on the bed)}. Defaults: enabled, 15% gyroid, 2 walls, 0.42 mm lines, 4 shells, 0.2 mm layers, z."},
        "mesh": {"type": "string", "enum": ["coarse", "medium", "fine"]},
-       "fluid": {"type": "object", "description": "For kind 'fluid': {medium: 'air'|'water', speed (m/s), direction: 'x'|'-x'|'y'|'-y'|'z'|'-z' (flow direction), ground: bool, quality: coarse|medium|fine}"}},
+       "fluid": {"type": "object", "description": "For kind 'fluid': {medium: 'air'|'water', speed (m/s), direction: 'x'|'-x'|'y'|'-y'|'z'|'-z' (flow direction), ground: bool, quality: coarse|medium|fine}. Expert, all optional: angle_of_attack, yaw (deg); turbulence 'kOmegaSST'|'kEpsilon'|'realizableKE'|'laminar'; intensity (%); iterations; convergence (residual); upstream, downstream, sides (tunnel size in part lengths); surface_level [min, max]; wake (bool); layers (boundary-layer cells); rho (kg/m3), nu (m2/s); ref_area (mm2); rotation {rpm, axis 'x'|'y'|'z', origin [x,y,z] mm, radius mm} for propellers/fans (moving reference frame: results add thrust, torque, power, efficiency)."},
+       "assembly": {"type": "string", "description": "Simulate this Assembly instead of a Part Studio: instances placed by their mates, bonded where they touch (one part can pull on another)."},
+       "part_materials": {"type": "object", "description": "Different material per part (or per instance for assemblies): {'Bolt <1>': 'STEEL', 'Bracket <1>': 'PETG'}. Others use material. 'CUSTOM' uses custom_material."},
+       "custom_material": {"type": "object", "description": "{base: 'PLA', name, E (MPa), nu, rho (g/cm3), Sxy (strength, MPa), Sz (layer bond strength, MPa), Ez (stiffness across layers, fraction), printed (bool)}; used where material is 'CUSTOM'."},
+       "element_size": {"type": "number", "description": "Mesh element size in mm (default automatic)"}},
       ["kind"])
 def t_create_sim(host, a):
     s = Session(host, a)
@@ -1202,33 +1217,62 @@ def t_create_sim(host, a):
     pr.update(a.get("print") or {})
     fl = {"medium": "air", "speed": 10, "direction": "x", "ground": False, "quality": "medium"}
     fl.update(a.get("fluid") or {})
+    asm = find_asm(s, a["assembly"]) if a.get("assembly") else None
     parts = None
     if a.get("parts") not in (None, "all"):
-        parts = [r["part"] for r in s.parts_refs(a["parts"])]
+        sel = a["parts"] if isinstance(a["parts"], list) else [a["parts"]]
+        parts = [find_inst(asm, x)["id"] for x in sel] if asm else [r["part"] for r in s.parts_refs(sel)]
     t = {"id": uid("T"), "type": "simulation", "name": a.get("name") or "Simulation %d" % n, "kind": a["kind"], "studio": s.studio["id"],
+         "assembly": asm["id"] if asm else None,
          "parts": parts, "material": (a.get("material") or "PLA").upper(), "mesh": a.get("mesh", "medium"), "print": pr, "loads": [], "fluid": fl}
+    if a.get("custom_material"):
+        t["customMaterial"] = dict(a["custom_material"])
+    if a.get("element_size"):
+        t["elementSize"] = float(a["element_size"])
+    t["partMaterials"] = resolve_part_materials(s, t, a.get("part_materials"))
     s.doc["tabs"].append(t)
     s.save()
-    return {"simulation": t["name"], "id": t["id"], "part_studio": s.studio["name"]}
+    return {"simulation": t["name"], "id": t["id"], "model": asm["name"] if asm else s.studio["name"]}
+
+
+def sim_face_refs(host, s, sim_t, part, faces, instance=None):
+    """Load faces in world coordinates: Part Studio faces, or faces of an assembly instance (placed by its mates)."""
+    asm = next((x for x in s.doc["tabs"] if x["id"] == sim_t.get("assembly") and x["type"] == "assembly"), None) if sim_t.get("assembly") else None
+    if asm is None:
+        s.studio = next(t for t in s.doc["tabs"] if t["id"] == sim_t["studio"])
+        s._res = None
+        return [{k: f[k] for k in ("kind", "part", "c", "n", "planar", "key", "label")} for f in s.face_refs(part, faces)]
+    if not instance:
+        raise AgentError("This simulation studies an assembly: give instance (see get_assembly) and faces")
+    inst = find_inst(asm, instance)
+    M = solve_assembly(asm)[inst["id"]]
+    ps = Session(host, {"document": s.doc_name, "part_studio": inst["studio"]})
+    out = []
+    for f in ps.face_refs(inst["part"], faces):
+        c = [sum(M[r][k] * f["c"][k] for k in range(3)) + M[r][3] for r in range(3)]
+        n = [sum(M[r][k] * f["n"][k] for k in range(3)) for r in range(3)]
+        idx = f["key"].split("|")[-1]
+        out.append({"kind": "face", "part": inst["part"], "inst": inst["id"], "c": c, "n": n, "planar": f.get("planar"),
+                    "key": "f|%s|%s" % (inst["id"], idx), "label": "Face of " + inst["name"]})
+    return out
 
 
 @tool("add_simulation_load", "Add a support or load to a structural simulation. type fixed (faces held in place), force (N, total, shared over the faces), "
       "pressure (MPa, pushes on the faces), gravity (in g, whole part).",
       {"simulation": SIM, "type": {"type": "string", "enum": ["fixed", "force", "pressure", "gravity"]}, "part": PART, "faces": FACES,
        "value": {"type": "number"}, "direction": {"type": "string", "description": "force: 'normal' (push, default) | '-normal' (pull) | 'x'|'-x'|'y'|'-y'|'z'|'-z'. gravity: default '-z'."},
+       "instance": {"type": "string", "description": "For assembly simulations: the instance whose faces you select"},
        "name": {"type": "string"}}, ["type"])
 def t_add_load(host, a):
     s = Session(host, a)
     sim_t = find_sim(s, a.get("simulation"))
-    s.studio = next(t for t in s.doc["tabs"] if t["id"] == sim_t["studio"])
-    s._res = None
     typ = a["type"]
     L = {"id": uid("L"), "type": typ, "name": a.get("name") or "", "faces": [],
          "value": float(a.get("value", 1 if typ == "gravity" else 0)), "direction": a.get("direction") or ("-z" if typ == "gravity" else "normal")}
     if typ != "gravity":
         if a.get("faces") is None:
             raise AgentError("faces is required for %s" % typ)
-        L["faces"] = [{k: f[k] for k in ("kind", "part", "c", "n", "planar", "key", "label")} for f in s.face_refs(a.get("part"), a["faces"])]
+        L["faces"] = sim_face_refs(host, s, sim_t, a.get("part"), a["faces"], a.get("instance"))
         if typ != "fixed" and "value" not in a:
             raise AgentError("value is required (N for force, MPa for pressure)")
     sim_t["loads"].append(L)
@@ -1241,13 +1285,22 @@ def t_add_load(host, a):
 def t_update_sim(host, a):
     s = Session(host, a)
     t = find_sim(s, a.get("simulation"))
+    alias = {"part_materials": "partMaterials", "custom_material": "customMaterial", "element_size": "elementSize"}
     for k, v in a["changes"].items():
-        if k in ("print", "fluid") and isinstance(v, dict):
-            t[k].update(v)
+        k = alias.get(k, k)
+        if k in ("print", "fluid", "customMaterial") and isinstance(v, dict):
+            t[k] = dict(t.get(k) or {}, **v)
+        elif k == "partMaterials":
+            t[k] = dict(t.get(k) or {}, **resolve_part_materials(s, t, v))
+        elif k == "assembly":
+            t[k] = find_asm(s, v)["id"] if v else None
+            t["parts"], t["loads"], t["partMaterials"] = None, [], {}
+        elif k == "material":
+            t[k] = str(v).upper()
         elif k not in ("id", "type"):
             t[k] = v
     s.save()
-    return {k: t[k] for k in ("name", "kind", "material", "print", "mesh", "fluid") if k in t}
+    return {k: t[k] for k in ("name", "kind", "assembly", "material", "partMaterials", "customMaterial", "elementSize", "print", "mesh", "fluid") if k in t}
 
 
 @tool("run_simulation", "Run a simulation and return the results summary (structural: lowest safety factor and what governs it, max stress MPa, "
@@ -1945,12 +1998,34 @@ def t_slicer(host, a):
 
 # ======================================================================== simulation: full access
 def sim_req(s, t):
+    base = {"kind": t["kind"], "parts": t.get("parts"), "material": t.get("material"), "print": t.get("print"),
+            "loads": [L for L in t.get("loads", []) if not L.get("suppressed")], "mesh": t.get("mesh"), "fluid": t.get("fluid"),
+            "partMaterials": t.get("partMaterials") or None, "customMaterial": t.get("customMaterial") or None,
+            "elementSize": t.get("elementSize") or None}
+    asm = next((x for x in s.doc["tabs"] if x["id"] == t.get("assembly") and x["type"] == "assembly"), None) if t.get("assembly") else None
+    if asm is not None:
+        mats = solve_assembly(asm)
+        bodies = []
+        for i in asm["instances"]:
+            if i.get("hidden") or (t.get("parts") and i["id"] not in t["parts"]):
+                continue
+            st = next((x for x in s.doc["tabs"] if x["id"] == i["studio"]), None)
+            if st is None:
+                continue
+            M = mats[i["id"]]
+            feats = st["features"][:st["rollback"]] if st.get("rollback") is not None else st["features"]
+            bodies.append({"features": feats, "part": i["part"], "name": i["name"], "matrix": [M[r][c] for c in range(4) for r in range(4)],
+                           "material": (t.get("partMaterials") or {}).get(i["id"]) or t.get("material")})
+        if not bodies:
+            raise AgentError("The simulation's assembly has no instances to simulate")
+        base["bodies"] = bodies
+        return base
     st = next((x for x in s.doc["tabs"] if x["id"] == t["studio"]), None)
     if st is None:
         raise AgentError("The simulation's Part Studio no longer exists")
-    feats = st["features"][:st["rollback"]] if st.get("rollback") is not None else st["features"]
-    return {"kind": t["kind"], "features": feats, "parts": t.get("parts"), "material": t.get("material"), "print": t.get("print"),
-            "loads": [L for L in t.get("loads", []) if not L.get("suppressed")], "mesh": t.get("mesh"), "fluid": t.get("fluid")}
+    base["features"] = st["features"][:st["rollback"]] if st.get("rollback") is not None else st["features"]
+    base["partNames"] = dict(st.get("partNames") or {})
+    return base
 
 
 def sim_sig(req):
@@ -1973,8 +2048,10 @@ def sim_sig(req):
             ents = sketch_to_entities(f["sketch"]) if f.get("sketch") else f.get("entities", [])
             g["entities"] = [{k: rnd(v) for k, v in e.items() if k != "id"} for e in ents]
         return g
-    body = {k: v for k, v in req.items() if not k.startswith("_")}
-    body["features"] = [geo(f) for f in req.get("features", [])]
+    body = {k: v for k, v in req.items() if not k.startswith("_") and k != "partNames"}
+    body["features"] = [geo(f) for f in req.get("features") or []]
+    if req.get("bodies"):
+        body["bodies"] = [dict(b, features=[geo(f) for f in b["features"]], matrix=[round(v, 5) for v in b["matrix"]]) for b in req["bodies"]]
     return hashlib.sha1(json.dumps(body, sort_keys=True, default=str).encode()).hexdigest()[:16]
 
 
@@ -2002,8 +2079,11 @@ def t_getsim(host, a):
         return {"simulations": [{"name": t["name"], "id": t["id"], "kind": t["kind"]} for t in sims]}
     t = find_sim(s, a.get("simulation"))
     st = next((x for x in s.doc["tabs"] if x["id"] == t["studio"]), None)
-    out = {"name": t["name"], "id": t["id"], "kind": t["kind"], "part_studio": st["name"] if st else None,
-           "parts": t.get("parts") or "all", "material": t.get("material"), "mesh": t.get("mesh")}
+    asm = next((x for x in s.doc["tabs"] if x["id"] == t.get("assembly")), None) if t.get("assembly") else None
+    out = {"name": t["name"], "id": t["id"], "kind": t["kind"], "part_studio": st["name"] if st and not asm else None,
+           "assembly": asm["name"] if asm else None, "parts": t.get("parts") or "all", "material": t.get("material"),
+           "part_materials": t.get("partMaterials") or {}, "custom_material": t.get("customMaterial"), "element_size": t.get("elementSize"),
+           "mesh": t.get("mesh")}
     if t["kind"] == "structural":
         out["print"] = t.get("print")
         out["loads"] = [describe_load(i, L) for i, L in enumerate(t.get("loads", []))]
@@ -2022,7 +2102,7 @@ def t_getsim(host, a):
 @tool("edit_simulation_load", "Change, suppress or delete one load/support of a structural simulation (by index, id or name). "
       "changes may include value, direction, name, suppressed, and faces (a face selector, with part).",
       {"simulation": SIM, "load": {"description": "Index, id or name (see get_simulation)"}, "changes": {"type": "object"},
-       "part": PART, "delete": {"type": "boolean"}}, ["load"])
+       "part": PART, "instance": {"type": "string"}, "delete": {"type": "boolean"}}, ["load"])
 def t_editload(host, a):
     s = Session(host, a)
     t = find_sim(s, a.get("simulation"))
@@ -2032,10 +2112,8 @@ def t_editload(host, a):
     else:
         for k, v in (a.get("changes") or {}).items():
             if k == "faces":
-                s.studio = next(x for x in s.doc["tabs"] if x["id"] == t["studio"])
-                s._res = None
-                L["faces"] = [{k2: f[k2] for k2 in ("kind", "part", "c", "n", "planar", "key", "label")}
-                              for f in s.face_refs((a.get("changes") or {}).get("part", a.get("part")), v)]
+                ch = a.get("changes") or {}
+                L["faces"] = sim_face_refs(host, s, t, ch.get("part", a.get("part")), v, ch.get("instance", a.get("instance")))
             elif k in ("value", "direction", "name", "suppressed", "type"):
                 L[k] = float(v) if k == "value" else v
     s.save()
@@ -2095,7 +2173,7 @@ def t_simres(host, a):
     if a.get("stats"):
         st = {}
         for k, arr in fields.items():
-            if k == "mode" or not arr:
+            if k in ("mode", "body") or not arr:
                 continue
             st[k] = {"min": round(min(arr), 5), "max": round(max(arr), 5), "mean": round(sum(arr) / len(arr), 5), "unit": units.get(k)}
         if "fos" in fields and fields["fos"]:
@@ -2129,6 +2207,8 @@ def t_simres(host, a):
                 h.update(stress=fields["stress"][i], fos=fields["fos"][i], disp=fields["disp"][i])
                 if fields.get("mode"):
                     h["fos_mode"] = "layer adhesion" if fields["mode"][i] == 1 else "material"
+                if fields.get("body") and res.get("bodies"):
+                    h["part"] = res["bodies"][fields["body"][i]]
             hs.append(h)
         out["hotspots"] = {"field": fld, "unit": units.get(fld), "locations": hs}
     if a.get("probe"):
@@ -2144,7 +2224,8 @@ def t_simres(host, a):
                 d["surface"] = {"node": r3(P[i]), "distance": round(norm(sub(P[i], q)), 3)}
                 for k, arr in fields.items():
                     if arr:
-                        d["surface"][k] = arr[i] if k != "mode" else ("layer adhesion" if arr[i] == 1 else "material")
+                        d["surface"][k] = arr[i] if k not in ("mode", "body") else (
+                            ("layer adhesion" if arr[i] == 1 else "material") if k == "mode" else (res.get("bodies") or [None] * (arr[i] + 1))[arr[i]])
             if SP:
                 j = min(range(len(SP)), key=lambda k: (SP[k][0] - q[0]) ** 2 + (SP[k][1] - q[1]) ** 2 + (SP[k][2] - q[2]) ** 2)
                 d["flow"] = {"node": r3(SP[j]), "distance": round(norm(sub(SP[j], q)), 3), "speed": sl["fields"]["speed"][j]}

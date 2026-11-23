@@ -308,3 +308,9 @@ input, select { font: inherit; color: var(--text); }
 .sim-field > label { flex: 0 0 80px; }
 .dim-label.preview { pointer-events: none; opacity: .85; border-style: dashed; }
 .row .varval { color: var(--muted, #7a828c); font-size: 11px; margin-left: 4px; }
+.sim-sub { border-left: 2px solid var(--line, #e3e6ea); padding-left: 8px; margin: 4px 0 6px 4px; }
+.sim-xyz { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; width: 100%; }
+.sim-xyz input { width: 100%; min-width: 0; box-sizing: border-box; }
+.sim-parts label.check { display: flex; align-items: center; gap: 6px; justify-content: flex-start; }
+.sim-parts label.check input { width: auto; height: auto; margin: 0; flex: none; }
+.sim-expert > summary { font-weight: 600; }

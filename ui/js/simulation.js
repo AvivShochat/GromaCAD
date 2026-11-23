@@ -1,5 +1,7 @@
 // Simulation tab: structural (CalculiX, 3D-print aware) and fluid (OpenFOAM) studies of a Part Studio.
-import { app, commit, displayResult, engineFeatures, partName, regenStudio, tabById } from './state.js';
+import { app, commit, displayResult, engineFeatures, partName, regenStudio, rollbackIndex, tabById } from './state.js';
+import { solveAssembly } from './assembly.js';
+import * as THREE from 'three';
 import { refFromHit } from './dialogs.js';
 import { icons } from './icons.js';
 import { api, clone, contextMenu, el, toast, uid } from './util.js';
@@ -53,7 +55,37 @@ export function newSimTab(d, kind = 'structural') {
 // ------------------------------------------------------------ inputs signature (results go stale when it changes)
 function signature(t) {
   const st = tabById(t.studio);
-  return JSON.stringify([st && engineFeatures(st.features), t.parts, t.kind, t.material, t.print, t.loads, t.mesh, t.fluid]);
+  const as = simAssembly(t);
+  const asm = as && [as.instances, as.mates, [...new Set(as.instances.map((i) => i.studio))].map((sid) => engineFeatures(tabById(sid)?.features || []))];
+  return JSON.stringify([as ? asm : st && engineFeatures(st.features), t.parts, t.kind, t.material, t.print, t.loads, t.mesh, t.fluid,
+    t.partMaterials, t.customMaterial, t.elementSize]);
+}
+
+// A simulation can study a Part Studio or a whole Assembly (instances placed by their mates).
+export const simAssembly = (t) => (t.assembly && tabById(t.assembly)?.type === 'assembly' ? tabById(t.assembly) : null);
+
+function assemblyBodies(t, as) {
+  const { mats } = solveAssembly(as);
+  return as.instances.filter((i) => !i.hidden && (!t.parts || t.parts.includes(i.id))).map((i) => {
+    const st = tabById(i.studio);
+    return { features: engineFeatures(st.features.slice(0, rollbackIndex(st))), part: i.part, name: i.name,
+      matrix: mats.get(i.id).elements.slice(), material: t.partMaterials?.[i.id] || t.material };
+  });
+}
+
+// face hit -> load face reference in world space (assembly hits carry part coordinates)
+function worldFaceRef(hit, t) {
+  const as = simAssembly(t);
+  const d = hit.data;
+  if (!as || !d.inst) return refFromHit(hit, tabById(t.studio));
+  if (d.kind !== 'face') return null;
+  const { mats } = solveAssembly(as);
+  const M = mats.get(d.inst);
+  if (!M) return null;
+  const c = new THREE.Vector3(...d.c).applyMatrix4(M).toArray();
+  const n = new THREE.Vector3(...d.n).transformDirection(M).toArray();
+  const inst = as.instances.find((i) => i.id === d.inst);
+  return { kind: 'face', part: d.part, inst: d.inst, c, n, planar: d.planar, key: d.key, label: `Face of ${inst?.name || 'instance'}` };
 }
 export const simResultFor = (t) => results[t.id];
 export const simJobFor = (t) => jobs[t.id];
@@ -61,11 +93,22 @@ export const simJobFor = (t) => jobs[t.id];
 // ------------------------------------------------------------ viewport
 export function refreshSimViewport(t) {
   const st = tabById(t.studio);
+  const as = simAssembly(t);
+  if (as) {
+    const missing = [...new Set(as.instances.map((i) => i.studio))].filter((sid) => !app.results[sid] && tabById(sid));
+    if (missing.length) { missing.forEach((sid) => regenStudio(tabById(sid))); return; }
+    const { mats } = solveAssembly(as);
+    vp.setAssembly(as.instances.filter((i) => !t.parts || t.parts.includes(i.id)), (inst) => {
+      const p = app.results[inst.studio]?.parts?.find((x) => x.id === inst.part);
+      return p ? { data: p, color: null } : null;
+    }, mats);
+  } else {
   if (!st) { vp.setStudio(null); vp.setSimResult(null); return; }
   if (!app.results[st.id]) { regenStudio(st); return; }
   vp.setStudio(displayResult(st.id), { colors: {}, hidden: Object.fromEntries((displayResult(st.id)?.parts || [])
     .filter((p) => t.parts && !t.parts.includes(p.id)).map((p) => [p.id, true])),
     datumNames: Object.fromEntries(st.features.filter((f) => f.type === 'plane').map((f) => [f.id, { name: f.name, hidden: true }])) });
+  }
   vp.setPlanesVisible({ Top: false, Front: false, Right: false });
   const r = results[t.id];
   const showing = r && ui.showResults && !app.simDialog;
@@ -193,33 +236,69 @@ export function renderSimPanel(t, p) {
     ...[['structural', 'Strength'], ['fluid', 'Airflow']].map(([k, l]) => el('button', { class: 'seg' + (t.kind === k ? ' on' : ''),
       onclick: () => { if (t.kind !== k) set((x) => { x.kind = k; }); } }, l)));
   body.append(seg);
-  if (studios.length > 1) {
-    body.append(field('Part Studio', select(t.studio, studios.map((s) => [s.id, s.name]), (v) => set((x) => { x.studio = v; x.parts = null; x.loads = []; }))));
+  const asms = app.doc.tabs.filter((x) => x.type === 'assembly' && x.instances?.length);
+  const as = simAssembly(t);
+  if (studios.length > 1 || asms.length) {
+    body.append(field('Model', select(as ? 'A:' + as.id : 'S:' + t.studio, [...studios.map((s) => ['S:' + s.id, s.name]), ...asms.map((a) => ['A:' + a.id, `${a.name} (assembly)`])],
+      (v) => set((x) => { const [k, id] = v.split(':'); if (k === 'A') { x.assembly = id; } else { x.assembly = null; x.studio = id; } x.parts = null; x.loads = []; x.partMaterials = {}; })),
+      'Simulate a Part Studio, or an Assembly: its parts are placed by their mates and bonded where they touch, so one part can pull on another'));
   }
-  const parts = displayResult(t.studio)?.parts || [];
-  if (parts.length > 1) {
+  // the bodies in the study: parts of the Part Studio, or instances of the Assembly
+  const items = as ? as.instances.map((i) => ({ id: i.id, name: i.name })) : (displayResult(t.studio)?.parts || []).map((pt) => ({ id: pt.id, name: partName(st, pt.id) }));
+  if (items.length > 1) {
     const box = el('div', { class: 'sim-parts' });
-    for (const pt of parts) {
-      const on = !t.parts || t.parts.includes(pt.id);
+    for (const it of items) {
+      const on = !t.parts || t.parts.includes(it.id);
       box.append(el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: on, onchange: (e) => set((x) => {
-        const cur = x.parts || parts.map((q) => q.id);
-        x.parts = e.target.checked ? [...new Set([...cur, pt.id])] : cur.filter((q) => q !== pt.id);
-        if (x.parts.length === parts.length) x.parts = null;
-      }) }), partName(st, pt.id)));
+        const cur = x.parts || items.map((q) => q.id);
+        x.parts = e.target.checked ? [...new Set([...cur, it.id])] : cur.filter((q) => q !== it.id);
+        if (x.parts.length === items.length) x.parts = null;
+      }) }), it.name));
     }
-    body.append(field('Parts', box, 'Touching parts are bonded together'));
+    body.append(field(as ? 'Instances' : 'Parts', box, 'Touching parts are bonded together'));
   }
+  const inStudy = items.filter((it) => !t.parts || t.parts.includes(it.id));
   const advanced = (key, ...kids) => el('details', { class: 'sim-adv', open: !!ui[key], ontoggle: (e) => { ui[key] = e.target.open; } },
     el('summary', {}, 'More settings'), ...kids);
 
   if (t.kind === 'structural') {
     // 1. material
     const mats = catalog?.materials || [];
-    const mat = mats.find((m) => m.id === t.material);
-    const msel = el('select', { onchange: (e) => set((x) => { x.material = e.target.value; }) },
+    const mat = t.material === 'CUSTOM' ? { printed: t.customMaterial?.printed ?? (mats.find((m) => m.id === (t.customMaterial?.base || 'PLA'))?.printed) }
+      : mats.find((m) => m.id === t.material);
+    const matSelect = (val, onset, withDefault) => el('select', { onchange: (e) => onset(e.target.value) },
+      ...(withDefault ? [el('option', { value: '', selected: !val }, 'Same as above')] : []),
       ...[['3D printing', mats.filter((m) => m.printed)], ['Resin, metal, wood', mats.filter((m) => !m.printed)]].map(([g, list]) =>
-        el('optgroup', { label: g }, ...list.map((m) => el('option', { value: m.id, selected: m.id === t.material }, m.name)))));
+        el('optgroup', { label: g }, ...list.map((m) => el('option', { value: m.id, selected: m.id === val }, m.name)))),
+      el('option', { value: 'CUSTOM', selected: val === 'CUSTOM' }, 'Custom…'));
+    const msel = matSelect(t.material, (v) => set((x) => { x.material = v; if (v === 'CUSTOM') x.customMaterial ||= { base: 'PLA' }; }));
     body.append(el('div', { class: 'sim-sec' }, el('span', { class: 'step' }, '1'), 'Material'), field('Material', msel));
+    const usesCustom = t.material === 'CUSTOM' || Object.values(t.partMaterials || {}).includes('CUSTOM');
+    const kids = [];
+    if (inStudy.length > 1) {
+      kids.push(el('div', { class: 'sim-note' }, 'Material per part'));
+      for (const it of inStudy) kids.push(field(it.name, matSelect(t.partMaterials?.[it.id] || '', (v) => set((x) => {
+        x.partMaterials ||= {};
+        if (v) x.partMaterials[it.id] = v; else delete x.partMaterials[it.id];
+        if (v === 'CUSTOM') x.customMaterial ||= { base: 'PLA' };
+      }), true)));
+    }
+    if (usesCustom) {
+      const cm = t.customMaterial || { base: 'PLA' };
+      const base = mats.find((m) => m.id === cm.base) || mats[0] || {};
+      const C = (k) => (v) => set((x) => { x.customMaterial = { ...(x.customMaterial || { base: 'PLA' }), [k]: v }; });
+      kids.push(el('div', { class: 'sim-note' }, 'Custom material (blank = from the base material)'),
+        field('Based on', select(cm.base || 'PLA', mats.map((m) => [m.id, m.name]), C('base'))),
+        field('Name', el('input', { type: 'text', value: cm.name || '', placeholder: 'e.g. My CF-nylon', onchange: (e) => C('name')(e.target.value) })),
+        field('Young\'s modulus (MPa)', num(cm.E ?? base.E, C('E'), { min: 1 })),
+        field('Poisson ratio', num(cm.nu ?? base.nu, C('nu'), { min: 0, max: 0.49, step: 0.01 })),
+        field('Density (g/cm³)', num(cm.rho ?? base.rho, C('rho'), { min: 0.01, step: 0.01 })),
+        field('Strength (MPa)', num(cm.Sxy ?? base.Sxy, C('Sxy'), { min: 0.1 }), 'Tensile strength along the layers / of the bulk material'),
+        field('Layer bond strength (MPa)', num(cm.Sz ?? base.Sz, C('Sz'), { min: 0.1 }), 'Strength across the layers (3D printing)'),
+        field('Stiffness across layers', num(cm.Ez ?? base.Ez ?? 1, C('Ez'), { min: 0.1, max: 1, step: 0.05 }), 'Fraction of the modulus across the layers'),
+        el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: cm.printed ?? base.printed, onchange: (e) => C('printed')(e.target.checked) }), '3D printed (walls, infill, layers)'));
+    }
+    if (kids.length) body.append(advanced('advMat', ...kids));
 
     // 2. how it's printed: presets + orientation, details tucked away
     if (mat?.printed) {
@@ -270,7 +349,8 @@ export function renderSimPanel(t, p) {
       list.append(row);
     });
     body.append(list, advanced('advMesh',
-      field('Mesh', select(t.mesh, [['coarse', 'Coarse (fastest)'], ['medium', 'Medium'], ['fine', 'Fine (most accurate)']], (v) => set((x) => { x.mesh = v; })))));
+      field('Mesh', select(t.mesh, [['coarse', 'Coarse (fastest)'], ['medium', 'Medium'], ['fine', 'Fine (most accurate)']], (v) => set((x) => { x.mesh = v; }))),
+      field('Element size (mm)', num(t.elementSize || '', (v) => set((x) => { x.elementSize = v > 0 ? v : null; }), { min: 0, step: 0.5 }), 'Blank or 0 = automatic from the mesh setting')));
   } else {
     const fl = t.fluid;
     const F = (fn) => set((x) => fn(x.fluid));
@@ -281,7 +361,31 @@ export function renderSimPanel(t, p) {
       field('Flows toward', select(fl.direction, [['x', '+X'], ['-x', '−X'], ['y', '+Y'], ['-y', '−Y'], ['z', '+Z (upward)'], ['-z', '−Z (downward)']], (v) => F((q) => { q.direction = v; }))),
       advanced('advFluid',
         el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: fl.ground, onchange: (e) => F((q) => { q.ground = e.target.checked; }) }), 'Ground under the part (car on a road)'),
-        field('Mesh', select(fl.quality, [['coarse', 'Coarse (fastest)'], ['medium', 'Medium'], ['fine', 'Fine (most accurate)']], (v) => F((q) => { q.quality = v; })))));
+        field('Mesh', select(fl.quality, [['coarse', 'Coarse (fastest)'], ['medium', 'Medium'], ['fine', 'Fine (most accurate)']], (v) => F((q) => { q.quality = v; }))),
+        // rotating parts: propellers, fans, rotors (moving reference frame)
+        el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: !!fl.rotation, onchange: (e) => F((q) => { q.rotation = e.target.checked ? { rpm: 5000, axis: 'z' } : null; }) }), 'It spins (propeller, fan, rotor)'),
+        fl.rotation ? el('div', { class: 'sim-sub' },
+          field('Speed (rpm)', num(fl.rotation.rpm, (v) => F((q) => { q.rotation.rpm = v; }), { step: 100 }), 'Positive = counter-clockwise looking from +axis (right-hand rule)'),
+          field('Spin axis', select(fl.rotation.axis || 'z', [['x', 'X'], ['y', 'Y'], ['z', 'Z']], (v) => F((q) => { q.rotation.axis = v; }))),
+          field('Axis through (mm)', el('div', { class: 'sim-xyz' }, ...[0, 1, 2].map((k) => num(fl.rotation.origin?.[k] ?? 0, (v) => F((q) => { q.rotation.origin = [...(q.rotation.origin || [0, 0, 0])]; q.rotation.origin[k] = v; }))))),
+          field('Rotor radius (mm)', num(fl.rotation.radius || '', (v) => F((q) => { q.rotation.radius = v > 0 ? v : null; }), { min: 0 }), 'Blank = just around the part')) : '',
+        el('details', { class: 'sim-adv sim-expert', open: !!ui.advFluidExpert, ontoggle: (e) => { ui.advFluidExpert = e.target.open; } }, el('summary', {}, 'Expert'),
+          field('Angle of attack (°)', num(fl.angle_of_attack || 0, (v) => F((q) => { q.angle_of_attack = v; }), { step: 1 })),
+          field('Yaw (°)', num(fl.yaw || 0, (v) => F((q) => { q.yaw = v; }), { step: 1 })),
+          field('Turbulence model', select(fl.turbulence || 'kOmegaSST', [['kOmegaSST', 'k-ω SST (default)'], ['kEpsilon', 'k-ε'], ['realizableKE', 'Realizable k-ε'], ['laminar', 'Laminar (no turbulence)']], (v) => F((q) => { q.turbulence = v; }))),
+          field('Turbulence intensity (%)', num(fl.intensity ?? 1, (v) => F((q) => { q.intensity = v; }), { min: 0.01, step: 0.5 })),
+          field('Iterations', num(fl.iterations || '', (v) => F((q) => { q.iterations = v > 0 ? Math.round(v) : null; }), { min: 0, step: 100 }), 'Blank = from the mesh setting'),
+          field('Converged at residual', num(fl.convergence ?? 1e-4, (v) => F((q) => { q.convergence = v; }), { min: 1e-8, step: 1e-5 })),
+          field('Tunnel upstream (× part)', num(fl.upstream ?? 3, (v) => F((q) => { q.upstream = v; }), { min: 1, step: 0.5 })),
+          field('Tunnel downstream (× part)', num(fl.downstream ?? 8, (v) => F((q) => { q.downstream = v; }), { min: 2, step: 0.5 })),
+          field('Tunnel sides (× part)', num(fl.sides ?? 2.5, (v) => F((q) => { q.sides = v; }), { min: 1, step: 0.5 })),
+          field('Surface refinement', el('div', { class: 'sim-xyz' }, ...[0, 1].map((k) => num(fl.surface_level?.[k] ?? ({ coarse: [2, 3], medium: [3, 4], fine: [4, 5] }[fl.quality] || [3, 4])[k],
+            (v) => F((q) => { const cur = q.surface_level || ({ coarse: [2, 3], medium: [3, 4], fine: [4, 5] }[q.quality] || [3, 4]); q.surface_level = [...cur]; q.surface_level[k] = Math.max(0, Math.round(v)); }), { min: 0, max: 8, step: 1 }))), 'Min and max refinement level at the part'),
+          el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: fl.wake !== false, onchange: (e) => F((q) => { q.wake = e.target.checked; }) }), 'Refine the wake'),
+          field('Boundary layers', num(fl.layers || 0, (v) => F((q) => { q.layers = Math.max(0, Math.round(v)); }), { min: 0, max: 10, step: 1 })),
+          field('Density (kg/m³)', num(fl.rho || '', (v) => F((q) => { q.rho = v > 0 ? v : null; }), { min: 0 }), 'Blank = the chosen fluid'),
+          field('Kinematic viscosity (m²/s)', num(fl.nu || '', (v) => F((q) => { q.nu = v > 0 ? v : null; }), { min: 0 }), 'Blank = the chosen fluid'),
+          field('Reference area (mm²)', num(fl.ref_area || '', (v) => F((q) => { q.ref_area = v > 0 ? v : null; }), { min: 0 }), 'For Cd and Cl. Blank = frontal area estimate'))));
     if (!catalog?.tools?.openfoam) body.append(el('div', { class: 'sim-warn' }, catalog?.tools?.openfoamNote || 'OpenFOAM was not found on this computer, so airflow uses a rough preview.'));
   }
 
@@ -321,11 +425,15 @@ export function renderSimPanel(t, p) {
         el('div', { class: 'sim-note' }, s.minFos == null ? '' : s.minFos < 1 ? `Expected to fail (${s.fosMode}).` : `Governed by ${s.fosMode}.`),
         statRow('Max stress', `${fmt(s.maxStress, 2)} MPa`), statRow('Max displacement', `${fmt(s.maxDisp, 4)} mm`),
         s.printed ? statRow('Print model', s.split ? `${s.wall} mm walls + infill core` : 'averaged walls and infill') : '',
+        ...(s.parts || []).map((q) => statRow(q.name, `FoS ${fmt(q.minFos, 2)} · ${fmt(q.maxStress, 1)} MPa`)),
         statRow('Mesh', `${(s.nodes || 0).toLocaleString()} nodes · ${(s.elements || 0).toLocaleString()} elements`),
         statRow('Solve time', `${s.time} s`),
         s.approximate ? el('div', { class: 'sim-warn' }, 'Preview engine: approximate picture only. Run Strata with FreeCAD for a real analysis.') : ''));
     } else {
       body.append(el('div', { class: 'sim-summary' },
+        ...(s.rotor ? [statRow('Thrust', `${fmt(s.rotor.thrust, 3)} N`), statRow('Torque', `${fmt(s.rotor.torque * 1000, 1)} N·mm`),
+          statRow('Shaft power', `${fmt(s.rotor.power, 2)} W`), s.rotor.efficiency != null ? statRow('Efficiency', `${fmt(s.rotor.efficiency * 100, 1)} %`) : '',
+          s.rotor.figure_of_merit != null ? statRow('Figure of merit', fmt(s.rotor.figure_of_merit, 3)) : '', s.rotor.ct != null ? statRow('Ct / Cp', `${fmt(s.rotor.ct, 4)} / ${fmt(s.rotor.cp, 4)}`) : ''] : []),
         statRow('Drag', `${fmt(s.drag, 3)} N`), statRow('Lift', `${fmt(s.lift, 3)} N`), s.side != null ? statRow('Side force', `${fmt(s.side, 3)} N`) : '',
         s.cd != null ? statRow('Drag coefficient Cd', fmt(s.cd, 3)) : '', statRow('Frontal area (est.)', `${fmt(s.area, 1)} mm²`),
         s.cells ? statRow('Cells', s.cells.toLocaleString()) : '', s.iterations ? statRow('Iterations', String(s.iterations)) : '',
@@ -373,9 +481,16 @@ const pollTimers = {};
 export async function runSim(t) {
   if (jobs[t.id]?.state === 'running') return;
   const st = tabById(t.studio);
-  if (!st) { toast('Choose a Part Studio'); return; }
-  const req = { kind: t.kind, features: engineFeatures(st.features), parts: t.parts, material: t.material, print: t.print,
-    loads: t.loads.filter((L) => !L.suppressed), mesh: t.mesh, fluid: t.fluid, doc: app.docName, tab: t.id };
+  const as = simAssembly(t);
+  if (!st && !as) { toast('Choose a Part Studio or an Assembly'); return; }
+  const req = { kind: t.kind, parts: t.parts, material: t.material, print: t.print,
+    loads: t.loads.filter((L) => !L.suppressed), mesh: t.mesh, fluid: t.fluid, doc: app.docName, tab: t.id,
+    partMaterials: t.partMaterials || null, customMaterial: t.customMaterial || null, elementSize: t.elementSize || null };
+  if (as) req.bodies = assemblyBodies(t, as);
+  else {
+    req.features = engineFeatures(st.features.slice(0, rollbackIndex(st)));
+    req.partNames = Object.fromEntries((displayResult(st.id)?.parts || []).map((p) => [p.id, partName(st, p.id)]));
+  }
   if (t.kind === 'structural') {
     if (!req.loads.some((L) => L.type === 'fixed')) { toast('Add a Fixed support first'); return; }
     if (!req.loads.some((L) => L.type !== 'fixed')) { toast('Add a Force, Pressure or Gravity load'); return; }
@@ -484,7 +599,7 @@ export function openLoadDialog(t, type, index = -1) {
     ok, cancel: () => closeSimDialog(),
     acceptPick(hit) {
       if (type === 'gravity' || !hit) return;
-      const ref = refFromHit(hit, tabById(t.studio));
+      const ref = worldFaceRef(hit, t);
       if (ref?.kind !== 'face') return;
       const i = L.faces.findIndex((f) => f.key === ref.key);
       if (i >= 0) L.faces.splice(i, 1); else L.faces.push(stripRef(ref));
@@ -497,7 +612,7 @@ export function openLoadDialog(t, type, index = -1) {
   highlight();
 }
 
-const stripRef = (r) => ({ kind: 'face', part: r.part, c: r.c, n: r.n, planar: r.planar, key: r.key, label: r.label });
+const stripRef = (r) => ({ kind: 'face', part: r.part, inst: r.inst, c: r.c, n: r.n, planar: r.planar, key: r.key, label: r.label });
 
 export function closeSimDialog() {
   if (!app.simDialog) return;

@@ -8,6 +8,7 @@ material itself and the bond between layers, and reports which one governs.
 Units: mm, N, MPa (N/mm^2), tonne/mm^3, s.
 Jobs run in a background thread; the UI polls their progress and live data.
 """
+import json
 import math
 import os
 import re
@@ -240,79 +241,172 @@ def print_props(mat, pr):
 
 
 # --------------------------------------------------------------------------- structural (real engine)
+def material_of(mid, custom=None):
+    """Material constants by id; 'custom' (or overrides) from the expert settings."""
+    m = dict(MATERIALS.get(str(mid or "PLA").upper(), MATERIALS["PLA"]))
+    if custom:
+        for k in ("E", "nu", "rho", "Sxy", "Sz", "Ez"):
+            if custom.get(k) not in (None, ""):
+                m[k] = float(custom[k])
+        if "printed" in custom:
+            m["printed"] = bool(custom["printed"])
+        m["name"] = custom.get("name") or (m["name"] + " (custom)")
+    return m
+
+
+def build_bodies(engine, req):
+    """Bodies to analyse: [{name, shape, material id}]. From req['bodies'] (assembly instances placed in
+    world space, each with its own material) or from the selected parts of one Part Studio."""
+    import FreeCAD
+    out = []
+    cache = {}
+    if req.get("bodies"):
+        for b in req["bodies"]:
+            key = json.dumps(b.get("features", []), sort_keys=True)
+            with engine_lock(req):
+                if key not in cache:
+                    cache[key] = engine.Studio(b.get("features", [])).run()
+                shape = cache[key].parts.get(b.get("part"))
+            if shape is None:
+                continue
+            shape = shape.copy()
+            m = b.get("matrix")
+            if m:      # three.js Matrix4.elements (column-major)
+                shape.transformShape(FreeCAD.Matrix(m[0], m[4], m[8], m[12], m[1], m[5], m[9], m[13],
+                                                    m[2], m[6], m[10], m[14], 0, 0, 0, 1), True)
+            out.append({"name": b.get("name") or b.get("part"), "shape": shape, "material": b.get("material") or req.get("material")})
+        return out
+    with engine_lock(req):
+        st = engine.Studio(req.get("features", [])).run()
+    pm = req.get("partMaterials") or {}
+    for pid in (req.get("parts") or list(st.parts.keys())):
+        if pid in st.parts:
+            out.append({"name": (req.get("partNames") or {}).get(pid) or st.part_default_names.get(pid, pid), "shape": st.parts[pid],
+                        "material": pm.get(pid) or req.get("material")})
+    return out
+
+
 def structural(job, engine, req):
     import FreeCAD  # noqa: F401
     import Part
     gm, ccx = gmsh_exe(), ccx_exe()
     if not gm or not ccx:
         raise RuntimeError("Gmsh or CalculiX not found next to FreeCAD (%s)" % fc_bin())
-    mat = MATERIALS.get(req.get("material") or "PLA", MATERIALS["PLA"])
     pr = req.get("print") or {}
     loads = req.get("loads") or []
+    custom = req.get("customMaterial") or None
     if not any(l.get("type") == "fixed" for l in loads):
         raise RuntimeError("Add at least one Fixed support")
     if not any(l.get("type") in ("force", "pressure", "gravity") for l in loads):
         raise RuntimeError("Add a load (force, pressure or gravity)")
 
-    # 1 ---- geometry
+    # 1 ---- geometry: every body with its material; touching bodies are bonded where they touch
     job.step("Building geometry", 0.02)
-    with engine_lock(req):
-        st = engine.Studio(req.get("features", [])).run()
-    want = req.get("parts") or list(st.parts.keys())
-    shapes = [st.parts[p] for p in want if p in st.parts]
-    if not shapes:
+    bodies = build_bodies(engine, req)
+    if not bodies:
         raise RuntimeError("No parts to simulate")
-    solid = shapes[0]
-    if len(shapes) > 1:
-        solid = shapes[0].fuse(shapes[1:]).removeSplitter()   # parts that touch are bonded
-    solids = solid.Solids
-    if not solids:
-        raise RuntimeError("The part has no solid volume")
-    bb = solid.BoundBox
+    for bd in bodies:
+        if str(bd["material"]).upper() == "CUSTOM":
+            bd["mat"] = material_of((custom or {}).get("base", "PLA"), custom or {})
+        else:
+            bd["mat"] = material_of(bd["material"])
+        bd["skin"], bd["core"], bd["t"] = print_props(bd["mat"], pr)
+        bd["solids"] = list(bd["shape"].Solids)
+        if not bd["solids"]:
+            raise RuntimeError("%s has no solid volume" % bd["name"])
+    allsolids = [x for bd in bodies for x in bd["solids"]]
+    whole = allsolids[0] if len(allsolids) == 1 else Part.makeCompound(allsolids)
+    bb = whole.BoundBox
     diag = math.sqrt(bb.XLength ** 2 + bb.YLength ** 2 + bb.ZLength ** 2)
-    skin, core_props, t = print_props(mat, pr)
-    model = solid
+    if len(bodies) > 1:
+        job.say("%d bodies: %s" % (len(bodies), ", ".join("%s (%s)" % (bd["name"], bd["mat"]["name"]) for bd in bodies)))
+
+    # print walls vs infill core, per printed body
     split = False
-    if core_props is not None:
-        job.step("Modelling print walls (%.2f mm) and %d%% %s infill" % (t, int(pr.get("infill", 15)), pr.get("pattern", "gyroid")), 0.05)
-        cores = []
-        for s in solids:
+    any_print = any(bd["core"] is not None for bd in bodies)
+    for bd in bodies:
+        bd["cores"] = []
+        if bd["core"] is None:
+            continue
+        job.step("Modelling print walls (%.2f mm) and %d%% %s infill" % (bd["t"], int(pr.get("infill", 15)), pr.get("pattern", "gyroid")), 0.05)
+        for sol in bd["solids"]:
             c = None
             for join in (2, 0):
                 try:
-                    c = s.makeOffsetShape(-t, 1e-4, join=join, fill=False)
-                    if c.isValid() and c.Solids and 0 < c.Volume < s.Volume * 0.999:
+                    c = sol.makeOffsetShape(-bd["t"], 1e-4, join=join, fill=False)
+                    if c.isValid() and c.Solids and 0 < c.Volume < sol.Volume * 0.999:
                         break
                     c = None
                 except Exception:
                     c = None
             if c is not None:
-                cores.extend(c.Solids)
-        if cores:
+                bd["cores"].extend(c.Solids)
+    tools = allsolids[1:] + [c for bd in bodies for c in bd["cores"]]
+    pieces = list(allsolids)
+    if tools:
+        try:
+            frag, _ = allsolids[0].generalFuse(tools, 1e-6)
+            if frag.Solids:
+                pieces = list(frag.Solids)
+        except Exception as e:
+            job.say("Could not split the bodies cleanly (%s); bonding them as one" % e)
+            pieces = list(whole.fuse(allsolids[1:]).removeSplitter().Solids) if len(allsolids) > 1 else allsolids
+            for bd in bodies:
+                bd["cores"] = []
+
+    # label every piece: which body, wall or core
+    def inside(shape, p):
+        try:
+            return shape.isInside(p, 1e-6, True)
+        except Exception:
+            return False
+    groups = []        # [{props, printed, body}] ; group index per piece
+    gkey = {}
+    piece_group = []
+    for pc in pieces:
+        cpt = pc.CenterOfMass
+        if not inside(pc, cpt):                       # odd shapes: use a point that is surely inside
             try:
-                pieces, _ = solid.generalFuse(cores)
-                if len(pieces.Solids) >= 2:
-                    model = pieces
-                    split = True
-            except Exception as e:
-                job.say("Wall split failed (%s); using averaged print properties" % e)
-        if not split:
-            job.say("Part too thin or complex to separate walls from infill; using averaged print properties")
-            wf = min(1.0, t * solid.Area / max(solid.Volume, 1e-9))
-            skin = {k: (skin[k] * wf + core_props[k] * (1 - wf)) if k.startswith(("E", "G", "rho")) else skin[k] for k in skin}
-    core_vols = [c.Volume for c in cores] if split else []
+                v = pc.Vertexes[0].Point
+                cpt = v + (pc.CenterOfMass - v) * 0.01
+            except Exception:
+                pass
+        bi = next((i for i, bd in enumerate(bodies) if any(inside(sl, cpt) for sl in bd["solids"])), 0)
+        bd = bodies[bi]
+        is_core = bool(bd["cores"]) and any(inside(c, cpt) for c in bd["cores"])
+        if bd["core"] is not None and not bd["cores"]:
+            # not split: averaged wall/infill properties
+            if "avg" not in bd:
+                vol = sum(x.Volume for x in bd["solids"])
+                area = sum(x.Area for x in bd["solids"])
+                wf = min(1.0, bd["t"] * area / max(vol, 1e-9))
+                bd["avg"] = {k: (bd["skin"][k] * wf + bd["core"][k] * (1 - wf)) if k.startswith(("E", "G", "rho")) else bd["skin"][k] for k in bd["skin"]}
+                job.say("%s: too thin or complex to separate walls from infill; using averaged print properties" % bd["name"])
+            props, kind = bd["avg"], "print"
+        else:
+            props, kind = (bd["core"], "core") if is_core else (bd["skin"], "wall")
+            split = split or is_core
+        key = (bi, kind)
+        if key not in gkey:
+            gkey[key] = len(groups)
+            groups.append({"props": props, "printed": bool(bd["mat"].get("printed") and pr.get("enabled")), "body": bi, "kind": kind})
+        piece_group.append(gkey[key])
+    model = pieces[0] if len(pieces) == 1 else Part.makeCompound(pieces)
+    tmin = min([bd["t"] for bd in bodies if bd["t"] > 0] or [0])
 
     # 2 ---- mesh
     quality = req.get("mesh", "medium")
     size = diag / {"coarse": 14.0, "medium": 24.0, "fine": 40.0}.get(quality, 24.0)
-    if split:
-        size = min(size, max(t * 4.0, diag / 60.0))
+    if split and tmin:
+        size = min(size, max(tmin * 4.0, diag / 60.0))
     try:   # thin parts (blades, ribs): about two elements through the typical thickness
-        thin = 2.0 * solid.Volume / max(solid.Area, 1e-9)
+        thin = 2.0 * sum(x.Volume for x in allsolids) / max(sum(x.Area for x in allsolids), 1e-9)
         if thin * 3.0 < size:
             size = max(thin * 3.0, diag / 90.0)
     except Exception:
         pass
+    if req.get("elementSize"):
+        size = float(req["elementSize"])
     d = workdir("fea")
     job.live.update(folder=d, element_size=round(size, 3))
     model.exportBrep(os.path.join(d, "model.brep"))
@@ -345,24 +439,25 @@ def structural(job, engine, req):
     nodes = mesh["nodes"]
     job.live.update(nodes=len(nodes), elements=len(tets), dof=3 * len(nodes))
 
-    # wall vs core volumes
-    core_entities = set()
-    if split:
-        vol_by_ent = {}
-        for ent, el in tets:
-            vol_by_ent[ent] = vol_by_ent.get(ent, 0.0) + abs(tet_volume([nodes[i] for i in el[:4]]))
-        # the infill core is the volume that never reaches the outside surface
-        outer = set(n for f in boundary_faces(tets) for n in f[:3])
-        touch = {}
-        for ent, el in tets:
-            if ent not in touch:
-                touch[ent] = 0
-            touch[ent] += sum(1 for n in el[:4] if n in outer)
-        core_entities = set(e for e, c in touch.items() if c == 0)
-        if not core_entities or len(core_entities) == len(touch):
-            core_entities = classify_core_entities(core_vols, vol_by_ent)
-        job.live.update(core_volumes=len(core_entities))
-        job.say("Mesh: %d wall and %d infill volumes" % (len(touch) - len(core_entities), len(core_entities)))
+    # gmsh volume entity -> piece -> group, by centroid and volume
+    acc = {}
+    for ent, el in tets:
+        P = [nodes[i] for i in el[:4]]
+        v = abs(tet_volume(P))
+        a = acc.setdefault(ent, [0.0, 0.0, 0.0, 0.0])
+        a[3] += v
+        for k in range(3):
+            a[k] += v * (P[0][k] + P[1][k] + P[2][k] + P[3][k]) / 4.0
+    pinfo = [([pc.CenterOfMass.x, pc.CenterOfMass.y, pc.CenterOfMass.z], pc.Volume) for pc in pieces]
+    ent_group = {}
+    free = set(range(len(pieces)))
+    for ent, a in sorted(acc.items(), key=lambda kv: -kv[1][3]):
+        c = [a[k] / max(a[3], 1e-12) for k in range(3)]
+        cand = free or set(range(len(pieces)))
+        j = min(cand, key=lambda i: vlen(vsub(pinfo[i][0], c)) / max(diag, 1e-9) + abs(pinfo[i][1] - a[3]) / max(pinfo[i][1], a[3], 1e-9))
+        free.discard(j)
+        ent_group[ent] = piece_group[j]
+    job.live.update(volumes=len(acc), bodies=len(bodies))
 
     # 3 ---- loads -> nodes
     job.step("Applying supports and loads", 0.45)
@@ -398,16 +493,16 @@ def structural(job, engine, req):
                 dirv = load_direction(L, n)
                 F = vscale(dirv, val * A / max(area, 1e-12))  # total force spread by area
             for k in tr[3:6]:                                 # quadratic triangle: all load on mid-side nodes
-                acc = cload.setdefault(k, [0.0, 0.0, 0.0])
+                acc_f = cload.setdefault(k, [0.0, 0.0, 0.0])
                 for c in range(3):
-                    acc[c] += F[c] / 3.0
+                    acc_f[c] += F[c] / 3.0
     if not fixed_nodes:
         raise RuntimeError("Fixed support has no nodes")
 
     # 4 ---- CalculiX input
     job.step("Writing solver input", 0.5)
     ax = build_frame(pr.get("buildDir", "z") if pr else "z")
-    write_inp(os.path.join(d, "job.inp"), nodes, tets, core_entities, skin, core_props, ax, fixed_nodes, cload, grav)
+    write_inp_groups(os.path.join(d, "job.inp"), nodes, tets, ent_group, groups, ax, fixed_nodes, cload, grav)
     job.step("Solving (CalculiX, %d unknowns)" % (3 * len(nodes)), 0.55)
     env = dict(os.environ, OMP_NUM_THREADS=str(threads), CCX_NPROC_EQUATION_SOLVER=str(threads))
 
@@ -426,12 +521,127 @@ def structural(job, engine, req):
     U, S = read_frd(os.path.join(d, "job.frd"))
     if not U:
         raise RuntimeError("CalculiX produced no results (see %s)" % d)
-    res = post(nodes, tets, core_entities, U, S, skin, core_props, ax)
-    res["summary"].update(material=mat["name"], printed=bool(core_props is not None), wall=round(t, 3) if core_props else None,
-                          split=split, nodes=len(nodes), elements=len(tets), elementSize=round(size, 3),
+    res = post_groups(nodes, tets, ent_group, groups, U, S, ax, [bd["name"] for bd in bodies])
+    mats = list(dict.fromkeys(bd["mat"]["name"] for bd in bodies))
+    res["summary"].update(material=", ".join(mats), printed=any_print, wall=round(tmin, 3) if any_print else None,
+                          split=split, nodes=len(nodes), elements=len(tets), elementSize=round(size, 3), bodies=len(bodies),
                           time=round(time.time() - job.t0, 1))
-    job.live.update(res["summary"])
+    job.live.update({k: v for k, v in res["summary"].items() if k != "parts"})
     return res
+
+
+def write_inp_groups(path, nodes, tets, ent_group, groups, ax, fixed, cload, grav):
+    x, y, _ = ax
+    with open(path, "w") as fh:
+        w = fh.write
+        w("** Strata structural analysis\n*NODE, NSET=NALL\n")
+        for i, p in nodes.items():
+            w("%d,%.9g,%.9g,%.9g\n" % (i, p[0], p[1], p[2]))
+        els = {}
+        for k, (ent, conn) in enumerate(tets, 1):
+            els.setdefault(ent_group.get(ent, 0), []).append((k, conn))
+        for gi, lst in els.items():
+            w("*ELEMENT, TYPE=C3D10, ELSET=EG%d\n" % gi)
+            for k, conn in lst:
+                w("%d,%s\n" % (k, ",".join(str(c) for c in conn)))
+        w("*ELSET, ELSET=EALL\n")
+        for gi in els:
+            w("EG%d\n" % gi)
+        w("*ORIENTATION, NAME=BUILD, SYSTEM=RECTANGULAR\n%.9g,%.9g,%.9g,%.9g,%.9g,%.9g\n" % tuple(x + y))
+        for gi in els:
+            props = groups[gi]["props"]
+            w("*MATERIAL, NAME=MG%d\n*ELASTIC, TYPE=ENGINEERING CONSTANTS\n" % gi)
+            w("%.6g,%.6g,%.6g,%.6g,%.6g,%.6g,%.6g,%.6g\n%.6g\n" % (props["E1"], props["E2"], props["E3"], props["nu12"], props["nu13"],
+                                                             props["nu23"], props["G12"], props["G13"], props["G23"]))
+            w("*DENSITY\n%.6g\n" % (props["rho"] * 1e-9))
+            w("*SOLID SECTION, ELSET=EG%d, MATERIAL=MG%d, ORIENTATION=BUILD\n" % (gi, gi))
+        w("*NSET, NSET=NFIX\n")
+        fl = sorted(fixed)
+        for i in range(0, len(fl), 12):
+            w(",".join(str(v) for v in fl[i:i + 12]) + "\n")
+        w("*BOUNDARY\nNFIX,1,3\n")
+        w("*STEP\n*STATIC\n")
+        if cload:
+            w("*CLOAD\n")
+            for nid, F in cload.items():
+                for c in range(3):
+                    if abs(F[c]) > 1e-14:
+                        w("%d,%d,%.9g\n" % (nid, c + 1, F[c]))
+        if grav:
+            g, dv = grav
+            w("*DLOAD\nEALL,GRAV,%.9g,%.9g,%.9g,%.9g\n" % (g, dv[0], dv[1], dv[2]))
+        w("*NODE FILE\nU\n*EL FILE\nS\n*NODE PRINT, NSET=NFIX, TOTALS=ONLY\nRF\n*END STEP\n")
+
+
+def post_groups(nodes, tets, ent_group, groups, U, S, ax, body_names):
+    node_groups = {}
+    for ent, c in tets:
+        gi = ent_group.get(ent, 0)
+        for n in c:
+            node_groups.setdefault(n, set()).add(gi)
+    faces = boundary_faces(tets)
+    used = {}
+    verts, disp = [], []
+    for f in faces:
+        for nid in f:
+            if nid not in used:
+                used[nid] = len(used)
+    order = sorted(used, key=lambda k: used[k])
+    vm, fos, mode, um, body = [], [], [], [], []
+    for nid in order:
+        p = nodes[nid]
+        verts.extend(p)
+        u = (U.get(nid) or [0, 0, 0])[:3]
+        disp.extend(u)
+        um.append(vlen(u))
+        s = S.get(nid) or [0] * 6
+        vm.append(von_mises(s))
+        gs = node_groups.get(nid) or {0}
+        # a node on the outside belongs to the wall when it touches both; at a joint, the weaker side counts
+        walls = [g for g in gs if groups[g]["kind"] != "core"] or list(gs)
+        best = (1e9, 0, walls[0])
+        for g in walls:
+            G = groups[g]
+            printed = G["printed"] or G["props"]["E3"] < G["props"]["E1"]
+            f, m = safety(s, G["props"], ax, printed)
+            if f < best[0]:
+                best = (f, m, g)
+        fos.append(min(best[0], 1e3))
+        mode.append(best[1])
+        body.append(groups[best[2]]["body"])
+    tris = []
+    for f in faces:
+        a, b, c, ab, bc, ca = (used[n] for n in f)
+        tris.extend([a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca])
+    all_vm = max((von_mises(s) for s in S.values()), default=0.0)
+    i_fos = min(range(len(fos)), key=lambda i: fos[i]) if fos else 0
+    i_vm = max(range(len(vm)), key=lambda i: vm[i]) if vm else 0
+    i_u = max(range(len(um)), key=lambda i: um[i]) if um else 0
+    pt = lambda i: [round(v, 3) for v in verts[3 * i:3 * i + 3]]
+    r = lambda arr, nd: [round(v, nd) for v in arr]
+    summary = {
+        "maxStress": round(max(vm, default=0.0), 3), "maxStressAt": pt(i_vm), "maxStressInside": round(all_vm, 3),
+        "maxDisp": round(max(um, default=0.0), 5), "maxDispAt": pt(i_u),
+        "minFos": round(fos[i_fos], 3) if fos else None, "minFosAt": pt(i_fos),
+        "fosMode": "layer adhesion" if mode and mode[i_fos] == 1 else "material strength",
+    }
+    if len(body_names) > 1:
+        per = []
+        for bi, nm in enumerate(body_names):
+            idx = [i for i in range(len(body)) if body[i] == bi]
+            if not idx:
+                continue
+            j = min(idx, key=lambda i: fos[i])
+            per.append({"name": nm, "minFos": round(fos[j], 3), "minFosAt": pt(j), "maxStress": round(max(vm[i] for i in idx), 3),
+                        "maxDisp": round(max(um[i] for i in idx), 5), "fosMode": "layer adhesion" if mode[j] == 1 else "material strength"})
+        summary["parts"] = per
+        summary["weakest"] = min(per, key=lambda x: x["minFos"])["name"] if per else None
+    out = {"kind": "structural", "verts": r(verts, 4), "tris": tris, "disp": r(disp, 6),
+           "fields": {"stress": r(vm, 4), "disp": r(um, 6), "fos": r(fos, 3), "mode": mode}, "summary": summary}
+    if len(body_names) > 1:
+        out["fields"]["body"] = body
+        out["bodies"] = body_names
+    return out
 
 
 def engine_lock(req):
@@ -737,11 +947,32 @@ def post(nodes, tets, core_ents, U, S, skin, core, ax):
 
 
 # --------------------------------------------------------------------------- mock (no FreeCAD): plausible preview fields
-def structural_mock(job, engine, req):
-    job.step("Preview engine: approximate result (install FreeCAD for real analysis)", 0.1)
+def mock_parts(engine, req):
+    """Preview engine: tessellated parts, assembly bodies placed in world space."""
+    if req.get("bodies"):
+        out = []
+        for b in req["bodies"]:
+            with engine_lock(req):
+                res = engine.regenerate(b.get("features", []), None)
+            p = next((x for x in res["parts"] if x["id"] == b.get("part")), None)
+            if p is None:
+                continue
+            m = b.get("matrix") or [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+            v = p["verts"]
+            nv = []
+            for i in range(0, len(v), 3):
+                x, y, z = v[i:i + 3]
+                nv += [m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]]
+            out.append(dict(p, verts=nv))
+        return out
     with engine_lock(req):
         res = engine.regenerate(req.get("features", []), None)
-    parts = [p for p in res["parts"] if not req.get("parts") or p["id"] in req["parts"]]
+    return [p for p in res["parts"] if not req.get("parts") or p["id"] in req["parts"]]
+
+
+def structural_mock(job, engine, req):
+    job.step("Preview engine: approximate result (install FreeCAD for real analysis)", 0.1)
+    parts = mock_parts(engine, req)
     if not parts:
         raise RuntimeError("No parts to simulate")
     loads = req.get("loads") or []
@@ -837,11 +1068,15 @@ def native_runs(inst):
             proc = None
         f = Foam(J(), inst, tempfile.gettempdir())
         try:
-            r = subprocess.run([os.path.join(inst["bin"], "blockMesh.exe"), "-help"], capture_output=True, env=f.env, timeout=30,
-                               creationflags=0x08000000)
-            _NATIVE_OK[key] = r.returncode == 0
-            if r.returncode & 0xFFFFFFFF == 0xC0E90002:
-                BLOCKED[key] = "Windows Smart App Control blocks the OpenFOAM Windows programs on this PC"
+            _NATIVE_OK[key] = True
+            for app in ("blockMesh", "snappyHexMesh", "simpleFoam"):   # Smart App Control may block some and not others
+                r = subprocess.run([os.path.join(inst["bin"], app + ".exe"), "-help"], capture_output=True, env=f.env, timeout=30,
+                                   creationflags=0x08000000)
+                if r.returncode != 0:
+                    _NATIVE_OK[key] = False
+                    if r.returncode & 0xFFFFFFFF == 0xC0E90002:
+                        BLOCKED[key] = "Windows Smart App Control blocks the OpenFOAM Windows programs on this PC"
+                    break
         except Exception as e:
             _NATIVE_OK[key] = False
             BLOCKED[key] = str(e)
@@ -883,7 +1118,16 @@ class Foam:
             exe = os.path.join(self.inst["bin"], app + ".exe")
             if not os.path.exists(exe):
                 exe = os.path.join(self.inst["bin"], app)
-            return self.job.run_proc([exe, "-case", self.case] + list(args), self.case, on_line, env=self.env)
+            try:
+                return self.job.run_proc([exe, "-case", self.case] + list(args), self.case, on_line, env=self.env)
+            except OSError as e:
+                if getattr(e, "winerror", None) in (4551, 1260, 225) or "Application Control" in str(e):
+                    raise FoamBlocked("%s: %s" % (app, e))
+                raise
+            except RuntimeError as e:
+                if "3236495362" in str(e) or "0xC0E90002" in str(e).upper() or "-1058471934" in str(e):
+                    raise FoamBlocked("%s: %s" % (app, e))
+                raise
         # WM_MPLIB=dummy: serial runs need no MPI installed
         cmd = "source %s WM_MPLIB=dummy >/dev/null 2>&1; cd '%s' && %s %s" % (self.inst["bashrc"], wsl_path(self.case), app, " ".join(args))
         return self.job.run_proc(["wsl", "-e", "bash", "-lc", cmd], self.case, on_line)
@@ -927,36 +1171,108 @@ def vec(v):
     return "(%.9g %.9g %.9g)" % tuple(v)
 
 
+FLUID_DEFAULTS = {
+    "medium": "air", "speed": 10, "direction": "x", "ground": False, "quality": "medium",
+    # expert settings (all optional)
+    "angle_of_attack": 0.0,      # deg, tilts the flow toward the lift direction
+    "yaw": 0.0,                  # deg, tilts the flow sideways
+    "turbulence": "kOmegaSST",   # kOmegaSST | kEpsilon | realizableKE | laminar
+    "intensity": 1.0,            # turbulence intensity at the inlet, %
+    "iterations": None,          # default from quality
+    "convergence": 1e-4,         # stop when the pressure residual drops below this
+    "upstream": 3.0, "downstream": 8.0, "sides": 2.5,   # tunnel size in part lengths
+    "surface_level": None,       # [min, max] refinement levels at the part (default from quality)
+    "wake": True,                # refine the wake region
+    "layers": 0,                 # boundary-layer cells on the part
+    "rho": None, "nu": None,     # custom fluid (kg/m3, m2/s)
+    "ref_area": None,            # mm2, for Cd/Cl (default: frontal area estimate)
+    "ref_length": None,          # mm, for moment coefficients
+    "rotation": None,            # {rpm, axis: 'x'|'y'|'z'|[x,y,z], origin: [mm], radius: mm, length: mm}
+}
+
+
+def fluid_settings(fl):
+    out = dict(FLUID_DEFAULTS)
+    out.update({k: v for k, v in (fl or {}).items() if v is not None})
+    return out
+
+
+def rot_toward(d, other, deg):
+    a = math.radians(deg)
+    return unit([d[i] * math.cos(a) + other[i] * math.sin(a) for i in range(3)])
+
+
 def fluid_case(case, stl_name, bb, fl, iters):
     """Write a wind-tunnel case. bb: part bounding box in metres [x0,y0,z0,x1,y1,z1]."""
-    medium = FLUIDS.get(fl.get("medium", "air"), FLUIDS["air"])
-    U = float(fl.get("speed", 10))
-    d = unit(AXES.get(str(fl.get("direction", "x")).lower(), [1, 0, 0]))
-    ax = max(range(3), key=lambda i: abs(d[i]))
-    sgn = 1 if d[ax] > 0 else -1
+    fl = fluid_settings(fl)
+    medium = dict(FLUIDS.get(fl["medium"], FLUIDS["air"]))
+    if fl.get("rho"):
+        medium["rho"] = float(fl["rho"])
+    if fl.get("nu"):
+        medium["nu"] = float(fl["nu"])
+    U = float(fl["speed"])
+    d0 = unit(AXES.get(str(fl["direction"]).lower(), [1, 0, 0]))
+    ax = max(range(3), key=lambda i: abs(d0[i]))
+    sgn = 1 if d0[ax] > 0 else -1
+    lift_dir = [0, 0, 1] if ax != 2 else [1, 0, 0]
+    side_dir = vcross(d0, lift_dir)
+    d = d0
+    if fl["angle_of_attack"]:
+        d = rot_toward(d, lift_dir, float(fl["angle_of_attack"]))
+    if fl["yaw"]:
+        d = rot_toward(d, side_dir, float(fl["yaw"]))
+    lift_dir = unit(vcross(side_dir, d))       # lift and side stay perpendicular to the actual flow
+    side_dir = unit(vcross(d, lift_dir))
     size = [bb[3] - bb[0], bb[4] - bb[1], bb[5] - bb[2]]
     L = max(size)
-    ground = bool(fl.get("ground")) and ax != 2
+    ground = bool(fl["ground"]) and ax != 2
+    up_k, down_k, side_k = float(fl["upstream"]), float(fl["downstream"]), float(fl["sides"])
     lo, hi = [0.0] * 3, [0.0] * 3
     for i in range(3):
         if i == ax:
-            up, down = 3 * L, 8 * L
-            lo[i] = bb[i] - (up if sgn > 0 else down)
-            hi[i] = bb[i + 3] + (down if sgn > 0 else up)
+            lo[i] = bb[i] - (up_k if sgn > 0 else down_k) * L
+            hi[i] = bb[i + 3] + (down_k if sgn > 0 else up_k) * L
         else:
-            lo[i] = bb[i] - 2.5 * L
-            hi[i] = bb[i + 3] + 2.5 * L
+            lo[i] = bb[i] - side_k * L
+            hi[i] = bb[i + 3] + side_k * L
     if ground:
         lo[2] = bb[2]
-        hi[2] = bb[5] + 3 * L
-    q = {"coarse": 1.0, "medium": 1.4, "fine": 2.0}.get(fl.get("quality", "medium"), 1.4)
+        hi[2] = bb[5] + (side_k + 0.5) * L
+    q = {"coarse": 1.0, "medium": 1.4, "fine": 2.0}.get(fl["quality"], 1.4)
     h = L / (3.0 * q)                    # background cell size
     n = [max(4, int(round((hi[i] - lo[i]) / h))) for i in range(3)]
-    lvl = {"coarse": (2, 3), "medium": (3, 4), "fine": (4, 5)}.get(fl.get("quality", "medium"), (3, 4))
+    lvl = tuple(int(v) for v in fl["surface_level"]) if fl.get("surface_level") else \
+        {"coarse": (2, 3), "medium": (3, 4), "fine": (4, 5)}.get(fl["quality"], (3, 4))
 
-    # faces of the box: min/max along each axis
+    # rotating zone (MRF) for propellers, fans and rotors
+    rot = fl.get("rotation") or None
+    if rot and float(rot.get("rpm") or 0) == 0:
+        rot = None
+    rinfo = None
+    if rot:
+        raxis = rot.get("axis", "z")
+        raxis = unit(AXES.get(str(raxis).lower(), [0, 0, 1]) if isinstance(raxis, str) else [float(v) for v in raxis])
+        cen_m = [(bb[i] + bb[i + 3]) / 2 for i in range(3)]
+        org = [float(v) / 1000.0 for v in rot["origin"]] if rot.get("origin") else cen_m
+        # radius: farthest part extent from the axis, plus margin
+        corners = [[bb[0 + 3 * (k & 1)], bb[1 + 3 * ((k >> 1) & 1)], bb[2 + 3 * ((k >> 2) & 1)]] for k in range(8)]
+        def rdist(p):
+            v = [p[i] - org[i] for i in range(3)]
+            t = vdot(v, raxis)
+            return math.sqrt(max(vdot(v, v) - t * t, 0.0)), t
+        R_auto = max(rdist(c)[0] for c in corners) * 1.08
+        R = float(rot["radius"]) / 1000.0 if rot.get("radius") else R_auto
+        ts = [rdist(c)[1] for c in corners]
+        half = float(rot["length"]) / 2000.0 if rot.get("length") else (max(ts) - min(ts)) / 2 * 1.3 + 0.05 * R
+        mid = (max(ts) + min(ts)) / 2 if not rot.get("length") else 0.0
+        p1 = [org[i] + raxis[i] * (mid - half) for i in range(3)]
+        p2 = [org[i] + raxis[i] * (mid + half) for i in range(3)]
+        omega = float(rot["rpm"]) * 2 * math.pi / 60.0
+        rinfo = {"axis": raxis, "origin": org, "omega": omega, "radius": R, "rpm": float(rot["rpm"]), "part_radius": R_auto / 1.08}
+        L = max(L, 2 * R)
+
     names = {}
-    for i, axn in enumerate("xyz"):
+    for i in range(3):
         names[(i, 0)] = names[(i, 1)] = "sides"
     names[(ax, 0 if sgn > 0 else 1)] = "inlet"
     names[(ax, 1 if sgn > 0 else 0)] = "outlet"
@@ -975,36 +1291,48 @@ def fluid_case(case, stl_name, bb, fl, iters):
               "scale 1;\nvertices\n(\n%s);\nblocks\n(\n    hex (0 1 2 3 4 5 6 7) (%d %d %d) simpleGrading (1 1 1)\n);\nboundary\n(\n%s);\n"
               % ("".join("    %s\n" % vec(v) for v in V), n[0], n[1], n[2], bnd))
     cen = [(bb[i] + bb[i + 3]) / 2 for i in range(3)]
-    inside = list(cen)                    # a point in the fluid, upstream of the part
-    inside[ax] = (bb[ax] - 1.5 * L) if sgn > 0 else (bb[ax + 3] + 1.5 * L)
-    inside = [v + 1.234e-4 * L for v in inside]
-    wlo = [bb[i] - 0.4 * L for i in range(3)]
-    whi = [bb[i + 3] + 0.4 * L for i in range(3)]
+    inside = list(cen)                    # a point in the fluid, upstream of the part (and outside any rotor)
+    reach = max(1.5 * max(size), (rinfo["radius"] * 1.5) if rinfo else 0)
+    inside[ax] = (bb[ax] - reach) if sgn > 0 else (bb[ax + 3] + reach)
+    inside[ax] = min(max(inside[ax], lo[ax] + 0.1 * h), hi[ax] - 0.1 * h)
+    inside = [v + 1.234e-4 * max(size) for v in inside]
+    Ls = max(size)
+    wlo = [bb[i] - 0.4 * Ls for i in range(3)]
+    whi = [bb[i + 3] + 0.4 * Ls for i in range(3)]
     if sgn > 0:
-        whi[ax] = bb[ax + 3] + 2.5 * L
+        whi[ax] = bb[ax + 3] + 2.5 * Ls
     else:
-        wlo[ax] = bb[ax] - 2.5 * L
+        wlo[ax] = bb[ax] - 2.5 * Ls
     if ground:
         wlo[2] = lo[2]
+    geom = '    part { type triSurfaceMesh; file "%s"; }\n' % stl_name
+    surfs = "part { level (%d %d); patchInfo { type wall; } }" % lvl
+    regions = ""
+    if fl["wake"]:
+        geom += "    wake { type searchableBox; min %s; max %s; }\n" % (vec(wlo), vec(whi))
+        regions += "wake { mode inside; levels ((1E15 %d)); } " % max(1, lvl[0] - 1)
+    if rinfo:
+        geom += "    rotor { type searchableCylinder; point1 %s; point2 %s; radius %.9g; }\n" % (vec(p1), vec(p2), rinfo["radius"])
+        surfs += " rotor { level (%d %d); faceZone rotor; cellZone rotor; cellZoneInside inside; }" % (max(1, lvl[0] - 1), max(1, lvl[0] - 1))
+        regions += "rotor { mode inside; levels ((1E15 %d)); } " % max(1, lvl[0] - 1)
+    nl = int(fl.get("layers") or 0)
     foam_file(case, "system/snappyHexMeshDict", "dictionary", """castellatedMesh true;
 snap true;
-addLayers false;
+addLayers %s;
 geometry
 {
-    part { type triSurfaceMesh; file "%s"; }
-    wake { type searchableBox; min %s; max %s; }
-}
+%s}
 castellatedMeshControls
 {
-    maxLocalCells 2000000;
-    maxGlobalCells 6000000;
+    maxLocalCells 3000000;
+    maxGlobalCells 8000000;
     minRefinementCells 10;
     maxLoadUnbalance 0.10;
     nCellsBetweenLevels 3;
     features ();
-    refinementSurfaces { part { level (%d %d); patchInfo { type wall; } } }
+    refinementSurfaces { %s }
     resolveFeatureAngle 30;
-    refinementRegions { wake { mode inside; levels ((1E15 %d)); } }
+    refinementRegions { %s}
     locationInMesh %s;
     allowFreeStandingZoneFaces true;
 }
@@ -1021,8 +1349,8 @@ snapControls
 }
 addLayersControls
 {
-    relativeSizes true; layers {} expansionRatio 1.0; finalLayerThickness 0.3; minThickness 0.1;
-    nGrow 0; featureAngle 60; nRelaxIter 3; nSmoothSurfaceNormals 1; nSmoothNormals 3; nSmoothThickness 10;
+    relativeSizes true; layers { part { nSurfaceLayers %d; } } expansionRatio 1.2; finalLayerThickness 0.4; minThickness 0.1;
+    nGrow 0; featureAngle 120; nRelaxIter 3; nSmoothSurfaceNormals 1; nSmoothNormals 3; nSmoothThickness 10;
     maxFaceThicknessRatio 0.5; maxThicknessToMedialRatio 0.3; minMedialAxisAngle 90; nBufferCellsNoExtrude 0; nLayerIter 50;
 }
 meshQualityControls
@@ -1032,15 +1360,19 @@ meshQualityControls
     nSmoothScale 4; errorReduction 0.75;
 }
 mergeTolerance 1e-6;
-""" % (stl_name, vec(wlo), vec(whi), lvl[0], lvl[1], max(1, lvl[0] - 1), vec(inside)))
+""" % ("true" if nl > 0 else "false", geom, surfs, regions, vec(inside), nl))
 
     Uv = vscale(d, U)
     nu = medium["nu"]
-    I, ls = 0.01, 0.07 * L
-    k = 1.5 * (U * I) ** 2
-    om = math.sqrt(k) / (0.09 ** 0.25 * ls) if k > 0 else 1.0
+    Uref = max(U, (abs(rinfo["omega"]) * rinfo["radius"] * 0.2) if rinfo else 0.0, 0.5)
+    I, ls = max(float(fl["intensity"]), 0.01) / 100.0, 0.07 * L
+    k = 1.5 * (Uref * I) ** 2
+    om = math.sqrt(k) / (0.09 ** 0.25 * ls)
+    eps = 0.09 ** 0.75 * k ** 1.5 / ls
+    model = str(fl["turbulence"])
+    laminar = model == "laminar"
     gnd_U = "        ground { type fixedValue; value uniform %s; }\n" % vec(Uv) if ground else ""
-    gnd = lambda s: "        ground { %s }\n" % s if ground else ""
+    gnd = lambda s_: "        ground { %s }\n" % s_ if ground else ""
     common = "        sides { type slip; }\n"
     foam_file(case, "0/U", "volVectorField", "dimensions [0 1 -1 0 0 0 0];\ninternalField uniform %s;\nboundaryField\n{\n"
               "        inlet { type fixedValue; value uniform %s; }\n        outlet { type inletOutlet; inletValue uniform (0 0 0); value uniform %s; }\n"
@@ -1048,20 +1380,29 @@ mergeTolerance 1e-6;
     foam_file(case, "0/p", "volScalarField", "dimensions [0 2 -2 0 0 0 0];\ninternalField uniform 0;\nboundaryField\n{\n"
               "        inlet { type zeroGradient; }\n        outlet { type fixedValue; value uniform 0; }\n        sides { type slip; }\n"
               "        part { type zeroGradient; }\n%s}\n" % gnd("type zeroGradient;"))
-    for fname, val, wall in (("k", k, "kqRWallFunction"), ("omega", om, "omegaWallFunction")):
+    for fname, val, wall, dims in (("k", k, "kqRWallFunction", "[0 2 -2 0 0 0 0]"), ("omega", om, "omegaWallFunction", "[0 0 -1 0 0 0 0]"),
+                                   ("epsilon", eps, "epsilonWallFunction", "[0 2 -3 0 0 0 0]")):
         foam_file(case, "0/" + fname, "volScalarField", "dimensions %s;\ninternalField uniform %.6g;\nboundaryField\n{\n"
                   "        inlet { type fixedValue; value uniform %.6g; }\n        outlet { type inletOutlet; inletValue uniform %.6g; value uniform %.6g; }\n"
                   "        sides { type slip; }\n        part { type %s; value uniform %.6g; }\n%s}\n"
-                  % ("[0 2 -2 0 0 0 0]" if fname == "k" else "[0 0 -1 0 0 0 0]", val, val, val, val, wall, val, gnd("type %s; value uniform %.6g;" % (wall, val))))
+                  % (dims, val, val, val, val, wall, val, gnd("type %s; value uniform %.6g;" % (wall, val))))
+    nutw = "nutUSpaldingWallFunction" if model == "kOmegaSST" else "nutkWallFunction"
     foam_file(case, "0/nut", "volScalarField", "dimensions [0 2 -1 0 0 0 0];\ninternalField uniform 0;\nboundaryField\n{\n"
               "        inlet { type calculated; value uniform 0; }\n        outlet { type calculated; value uniform 0; }\n        sides { type calculated; value uniform 0; }\n"
-              "        part { type nutUSpaldingWallFunction; value uniform 0; }\n%s}\n" % gnd("type nutUSpaldingWallFunction; value uniform 0;"))
+              "        part { type %s; value uniform 0; }\n%s}\n" % (nutw, gnd("type %s; value uniform 0;" % nutw)))
     foam_file(case, "constant/transportProperties", "dictionary", "transportModel Newtonian;\nnu %.6g;\n" % nu)
-    foam_file(case, "constant/turbulenceProperties", "dictionary", "simulationType RAS;\nRAS { RASModel kOmegaSST; turbulence on; printCoeffs off; }\n")
-    foam_file(case, "constant/momentumTransport", "dictionary", "simulationType RAS;\nRAS { model kOmegaSST; turbulence on; printCoeffs off; }\n")
-    lift_dir = [0, 0, 1] if ax != 2 else [1, 0, 0]
-    side_dir = vcross(d, lift_dir)
+    if laminar:
+        foam_file(case, "constant/turbulenceProperties", "dictionary", "simulationType laminar;\n")
+        foam_file(case, "constant/momentumTransport", "dictionary", "simulationType laminar;\n")
+    else:
+        foam_file(case, "constant/turbulenceProperties", "dictionary", "simulationType RAS;\nRAS { RASModel %s; turbulence on; printCoeffs off; }\n" % model)
+        foam_file(case, "constant/momentumTransport", "dictionary", "simulationType RAS;\nRAS { model %s; turbulence on; printCoeffs off; }\n" % model)
+    if rinfo:
+        foam_file(case, "constant/MRFProperties", "dictionary",
+                  "MRF1\n{\n    cellZone rotor;\n    active yes;\n    nonRotatingPatches ();\n    origin %s;\n    axis %s;\n    omega %.9g;\n}\n"
+                  % (vec(rinfo["origin"]), vec(rinfo["axis"]), rinfo["omega"]))
     cut_n = side_dir
+    cofr = rinfo["origin"] if rinfo else cen
     foam_file(case, "system/controlDict", "dictionary", """application simpleFoam;
 startFrom latestTime;
 startTime 0;
@@ -1105,7 +1446,7 @@ functions
         }
     }
 }
-""" % (iters, iters, medium["rho"], vec(cen), vec(cen), vec(cut_n)))
+""" % (iters, iters, medium["rho"], vec(cofr), vec(cen), vec(cut_n)))
     foam_file(case, "system/fvSchemes", "dictionary", """ddtSchemes { default steadyState; }
 gradSchemes { default Gauss linear; grad(U) cellLimited Gauss linear 1; }
 divSchemes
@@ -1114,6 +1455,7 @@ divSchemes
     div(phi,U) bounded Gauss linearUpwindV grad(U);
     div(phi,k) bounded Gauss upwind;
     div(phi,omega) bounded Gauss upwind;
+    div(phi,epsilon) bounded Gauss upwind;
     div((nuEff*dev2(T(grad(U))))) Gauss linear;
 }
 laplacianSchemes { default Gauss linear limited corrected 0.5; }
@@ -1121,20 +1463,22 @@ interpolationSchemes { default linear; }
 snGradSchemes { default limited corrected 0.5; }
 wallDist { method meshWave; }
 """)
+    conv = float(fl["convergence"])
     foam_file(case, "system/fvSolution", "dictionary", """solvers
 {
     p { solver GAMG; smoother GaussSeidel; tolerance 1e-7; relTol 0.05; }
-    "(U|k|omega)" { solver smoothSolver; smoother symGaussSeidel; tolerance 1e-8; relTol 0.1; }
+    "(U|k|omega|epsilon)" { solver smoothSolver; smoother symGaussSeidel; tolerance 1e-8; relTol 0.1; }
 }
 SIMPLE
 {
     nNonOrthogonalCorrectors 0;
     consistent yes;
-    residualControl { p 1e-4; U 1e-5; "(k|omega)" 1e-5; }
+    residualControl { p %.3g; U %.3g; "(k|omega|epsilon)" %.3g; }
 }
-relaxationFactors { equations { U 0.9; ".*" 0.7; } fields { p 0.9; } }
-""")
-    return {"U": U, "d": d, "lift": lift_dir, "side": side_dir, "rho": medium["rho"], "L": L, "ax": ax}
+relaxationFactors { equations { U %s; ".*" 0.7; } fields { p 0.9; } }
+""" % (conv, conv / 10, conv / 10, "0.7" if rinfo else "0.9"))
+    return {"U": U, "d": d, "lift": lift_dir, "side": side_dir, "rho": medium["rho"], "L": L, "ax": ax, "rot": rinfo,
+            "ref_area": fl.get("ref_area"), "ref_length": fl.get("ref_length"), "cofr": cofr}
 
 
 def read_vtk_legacy(path):
@@ -1213,17 +1557,36 @@ def _cell_to_point(n, polys, ncomp, cv):
     return ncomp, [acc[i] / max(cnt[i // ncomp], 1) for i in range(len(acc))]
 
 
+class FoamBlocked(RuntimeError):
+    pass
+
+
 def fluid(job, engine, req):
+    """Airflow run. If Windows blocks the native OpenFOAM programs mid-run, switch to WSL and start over."""
+    try:
+        return _fluid(job, engine, req, None)
+    except FoamBlocked as e:
+        inst = find_openfoam()
+        if inst and inst.get("kind") == "native":
+            _NATIVE_OK[inst["bin"]] = False
+            BLOCKED[inst["bin"]] = str(e)
+        _FOAM_CACHE.update(t=0, v=None)
+        inst = find_openfoam()
+        if not inst or inst.get("kind") == "native":
+            raise RuntimeError("Windows blocked the OpenFOAM programs (%s) and no WSL install of OpenFOAM was found" % e)
+        job.say("Windows blocked the native OpenFOAM programs; running with OpenFOAM in WSL instead")
+        job.series.pop("residuals", None)
+        return _fluid(job, engine, req, inst)
+
+
+def _fluid(job, engine, req, inst=None):
     import MeshPart
-    inst = find_openfoam()
+    inst = inst or find_openfoam()
     if not inst:
         raise RuntimeError("OpenFOAM was not found. Install OpenFOAM for Windows (openfoam.com) and run again.")
     fl = req.get("fluid") or {}
     job.step("Building geometry", 0.02)
-    with engine_lock(req):
-        st = engine.Studio(req.get("features", [])).run()
-    want = req.get("parts") or list(st.parts.keys())
-    shapes = [st.parts[p] for p in want if p in st.parts]
+    shapes = [b["shape"] for b in build_bodies(engine, req)]
     if not shapes:
         raise RuntimeError("No parts to simulate")
     solid = shapes[0] if len(shapes) == 1 else shapes[0].fuse(shapes[1:]).removeSplitter()
@@ -1235,8 +1598,12 @@ def fluid(job, engine, req):
     mesh.write(os.path.join(case, "constant", "triSurface", "part.stl"))
     bbm = m.BoundBox
     bb = [bbm.XMin, bbm.YMin, bbm.ZMin, bbm.XMax, bbm.YMax, bbm.ZMax]
-    iters = {"coarse": 300, "medium": 500, "fine": 900}.get(fl.get("quality", "medium"), 500)
+    iters = int(fl.get("iterations") or {"coarse": 300, "medium": 500, "fine": 900}.get(fl.get("quality", "medium"), 500))
+    if (fl.get("rotation") or {}).get("rpm") and not fl.get("iterations"):
+        iters = int(iters * 1.6)          # rotating zones converge more slowly
     info = fluid_case(case, "part.stl", bb, fl, iters)
+    if info.get("rot"):
+        job.say("Rotating zone: %.0f rpm about %s, radius %.1f mm" % (info["rot"]["rpm"], info["rot"]["axis"], info["rot"]["radius"] * 1000))
     job.live.update(folder=case, openfoam=inst.get("version"), engine=inst["kind"])
     foam = Foam(job, inst, case)
 
@@ -1315,16 +1682,22 @@ def fluid_results(job, case, info, solid):
         if u:
             sp = [math.sqrt(u[1][3 * i] ** 2 + u[1][3 * i + 1] ** 2 + u[1][3 * i + 2] ** 2) for i in range(len(u[1]) // 3)]
             out["slice"] = {"verts": [round(v * 1000.0, 4) for v in pts], "tris": [i for t in polys for i in t], "fields": {"speed": [round(v, 4) for v in sp]}}
-    F = None
+    F = M = None
     for path in sorted(glob.glob(os.path.join(case, "postProcessing", "forces", "*", "*.dat"))):
-        if "force" in os.path.basename(path) and "moment" not in os.path.basename(path):
+        base = os.path.basename(path)
+        if "force" in base or "moment" in base:
             with open(path) as fh:
                 rows = [l for l in fh if l.strip() and not l.startswith("#")]
             if rows:
                 nums = [float(x) for x in re.findall(r"[-+0-9.eE]+", rows[-1])]
-                F = nums[1:4]
+                if "moment" in base:
+                    M = nums[1:4]
+                else:
+                    F = nums[1:4]
     if F is None:
         F = [0.0, 0.0, 0.0]
+    if M is None:
+        M = [0.0, 0.0, 0.0]
     d, lift, side = info["d"], info["lift"], info["side"]
     bbx = solid.BoundBox
     dims = [bbx.XLength, bbx.YLength, bbx.ZLength]
@@ -1332,14 +1705,38 @@ def fluid_results(job, case, info, solid):
     for i in range(3):
         if i != info["ax"]:
             area *= dims[i]
-    area_m2 = area * 1e-6 * 0.85                      # frontal area estimate (bounding box, mm² -> m²)
+    area_mm2 = float(info["ref_area"]) if info.get("ref_area") else area * 0.85   # frontal area estimate (bounding box)
+    area_m2 = area_mm2 * 1e-6
     qinf = 0.5 * rho * info["U"] ** 2
     drag = vdot(F, d)
     out["summary"] = {"drag": round(drag, 5), "lift": round(vdot(F, lift), 5), "side": round(vdot(F, side), 5),
-                      "cd": round(drag / (qinf * area_m2), 4) if qinf > 0 else None, "area": round(area * 0.85, 2),
+                      "cd": round(drag / (qinf * area_m2), 4) if qinf > 0 else None,
+                      "cl": round(vdot(F, lift) / (qinf * area_m2), 4) if qinf > 0 else None, "area": round(area_mm2, 2),
+                      "force": [round(v, 5) for v in F], "moment": [round(v, 6) for v in M], "moment_center_mm": [round(v * 1000, 3) for v in info["cofr"]],
                       "speed": info["U"], "cells": job.live.get("cells"), "iterations": job.live.get("iteration"),
                       "time": round(time.time() - job.t0, 1), "maxPressure": max(out["fields"].get("pressure") or [0]),
                       "minPressure": min(out["fields"].get("pressure") or [0])}
+    rot = info.get("rot")
+    if rot:   # propeller / fan / rotor performance
+        ax_ = rot["axis"]
+        w = rot["omega"]
+        torque = -vdot(M, ax_) * (1 if w >= 0 else -1)         # torque the motor has to supply, N·m
+        power = torque * abs(w)
+        thrust = -vdot(F, d) if info["U"] > 0 else abs(vdot(F, ax_))
+        D = 2 * rot["part_radius"]
+        n = abs(rot["rpm"]) / 60.0
+        A = math.pi * (D / 2) ** 2
+        rs = {"rpm": rot["rpm"], "thrust": round(thrust, 5), "axial_force": round(vdot(F, ax_), 5), "torque": round(torque, 6),
+              "power": round(power, 4), "diameter_mm": round(D * 1000, 2)}
+        if n > 0:
+            rs["ct"] = round(thrust / (rho * n * n * D ** 4), 5)
+            rs["cp"] = round(power / (rho * n ** 3 * D ** 5), 5)
+            rs["advance_ratio"] = round(info["U"] / (n * D), 4)
+        if power > 0 and info["U"] > 0:
+            rs["efficiency"] = round(thrust * info["U"] / power, 4)
+        if power > 0 and thrust > 0:
+            rs["figure_of_merit"] = round(thrust ** 1.5 / (power * math.sqrt(2 * rho * A)), 4)
+        out["summary"]["rotor"] = rs
     if not out["verts"]:
         raise RuntimeError("OpenFOAM finished but wrote no surface results (see %s)" % case)
     return out
@@ -1349,9 +1746,7 @@ def fluid_mock(job, engine, req):
     """Preview without OpenFOAM: potential-flow-like pressure picture on the part and a synthetic slice."""
     fl = req.get("fluid") or {}
     job.step("Preview engine: approximate flow picture (install OpenFOAM for real results)", 0.1)
-    with engine_lock(req):
-        res = engine.regenerate(req.get("features", []), None)
-    parts = [p for p in res["parts"] if not req.get("parts") or p["id"] in req["parts"]]
+    parts = mock_parts(engine, req)
     if not parts:
         raise RuntimeError("No parts to simulate")
     d = unit(AXES.get(str(fl.get("direction", "x")).lower(), [1, 0, 0]))

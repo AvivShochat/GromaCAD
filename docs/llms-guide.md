@@ -200,7 +200,28 @@ aim for 2 or more. To improve a weak printed part, try more walls/infill, a diff
 direction, fillets at the stress hot spot, or a thicker section, then run again.
 
 Fluid (OpenFOAM, minutes): create_simulation kind "fluid" with fluid {medium, speed m/s,
-direction of the flow, ground}. run_simulation returns drag, lift and side force (N) and Cd.
+direction of the flow, ground}. run_simulation returns drag, lift and side force (N), Cd and Cl.
+Expert fluid settings (all optional): angle_of_attack and yaw (deg), turbulence ("kOmegaSST",
+"kEpsilon", "realizableKE", "laminar"), intensity (%), iterations, convergence, tunnel size
+(upstream, downstream, sides in part lengths), surface_level [min, max], wake, layers
+(boundary-layer cells), rho and nu (custom fluid), ref_area (mm²).
+
+Spinning parts (propellers, fans, rotors): fluid {"rotation": {"rpm": 8000, "axis": "z",
+"origin": [0, 0, 0]}} adds a rotating zone (moving reference frame). Results then include a
+rotor block: thrust (N), torque (N·m), shaft power (W), efficiency (forward flight), figure of
+merit (hover), Ct, Cp, advance ratio. Positive rpm turns counter-clockwise looking from +axis
+(right-hand rule); a "right" hand propeller from build_propeller (thrust +Z) spins at positive rpm
+about +Z. For forward flight the air flows toward -Z (direction "-z") at the flight speed; for a
+static test use a small speed such as 1 m/s.
+
+Assemblies and several materials: create_simulation {"assembly": "Assembly 1"} studies the whole
+assembly with every instance where its mates put it. Parts that touch are bonded there, so one
+part pulls on another (a bolt in a bracket, a hook on a plate). Pick load faces per instance:
+add_simulation_load {"type": "force", "instance": "Hook <1>", "faces": "top", "value": 200,
+"direction": "z"}. part_materials {"Bolt <1>": "STEEL", "Bracket <1>": "PETG"} gives each part
+(or instance) its own material; "CUSTOM" uses custom_material {base, name, E, nu, rho, Sxy, Sz,
+Ez, printed}. Results then list each part's lowest safety factor and name the weakest part;
+hotspots and probes say which part each value is on. element_size sets the mesh size in mm.
 
 Everything a person can do in the Simulation tab is available:
 - get_simulation: all settings, loads with their faces, the last run's state, summary and whether

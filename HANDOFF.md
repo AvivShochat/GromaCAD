@@ -31,6 +31,7 @@ bridge, live sync into the window, docs/llms*.txt, docs/AGENT_API.md). Verified 
 When adding a Part Studio feature, also add an agent tool for it in engine/agent.py and rerun
 `python scripts/gen_llms.py`.
 
+v0.12 (2026-11-23): sim.build_bodies (assembly bodies with matrices, per-part materials) + generalFuse pieces labelled per body/wall/core, write_inp_groups/post_groups; fluid_case FLUID_DEFAULTS expert keys and MRF rotor; fluid() retries in WSL on FoamBlocked; viewport.pick tiers include skline/skcurve.
 v0.11 (2026-11-23): math + agent parity. engine/mathx.py (expression interpreter, Variable features resolved in regen.Studio and mock regenerate, NACA airfoils, Adkins-Liebeck design_propeller) with a JS twin ui/js/mathx.js for fields/manipulators; ~25 new agent tools (assemblies via a Python port of solveAssembly, versions, tabs, order, sim access); sim results persisted in sim-results/ (server.start_sim wraps the job). tests/math_smoke.py.
 v0.10 (2026-11-23): sketch dimension preview (sketch.js dimCandidate/dimensionClick), drag manipulators in dialogs.js (linearManip/angleManip), plane types in regen.py f_plane (edge_of/point_of).
 v0.9 (2026-11-23) added the Simulation tab (engine/sim.py, ui/js/simulation.js) and Open in slicer.
@@ -110,7 +111,7 @@ Files created on the PC itself are fine. If a launcher is blocked: file Properti
 
 ## Releases
 
-Versions are git tags (v0.1 … v0.11) with notes in CHANGELOG.md. Builds are published on the
+Versions are git tags (v0.1 … v0.12) with notes in CHANGELOG.md. Builds are published on the
 "Download Strata" page (a claude.ai artifact owned by Aviv). To release: tag, add a CHANGELOG entry,
 zip a clean clone of the repo as StrataCAD-vX.Y.zip, upload it as an asset of that artifact, and add
 an entry at the top of the page's versions.json (version, date, url, size, changes).

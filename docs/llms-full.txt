@@ -304,7 +304,11 @@ Add a Simulation tab for a Part Studio. kind 'structural' = static stress analys
 - `material`: (string) PLA, PETG, ABS, ASA, PA, PLA-CF, PETG-CF, PA-CF, TPU, RESIN, AL6061, STEEL, SS304, WOOD. Default PLA.
 - `print`: (object) 3D print settings: {enabled, infill (%), pattern (gyroid|grid|rectilinear|triangles|cubic|honeycomb|lines|lightning), walls, lineWidth, shells (top/bottom layers), layerHeight, buildDir ('z'|'-z'|'x'|'-x'|'y'|'-y' = model axis pointing up on the bed)}. Defaults: enabled, 15% gyroid, 2 walls, 0.42 mm lines, 4 shells, 0.2 mm layers, z.
 - `mesh`: (string, one of "coarse" | "medium" | "fine")
-- `fluid`: (object) For kind 'fluid': {medium: 'air'|'water', speed (m/s), direction: 'x'|'-x'|'y'|'-y'|'z'|'-z' (flow direction), ground: bool, quality: coarse|medium|fine}
+- `fluid`: (object) For kind 'fluid': {medium: 'air'|'water', speed (m/s), direction: 'x'|'-x'|'y'|'-y'|'z'|'-z' (flow direction), ground: bool, quality: coarse|medium|fine}. Expert, all optional: angle_of_attack, yaw (deg); turbulence 'kOmegaSST'|'kEpsilon'|'realizableKE'|'laminar'; intensity (%); iterations; convergence (residual); upstream, downstream, sides (tunnel size in part lengths); surface_level [min, max]; wake (bool); layers (boundary-layer cells); rho (kg/m3), nu (m2/s); ref_area (mm2); rotation {rpm, axis 'x'|'y'|'z', origin [x,y,z] mm, radius mm} for propellers/fans (moving reference frame: results add thrust, torque, power, efficiency).
+- `assembly`: (string) Simulate this Assembly instead of a Part Studio: instances placed by their mates, bonded where they touch (one part can pull on another).
+- `part_materials`: (object) Different material per part (or per instance for assemblies): {'Bolt <1>': 'STEEL', 'Bracket <1>': 'PETG'}. Others use material. 'CUSTOM' uses custom_material.
+- `custom_material`: (object) {base: 'PLA', name, E (MPa), nu, rho (g/cm3), Sxy (strength, MPa), Sz (layer bond strength, MPa), Ez (stiffness across layers, fraction), printed (bool)}; used where material is 'CUSTOM'.
+- `element_size`: (number) Mesh element size in mm (default automatic)
 
 ### add_simulation_load
 Add a support or load to a structural simulation. type fixed (faces held in place), force (N, total, shared over the faces), pressure (MPa, pushes on the faces), gravity (in g, whole part).
@@ -315,6 +319,7 @@ Add a support or load to a structural simulation. type fixed (faces held in plac
 - `faces`: Face selector: 'top'|'bottom'|'front'|'back'|'left'|'right' (outermost planar face facing that way) | 'largest' | [x,y,z] nearest face centre | {'index': n} | a list of these.
 - `value`: (number)
 - `direction`: (string) force: 'normal' (push, default) | '-normal' (pull) | 'x'|'-x'|'y'|'-y'|'z'|'-z'. gravity: default '-z'.
+- `instance`: (string) For assembly simulations: the instance whose faces you select
 - `name`: (string)
 
 ### update_simulation
@@ -485,6 +490,7 @@ Change, suppress or delete one load/support of a structural simulation (by index
 - `load`*: Index, id or name (see get_simulation)
 - `changes`: (object)
 - `part`: Part id, part name, index, or 'last'. Default 'last'.
+- `instance`: (string)
 - `delete`: (boolean)
 
 ### simulation_status
@@ -608,7 +614,28 @@ aim for 2 or more. To improve a weak printed part, try more walls/infill, a diff
 direction, fillets at the stress hot spot, or a thicker section, then run again.
 
 Fluid (OpenFOAM, minutes): create_simulation kind "fluid" with fluid {medium, speed m/s,
-direction of the flow, ground}. run_simulation returns drag, lift and side force (N) and Cd.
+direction of the flow, ground}. run_simulation returns drag, lift and side force (N), Cd and Cl.
+Expert fluid settings (all optional): angle_of_attack and yaw (deg), turbulence ("kOmegaSST",
+"kEpsilon", "realizableKE", "laminar"), intensity (%), iterations, convergence, tunnel size
+(upstream, downstream, sides in part lengths), surface_level [min, max], wake, layers
+(boundary-layer cells), rho and nu (custom fluid), ref_area (mm²).
+
+Spinning parts (propellers, fans, rotors): fluid {"rotation": {"rpm": 8000, "axis": "z",
+"origin": [0, 0, 0]}} adds a rotating zone (moving reference frame). Results then include a
+rotor block: thrust (N), torque (N·m), shaft power (W), efficiency (forward flight), figure of
+merit (hover), Ct, Cp, advance ratio. Positive rpm turns counter-clockwise looking from +axis
+(right-hand rule); a "right" hand propeller from build_propeller (thrust +Z) spins at positive rpm
+about +Z. For forward flight the air flows toward -Z (direction "-z") at the flight speed; for a
+static test use a small speed such as 1 m/s.
+
+Assemblies and several materials: create_simulation {"assembly": "Assembly 1"} studies the whole
+assembly with every instance where its mates put it. Parts that touch are bonded there, so one
+part pulls on another (a bolt in a bracket, a hook on a plate). Pick load faces per instance:
+add_simulation_load {"type": "force", "instance": "Hook <1>", "faces": "top", "value": 200,
+"direction": "z"}. part_materials {"Bolt <1>": "STEEL", "Bracket <1>": "PETG"} gives each part
+(or instance) its own material; "CUSTOM" uses custom_material {base, name, E, nu, rho, Sxy, Sz,
+Ez, printed}. Results then list each part's lowest safety factor and name the weakest part;
+hotspots and probes say which part each value is on. element_size sets the mesh size in mm.
 
 Everything a person can do in the Simulation tab is available:
 - get_simulation: all settings, loads with their faces, the last run's state, summary and whether

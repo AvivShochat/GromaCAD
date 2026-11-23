@@ -405,11 +405,11 @@ class Viewport {
     const front = hits.find((h) => h.object.isMesh && h.object.userData.kind !== 'plane' && h.object.userData.kind !== 'region');
     const frontDist = front ? front.distance : Infinity;
     const tol = wpp * 2;
-    const tiers = [['origin'], ['edge'], ['face', 'region'], ['plane']];
+    const tiers = [['origin'], ['edge', 'skline', 'skcurve'], ['face', 'region'], ['plane']];
+    const onTop = ['face', 'plane', 'region', 'skline', 'skcurve'];   // sketches draw over parts, so they stay pickable
     for (const tier of tiers) {
       const h = hits.find((h) => tier.includes(h.object.userData.kind) && ok(h) &&
-        (h.object.userData.kind === 'face' || h.object.userData.kind === 'plane' || h.distance <= frontDist + tol + 1e-6 ||
-         h.object.userData.kind === 'region'));
+        (onTop.includes(h.object.userData.kind) || h.distance <= frontDist + tol + 1e-6));
       if (h) return { obj: h.object, data: h.object.userData, point: h.point };
     }
     return null;
