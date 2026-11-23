@@ -1403,6 +1403,26 @@ def dev_kill(q):
     return (r.stdout + r.stderr).decode("utf-8", "ignore")
 
 
+def dev_foam(q):
+    """Run one OpenFOAM utility with Strata's environment (diagnostics)."""
+    inst = find_openfoam()
+    case = q.get("case") or workdir("dev")
+
+    class J:
+        cancelled = False
+        proc = None
+    f = Foam(J(), inst, case)
+    env = dict(f.env or os.environ)
+    for kv in (q.get("env") or "").split(";"):
+        if "=" in kv:
+            k, v = kv.split("=", 1)
+            env[k] = v
+    exe = os.path.join(inst["bin"], q.get("app", "blockMesh") + ".exe")
+    r = subprocess.run([exe] + (q.get("args") or "").split(), cwd=case, capture_output=True, env=env, timeout=60, creationflags=0x08000000)
+    return {"code": r.returncode, "hex": hex(r.returncode & 0xFFFFFFFF), "out": (r.stdout + r.stderr).decode("utf-8", "ignore")[-3000:],
+            "path": env.get("PATH", "")[:600]}
+
+
 def dev_copy(q):
     src, dst = os.path.expandvars(q.get("src", "")), os.path.expandvars(q.get("dst", ""))
     os.makedirs(dst, exist_ok=True)
