@@ -28,6 +28,8 @@
   regen timing (~0.1 s) and STEP/STL export checked against real FreeCAD 1.1.4 on Windows.
 
 ## Next
+- (v0.7 added sketch offset/mirror/pattern, slot/polygon/ellipse/spline/arcs, symmetric/normal/pierce,
+  sweep, loft, split, derived.)
 2. Fillet radius drag handle; more mates (cylindrical, planar, ball); mate limits.
 3. More features: hole, sweep, loft, draft, split, transform, more plane types.
 4. Sketch: trim, extend, offset, sketch fillet, slot, polygon, spline.

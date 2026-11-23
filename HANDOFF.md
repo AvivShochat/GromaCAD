@@ -22,10 +22,14 @@ Works and verified against real FreeCAD 1.1.4 on Aviv's Windows PC:
   inference (H/V, midpoint, on-curve, intersections), one-click dimensions, Use (project edges).
 - Assemblies: insert, fix, transform, fastened/revolute/slider mates, drag along free motion.
 
+v0.7 (2026-11-23) added: sketch offset/mirror/linear+circular pattern, slot, polygon, ellipse,
+spline, tangent + centre-point arcs, symmetric/normal/pierce constraints, sweep, loft, split,
+derived parts. All verified on real FreeCAD 1.1.4.
+
 Known gaps / next steps (priority order):
 1. Fillet radius drag handle (extrude already has one in dialogs.js `manipulators`).
-2. Hole feature; sweep; loft; draft; split; more plane types (3-point, midplane, angle).
-3. Sketch: trim, extend, offset, sketch fillet, slot, polygon, spline, mirror/pattern in sketch.
+2. Hole feature; thicken; draft; more plane types (3-point, midplane, angle).
+3. Sketch: trim, extend, sketch fillet, text.
 4. Mates: cylindrical, planar, ball, mate limits; mate connectors placed manually.
 5. Variables table (#name usable in any number field); configurations later.
 6. Persistent naming is geometric-signature based (nearest centroid/midpoint + area). It is

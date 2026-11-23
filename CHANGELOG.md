@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.7 — 2026-11-23
+- Sketch: offset (with distance dimension), mirror about a line, linear and circular patterns.
+- Sketch shapes: slot, polygon (3–9 sides), ellipse, spline, tangent arc, centre-point arc.
+- Constraints: symmetric, normal, pierce. Grouped sketch toolbar with flyouts.
+- Features: sweep (along sketch curves or edges), loft, split (by plane or face),
+  derived parts (linked parts from another document).
+- Verified on real FreeCAD 1.1.4.
+
 ## v0.6 — 2026-11-23
 - Sketch snaps to curve intersections and constrains the point to both curves.
 - One-click dimensions (Shift+click for between two items). Esc no longer discards a sketch.
