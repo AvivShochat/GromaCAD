@@ -102,8 +102,8 @@ class Job:
                                      creationflags=flags, env=env, bufsize=1, universal_newlines=True, errors="replace")
         tail = []
         for line in self.proc.stdout:
-            line = line.rstrip()
-            if not line:
+            line = line.replace("\x00", "").rstrip()
+            if not line or "nested virtualization" in line:
                 continue
             tail.append(line)
             if len(tail) > 60:
@@ -771,7 +771,18 @@ def structural_mock(job, engine, req):
 
 
 # =========================================================================== fluid (OpenFOAM)
+_FOAM_CACHE = {"t": 0, "v": None}
+
+
 def find_openfoam():
+    if time.time() - _FOAM_CACHE["t"] < 120 and _FOAM_CACHE["v"]:
+        return _FOAM_CACHE["v"]
+    v = _find_openfoam()
+    _FOAM_CACHE.update(t=time.time(), v=v)
+    return v
+
+
+def _find_openfoam():
     """Where OpenFOAM is: {'kind': 'native', 'root', 'bin', 'version'} for the ESI Windows build,
     or {'kind': 'wsl', 'bashrc'} for an install inside WSL. None if not found."""
     import glob
