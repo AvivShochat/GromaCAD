@@ -1,6 +1,9 @@
 // Top feature toolbar — switches between Part Studio, Sketch and Assembly tool sets.
 import { icons } from './icons.js';
-import { el } from './util.js';
+import { contextMenu, el } from './util.js';
+
+const lastInGroup = new Map();
+const flat = (list) => list.flatMap((t) => (t.group ? t.group : [t]));
 
 // [id, iconName, tooltip, shortcut, enabled]
 export const TOOLSETS = {
@@ -31,13 +34,18 @@ export const TOOLSETS = {
   ],
   sketch: [
     ['sk.line', 'line', 'Line', 'L'],
-    ['sk.rect', 'rect', 'Corner rectangle', 'R'],
-    ['sk.centerRect', 'centerRect', 'Center point rectangle', 'Shift+R'],
-    ['sk.circle', 'circle', 'Center point circle', 'C'],
-    ['sk.arc', 'arc', '3 point arc', 'A'],
+    { group: [['sk.rect', 'rect', 'Corner rectangle', 'R'], ['sk.centerRect', 'centerRect', 'Center point rectangle', 'Shift+R']] },
+    { group: [['sk.circle', 'circle', 'Center point circle', 'C'], ['sk.ellipse', 'ellipse', 'Ellipse']] },
+    { group: [['sk.arc', 'arc', '3 point arc', 'A'], ['sk.tangentArc', 'tangentArc', 'Tangent arc', 'T'], ['sk.centerArc', 'centerArc', 'Center point arc']] },
+    ['sk.slot', 'slot', 'Slot'],
+    ['sk.polygon', 'polygon', 'Polygon (number keys set sides)'],
+    ['sk.spline', 'spline', 'Spline (double-click to finish)'],
     '|',
     ['sk.construction', 'construction', 'Construction', 'Q'],
     ['sk.use', 'use', 'Use (project edges)', 'U'],
+    ['sk.offset', 'offset', 'Offset (select curves first)', 'O'],
+    ['sk.mirror', 'skMirror', 'Mirror (pick a line, then curves)'],
+    { group: [['sk.linearPattern', 'skLinearPattern', 'Linear pattern (select curves first)'], ['sk.circularPattern', 'skCircularPattern', 'Circular pattern (select curves first)']] },
     ['soon', 'trim', 'Trim'],
     '|',
     ['sk.dimension', 'dimension', 'Dimension', 'D'],
@@ -45,12 +53,15 @@ export const TOOLSETS = {
     ['sk.coincident', 'cCoincident', 'Coincident', 'I'],
     ['sk.concentric', 'cConcentric', 'Concentric'],
     ['sk.parallel', 'cParallel', 'Parallel'],
-    ['sk.tangent', 'cTangent', 'Tangent', 'T'],
+    ['sk.tangent', 'cTangent', 'Tangent'],
     ['sk.horizontal', 'cHorizontal', 'Horizontal', 'H'],
     ['sk.vertical', 'cVertical', 'Vertical', 'V'],
     ['sk.perpendicular', 'cPerpendicular', 'Perpendicular'],
     ['sk.equal', 'cEqual', 'Equal', 'E'],
     ['sk.midpoint', 'cMidpoint', 'Midpoint'],
+    ['sk.normal', 'cNormal', 'Normal (line through a circle centre)'],
+    ['sk.symmetric', 'cSymmetric', 'Symmetric (two points or lines, then the line)'],
+    ['sk.pierce', 'cPierce', 'Pierce (a point, then a part edge)'],
     ['sk.fix', 'cFix', 'Fix'],
   ],
   assembly: [
@@ -80,6 +91,23 @@ export function renderToolbar(mode, { active = new Set(), run, canUndo, canRedo,
   bar.append(el('div', { class: 'tb-sep' }));
   for (const t of TOOLSETS[mode]) {
     if (t === '|') { bar.append(el('div', { class: 'tb-sep' })); continue; }
+    if (t.group) {
+      const members = t.group;
+      const shown = members.find((m) => active.has(m[0])) || members.find((m) => m[0] === lastInGroup.get(members[0][0])) || members[0];
+      const b = btn(...shown);
+      b.classList.add('has-caret');
+      const caret = el('span', { class: 'caret', html: icons.caret, title: 'More' });
+      caret.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const r = b.getBoundingClientRect();
+        contextMenu(r.left, r.bottom + 2, members.map(([id, icon, tip, kbd]) => ({ label: tip, icon, kbd,
+          action: () => { lastInGroup.set(members[0][0], id); run(id); } })));
+      });
+      b.append(caret);
+      b.addEventListener('click', () => lastInGroup.set(members[0][0], shown[0]));
+      bar.append(b);
+      continue;
+    }
     bar.append(btn(...t));
   }
   bar.append(el('div', { class: 'tb-spacer' }));
@@ -87,7 +115,7 @@ export function renderToolbar(mode, { active = new Set(), run, canUndo, canRedo,
   inp.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter') return;
     const q = inp.value.toLowerCase();
-    const hit = TOOLSETS[mode].find((t) => t !== '|' && t[0] !== 'soon' && t[2].toLowerCase().includes(q));
+    const hit = flat(TOOLSETS[mode]).find((t) => t !== '|' && t[0] !== 'soon' && t[2].toLowerCase().includes(q));
     if (hit) { run(hit[0]); inp.value = ''; inp.blur(); }
     e.stopPropagation();
   });
@@ -96,7 +124,7 @@ export function renderToolbar(mode, { active = new Set(), run, canUndo, canRedo,
 
 // "S" key shortcut toolbar at the cursor (modern CAD-style)
 export function showSKey(x, y, mode, run) {
-  const items = TOOLSETS[mode].filter((t) => t !== '|' && t[0] !== 'soon');
+  const items = flat(TOOLSETS[mode]).filter((t) => t !== '|' && t[0] !== 'soon');
   const box = el('div', { class: 'skey' });
   const close = () => { box.remove(); removeEventListener('mousedown', out, true); removeEventListener('keydown', esc, true); };
   for (const [id, icon, tip, kbd] of items) {

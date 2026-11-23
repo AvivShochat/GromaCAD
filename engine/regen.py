@@ -302,6 +302,30 @@ class Studio:
                 a, b = to_world(frame, e["a"]), to_world(frame, e["b"])
                 if (a - b).Length > 1e-6:
                     lines.append(Part.LineSegment(a, b).toShape())
+            elif t == "ellipse":
+                c2 = e["c"]
+                u = (e["a"][0] - c2[0], e["a"][1] - c2[1])
+                L = math.hypot(*u) or 1.0
+                r = float(e["r"])
+                if L < 1e-6 or r < 1e-6:
+                    continue
+                w = (-u[1] / L * r, u[0] / L * r)
+                cw = to_world(frame, c2)
+                pu = to_world(frame, (c2[0] + u[0], c2[1] + u[1]))
+                pw = to_world(frame, (c2[0] + w[0], c2[1] + w[1]))
+                ell = Part.Ellipse(pu, pw, cw) if L >= r else Part.Ellipse(pw, pu, cw)
+                loops.append(Part.Wire([ell.toShape()]))
+            elif t == "spline":
+                pts = [to_world(frame, p) for p in e["pts"]]
+                if len(pts) < 2:
+                    continue
+                bs = Part.BSplineCurve()
+                if e.get("closed") and len(pts) >= 3:
+                    bs.interpolate(Points=pts, PeriodicFlag=True)
+                    loops.append(Part.Wire([bs.toShape()]))
+                else:
+                    bs.interpolate(Points=pts)
+                    lines.append(bs.toShape())
             elif t == "arc":
                 c = to_world(frame, e["c"])
                 r = float(e["r"])

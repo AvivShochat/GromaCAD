@@ -39,6 +39,17 @@ def loop_points(e, fr):
         n = 48
         return [to_world(fr, (cx + r * math.cos(2 * math.pi * i / n), cy + r * math.sin(2 * math.pi * i / n)))
                 for i in range(n)], math.pi * r * r
+    if e["type"] == "ellipse":
+        cx, cy = e["c"]
+        u = (e["a"][0] - cx, e["a"][1] - cy)
+        L = math.hypot(*u) or 1
+        w = (-u[1] / L * e["r"], u[0] / L * e["r"])
+        n = 48
+        pts = [to_world(fr, (cx + u[0] * math.cos(2 * math.pi * i / n) + w[0] * math.sin(2 * math.pi * i / n),
+                             cy + u[1] * math.cos(2 * math.pi * i / n) + w[1] * math.sin(2 * math.pi * i / n))) for i in range(n)]
+        return pts, math.pi * L * e["r"]
+    if e["type"] == "spline" and e.get("closed"):
+        return [to_world(fr, p) for p in e["pts"]], abs(poly_area([tuple(p) for p in e["pts"]]))
     return None, 0
 
 
@@ -53,6 +64,8 @@ def chain_loops(ents):
     for e in ents:
         if e["type"] == "line":
             pieces.append([tuple(e["a"]), tuple(e["b"])])
+        elif e["type"] == "spline" and not e.get("closed"):
+            pieces.append([tuple(p) for p in e["pts"]])
         elif e["type"] == "arc":
             n = 24
             pieces.append([(e["c"][0] + e["r"] * math.cos(e["a0"] + (e["a1"] - e["a0"]) * i / n),

@@ -696,6 +696,12 @@ export function entityPolyline(e) {
     const n = 72;
     return Array.from({ length: n + 1 }, (_, i) => [e.c[0] + e.r * Math.cos(i / n * 2 * Math.PI), e.c[1] + e.r * Math.sin(i / n * 2 * Math.PI)]);
   }
+  if (e.type === 'ellipse') {
+    const u = [e.a[0] - e.c[0], e.a[1] - e.c[1]], L = Math.hypot(...u) || 1, w = [-u[1] / L * e.r, u[0] / L * e.r];
+    const n = 96;
+    return Array.from({ length: n + 1 }, (_, i) => { const t = i / n * 2 * Math.PI; return [e.c[0] + u[0] * Math.cos(t) + w[0] * Math.sin(t), e.c[1] + u[1] * Math.cos(t) + w[1] * Math.sin(t)]; });
+  }
+  if (e.type === 'spline') return splinePolyline(e.pts, e.closed);
   if (e.type === 'arc') {
     const n = 48;
     return Array.from({ length: n + 1 }, (_, i) => {
@@ -704,6 +710,23 @@ export function entityPolyline(e) {
     });
   }
   return null;
+}
+
+// Centripetal Catmull-Rom through the points (close to the engine's interpolating B-spline)
+export function splinePolyline(pts, closed) {
+  if (pts.length < 2) return pts.slice();
+  const P = closed ? [pts[pts.length - 1], ...pts, pts[0], pts[1]] : [pts[0], ...pts, pts[pts.length - 1]];
+  const out = [];
+  const seg = closed ? pts.length : pts.length - 1;
+  for (let i = 0; i < seg; i++) {
+    const [p0, p1, p2, p3] = [P[i], P[i + 1], P[i + 2], P[i + 3]];
+    for (let k = 0; k < 16; k++) {
+      const t = k / 16, t2 = t * t, t3 = t2 * t;
+      out.push([0, 1].map((j) => 0.5 * (2 * p1[j] + (-p0[j] + p2[j]) * t + (2 * p0[j] - 5 * p1[j] + 4 * p2[j] - p3[j]) * t2 + (-p0[j] + 3 * p1[j] - 3 * p2[j] + p3[j]) * t3)));
+    }
+  }
+  out.push(closed ? pts[0] : pts[pts.length - 1]);
+  return out;
 }
 
 export function placementMatrix(pl = {}) {

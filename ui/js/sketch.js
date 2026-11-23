@@ -2,7 +2,7 @@
 // Geometry lives in feature.sketch = {points, curves, cons} and is solved by solver.js.
 import * as THREE from 'three';
 import { app } from './state.js';
-import { el, fmt, parseLength, toast, uid } from './util.js';
+import { el, fmt, parseLength, prompt, toast, uid } from './util.js';
 import { entityPolyline, vp } from './viewport.js';
 import { analyze, curveById, curveDetermined, emptySketch, solve, toEngineEntities } from './solver.js';
 
@@ -81,9 +81,10 @@ export const sketch = { active: null };
 const S = () => sketch.active;
 const SK = () => sketch.active.d.f.sketch;
 
-const DRAW_TOOLS = ['line', 'rect', 'centerRect', 'circle', 'arc'];
-const PICK_TOOLS = ['use'];
-const CONS_TOOLS = ['coincident', 'horizontal', 'vertical', 'parallel', 'perpendicular', 'equal', 'midpoint', 'concentric', 'tangent', 'fix'];
+const DRAW_TOOLS = ['line', 'rect', 'centerRect', 'circle', 'arc', 'centerArc', 'tangentArc', 'slot', 'polygon', 'ellipse', 'spline'];
+const PICK_TOOLS = ['use', 'mirror'];
+const CONS_TOOLS = ['coincident', 'horizontal', 'vertical', 'parallel', 'perpendicular', 'equal', 'midpoint', 'concentric', 'tangent', 'fix', 'symmetric', 'normal', 'pierce'];
+const ACTIONS = ['offset', 'linearPattern', 'circularPattern'];
 
 export function enterSketch(d) {
   const frame = frameFromRef(d.f.plane);
@@ -159,6 +160,8 @@ export function sketchTool(name) {
     return;
   }
   if (name === 'delete') { deleteSelected(); return; }
+  if (ACTIONS.includes(name)) { runAction(name); return; }
+  if (s.tool === 'spline' && s.pts.length >= 2) finishSpline();
   if (name === 'toggleConstraints') { s.showConstraints = !s.showConstraints; draw(); return; }
   if (CONS_TOOLS.includes(name)) {
     // selection-first: apply immediately if the selection fits
@@ -172,6 +175,7 @@ export function sketchTool(name) {
   s.tool = (DRAW_TOOLS.includes(name) || PICK_TOOLS.includes(name) || name === 'dimension') && s.tool !== name ? name : null;
   s.pts = [];
   s.chainStart = null;
+  if (s.tool === 'mirror') { s.mirrorAxis = null; s.mirrorSel = selectionItems().filter((i) => i.kind === 'cv'); s.selected.clear(); }
   app.emit('sketch:tool');
   draw();
 }
@@ -361,6 +365,8 @@ const handlers = {
     const raw = vp.screenToPlane(e.clientX, e.clientY, s.frame);
     if (s.tool === 'dimension') { dimensionClick(raw, e); return; }
     if (s.tool === 'use') { useClick(e); return; }
+    if (s.tool === 'mirror') { mirrorClick(raw); return; }
+    if (s.tool === 'pierce') { pierceClick(e, raw); return; }
     if (DRAW_TOOLS.includes(s.tool)) { toolClick(raw); return; }
     if (CONS_TOOLS.includes(s.tool)) { constraintToolClick(raw); return; }
     const it = itemAt(raw);
@@ -386,7 +392,7 @@ const handlers = {
       const from = s.tool === 'line' ? s.pts[s.pts.length - 1]?.id : null;
       s.cursor = snap(raw, from);
       s.hover = null;
-    } else if (s.tool === 'use') {
+    } else if (s.tool === 'use' || (s.tool === 'pierce' && s.pts.length)) {
       const hit = vp.pick(e.clientX, e.clientY, ['edge']);
       vp.setHover(hit ? hit.obj : null);
       vp.canvas.style.cursor = hit ? 'pointer' : 'default';
@@ -412,6 +418,7 @@ const handlers = {
   dbl(e) {
     const s = S();
     if (s.tool === 'line') { s.pts = []; s.chainStart = null; draw(); return; }
+    if (s.tool === 'spline') { finishSpline(); return; }
     if (!s.tool) {
       const raw = vp.screenToPlane(e.clientX, e.clientY, s.frame);
       const hc = hitCurve(raw);
@@ -468,6 +475,78 @@ function toolClick(raw) {
       sk.curves.push({ id: uid('c'), type: 'circle', c: pointFromSnap(s.pts[0].sn), r, construction: c });
       s.pts = [];
       resolveAndDraw(); s.d.preview();
+      break;
+    }
+    case 'centerArc': {
+      s.pts.push({ p: sn.p, sn });
+      if (s.pts.length < 3) break;
+      const [pc, ps, pe] = s.pts;
+      s.pts = [];
+      const r = dist(pc.p, ps.p);
+      if (r < 1e-9) break;
+      const ang = Math.atan2(pe.p[1] - pc.p[1], pe.p[0] - pc.p[0]);
+      const endSn = { ...pe.sn, p: [pc.p[0] + r * Math.cos(ang), pc.p[1] + r * Math.sin(ang)] };
+      if (pe.sn.point) delete endSn.point;
+      const cId = pointFromSnap(pc.sn), sId = pointFromSnap(ps.sn), eId = pointFromSnap(endSn);
+      sk.curves.push({ id: uid('c'), type: 'arc', c: cId, s: sId, e: eId, construction: c });
+      resolveAndDraw(); s.d.preview();
+      break;
+    }
+    case 'tangentArc': {
+      if (!s.pts.length) {
+        if (!sn.point || !tangentAt(sn.point)) { s.undo.pop(); toast('Start a tangent arc on the end of a line or arc'); return; }
+        s.pts = [{ id: sn.point, p: sn.p, sn }];
+        break;
+      }
+      const st = s.pts[0];
+      const t = tangentAt(st.id);
+      const arc = tangentArcGeom(st.p, t, sn.p);
+      s.pts = [];
+      if (!arc) break;
+      const eId = pointFromSnap(sn), cId = uid('p');
+      sk.points[cId] = { x: arc.c[0], y: arc.c[1] };
+      const curve = { id: uid('c'), type: 'arc', c: cId, s: arc.ccw ? st.id : eId, e: arc.ccw ? eId : st.id, construction: c };
+      sk.curves.push(curve);
+      const prev = tangentCurve(st.id, curve.id);
+      if (prev?.type === 'line') sk.cons.push({ id: uid('k'), type: 'tangent', l: prev.id, c: curve.id });
+      resolveAndDraw(); s.d.preview();
+      break;
+    }
+    case 'slot': {
+      s.pts.push({ p: sn.p, sn });
+      if (s.pts.length < 3) break;
+      const [a, b, m] = s.pts;
+      s.pts = [];
+      addSlot(sk, a, b, m.p, c);
+      resolveAndDraw(); s.d.preview();
+      break;
+    }
+    case 'polygon': {
+      if (!s.pts.length) { s.pts = [{ p: sn.p, sn }]; break; }
+      const ctr = s.pts[0];
+      s.pts = [];
+      if (dist(ctr.p, sn.p) < 1e-9) break;
+      addPolygon(sk, ctr, sn.p, s.polySides || 6, c);
+      resolveAndDraw(); s.d.preview();
+      break;
+    }
+    case 'ellipse': {
+      s.pts.push({ p: sn.p, sn });
+      if (s.pts.length < 3) break;
+      const [pc, pa, pm] = s.pts;
+      s.pts = [];
+      const u = [pa.p[0] - pc.p[0], pa.p[1] - pc.p[1]], L = Math.hypot(...u);
+      if (L < 1e-9) break;
+      const r = Math.abs(((pm.p[0] - pc.p[0]) * -u[1] + (pm.p[1] - pc.p[1]) * u[0]) / L);
+      if (r < 1e-9) break;
+      sk.curves.push({ id: uid('c'), type: 'ellipse', c: pointFromSnap(pc.sn), a: pointFromSnap(pa.sn), r, construction: c });
+      resolveAndDraw(); s.d.preview();
+      break;
+    }
+    case 'spline': {
+      const id = pointFromSnap(sn);
+      if (s.pts.length >= 2 && id === s.pts[0].id) { finishSpline(true); return; }
+      s.pts.push({ id, p: P(id) });
       break;
     }
     case 'arc': {
@@ -557,7 +636,7 @@ function deleteSelected() {
   sk.curves = sk.curves.filter((c) => !delCurves.has(c.id));
   for (const id of Object.keys(sk.points)) if (id !== 'O' && !pointUsed(id)) delPts.add(id);
   const refs = (k) => Object.values(k).flat();
-  for (const k of sk.cons) if (k.type === 'fixMarker' && delCons.has(k.id)) k.pts.forEach((p) => { if (sk.points[p]) delete sk.points[p].fixed; });
+  for (const k of sk.cons) if ((k.type === 'fixMarker' || k.type === 'pierce') && delCons.has(k.id)) k.pts.forEach((p) => { if (sk.points[p]) delete sk.points[p].fixed; });
   sk.cons = sk.cons.filter((k) => !delCons.has(k.id) && !refs(k).some((v) => delCurves.has(v) || delPts.has(v)));
   for (const id of delPts) delete sk.points[id];
   s.selected.clear();
@@ -645,6 +724,16 @@ function applyConstraint(type, items) {
     case 'tangent':
       if (lines.length === 1 && rounds.length === 1) k({ type, l: lines[0].id, c: rounds[0].id });
       break;
+    case 'symmetric':
+      if (pts.length === 2 && lines.length === 1) k({ type, p: pts[0].id, q: pts[1].id, l: lines[0].id });
+      else if (lines.length === 3) { // two lines symmetric about the third: pair their end points
+        const [l1, l2, ax] = lines.map((l) => curveById(sk, l.id));
+        k({ type, p: l1.p1, q: l2.p1, l: ax.id }); k({ type, p: l1.p2, q: l2.p2, l: ax.id });
+      }
+      break;
+    case 'normal':
+      if (lines.length === 1 && rounds.length === 1) k({ type, l: lines[0].id, c: rounds[0].id });
+      break;
     case 'fix': {
       const ids = new Set(pts.map((p) => p.id));
       for (const it of items.filter((i) => i.kind === 'cv')) {
@@ -678,7 +767,7 @@ function constraintToolClick(raw) {
   if (!it) return;
   s.pts.push({ kind: it.slice(0, 2), id: it.slice(3) });
   s.selected.add(it);
-  const need = { horizontal: 1, vertical: 1, fix: 1 }[s.tool] || 2;
+  const need = { horizontal: 1, vertical: 1, fix: 1, symmetric: 3 }[s.tool] || 2;
   if (s.pts.length >= need) {
     const single = need === 1 && s.pts[0].kind === 'pt' && s.tool !== 'fix'; // H/V on points needs two
     if (!single) {
@@ -924,6 +1013,7 @@ function drawNow() {
       addLine([[p0[0] + dx, p0[1] - dy], [p0[0] - dx, p0[1] + dy]], rb, true);
     }
     if (s.tool === 'circle') addLine(entityPolyline({ type: 'circle', c: p0, r: dist(p0, cur) }), rb);
+    for (const pl of previewNew(s, p0, cur)) addLine(pl.pts, rb, pl.dashed);
     if (s.tool === 'arc') {
       if (s.pts.length === 1) addLine([p0, cur], rb, true);
       else {
@@ -972,6 +1062,8 @@ function liveLabel(cur) {
   if (s.tool === 'rect') txt = `${fmt(Math.abs(cur[0] - a[0]))} × ${fmt(Math.abs(cur[1] - a[1]))}`;
   if (s.tool === 'centerRect') txt = `${fmt(2 * Math.abs(cur[0] - a[0]))} × ${fmt(2 * Math.abs(cur[1] - a[1]))}`;
   if (s.tool === 'circle') txt = 'Ø ' + fmt(2 * dist(a, cur));
+  if (s.tool === 'polygon') txt = `${s.polySides || 6} sides (press 3–9) · R ${fmt(dist(a, cur))}`;
+  if (s.tool === 'slot' && s.pts.length === 2) txt = 'Width ' + fmt(2 * segDist(cur, P0(s.pts[0]), P0(s.pts[1])).d);
   if (!txt) return;
   const p = vp.project(vp.sk2w(s.frame, cur));
   const l = el('div', { class: 'live-label' }, txt);
@@ -1077,7 +1169,7 @@ function dragLabel(k, ev) {
 }
 
 const GLYPH = { horizontal: 'H', vertical: 'V', parallel: '∥', perpendicular: '⊥', equal: '=', midpoint: 'M',
-  concentric: '◎', tangent: 'T', coincident: '⦿', onLine: '⦿', onCircle: '⦿', fixMarker: '⚓' };
+  concentric: '◎', tangent: 'T', coincident: '⦿', onLine: '⦿', onCircle: '⦿', fixMarker: '⚓', symmetric: '⇔', normal: 'N', pierce: 'P' };
 
 function drawConstraintGlyphs() {
   const s = S();
@@ -1103,7 +1195,7 @@ function drawConstraintGlyphs() {
   const lineMid = (id) => { const c = curveById(sk, id); return c?.type === 'line' ? mid(P(c.p1), P(c.p2)) : null; };
   const roundAnchor = (id) => { const c = curveById(sk, id); return c ? P(c.c) : null; };
   for (const k of sk.cons) {
-    if (isDim(k) || !GLYPH[k.type]) continue;
+    if (isDim(k) || !GLYPH[k.type] || k.quiet) continue;
     let a = null, b = null;
     if (k.type === 'midpoint' && k.pt) a = P(k.pt);
     else if (k.l) a = lineMid(k.l);
@@ -1119,4 +1211,387 @@ function drawConstraintGlyphs() {
 
 vp.onViewChange.push(() => { if (sketch.active) draw(); });
 
+// Polygon tool: number keys 3-9 set the side count
+window.addEventListener('keydown', (e) => {
+  const s = S();
+  if (s?.tool === 'polygon' && /^[3-9]$/.test(e.key) && !e.ctrlKey && document.activeElement?.tagName !== 'INPUT') {
+    s.polySides = +e.key; e.stopPropagation(); e.preventDefault(); draw();
+  }
+}, true);
+
 export { toEngineEntities };
+
+// ============================================================ more sketch tools
+const P0 = (it) => (it.id ? P(it.id) : it.p);
+const unit = (v) => { const L = Math.hypot(v[0], v[1]) || 1; return [v[0] / L, v[1] / L]; };
+
+// Curve (line or arc) that ends at point pid, other than `exclude`
+function tangentCurve(pid, exclude) {
+  return SK().curves.find((c) => c.id !== exclude && ((c.type === 'line' && (c.p1 === pid || c.p2 === pid)) ||
+    (c.type === 'arc' && (c.s === pid || c.e === pid))));
+}
+
+// Direction a curve leaves its end point `pid` (pointing away from the curve)
+function tangentAt(pid) {
+  const c = tangentCurve(pid);
+  if (!c) return null;
+  const p = P(pid);
+  if (c.type === 'line') return unit([p[0] - P(c.p1 === pid ? c.p2 : c.p1)[0], p[1] - P(c.p1 === pid ? c.p2 : c.p1)[1]]);
+  const C = P(c.c), u = unit([p[0] - C[0], p[1] - C[1]]);
+  return c.e === pid ? [-u[1], u[0]] : [u[1], -u[0]];
+}
+
+function tangentArcGeom(S0, t, E) {
+  const n = [-t[1], t[0]], d = [E[0] - S0[0], E[1] - S0[1]];
+  const dn = d[0] * n[0] + d[1] * n[1];
+  if (Math.abs(dn) < 1e-9) return null;
+  const k = (d[0] * d[0] + d[1] * d[1]) / (2 * dn);
+  return { c: [S0[0] + n[0] * k, S0[1] + n[1] * k], ccw: k > 0, r: Math.abs(k) };
+}
+
+function arcPolyline(C, S0, E0, ccw) {
+  const r = dist(C, S0);
+  let a0 = Math.atan2(S0[1] - C[1], S0[0] - C[0]), a1 = Math.atan2(E0[1] - C[1], E0[0] - C[0]);
+  if (!ccw) [a0, a1] = [a1, a0];
+  while (a1 <= a0) a1 += 2 * Math.PI;
+  return entityPolyline({ type: 'arc', c: C, r, a0, a1 });
+}
+
+function slotGeom(A, B, r) {
+  const d = unit([B[0] - A[0], B[1] - A[1]]), n = [-d[1], d[0]];
+  const off = (p, s) => [p[0] + n[0] * r * s, p[1] + n[1] * r * s];
+  return { A1: off(A, 1), A2: off(A, -1), B1: off(B, 1), B2: off(B, -1) };
+}
+
+function addSlot(sk, a, b, m, construction) {
+  const A = P0(a), B = P0(b);
+  if (dist(A, B) < 1e-9) return;
+  const r = segDist(m, A, B).d;
+  if (r < 1e-9) return;
+  const g = slotGeom(A, B, r);
+  const aId = pointFromSnap(a.sn), bId = pointFromSnap(b.sn);
+  const pt = (p) => { const id = uid('p'); sk.points[id] = { x: p[0], y: p[1] }; return id; };
+  const [a1, a2, b1, b2] = [pt(g.A1), pt(g.A2), pt(g.B1), pt(g.B2)];
+  const arcB = { id: uid('c'), type: 'arc', c: bId, s: b2, e: b1, construction };
+  const arcA = { id: uid('c'), type: 'arc', c: aId, s: a1, e: a2, construction };
+  const l1 = { id: uid('c'), type: 'line', p1: a1, p2: b1, construction };
+  const l2 = { id: uid('c'), type: 'line', p1: b2, p2: a2, construction };
+  const axis = { id: uid('c'), type: 'line', p1: aId, p2: bId, construction: true };
+  sk.curves.push(arcA, arcB, l1, l2, axis);
+  for (const l of [l1, l2]) for (const c of [arcA, arcB]) sk.cons.push({ id: uid('k'), type: 'tangent', l: l.id, c: c.id });
+  sk.cons.push({ id: uid('k'), type: 'equal', c1: arcA.id, c2: arcB.id });
+}
+
+function polygonPoints(C, V, n) {
+  const r = dist(C, V), a = Math.atan2(V[1] - C[1], V[0] - C[0]);
+  return Array.from({ length: n }, (_, i) => [C[0] + r * Math.cos(a + 2 * Math.PI * i / n), C[1] + r * Math.sin(a + 2 * Math.PI * i / n)]);
+}
+
+function addPolygon(sk, ctr, V, n, construction) {
+  const C = P0(ctr);
+  const cId = pointFromSnap(ctr.sn);
+  const circ = { id: uid('c'), type: 'circle', c: cId, r: dist(C, V), construction: true };
+  sk.curves.push(circ);
+  const ids = polygonPoints(C, V, n).map((p) => { const id = uid('p'); sk.points[id] = { x: p[0], y: p[1] }; return id; });
+  const lines = ids.map((p, i) => ({ id: uid('c'), type: 'line', p1: p, p2: ids[(i + 1) % n], construction }));
+  sk.curves.push(...lines);
+  for (const p of ids) sk.cons.push({ id: uid('k'), type: 'onCircle', pt: p, c: circ.id, quiet: true });
+  for (let i = 1; i < n; i++) sk.cons.push({ id: uid('k'), type: 'equal', c1: lines[0].id, c2: lines[i].id });
+}
+
+function finishSpline(closed = false) {
+  const s = S();
+  const ids = s.pts.map((p) => p.id).filter(Boolean);
+  s.pts = [];
+  if (ids.length >= 2) {
+    SK().curves.push({ id: uid('c'), type: 'spline', pts: ids, closed: closed && ids.length >= 3, construction: s.construction || undefined });
+    resolveAndDraw(); s.d.preview();
+  }
+  draw();
+}
+
+// Rubber-band shapes for the newer tools
+function previewNew(s, p0, cur) {
+  const out = [];
+  const add = (pts, dashed) => out.push({ pts, dashed });
+  const n = s.pts.length;
+  switch (s.tool) {
+    case 'centerArc':
+      if (n === 1) add([p0, cur], true);
+      if (n === 2) { const r = dist(p0, s.pts[1].p), a = Math.atan2(cur[1] - p0[1], cur[0] - p0[0]); add(arcPolyline(p0, s.pts[1].p, [p0[0] + r * Math.cos(a), p0[1] + r * Math.sin(a)], true)); }
+      break;
+    case 'tangentArc': {
+      const t = n ? tangentAt(s.pts[0].id) : null;
+      const g = t && tangentArcGeom(p0, t, cur);
+      if (g) add(arcPolyline(g.c, g.ccw ? p0 : cur, g.ccw ? cur : p0, true));
+      break;
+    }
+    case 'slot':
+      if (n === 1) add([p0, cur], true);
+      if (n === 2) {
+        const A = P0(s.pts[0]), B = P0(s.pts[1]), r = segDist(cur, A, B).d;
+        if (r > 1e-9) {
+          const g = slotGeom(A, B, r);
+          add([g.A1, g.B1]); add([g.B2, g.A2]); add(arcPolyline(B, g.B2, g.B1, true)); add(arcPolyline(A, g.A1, g.A2, true));
+        }
+      }
+      break;
+    case 'polygon':
+      if (n === 1 && dist(p0, cur) > 1e-9) { const pts = polygonPoints(p0, cur, s.polySides || 6); add([...pts, pts[0]]); add(entityPolyline({ type: 'circle', c: p0, r: dist(p0, cur) }), true); }
+      break;
+    case 'ellipse':
+      if (n === 1) add([p0, cur], true);
+      if (n === 2) {
+        const A = s.pts[1].p, u = [A[0] - p0[0], A[1] - p0[1]], L = Math.hypot(...u) || 1;
+        const r = Math.abs(((cur[0] - p0[0]) * -u[1] + (cur[1] - p0[1]) * u[0]) / L);
+        if (r > 1e-9) add(entityPolyline({ type: 'ellipse', c: p0, a: A, r }));
+      }
+      break;
+    case 'spline':
+      if (n >= 1) add(entityPolyline({ type: 'spline', pts: [...s.pts.map(P0), cur] }));
+      break;
+  }
+  return out;
+}
+
+// ---- copying curves (mirror / pattern)
+function copyCurves(curves, mapPoint, { flip = false } = {}) {
+  const sk = SK();
+  const made = [];
+  for (const c of curves) {
+    const n = { ...c, id: uid('c') };
+    if (c.type === 'line') { n.p1 = mapPoint(c.p1); n.p2 = mapPoint(c.p2); }
+    if (c.type === 'circle') n.c = mapPoint(c.c);
+    if (c.type === 'ellipse') { n.c = mapPoint(c.c); n.a = mapPoint(c.a); }
+    if (c.type === 'arc') { n.c = mapPoint(c.c); [n.s, n.e] = flip ? [mapPoint(c.e), mapPoint(c.s)] : [mapPoint(c.s), mapPoint(c.e)]; }
+    if (c.type === 'spline') n.pts = c.pts.map(mapPoint);
+    delete n.used;
+    sk.curves.push(n);
+    made.push([c, n]);
+  }
+  return made;
+}
+
+function mirrorCurves(curveIds, axisId) {
+  const sk = SK();
+  const ax = curveById(sk, axisId);
+  const A = P(ax.p1), d = unit([P(ax.p2)[0] - A[0], P(ax.p2)[1] - A[1]]);
+  const reflect = (p) => { const v = [p[0] - A[0], p[1] - A[1]], t = v[0] * d[0] + v[1] * d[1]; const f = [A[0] + d[0] * t, A[1] + d[1] * t]; return [2 * f[0] - p[0], 2 * f[1] - p[1]]; };
+  const map = {};
+  const mapPoint = (id) => {
+    if (map[id]) return map[id];
+    const p = P(id), q = reflect(p);
+    if (dist(p, q) < 1e-6) return (map[id] = id); // on the axis: shared
+    const nid = uid('p');
+    sk.points[nid] = { x: q[0], y: q[1] };
+    sk.cons.push({ id: uid('k'), type: 'symmetric', p: id, q: nid, l: axisId });
+    return (map[id] = nid);
+  };
+  const made = copyCurves(curveIds.map((id) => curveById(sk, id)).filter((c) => c && c.id !== axisId), mapPoint, { flip: true });
+  for (const [o, n] of made) if (o.type === 'circle' || o.type === 'arc') sk.cons.push({ id: uid('k'), type: 'equal', c1: o.id, c2: n.id });
+}
+
+function mirrorClick(raw) {
+  const s = S();
+  const hc = hitCurve(raw);
+  if (!hc) return;
+  if (!s.mirrorAxis) {
+    if (hc.c.type !== 'line') { toast('Pick a line to mirror about'); return; }
+    s.mirrorAxis = hc.c.id;
+    s.selected.add('cv:' + hc.c.id);
+    if (s.mirrorSel?.length) {
+      snapshot();
+      mirrorCurves(s.mirrorSel.map((i) => i.id), s.mirrorAxis);
+      s.mirrorSel = [];
+      changed();
+    } else toast('Now click the curves to mirror');
+    draw();
+    return;
+  }
+  if (hc.c.id === s.mirrorAxis) return;
+  snapshot();
+  mirrorCurves([hc.c.id], s.mirrorAxis);
+  changed();
+}
+
+// ---- pierce: put a sketch point where a part edge passes through the sketch plane
+function pierceClick(e, raw) {
+  const s = S();
+  if (!s.pts.length) {
+    const pid = hitPoint(raw);
+    if (!pid || pid === 'O') { toast('Pick a sketch point, then a part edge'); return; }
+    s.pts = [{ id: pid }];
+    s.selected.add('pt:' + pid);
+    draw();
+    return;
+  }
+  const hit = vp.pick(e.clientX, e.clientY, ['edge']);
+  if (!hit) return;
+  const b = vp.frameBasis(s.frame);
+  const pos = hit.obj.geometry.attributes.position;
+  const M = hit.obj.matrixWorld;
+  let found = null;
+  const V = (i) => new THREE.Vector3(pos.getX(i), pos.getY(i), pos.getZ(i)).applyMatrix4(M);
+  for (let i = 0; i + 1 < pos.count && !found; i++) {
+    const a = V(i), c = V(i + 1);
+    const da = a.clone().sub(b.o).dot(b.n), dc = c.clone().sub(b.o).dot(b.n);
+    if (da === dc || da * dc > 0) continue;
+    const q = a.clone().lerp(c, da / (da - dc)).sub(b.o);
+    found = [q.dot(b.x), q.dot(b.y)];
+  }
+  const pid = s.pts[0].id;
+  s.pts = [];
+  if (!found) { toast('That edge doesn’t pass through the sketch plane'); s.selected.clear(); draw(); return; }
+  snapshot();
+  const sk = SK();
+  sk.points[pid].x = found[0]; sk.points[pid].y = found[1]; sk.points[pid].fixed = true;
+  sk.cons.push({ id: uid('k'), type: 'pierce', pts: [pid] });
+  s.selected.clear();
+  solve(sk);
+  changed();
+}
+
+// ---- offset / patterns (selection first, then the action)
+async function runAction(name) {
+  const s = S();
+  const curves = [...s.selected].filter((k) => k.startsWith('cv:')).map((k) => curveById(SK(), k.slice(3))).filter(Boolean);
+  if (!curves.length) { toast('Select sketch curves first'); return; }
+  if (name === 'offset') {
+    const v = await prompt('Offset distance (negative = other side)', '2 mm');
+    const d = v == null ? NaN : parseLength(v);
+    if (!Number.isFinite(d) || d === 0) return;
+    snapshot(); offsetCurves(curves, d); s.selected.clear(); changed();
+  }
+  if (name === 'linearPattern') {
+    const v = await prompt('Copies, spacing, angle (deg)', '3, 20 mm, 0');
+    if (v == null) return;
+    const [n, sp, ang] = v.split(',').map((x, i) => (i === 1 ? parseLength(x) : parseFloat(x)));
+    if (!(n >= 2) || !Number.isFinite(sp)) return;
+    const a = (ang || 0) * Math.PI / 180, dv = [Math.cos(a) * sp, Math.sin(a) * sp];
+    snapshot();
+    for (let k = 1; k < Math.round(n); k++) patternCopy(curves, (p) => [p[0] + dv[0] * k, p[1] + dv[1] * k]);
+    s.selected.clear(); changed();
+  }
+  if (name === 'circularPattern') {
+    const v = await prompt('Copies, total angle (deg)', '6, 360');
+    if (v == null) return;
+    const [n, tot] = v.split(',').map(parseFloat);
+    if (!(n >= 2)) return;
+    const cp = [...s.selected].find((k) => k.startsWith('pt:'));
+    const C = cp ? P(cp.slice(3)) : [0, 0];
+    const step = (Math.abs((tot || 360) - 360) < 1e-9 ? 360 / n : (tot || 360) / (n - 1)) * Math.PI / 180;
+    snapshot();
+    for (let k = 1; k < Math.round(n); k++) {
+      const c = Math.cos(step * k), sn = Math.sin(step * k);
+      patternCopy(curves, (p) => [C[0] + (p[0] - C[0]) * c - (p[1] - C[1]) * sn, C[1] + (p[0] - C[0]) * sn + (p[1] - C[1]) * c]);
+    }
+    s.selected.clear(); changed();
+  }
+}
+
+function patternCopy(curves, xf) {
+  const sk = SK();
+  const map = {};
+  const mapPoint = (id) => {
+    if (map[id]) return map[id];
+    const q = xf(P(id));
+    const nid = uid('p');
+    sk.points[nid] = { x: q[0], y: q[1] };
+    return (map[id] = nid);
+  };
+  copyCurves(curves, mapPoint);
+}
+
+// Chains of connected lines/arcs, in order: [{c, rev}] (rev: walked end -> start)
+function orderChains(edges) {
+  const ends = (c) => (c.type === 'line' ? [c.p1, c.p2] : [c.s, c.e]);
+  const left = new Set(edges);
+  const chains = [];
+  const deg = {};
+  for (const c of edges) for (const p of ends(c)) deg[p] = (deg[p] || 0) + 1;
+  while (left.size) {
+    let start = [...left].find((c) => ends(c).some((p) => deg[p] === 1)) || [...left][0];
+    const [a, b] = ends(start);
+    let cur = deg[a] === 1 || deg[b] !== 1 ? a : b;
+    const chain = [];
+    let c = start;
+    while (c) {
+      left.delete(c);
+      const [p, q] = ends(c);
+      const rev = p !== cur;
+      chain.push({ c, rev });
+      cur = rev ? p : q;
+      c = [...left].find((x) => ends(x).includes(cur));
+    }
+    chains.push(chain);
+  }
+  return chains;
+}
+
+function offsetCurves(curves, d) {
+  const sk = SK();
+  const newPt = {};
+  const mk = (p) => { const id = uid('p'); sk.points[id] = { x: p[0], y: p[1] }; return id; };
+  // full circles / ellipses: concentric copies
+  for (const c of curves.filter((x) => x.type === 'circle')) sk.curves.push({ id: uid('c'), type: 'circle', c: c.c, r: Math.max(c.r + d, 1e-3), construction: c.construction });
+  const edges = curves.filter((x) => x.type === 'line' || x.type === 'arc');
+  for (const chain of orderChains(edges)) {
+    const seq = chain.map(({ c, rev }) => { const [a, b] = c.type === 'line' ? [c.p1, c.p2] : [c.s, c.e]; return rev ? [b, a] : [a, b]; });
+    const closed = seq.length > 1 && seq[0][0] === seq[seq.length - 1][1];
+    const poly = seq.map((e) => P(e[0]));
+    const area = poly.reduce((acc, p, i) => { const q = poly[(i + 1) % poly.length]; return acc + p[0] * q[1] - q[0] * p[1]; }, 0);
+    const side = closed && area > 0 ? -1 : 1; // positive distance goes outward on closed loops, left on open chains
+    const off = chain.map(({ c }, i) => {
+      const [a, b] = seq[i];
+      if (c.type === 'line') { const t = unit([P(b)[0] - P(a)[0], P(b)[1] - P(a)[1]]); return { line: true, v: [-t[1] * side * d, t[0] * side * d] }; }
+      const C = P(c.c), A0 = P(a), B0 = P(b);
+      const mAng = Math.atan2(A0[1] - C[1], A0[0] - C[0]);
+      const ccwTravel = a === c.s;
+      const u = [Math.cos(mAng), Math.sin(mAng)], t = ccwTravel ? [-u[1], u[0]] : [u[1], -u[0]];
+      const leftN = [-t[1], t[0]];
+      const r = dist(C, A0), dr = (leftN[0] * u[0] + leftN[1] * u[1]) * side * d;
+      return { arc: true, C, r, r2: r + dr };
+    });
+    const ptFor = (pid, iEdge) => {
+      const o = off[iEdge], p = P(pid);
+      if (o.arc) { const u = unit([p[0] - o.C[0], p[1] - o.C[1]]); return [o.C[0] + u[0] * o.r2, o.C[1] + u[1] * o.r2]; }
+      return [p[0] + o.v[0], p[1] + o.v[1]];
+    };
+    const lineIx = (i, j, pid) => {
+      const p = P(pid);
+      const [a1, b1] = seq[i], [a2, b2] = seq[j];
+      const A1 = [P(a1)[0] + off[i].v[0], P(a1)[1] + off[i].v[1]], B1 = [P(b1)[0] + off[i].v[0], P(b1)[1] + off[i].v[1]];
+      const A2 = [P(a2)[0] + off[j].v[0], P(a2)[1] + off[j].v[1]], B2 = [P(b2)[0] + off[j].v[0], P(b2)[1] + off[j].v[1]];
+      const r = [B1[0] - A1[0], B1[1] - A1[1]], q = [B2[0] - A2[0], B2[1] - A2[1]];
+      const den = r[0] * q[1] - r[1] * q[0];
+      if (Math.abs(den) < 1e-12) return [p[0] + off[i].v[0], p[1] + off[i].v[1]];
+      const t = ((A2[0] - A1[0]) * q[1] - (A2[1] - A1[1]) * q[0]) / den;
+      return [A1[0] + r[0] * t, A1[1] + r[1] * t];
+    };
+    // vertex points
+    for (let i = 0; i < seq.length; i++) {
+      const [a, b] = seq[i];
+      const prev = i > 0 ? i - 1 : closed ? seq.length - 1 : -1;
+      if (!newPt[a]) {
+        if (prev < 0) newPt[a] = mk(ptFor(a, i));
+        else if (off[i].line && off[prev].line) newPt[a] = mk(lineIx(prev, i, a));
+        else newPt[a] = mk(ptFor(a, off[i].arc ? i : prev));
+      }
+      const next = i < seq.length - 1 ? i + 1 : closed ? 0 : -1;
+      if (!newPt[b] && next < 0) newPt[b] = mk(ptFor(b, i));
+    }
+    chain.forEach(({ c }, i) => {
+      const [a, b] = seq[i];
+      if (c.type === 'line') {
+        const nl = { id: uid('c'), type: 'line', p1: newPt[a], p2: newPt[b], construction: c.construction };
+        sk.curves.push(nl);
+        sk.cons.push({ id: uid('k'), type: 'parallel', l1: c.id, l2: nl.id, quiet: true },
+          { id: uid('k'), type: 'lineDistance', l1: c.id, l2: nl.id, value: Math.abs(d), pos: mid(P(a), P(nl.p1)) });
+      } else {
+        const ccwTravel = a === c.s;
+        sk.curves.push({ id: uid('c'), type: 'arc', c: c.c, s: ccwTravel ? newPt[a] : newPt[b], e: ccwTravel ? newPt[b] : newPt[a], construction: c.construction });
+      }
+    });
+  }
+  solve(sk);
+}

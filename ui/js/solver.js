@@ -1,7 +1,8 @@
 // 2D geometric constraint solver for sketches.
 // Model:
 //   points:  { id: {x, y, fixed?} }      ('O' = origin, always fixed)
-//   curves:  [{id, type:'line', p1, p2} | {id, type:'circle', c, r} | {id, type:'arc', c, s, e}]
+//   curves:  [{id, type:'line', p1, p2} | {id, type:'circle', c, r} | {id, type:'arc', c, s, e}
+//             | {id, type:'ellipse', c, a (major-axis end point), r (minor radius)} | {id, type:'spline', pts:[...], closed}]
 //   cons:    [{id, type, ...refs, value?}]
 // Solve = damped Gauss-Newton (Levenberg-Marquardt) on weighted residuals:
 //   constraints (weight 1) + weak "stay where you are" pulls + strong drag target pull.
@@ -19,7 +20,7 @@ function layout(sk) {
     index[`p:${id}:y`] = vars.length; vars.push({ kind: 'y', id });
   }
   for (const c of sk.curves) {
-    if (c.type === 'circle' && !c.fixedR) { index[`r:${c.id}`] = vars.length; vars.push({ kind: 'r', id: c.id }); }
+    if ((c.type === 'circle' || c.type === 'ellipse') && !c.fixedR) { index[`r:${c.id}`] = vars.length; vars.push({ kind: 'r', id: c.id }); }
   }
   return { vars, index };
 }
@@ -44,7 +45,7 @@ function makeGetter(sk, L, X) {
   };
   const R = (cid) => {
     const c = curveById(sk, cid);
-    if (c.type === 'circle') { const i = L.index[`r:${cid}`]; return i === undefined ? c.r : X[i]; }
+    if (c.type === 'circle' || c.type === 'ellipse') { const i = L.index[`r:${cid}`]; return i === undefined ? c.r : X[i]; }
     const [cx, cy] = P(c.c), [sx, sy] = P(c.s);
     return Math.hypot(sx - cx, sy - cy);
   };
@@ -61,6 +62,8 @@ function consVars(sk, L, k) {
     if (c.type === 'line') { addP(c.p1); addP(c.p2); }
     if (c.type === 'circle') { addP(c.c); const i = L.index[`r:${cid}`]; if (i !== undefined) out.add(i); }
     if (c.type === 'arc') { addP(c.c); addP(c.s); addP(c.e); }
+    if (c.type === 'ellipse') { addP(c.c); addP(c.a); const i = L.index[`r:${cid}`]; if (i !== undefined) out.add(i); }
+    if (c.type === 'spline') c.pts.forEach(addP);
   };
   for (const key of ['p', 'q', 'p1', 'p2', 'pt']) if (k[key]) addP(k[key]);
   for (const key of ['l', 'l1', 'l2', 'c', 'c1', 'c2', 'curve']) if (k[key]) addC(k[key]);
@@ -127,6 +130,16 @@ function residuals(sk, g, k) {
       const c = curveById(sk, k.c);
       const dist = Math.abs(cross(d, sub(g.P(c.c), a))) / Math.max(len(d), 1e-9);
       return [dist - g.R(k.c)];
+    }
+    case 'symmetric': { // p and q mirror each other about line l
+      const { a, d } = lineVec(sk, g, k.l);
+      const p = g.P(k.p), q = g.P(k.q), m = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
+      const L = Math.max(len(d), 1e-9);
+      return [cross(d, sub(m, a)) / L, dot(sub(q, p), d) / L];
+    }
+    case 'normal': { // line l passes through the centre of circle/arc c
+      const { a, d } = lineVec(sk, g, k.l);
+      return [cross(d, sub(g.P(curveById(sk, k.c).c), a)) / Math.max(len(d), 1e-9)];
     }
     case 'arcRadius': { // implicit: arc start/end equidistant from center
       const c = curveById(sk, k.c);
@@ -327,6 +340,8 @@ export function curveDetermined(sk, c, det) {
   if (c.type === 'line') return det.has(c.p1) && det.has(c.p2);
   if (c.type === 'circle') return det.has(c.c) && (c.fixedR || det.has(c.id));
   if (c.type === 'arc') return det.has(c.c) && det.has(c.s) && det.has(c.e);
+  if (c.type === 'ellipse') return det.has(c.c) && det.has(c.a) && (c.fixedR || det.has(c.id));
+  if (c.type === 'spline') return c.pts.every((p) => det.has(p));
   return false;
 }
 
@@ -338,6 +353,8 @@ export function toEngineEntities(sk) {
     const base = { id: c.id, construction: c.construction || undefined };
     if (c.type === 'line') out.push({ ...base, type: 'line', a: P(c.p1), b: P(c.p2) });
     if (c.type === 'circle') out.push({ ...base, type: 'circle', c: P(c.c), r: c.r });
+    if (c.type === 'ellipse') out.push({ ...base, type: 'ellipse', c: P(c.c), a: P(c.a), r: c.r });
+    if (c.type === 'spline') out.push({ ...base, type: 'spline', pts: c.pts.map(P), closed: !!c.closed });
     if (c.type === 'arc') {
       const C = P(c.c), S = P(c.s), E = P(c.e);
       const r = Math.hypot(S[0] - C[0], S[1] - C[1]);
