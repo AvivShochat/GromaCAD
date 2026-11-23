@@ -74,6 +74,14 @@ export const TOOLSETS = {
     '|',
     ['asm.transform', 'transform', 'Transform', 'T'],
   ],
+  simulation: [
+    ['sim.fixed', 'simFixed', 'Fixed support'],
+    ['sim.force', 'simForce', 'Force'],
+    ['sim.pressure', 'simPressure', 'Pressure'],
+    ['sim.gravity', 'simGravity', 'Gravity'],
+    '|',
+    ['sim.run', 'simRun', 'Run simulation', 'Ctrl+Enter'],
+  ],
 };
 
 export function renderToolbar(mode, { active = new Set(), run, canUndo, canRedo, undoId = 'undo', redoId = 'redo' }) {

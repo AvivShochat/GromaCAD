@@ -66,6 +66,7 @@ def load_freecad():
 
 
 import agent  # noqa: E402
+import sim  # noqa: E402
 
 if MOCK:
     import mock_engine as engine
@@ -271,6 +272,24 @@ def agent_setup():
     }
 
 
+# ---------------------------------------------------------------- simulation
+def sim_tools():
+    if MOCK:
+        return {"structural": "preview", "openfoam": None}
+    return {"structural": bool(sim.gmsh_exe() and sim.ccx_exe()), "gmsh": sim.gmsh_exe(), "ccx": sim.ccx_exe(),
+            "openfoam": getattr(sim, "find_openfoam", lambda: None)()}
+
+
+def start_sim(req):
+    req["_lock"] = ENGINE_LOCK
+    kind = req.get("kind", "structural")
+    if kind == "fluid":
+        fn = getattr(sim, "fluid_mock" if MOCK else "fluid")
+    else:
+        fn = sim.structural_mock if MOCK else sim.structural
+    return sim.start(kind, fn, engine, req)
+
+
 # ---------------------------------------------------------------- slicers
 SLICERS = [
     ("bambu", "Bambu Studio", [r"%ProgramFiles%\Bambu Studio\bambu-studio.exe"]),
@@ -413,6 +432,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"ok": True})
             if u.path == "/api/ui/poll":
                 return self.ui_poll(q)
+            if u.path == "/api/sim/catalog":
+                c = sim.catalog()
+                c["tools"] = sim_tools()
+                return self.send_json(c)
+            if u.path == "/api/sim/job":
+                j = sim.JOBS.get((q.get("id") or [""])[0])
+                if not j:
+                    return self.send_json({"error": "unknown job"}, 404)
+                return self.send_json(j.status(full=True))
             if u.path == "/api/slicers":
                 return self.send_json([{"id": x["id"], "name": x["name"]} for x in find_slicers()])
             if u.path == "/api/agent/setup":
@@ -520,6 +548,14 @@ class Handler(BaseHTTPRequestHandler):
                     doc.pop("_rev", None)
                     rev = write_doc(name, doc, client)
                 return self.send_json({"ok": True, "rev": rev})
+            if u.path == "/api/sim/run":
+                req = self.read_json()
+                return self.send_json(start_sim(req).status())
+            if u.path == "/api/sim/cancel":
+                j = sim.JOBS.get((q.get("id") or [""])[0])
+                if j:
+                    j.cancel()
+                return self.send_json({"ok": True})
             if u.path == "/api/slicer/open":
                 try:
                     return self.send_json(open_in_slicer(self.read_json()))

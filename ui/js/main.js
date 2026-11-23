@@ -11,10 +11,11 @@ import { vp } from './viewport.js';
 import { icons } from './icons.js';
 import { api, clone, contextMenu, el, ico, modal, prompt, toast, uid } from './util.js';
 import { loadSlicers, startInsert, startTransform } from './actions.js';
+import { loadSimCatalog, newSimTab, refreshSimViewport, simAction, simHover } from './simulation.js';
 import { activeMateDialog, assemblyHandlers, bakePlacements, connectorFromHit, drawConnectors, solveAssembly, startMate } from './assembly.js';
 
 // ------------------------------------------------------------ mode helpers
-const mode = () => (activeTab().type === 'assembly' ? 'assembly' : sketch.active ? 'sketch' : 'partStudio');
+const mode = () => (activeTab().type === 'assembly' ? 'assembly' : activeTab().type === 'simulation' ? 'simulation' : sketch.active ? 'sketch' : 'partStudio');
 
 function refreshToolbar() {
   const active = new Set();
@@ -32,8 +33,10 @@ function refreshToolbar() {
 let firstFit = true;
 function refreshViewport() {
   const t = activeTab();
-  if (t.type === 'assembly') { refreshAssembly(t); return; }
+  if (t.type === 'assembly') { vp.setSimResult(null); vp.setSimGlyphs([]); refreshAssembly(t); return; }
   if (vp.handlers === asmHandlers) vp.handlers = null;
+  if (t.type === 'simulation') { refreshSimViewport(t); return; }
+  vp.setSimResult(null); vp.setSimGlyphs([]);
   const res = displayResult(t.id);
   const d = activeDialog();
   const ents = (f) => (f.sketch ? toEngineEntities(f.sketch) : f.entities || []);
@@ -134,7 +137,7 @@ function renderTabs() {
   host.innerHTML = '';
   for (const t of app.doc.tabs) {
     const tab = el('div', { class: 'tab' + (t.id === app.activeTabId ? ' active' : '') },
-      el('span', { html: t.type === 'assembly' ? icons.assembly : icons.partStudio, style: { display: 'inline-flex' } }), t.name);
+      el('span', { html: t.type === 'assembly' ? icons.assembly : t.type === 'simulation' ? icons.simulation : icons.partStudio, style: { display: 'inline-flex' } }), t.name);
     tab.addEventListener('click', () => switchTab(t.id));
     tab.addEventListener('dblclick', () => renameTab(t));
     tab.addEventListener('contextmenu', (e) => {
@@ -173,7 +176,7 @@ function switchTab(id) {
 
 function addTabMenu(e) {
   const r = e.currentTarget.getBoundingClientRect();
-  contextMenu(r.left, r.top - 70, [
+  contextMenu(r.left, r.top - 100, [
     { label: 'Create Part Studio', icon: 'partStudio', action: () => commit((d) => {
       const n = d.tabs.filter((t) => t.type === 'partStudio').length + 1;
       const t = { id: uid('T'), type: 'partStudio', name: `Part Studio ${n}`, features: [], rollback: null, partNames: {}, partColors: {}, hidden: {} };
@@ -184,11 +187,16 @@ function addTabMenu(e) {
       const t = { id: uid('T'), type: 'assembly', name: `Assembly ${n}`, instances: [], mates: [] };
       d.tabs.push(t); app.activeTabId = t.id;
     }, { regen: false }) },
+    { label: 'Create Simulation', icon: 'simulation', action: () => commit((d) => {
+      const t = newSimTab(d);
+      d.tabs.push(t); app.activeTabId = t.id;
+    }, { regen: false }) },
   ]);
 }
 
 // ------------------------------------------------------------ picking & context menus
 function onPick(e, hit) {
+  if (app.simDialog) { app.simDialog.acceptPick(hit); return; }
   const md = activeMateDialog();
   if (md) { if (hit) md.acceptPick(hit); return; }
   const d = activeDialog();
@@ -197,7 +205,8 @@ function onPick(e, hit) {
   const t = activeTab();
   let item = null;
   if (hit) {
-    if (t.type === 'assembly') item = { kind: 'instance', inst: hit.data.inst, key: 'I|' + hit.data.inst, label: t.instances.find((i) => i.id === hit.data.inst)?.name };
+    if (t.type === 'simulation') item = tabById(t.studio) ? refFromHit(hit, tabById(t.studio)) : null;
+    else if (t.type === 'assembly') item = { kind: 'instance', inst: hit.data.inst, key: 'I|' + hit.data.inst, label: t.instances.find((i) => i.id === hit.data.inst)?.name };
     else item = refFromHit(hit, t);
   }
   const multi = e.shiftKey || e.ctrlKey;
@@ -222,6 +231,20 @@ function onContext(e, hit) {
       { label: 'Delete', icon: 'trash', kbd: 'Del', disabled: !sketch.active.selected.size, action: () => sketchTool('delete') },
       '-',
       { label: 'View normal to sketch plane', icon: 'normal', kbd: 'N', action: () => vp.normalTo(sketch.active.frame) },
+    ]);
+    return;
+  }
+  if (t.type === 'simulation') {
+    const ref = hit && tabById(t.studio) ? refFromHit(hit, tabById(t.studio)) : null;
+    const faces = ref?.kind === 'face' ? (app.selection.some((s) => s.key === ref.key) ? app.selection : [ref]) : app.selection;
+    const pick = (type) => () => { app.selection = faces.filter((s) => s.kind === 'face'); simAction('sim.' + type, t); };
+    contextMenu(e.clientX, e.clientY, [
+      { label: 'Fixed support', icon: 'simFixed', action: pick('fixed') },
+      { label: 'Force', icon: 'simForce', action: pick('force') },
+      { label: 'Pressure', icon: 'simPressure', action: pick('pressure') },
+      '-',
+      { label: 'Run simulation', icon: 'simRun', action: () => simAction('sim.run', t) },
+      { label: 'Zoom to fit', icon: 'fit', kbd: 'F', action: () => vp.fit() },
     ]);
     return;
   }
@@ -273,6 +296,10 @@ function run(action, e) {
     sketchTool(action.slice(3));
     return true;
   }
+  if (action.startsWith('sim.')) {
+    if (t.type !== 'simulation') return false;
+    return simAction(action, t);
+  }
   if (action.startsWith('tool.')) {
     if (t.type !== 'partStudio') return false;
     if (d && d.f.type === 'sketch' && sketch.active) d.ok();
@@ -303,10 +330,12 @@ function run(action, e) {
       if (sketch.active) return true; // like modern CAD, Esc never throws away a sketch; use the red X
       if (d) { d.cancel(); return true; }
       if (app.miniDialog) { app.miniDialog.cancel(); return true; }
+      if (app.simDialog) { app.simDialog.cancel(); return true; }
       app.selection = []; app.emit('selection'); return true;
     case 'accept':
       if (d) { d.ok(); return true; }
       if (app.miniDialog) { app.miniDialog.ok(); return true; }
+      if (app.simDialog) { app.simDialog.ok(); return true; }
       return false;
     case 'skey': {
       const m = vp.lastMouse || { x: innerWidth / 2, y: innerHeight / 2 };
@@ -355,7 +384,7 @@ function run(action, e) {
 
 function contexts() {
   const m = mode();
-  return m === 'sketch' ? ['sketch', 'global'] : m === 'assembly' ? ['assembly', 'global'] : ['partStudio', 'global'];
+  return m === 'sketch' ? ['sketch', 'global'] : m === 'assembly' ? ['assembly', 'global'] : m === 'simulation' ? ['simulation', 'global'] : ['partStudio', 'global'];
 }
 
 // ------------------------------------------------------------ top bar
@@ -466,7 +495,7 @@ function setupTopbar() {
   document.getElementById('tabListBtn').addEventListener('click', (e) => {
     const r = e.currentTarget.getBoundingClientRect();
     contextMenu(r.left, r.top - 30 * app.doc.tabs.length - 10, app.doc.tabs.map((t) => ({
-      label: t.name, icon: t.type === 'assembly' ? 'assembly' : 'partStudio', action: () => switchTab(t.id) })));
+      label: t.name, icon: t.type === 'assembly' ? 'assembly' : t.type === 'simulation' ? 'simulation' : 'partStudio', action: () => switchTab(t.id) })));
   });
   document.getElementById('viewMenuBtn').addEventListener('click', (e) => {
     const r = e.currentTarget.getBoundingClientRect();
@@ -521,8 +550,10 @@ async function boot() {
   app.on('selection', () => { renderPanel(); vp.applyHighlight(); updateSelCount(); });
   app.on('results', (id) => {
     const t = activeTab();
-    if (id === t.id || t.type === 'assembly') { refreshViewport(); renderPanel(); }
+    if (id === t.id || t.type === 'assembly' || (t.type === 'simulation' && t.studio === id)) { refreshViewport(); renderPanel(); }
   });
+  app.on('simjob', () => { if (activeTab().type === 'simulation') { renderPanel(); refreshViewport(); refreshToolbar(); } });
+  vp.canvas.addEventListener('mousemove', (e) => { if (activeTab().type === 'simulation') simHover(e.clientX, e.clientY); });
   app.on('dialog', () => { renderPanel(); refreshToolbar(); refreshViewport(); });
   app.on('engine', setEnginePill);
   app.on('save', (s) => { document.getElementById('saveState').textContent = s === 'saving' ? 'Saving…' : s === 'saved' ? 'All changes saved' : 'Save failed'; });
@@ -556,6 +587,7 @@ async function boot() {
     scheduleSave();
   }
   loadSlicers();
+  loadSimCatalog().then(() => { if (activeTab().type === 'simulation') renderPanel(); });
   window.strata = { app, vp, run }; // handy for debugging in the console
   // Live sync with AI agents (also the heartbeat: the engine stops itself when nothing talks to it)
   app.isEditing = () => !!activeDialog() || !!sketchState();

@@ -241,3 +241,48 @@ input, select { font: inherit; color: var(--text); }
 .agent-client .ac-head span { flex: 1; color: var(--text-dim, #6b7178); font-size: 11px; }
 .agent-client .ac-head .btn { height: 22px; padding: 0 10px; }
 .agent-client pre { margin: 0; padding: 8px; font: 11px/1.4 ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-all; max-height: 230px; overflow: auto; }
+
+/* ---------------------------------------------------------------- simulation */
+.sim-panel { overflow-y: auto; padding: 0 10px 14px; flex: 1; }
+.sim-sec { margin: 12px 0 6px; font-weight: 600; font-size: 11px; color: var(--text-dim, #5e656d); text-transform: uppercase; letter-spacing: .04em; }
+.sim-sec .check { text-transform: none; letter-spacing: 0; font-size: 12px; color: var(--text, #222); }
+.sim-field { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
+.sim-field > label { flex: 0 0 104px; color: var(--text-dim, #5e656d); }
+.sim-field select, .sim-field input { flex: 1; min-width: 0; height: 24px; border: 1px solid var(--border); border-radius: 2px; padding: 0 4px; background: #fff; }
+.sim-panel .check { display: flex; align-items: center; gap: 6px; margin: 4px 0; }
+.sim-parts { flex: 1; display: flex; flex-direction: column; }
+.sim-note { color: var(--text-dim, #6b7178); font-size: 11px; margin: 2px 0 4px; line-height: 1.4; }
+.sim-warn { background: #fff4e5; border: 1px solid #f0c27a; color: #7a4b00; padding: 6px 8px; border-radius: 3px; font-size: 11px; margin: 6px 0; line-height: 1.4; }
+.sim-loads .row { display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 4px; border-radius: 2px; cursor: default; }
+.sim-loads .row:hover { background: var(--hover, #eef3fb); }
+.sim-loads .row.suppressed { opacity: .45; text-decoration: line-through; }
+.sim-loads .row .ico { width: 18px; height: 18px; display: inline-flex; }
+.sim-loads .row .name { flex: 1; }
+.sim-loads .row .muted { color: var(--text-dim, #6b7178); font-size: 11px; }
+.btn.sim-run { width: 100%; height: 30px; display: flex; align-items: center; justify-content: center; gap: 6px; }
+.btn.sim-run span { width: 16px; height: 16px; display: inline-flex; }
+.sim-progress { border: 1px solid var(--border-soft); border-radius: 3px; padding: 8px; }
+.sim-progress .sim-stage { display: flex; justify-content: space-between; margin-bottom: 6px; gap: 8px; }
+.sim-progress .bar { height: 8px; background: #e7ebf0; border-radius: 4px; overflow: hidden; }
+.sim-progress .fill { height: 100%; background: linear-gradient(90deg, #2f6fd6, #4f8ff0); transition: width .4s ease; }
+.sim-progress .btn { margin-top: 8px; width: 100%; }
+.sim-live { margin-top: 8px; }
+.sim-stat { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; font-size: 12px; }
+.sim-stat span { color: var(--text-dim, #5e656d); }
+.sim-chart { margin-top: 6px; border-top: 1px solid var(--border-soft); padding-top: 4px; }
+.sim-chart .leg { font-size: 10px; color: var(--text-dim); }
+.sim-log summary { cursor: pointer; color: var(--text-dim); font-size: 11px; margin: 8px 0 4px; }
+.sim-log pre { font: 10px/1.35 ui-monospace, Consolas, monospace; background: #f6f7f8; padding: 6px; max-height: 160px; overflow: auto; white-space: pre-wrap; margin: 0; }
+.sim-summary .fos { display: flex; justify-content: space-between; align-items: baseline; padding: 8px; border-radius: 3px; margin-bottom: 4px; }
+.sim-summary .fos b { font-size: 20px; }
+.sim-summary .fos.good { background: #e8f5ec; color: #1d6b3a; }
+.sim-summary .fos.warn { background: #fff4e0; color: #8a5a00; }
+.sim-summary .fos.bad { background: #fdeaea; color: #a3221c; }
+#simLegend { position: absolute; left: 12px; top: 12px; background: rgba(255,255,255,.94); border: 1px solid var(--border-soft); border-radius: 3px; padding: 8px; width: 170px; font-size: 11px; box-shadow: 0 1px 4px rgba(0,0,0,.08); }
+#simLegend select { width: 100%; height: 22px; margin-bottom: 6px; border: 1px solid var(--border); background: #fff; }
+#simLegend .legend-body { display: flex; gap: 6px; height: 170px; }
+#simLegend .bar { width: 16px; border: 1px solid #c4c9cf; }
+#simLegend .ticks { display: flex; flex-direction: column; justify-content: space-between; font-variant-numeric: tabular-nums; }
+#simLegend .unit { margin: 4px 0 6px; color: var(--text-dim); }
+#simLegend .probe { margin-top: 4px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.fdialog .field .unit { margin-left: 6px; color: var(--text-dim); }

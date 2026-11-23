@@ -4,6 +4,7 @@ import { activeDialog, editFeature } from './dialogs.js';
 import { featureIcon, icons } from './icons.js';
 import { contextMenu, el, ico, prompt, toast } from './util.js';
 import { exportPart, slicerMenuForAssembly, slicerMenuForPart, startTransform } from './actions.js';
+import { renderSimPanel } from './simulation.js';
 import { bakePlacements, MATE_TYPES, solveAssembly, startMate } from './assembly.js';
 
 const panel = () => document.getElementById('leftPanel');
@@ -13,7 +14,7 @@ export function renderPanel() {
   const t = activeTab();
   const p = panel();
   p.innerHTML = '';
-  if (t.type === 'partStudio') renderStudio(t, p); else renderAssembly(t, p);
+  if (t.type === 'partStudio') renderStudio(t, p); else if (t.type === 'simulation') renderSimPanel(t, p); else renderAssembly(t, p);
 }
 
 function renderStudio(st, p) {

@@ -24,6 +24,9 @@ export const KEYMAP = {
     'q': 'sk.construction', 'u': 'sk.use', 'o': 'sk.offset', 'delete': 'sk.delete', 'backspace': 'sk.delete',
     'shift+r': 'sk.centerRect',
   },
+  simulation: {
+    'ctrl+enter': 'sim.run', 'delete': 'delete',
+  },
   assembly: {
     'i': 'asm.insert', 't': 'asm.transform', 'j': 'asm.fastened', 'delete': 'delete', 'backspace': 'delete',
   },

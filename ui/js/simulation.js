@@ -1,0 +1,464 @@
+// Simulation tab: structural (CalculiX, 3D-print aware) and fluid (OpenFOAM) studies of a Part Studio.
+import { app, commit, displayResult, engineFeatures, partName, regenStudio, tabById } from './state.js';
+import { refFromHit } from './dialogs.js';
+import { icons } from './icons.js';
+import { api, clone, el, toast, uid } from './util.js';
+import { simColor, vp } from './viewport.js';
+
+export const SIM_TOOLS = [
+  ['sim.fixed', 'simFixed', 'Fixed support'],
+  ['sim.force', 'simForce', 'Force'],
+  ['sim.pressure', 'simPressure', 'Pressure'],
+  ['sim.gravity', 'simGravity', 'Gravity'],
+  '|',
+  ['sim.run', 'simRun', 'Run simulation', 'Ctrl+Enter'],
+];
+
+const LOAD_META = {
+  fixed: { label: 'Fixed', icon: 'simFixed', color: 0x3c9a5f },
+  force: { label: 'Force', icon: 'simForce', color: 0xe07a1f, unit: 'N' },
+  pressure: { label: 'Pressure', icon: 'simPressure', color: 0xc8463c, unit: 'MPa' },
+  gravity: { label: 'Gravity', icon: 'simGravity', color: 0x7c5cd6, unit: 'g' },
+};
+const FIELDS = {
+  stress: { label: 'Stress (von Mises)', unit: 'MPa', digits: 2 },
+  disp: { label: 'Displacement', unit: 'mm', digits: 4 },
+  fos: { label: 'Safety factor', unit: '', digits: 2 },
+};
+
+let catalog = null;
+const ui = { field: 'stress', scale: null, showResults: true, logOpen: false };
+const jobs = {};          // tabId -> job status while running
+const results = {};       // tabId -> { result, sig }
+
+export async function loadSimCatalog() {
+  try { catalog = await api('/api/sim/catalog'); } catch { catalog = { materials: [], patterns: [], tools: {} }; }
+  return catalog;
+}
+
+export function newSimTab(d, kind = 'structural') {
+  const studio = d.tabs.find((t) => t.type === 'partStudio');
+  const n = d.tabs.filter((t) => t.type === 'simulation').length + 1;
+  return {
+    id: uid('T'), type: 'simulation', name: `Simulation ${n}`, kind, studio: studio?.id, parts: null,
+    material: 'PLA', mesh: 'medium',
+    print: { enabled: true, infill: 15, pattern: 'gyroid', walls: 2, lineWidth: 0.42, shells: 4, layerHeight: 0.2, buildDir: 'z' },
+    loads: [],
+    fluid: { medium: 'air', speed: 10, direction: 'x', ground: false, quality: 'medium' },
+  };
+}
+
+// ------------------------------------------------------------ inputs signature (results go stale when it changes)
+function signature(t) {
+  const st = tabById(t.studio);
+  return JSON.stringify([st && engineFeatures(st.features), t.parts, t.kind, t.material, t.print, t.loads, t.mesh, t.fluid]);
+}
+export const simResultFor = (t) => results[t.id];
+export const simJobFor = (t) => jobs[t.id];
+
+// ------------------------------------------------------------ viewport
+export function refreshSimViewport(t) {
+  const st = tabById(t.studio);
+  if (!st) { vp.setStudio(null); vp.setSimResult(null); return; }
+  if (!app.results[st.id]) { regenStudio(st); return; }
+  vp.setStudio(displayResult(st.id), { colors: {}, hidden: Object.fromEntries((displayResult(st.id)?.parts || [])
+    .filter((p) => t.parts && !t.parts.includes(p.id)).map((p) => [p.id, true])) });
+  vp.setPlanesVisible({ Top: false, Front: false, Right: false });
+  const r = results[t.id];
+  const showing = r && ui.showResults && !app.simDialog;
+  if (showing) {
+    const f = r.result.fields;
+    const isFos = ui.field === 'fos';
+    const vals = f[ui.field];
+    const max = isFos ? Math.min(5, Math.max(...vals)) : Math.max(...vals);
+    const min = isFos ? 0 : Math.min(...vals);
+    vp.setSimResult(r.result, { field: ui.field, scale: deformScale(r.result), min, max, colormap: isFos ? 'fos' : 'rainbow', ghost: true });
+    renderLegend(t, min, max);
+    vp.setSimGlyphs([]);
+  } else {
+    vp.setSimResult(null);
+    renderLegend(null);
+    vp.setSimGlyphs(glyphs(t));
+  }
+}
+
+function deformScale(res) {
+  if (ui.scale === 0) return 0;
+  const maxU = res.summary.maxDisp || 0;
+  if (!maxU) return 0;
+  const size = vp.sceneSize() || 50;
+  const auto = (size * 0.06) / maxU;                // largest deflection shown as ~6% of the model
+  return ui.scale == null ? auto : ui.scale === 1 ? 1 : auto * ui.scale;
+}
+
+function glyphs(t) {
+  const res = displayResult(t.studio);
+  const center = () => {
+    const bb = (res?.parts || []).reduce((a, p) => (p.bbox ? [Math.min(a[0], p.bbox[0]), Math.min(a[1], p.bbox[1]), Math.min(a[2], p.bbox[2]),
+      Math.max(a[3], p.bbox[3]), Math.max(a[4], p.bbox[4]), Math.max(a[5], p.bbox[5])] : a), [1e9, 1e9, 1e9, -1e9, -1e9, -1e9]);
+    return [(bb[0] + bb[3]) / 2, (bb[1] + bb[4]) / 2, (bb[2] + bb[5]) / 2];
+  };
+  return t.loads.filter((L) => !L.suppressed).map((L) => {
+    const meta = LOAD_META[L.type];
+    const g = { type: L.type, color: meta.color, keys: (L.faces || []).map((f) => f.key), arrows: [] };
+    if (L.type === 'gravity') g.arrows.push({ o: center(), d: axisVec(L.direction || '-z') });
+    else if (L.type !== 'fixed') {
+      for (const f of L.faces || []) {
+        const n = f.n || [0, 0, 1];
+        const d = L.type === 'pressure' || !L.direction || L.direction === 'normal' ? n.map((v) => -v) : axisVec(L.direction);
+        g.arrows.push({ o: f.c, d });
+      }
+    }
+    return g;
+  });
+}
+const axisVec = (a) => ({ x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1], '-x': [-1, 0, 0], '-y': [0, -1, 0], '-z': [0, 0, -1] }[a] || [0, 0, -1]);
+
+// ------------------------------------------------------------ legend + probe
+function renderLegend(t, min, max) {
+  let box = document.getElementById('simLegend');
+  if (!t) { box?.remove(); return; }
+  if (!box) {
+    box = el('div', { id: 'simLegend' });
+    document.getElementById('viewport').append(box);
+  }
+  const F = FIELDS[ui.field];
+  const isFos = ui.field === 'fos';
+  const stops = [];
+  for (let i = 0; i <= 10; i++) {
+    const c = simColor(isFos ? i / 10 : 1 - i / 10);
+    stops.push(`#${c.getHexString()} ${i * 10}%`);
+  }
+  const ticks = [];
+  for (let i = 0; i <= 5; i++) {
+    const v = max - (max - min) * (i / 5);
+    ticks.push(el('div', { class: 'tick' }, fmt(v, F.digits) + (isFos && i === 0 && max >= 5 ? '+' : '')));
+  }
+  const sel = el('select', { onchange: (e) => { ui.field = e.target.value; refreshSimViewport(t); } },
+    ...Object.entries(FIELDS).map(([k, f]) => el('option', { value: k, selected: k === ui.field }, f.label)));
+  const scaleSel = el('select', { title: 'Deformation scale', onchange: (e) => { ui.scale = e.target.value === 'auto' ? null : Number(e.target.value); refreshSimViewport(t); } },
+    el('option', { value: 'auto', selected: ui.scale == null }, 'Deformed (auto scale)'),
+    el('option', { value: '1', selected: ui.scale === 1 }, 'Deformed (true scale)'),
+    el('option', { value: '0', selected: ui.scale === 0 }, 'Undeformed'));
+  box.innerHTML = '';
+  box.append(sel, el('div', { class: 'legend-body' },
+    el('div', { class: 'bar', style: { background: `linear-gradient(to bottom, ${stops.join(',')})` } }),
+    el('div', { class: 'ticks' }, ...ticks)), el('div', { class: 'unit' }, F.unit), scaleSel,
+    el('div', { class: 'probe', id: 'simProbe' }, 'Hover the model to probe'));
+}
+
+export function simHover(x, y) {
+  const p = document.getElementById('simProbe');
+  if (!p || !vp.simMesh) return;
+  const h = vp.simProbe(x, y);
+  const F = FIELDS[ui.field];
+  p.textContent = h ? `${fmt(h.value, F.digits)} ${F.unit}` : 'Hover the model to probe';
+}
+
+const fmt = (v, d) => (Math.abs(v) >= 1000 ? v.toFixed(0) : Math.abs(v) < 0.01 && v !== 0 ? v.toExponential(2) : v.toFixed(d));
+
+// ------------------------------------------------------------ left panel
+export function renderSimPanel(t, p) {
+  const st = tabById(t.studio);
+  const studios = app.doc.tabs.filter((x) => x.type === 'partStudio');
+  const set = (fn, regen = false) => commit(() => fn(tabById(t.id)), { regen });
+  const field = (label, ctrl, hint) => el('div', { class: 'sim-field', title: hint || '' }, el('label', {}, label), ctrl);
+  const num = (val, onset, attrs = {}) => el('input', { type: 'number', value: val, step: attrs.step || 'any', min: attrs.min, max: attrs.max,
+    onchange: (e) => { const v = Number(e.target.value); if (Number.isFinite(v)) onset(v); } });
+  const select = (val, opts, onset) => el('select', { onchange: (e) => onset(e.target.value) },
+    ...opts.map(([k, l]) => el('option', { value: k, selected: k === val }, l)));
+
+  p.append(el('div', { class: 'panel-head' }, el('span', {}, t.kind === 'fluid' ? 'Fluid simulation' : 'Structural simulation')));
+  const body = el('div', { class: 'sim-panel' });
+  p.append(body);
+
+  // study
+  body.append(el('div', { class: 'sim-sec' }, 'Study'),
+    field('Type', select(t.kind, [['structural', 'Structural (static)'], ['fluid', 'Fluid (wind tunnel)']], (v) => set((x) => { x.kind = v; }))),
+    field('Part Studio', select(t.studio, studios.map((s) => [s.id, s.name]), (v) => set((x) => { x.studio = v; x.parts = null; x.loads = []; }))));
+  const parts = displayResult(t.studio)?.parts || [];
+  if (parts.length > 1) {
+    const box = el('div', { class: 'sim-parts' });
+    for (const pt of parts) {
+      const on = !t.parts || t.parts.includes(pt.id);
+      box.append(el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: on, onchange: (e) => set((x) => {
+        const cur = x.parts || parts.map((q) => q.id);
+        x.parts = e.target.checked ? [...new Set([...cur, pt.id])] : cur.filter((q) => q !== pt.id);
+        if (x.parts.length === parts.length) x.parts = null;
+      }) }), partName(st, pt.id)));
+    }
+    body.append(field('Parts', box, 'Touching parts are bonded together'));
+  }
+
+  if (t.kind === 'structural') {
+    const mats = catalog?.materials || [];
+    const mat = mats.find((m) => m.id === t.material);
+    body.append(el('div', { class: 'sim-sec' }, 'Material'),
+      field('Material', select(t.material, mats.map((m) => [m.id, m.name + (m.printed ? '  (FDM)' : '')]), (v) => set((x) => { x.material = v; }))));
+    if (mat) body.append(el('div', { class: 'sim-note' }, `E ${mat.E.toLocaleString()} MPa · strength ${mat.Sxy} MPa` + (mat.printed ? ` (across layers ${mat.Sz})` : '')));
+    if (mat?.printed) {
+      const pr = t.print;
+      const P = (fn) => set((x) => fn(x.print));
+      body.append(el('div', { class: 'sim-sec' }, el('label', { class: 'check' },
+        el('input', { type: 'checkbox', checked: pr.enabled, onchange: (e) => P((q) => { q.enabled = e.target.checked; }) }), '3D print settings')));
+      if (pr.enabled) {
+        body.append(
+          field('Infill %', num(pr.infill, (v) => P((q) => { q.infill = Math.max(0, Math.min(100, v)); }), { min: 0, max: 100, step: 5 })),
+          field('Pattern', select(pr.pattern, (catalog?.patterns || ['gyroid']).map((k) => [k, k[0].toUpperCase() + k.slice(1)]), (v) => P((q) => { q.pattern = v; }))),
+          field('Walls', num(pr.walls, (v) => P((q) => { q.walls = Math.max(1, Math.round(v)); }), { min: 1, step: 1 })),
+          field('Line width', num(pr.lineWidth, (v) => P((q) => { q.lineWidth = v; }), { min: 0.1, step: 0.02 })),
+          field('Top/bottom layers', num(pr.shells, (v) => P((q) => { q.shells = Math.max(0, Math.round(v)); }), { min: 0, step: 1 })),
+          field('Layer height', num(pr.layerHeight, (v) => P((q) => { q.layerHeight = v; }), { min: 0.04, step: 0.04 })),
+          field('Build direction', select(pr.buildDir, [['z', 'Z up (as modelled)'], ['-z', 'Z down'], ['x', 'X up'], ['-x', '−X up'], ['y', 'Y up'], ['-y', '−Y up']],
+            (v) => P((q) => { q.buildDir = v; })), 'Which model axis points up on the print bed. Layers are weakest across this direction.'));
+      }
+    }
+    body.append(el('div', { class: 'sim-sec' }, 'Loads and supports'));
+    const list = el('div', { class: 'sim-loads' });
+    if (!t.loads.length) list.append(el('div', { class: 'sim-note' }, 'Add a Fixed support and a Force, Pressure or Gravity from the toolbar.'));
+    t.loads.forEach((L, i) => {
+      const meta = LOAD_META[L.type];
+      const desc = L.type === 'fixed' ? `${(L.faces || []).length} face(s)` : L.type === 'gravity' ? `${L.value} g, ${L.direction}`
+        : `${L.value} ${meta.unit} on ${(L.faces || []).length} face(s)`;
+      const row = el('div', { class: 'row' + (L.suppressed ? ' suppressed' : ''), ondblclick: () => openLoadDialog(t, L.type, i) },
+        el('span', { class: 'ico', html: icons[meta.icon] }), el('span', { class: 'name' }, L.name || meta.label), el('span', { class: 'muted' }, desc));
+      row.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        import('./util.js').then(({ contextMenu }) => contextMenu(e.clientX, e.clientY, [
+          { label: 'Edit…', icon: 'edit', action: () => openLoadDialog(t, L.type, i) },
+          { label: L.suppressed ? 'Unsuppress' : 'Suppress', icon: 'suppress', action: () => set((x) => { x.loads[i].suppressed = !L.suppressed; }) },
+          { label: 'Delete', icon: 'trash', action: () => set((x) => { x.loads.splice(i, 1); }) },
+        ]));
+      });
+      list.append(row);
+    });
+    body.append(list);
+    body.append(el('div', { class: 'sim-sec' }, 'Mesh'),
+      field('Quality', select(t.mesh, [['coarse', 'Coarse (fast)'], ['medium', 'Medium'], ['fine', 'Fine (slow)']], (v) => set((x) => { x.mesh = v; }))));
+  } else {
+    const fl = t.fluid;
+    const F = (fn) => set((x) => fn(x.fluid));
+    body.append(el('div', { class: 'sim-sec' }, 'Flow'),
+      field('Fluid', select(fl.medium, (catalog?.fluids || []).map((f) => [f.id, f.name]), (v) => F((q) => { q.medium = v; }))),
+      field('Speed (m/s)', num(fl.speed, (v) => F((q) => { q.speed = v; }), { min: 0, step: 1 })),
+      field('Flow direction', select(fl.direction, [['x', '+X'], ['-x', '−X'], ['y', '+Y'], ['-y', '−Y'], ['z', '+Z'], ['-z', '−Z']], (v) => F((q) => { q.direction = v; }))),
+      el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: fl.ground, onchange: (e) => F((q) => { q.ground = e.target.checked; }) }), 'Ground under the part (like a car on a road)'),
+      field('Mesh', select(fl.quality, [['coarse', 'Coarse (fast)'], ['medium', 'Medium'], ['fine', 'Fine (slow)']], (v) => F((q) => { q.quality = v; }))));
+    if (!catalog?.tools?.openfoam) body.append(el('div', { class: 'sim-warn' }, 'OpenFOAM was not found on this computer. Install OpenFOAM for Windows to run fluid simulations.'));
+  }
+
+  // run + progress + results
+  const job = jobs[t.id];
+  const r = results[t.id];
+  const stale = r && r.sig !== signature(t);
+  body.append(el('div', { class: 'sim-sec' }, 'Run'));
+  if (job && job.state === 'running') {
+    const pct = Math.round(job.progress * 100);
+    body.append(el('div', { class: 'sim-progress' },
+      el('div', { class: 'sim-stage' }, el('span', {}, job.stage), el('b', {}, pct + '%')),
+      el('div', { class: 'bar' }, el('div', { class: 'fill', style: { width: pct + '%' } })),
+      el('div', { class: 'sim-live' }, ...liveRows(job)),
+      job.series?.residuals ? residualChart(job.series) : '',
+      el('button', { class: 'btn', onclick: () => cancelRun(t) }, 'Cancel')));
+  } else {
+    body.append(el('button', { class: 'btn primary sim-run', onclick: () => runSim(t) }, el('span', { html: icons.simRun }), r ? 'Run again' : 'Run simulation'));
+    if (job?.state === 'error') body.append(el('div', { class: 'sim-warn' }, job.error));
+  }
+  if (job) {
+    const log = el('details', { class: 'sim-log', open: ui.logOpen, ontoggle: (e) => { ui.logOpen = e.target.open; } },
+      el('summary', {}, 'Solver log'), el('pre', {}, (job.log || []).join('\n')));
+    body.append(log);
+  }
+  if (r) {
+    const s = r.result.summary;
+    body.append(el('div', { class: 'sim-sec' }, 'Results' + (stale ? ' (out of date — run again)' : '')));
+    if (r.result.kind === 'structural') {
+      const fosClass = s.minFos == null ? '' : s.minFos < 1 ? 'bad' : s.minFos < 2 ? 'warn' : 'good';
+      body.append(el('div', { class: 'sim-summary' },
+        el('div', { class: 'fos ' + fosClass }, el('span', {}, 'Lowest safety factor'), el('b', {}, s.minFos == null ? '—' : fmt(s.minFos, 2))),
+        el('div', { class: 'sim-note' }, s.minFos == null ? '' : s.minFos < 1 ? `Expected to fail (${s.fosMode}).` : `Governed by ${s.fosMode}.`),
+        statRow('Max stress', `${fmt(s.maxStress, 2)} MPa`), statRow('Max displacement', `${fmt(s.maxDisp, 4)} mm`),
+        s.printed ? statRow('Print model', s.split ? `${s.wall} mm walls + infill core` : 'averaged walls and infill') : '',
+        statRow('Mesh', `${(s.nodes || 0).toLocaleString()} nodes · ${(s.elements || 0).toLocaleString()} elements`),
+        statRow('Solve time', `${s.time} s`),
+        s.approximate ? el('div', { class: 'sim-warn' }, 'Preview engine: approximate picture only. Run Strata with FreeCAD for a real analysis.') : ''));
+    } else {
+      body.append(el('div', { class: 'sim-summary' },
+        statRow('Drag', `${fmt(s.drag, 3)} N`), statRow('Lift', `${fmt(s.lift, 3)} N`), s.side != null ? statRow('Side force', `${fmt(s.side, 3)} N`) : '',
+        s.cd != null ? statRow('Drag coefficient Cd', fmt(s.cd, 3)) : '', statRow('Reference area', `${fmt(s.area, 1)} mm²`),
+        statRow('Cells', (s.cells || 0).toLocaleString()), statRow('Solve time', `${s.time} s`)));
+    }
+    body.append(el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: ui.showResults, onchange: (e) => { ui.showResults = e.target.checked; refreshSimViewport(t); } }), 'Show results on the model'));
+  }
+}
+
+const statRow = (k, v) => el('div', { class: 'sim-stat' }, el('span', {}, k), el('b', {}, v));
+
+function liveRows(job) {
+  const L = job.live || {};
+  const rows = [['Elapsed', `${job.elapsed.toFixed(0)} s`]];
+  if (L.element_size) rows.push(['Element size', `${L.element_size} mm`]);
+  if (L.nodes) rows.push(['Nodes', L.nodes.toLocaleString()]);
+  if (L.elements) rows.push(['Elements', L.elements.toLocaleString()]);
+  if (L.dof) rows.push(['Unknowns', L.dof.toLocaleString()]);
+  if (L.cells) rows.push(['Cells', L.cells.toLocaleString()]);
+  if (L.iteration) rows.push(['Iteration', `${L.iteration}`]);
+  if (L.drag != null) rows.push(['Drag (live)', `${fmt(L.drag, 3)} N`]);
+  return rows.map(([k, v]) => statRow(k, v));
+}
+
+// tiny live residual plot (log scale) for CFD runs
+function residualChart(series) {
+  const W = 220, H = 90;
+  const names = Object.keys(series.residuals || {});
+  const all = names.flatMap((n) => series.residuals[n].map((p) => p[1])).filter((v) => v > 0);
+  if (!all.length) return '';
+  const lo = Math.log10(Math.min(...all)), hi = Math.log10(Math.max(...all));
+  const maxX = Math.max(...names.flatMap((n) => series.residuals[n].map((p) => p[0])), 1);
+  const colors = ['#2f6fd6', '#d9534f', '#3c9a5f', '#e0a21f', '#7c5cd6', '#555'];
+  const paths = names.map((n, k) => {
+    const d = series.residuals[n].map(([x, y], i) => `${i ? 'L' : 'M'}${(x / maxX * W).toFixed(1)},${(H - (Math.log10(Math.max(y, 1e-12)) - lo) / Math.max(hi - lo, 1e-6) * H).toFixed(1)}`).join('');
+    return `<path d="${d}" fill="none" stroke="${colors[k % colors.length]}" stroke-width="1.3"/>`;
+  }).join('');
+  const legend = names.map((n, k) => `<span style="color:${colors[k % colors.length]}">${n}</span>`).join(' ');
+  return el('div', { class: 'sim-chart', html: `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}">${paths}</svg><div class="leg">Residuals: ${legend}</div>` });
+}
+
+// ------------------------------------------------------------ running
+let pollTimer = null;
+export async function runSim(t) {
+  if (jobs[t.id]?.state === 'running') return;
+  const st = tabById(t.studio);
+  if (!st) { toast('Choose a Part Studio'); return; }
+  const req = { kind: t.kind, features: engineFeatures(st.features), parts: t.parts, material: t.material, print: t.print,
+    loads: t.loads.filter((L) => !L.suppressed), mesh: t.mesh, fluid: t.fluid };
+  if (t.kind === 'structural') {
+    if (!req.loads.some((L) => L.type === 'fixed')) { toast('Add a Fixed support first'); return; }
+    if (!req.loads.some((L) => L.type !== 'fixed')) { toast('Add a Force, Pressure or Gravity load'); return; }
+  }
+  const sig = signature(t);
+  try {
+    const j = await api('/api/sim/run', req);
+    jobs[t.id] = { ...j, sig };
+    app.emit('simjob');
+    poll(t.id);
+  } catch (e) { toast(e.message); }
+}
+
+async function poll(tabId) {
+  clearTimeout(pollTimer);
+  const j = jobs[tabId];
+  if (!j || j.state !== 'running') return;
+  try {
+    const s = await api(`/api/sim/job?id=${j.id}`);
+    jobs[tabId] = { ...s, sig: j.sig };
+    if (s.state === 'done') {
+      results[tabId] = { result: s.result, sig: j.sig };
+      delete jobs[tabId].result;
+      ui.showResults = true;
+      ui.field = s.result.kind === 'fluid' ? 'pressure' : 'stress';
+      if (s.result.kind === 'fluid') FIELDS.pressure = { label: 'Surface pressure', unit: 'Pa', digits: 1 };
+      toast('Simulation finished');
+    }
+    app.emit('simjob');
+  } catch { /* engine busy or restarting */ }
+  if (jobs[tabId]?.state === 'running') pollTimer = setTimeout(() => poll(tabId), 500);
+}
+
+async function cancelRun(t) {
+  const j = jobs[t.id];
+  if (j) await api(`/api/sim/cancel?id=${j.id}`, {}).catch(() => {});
+}
+
+// ------------------------------------------------------------ load dialog
+export function openLoadDialog(t, type, index = -1) {
+  closeSimDialog();
+  const meta = LOAD_META[type];
+  const existing = index >= 0 ? t.loads[index] : null;
+  const L = existing ? clone(existing) : { id: uid('L'), type, name: '', faces: [], value: type === 'gravity' ? 1 : type === 'pressure' ? 0.1 : 100,
+    direction: type === 'gravity' ? '-z' : 'normal' };
+  if (!existing && type !== 'gravity') L.faces = app.selection.filter((s) => s.kind === 'face').map(stripRef);
+  const host = document.getElementById('dialogHost');
+  host.innerHTML = '';
+  const box = el('div', { class: 'selbox active' });
+  const paint = () => {
+    box.innerHTML = '';
+    if (!L.faces.length) box.append(el('div', { class: 'ph' }, type === 'fixed' ? 'Faces to hold fixed' : 'Faces the load acts on'));
+    L.faces.forEach((f, i) => box.append(el('div', { class: 'item' }, f.label || 'Face',
+      el('span', { class: 'x', html: icons.xs, onclick: (e) => { e.stopPropagation(); L.faces.splice(i, 1); paint(); highlight(); } }))));
+  };
+  const highlight = () => {
+    vp.hoverFilter = type === 'gravity' ? [] : ['face'];
+    vp.extraHighlight = new Set(L.faces.map((f) => f.key));
+    vp.applyHighlight();
+  };
+  const body = el('div', { class: 'fd-body' });
+  if (type !== 'gravity') body.append(el('div', {}, el('div', { class: 'selbox-label' }, 'Faces'), box));
+  if (type !== 'fixed') {
+    const unit = meta.unit;
+    body.append(el('div', { class: 'field' }, el('label', {}, type === 'force' ? 'Force' : type === 'pressure' ? 'Pressure' : 'Acceleration'),
+      el('div', { class: 'grow' }, el('input', { type: 'number', value: L.value, step: 'any', oninput: (e) => { L.value = Number(e.target.value); } })), el('span', { class: 'unit' }, unit)));
+  }
+  if (type === 'force' || type === 'gravity') {
+    const opts = type === 'force' ? [['normal', 'Normal to face (push)'], ['-normal', 'Normal to face (pull)']] : [];
+    opts.push(['-z', '−Z (down)'], ['z', '+Z'], ['x', '+X'], ['-x', '−X'], ['y', '+Y'], ['-y', '−Y']);
+    body.append(el('div', { class: 'field' }, el('label', {}, 'Direction'), el('div', { class: 'grow' },
+      el('select', { onchange: (e) => { L.direction = e.target.value; } }, ...opts.map(([k, l]) => el('option', { value: k, selected: k === L.direction }, l))))));
+  }
+  if (type === 'force') body.append(el('div', { class: 'fd-note' }, 'The total force is shared over the selected faces by area.'));
+  if (type === 'pressure') body.append(el('div', { class: 'fd-note' }, '1 MPa = 10 bar. Positive pressure pushes on the faces.'));
+  if (type === 'gravity') body.append(el('div', { class: 'fd-note' }, '1 g = 9.81 m/s². Use more g for shocks, e.g. 10 g for a hard landing.'));
+  const ok = () => {
+    if (type !== 'gravity' && !L.faces.length) { toast('Select at least one face'); return; }
+    commit(() => {
+      const x = tabById(t.id);
+      if (index >= 0) x.loads[index] = L; else x.loads.push(L);
+    }, { regen: false });
+    closeSimDialog();
+  };
+  const root = el('div', { class: 'fdialog' },
+    el('div', { class: 'fd-head' }, el('span', { class: 'ico', html: icons[meta.icon] }), el('div', { class: 'fd-title' }, L.name || meta.label),
+      el('button', { class: 'fd-btn ok', title: 'Accept (Enter)', html: icons.check, onclick: ok }),
+      el('button', { class: 'fd-btn cancel', title: 'Cancel (Esc)', html: icons.x, onclick: () => closeSimDialog() })),
+    body);
+  host.append(root);
+  paint();
+  app.simDialog = {
+    ok, cancel: () => closeSimDialog(),
+    acceptPick(hit) {
+      if (type === 'gravity' || !hit) return;
+      const ref = refFromHit(hit, tabById(t.studio));
+      if (ref?.kind !== 'face') return;
+      const i = L.faces.findIndex((f) => f.key === ref.key);
+      if (i >= 0) L.faces.splice(i, 1); else L.faces.push(stripRef(ref));
+      paint(); highlight();
+    },
+  };
+  app.selection = [];
+  app.emit('selection');
+  refreshSimViewport(t);
+  highlight();
+}
+
+const stripRef = (r) => ({ kind: 'face', part: r.part, c: r.c, n: r.n, planar: r.planar, key: r.key, label: r.label });
+
+export function closeSimDialog() {
+  if (!app.simDialog) return;
+  app.simDialog = null;
+  document.getElementById('dialogHost').innerHTML = '';
+  vp.hoverFilter = null;
+  vp.extraHighlight = new Set();
+  vp.applyHighlight();
+  app.emit('simjob');
+}
+
+export function simAction(id, t) {
+  switch (id) {
+    case 'sim.fixed': openLoadDialog(t, 'fixed'); return true;
+    case 'sim.force': openLoadDialog(t, 'force'); return true;
+    case 'sim.pressure': openLoadDialog(t, 'pressure'); return true;
+    case 'sim.gravity': openLoadDialog(t, 'gravity'); return true;
+    case 'sim.run': runSim(t); return true;
+    default: return false;
+  }
+}

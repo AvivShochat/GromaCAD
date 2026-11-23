@@ -53,7 +53,9 @@ class Viewport {
     this.datums = new THREE.Group();
     this.manipGroup = new THREE.Group();
     this.manips = [];
-    this.scene.add(this.datums, this.planes, this.parts, this.sketches, this.asm, this.overlay, this.origin, this.manipGroup);
+    this.sim = new THREE.Group();
+    this.simGlyphs = new THREE.Group();
+    this.scene.add(this.datums, this.planes, this.parts, this.sketches, this.asm, this.overlay, this.origin, this.manipGroup, this.sim, this.simGlyphs);
     this.buildPlanes();
     this.buildOrigin();
 
@@ -164,6 +166,86 @@ class Viewport {
     this.rebuildPickables();
     this.applyHighlight();
     this.requestRender();
+  }
+
+  // ------------------------------------------------------------ simulation results
+  // res: {verts, tris, disp, fields}; opts: {field, scale, min, max, colormap: 'rainbow'|'fos', ghost}
+  setSimResult(res, opts = {}) {
+    this.clearGroup(this.sim);
+    if (!res) { this.parts.visible = true; this.requestRender(); return; }
+    const n = res.verts.length / 3;
+    const pos = new Float32Array(res.verts.length);
+    const sc = opts.scale || 0;
+    for (let i = 0; i < res.verts.length; i++) pos[i] = res.verts[i] + sc * (res.disp?.[i] || 0);
+    const vals = res.fields[opts.field] || res.fields.stress;
+    const lo = opts.min ?? Math.min(...vals), hi = opts.max ?? Math.max(...vals);
+    // colour through a 1D texture so values interpolate along the colour scale (true contour bands)
+    const uv = new Float32Array(n * 2);
+    for (let i = 0; i < n; i++) {
+      let u = hi > lo ? (vals[i] - lo) / (hi - lo) : 0;
+      u = Math.min(1, Math.max(0, u));
+      uv[2 * i] = opts.colormap === 'fos' ? 1 - u : u;
+      uv[2 * i + 1] = 0.5;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    geo.setIndex(res.tris);
+    geo.computeVertexNormals();
+    const mesh = new THREE.Mesh(geo, new THREE.MeshPhongMaterial({ map: simTexture(), shininess: 12, specular: 0x111111, side: THREE.DoubleSide }));
+    mesh.userData = { kind: 'simResult' };
+    this.sim.add(mesh);
+    if (opts.ghost && sc) {   // undeformed outline
+      const g2 = new THREE.BufferGeometry();
+      g2.setAttribute('position', new THREE.BufferAttribute(new Float32Array(res.verts), 3));
+      g2.setIndex(res.tris);
+      const e = new THREE.LineSegments(new THREE.EdgesGeometry(g2, 30), new THREE.LineBasicMaterial({ color: 0x8a9099, transparent: true, opacity: 0.6 }));
+      this.sim.add(e);
+    }
+    this.parts.visible = false;
+    this.simMesh = { mesh, vals, n, res, scale: sc };
+    this.requestRender();
+  }
+
+  // value of the shown field under the cursor (for the probe readout)
+  simProbe(x, y) {
+    if (!this.simMesh) return null;
+    this.raycaster.setFromCamera(this.ndc(x, y), this.camera);
+    const h = this.raycaster.intersectObject(this.simMesh.mesh, false)[0];
+    if (!h) return null;
+    const f = h.face;
+    const ids = [f.a, f.b, f.c];
+    const p = h.point;
+    const P = (i) => new THREE.Vector3().fromBufferAttribute(this.simMesh.mesh.geometry.attributes.position, i);
+    const w = ids.map((i) => 1 / Math.max(P(i).distanceTo(p), 1e-6));
+    const ws = w[0] + w[1] + w[2];
+    return { point: [p.x, p.y, p.z], index: ids[w.indexOf(Math.max(...w))], value: ids.reduce((s, i, k) => s + this.simMesh.vals[i] * w[k], 0) / ws };
+  }
+
+  // Loads and supports drawn on the model: tinted faces and arrows. glyphs: [{type, keys, color, arrows: [{o, d}]}]
+  setSimGlyphs(glyphs) {
+    this.clearGroup(this.simGlyphs);
+    const len = Math.max(8, this.sceneSize() * 0.12);
+    for (const g of glyphs || []) {
+      for (const key of g.keys || []) {
+        const o = this.objByKey(key);
+        if (o?.material) { o.material.color.setHex(g.color); o.userData.baseColor = g.color; }
+      }
+      for (const a of g.arrows || []) {
+        const d = new THREE.Vector3(...a.d).normalize();
+        const tip = new THREE.Vector3(...a.o);
+        const start = g.type === 'pressure' || g.type === 'force' ? tip.clone().addScaledVector(d, -len) : tip;
+        const arrow = new THREE.ArrowHelper(d, start, len, g.color, len * 0.28, len * 0.16);
+        arrow.traverse((o) => { if (o.material) { o.material.depthTest = false; o.renderOrder = 5; } });
+        this.simGlyphs.add(arrow);
+      }
+    }
+    this.requestRender();
+  }
+
+  sceneSize() {
+    const box = new THREE.Box3().setFromObject(this.parts);
+    return box.isEmpty() ? 50 : box.getSize(new THREE.Vector3()).length();
   }
 
   buildPart(p, color, ident, matrix) {
@@ -730,6 +812,37 @@ export function splinePolyline(pts, closed) {
   }
   out.push(closed ? pts[0] : pts[pts.length - 1]);
   return out;
+}
+
+let _simTex = null;
+function simTexture() {
+  if (_simTex) return _simTex;
+  const N = 256, data = new Uint8Array(N * 4), c = new THREE.Color();
+  for (let i = 0; i < N; i++) {
+    simColor(i / (N - 1), c);
+    const s = c.clone().convertLinearToSRGB();
+    data[4 * i] = Math.round(s.r * 255); data[4 * i + 1] = Math.round(s.g * 255); data[4 * i + 2] = Math.round(s.b * 255); data[4 * i + 3] = 255;
+  }
+  _simTex = new THREE.DataTexture(data, N, 1);
+  _simTex.colorSpace = THREE.SRGBColorSpace;
+  _simTex.magFilter = THREE.LinearFilter;
+  _simTex.minFilter = THREE.LinearFilter;
+  _simTex.wrapS = THREE.ClampToEdgeWrapping;
+  _simTex.needsUpdate = true;
+  return _simTex;
+}
+
+// modern CAD-like rainbow: blue -> cyan -> green -> yellow -> red
+export function simColor(u, out = new THREE.Color()) {
+  const stops = [[0, 0.07, 0.24, 0.85], [0.25, 0.0, 0.75, 0.95], [0.5, 0.15, 0.8, 0.25], [0.75, 0.98, 0.85, 0.1], [1, 0.9, 0.12, 0.1]];
+  for (let i = 1; i < stops.length; i++) {
+    if (u <= stops[i][0]) {
+      const [a, b] = [stops[i - 1], stops[i]];
+      const t = (u - a[0]) / (b[0] - a[0]);
+      return out.setRGB(a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, a[3] + (b[3] - a[3]) * t, THREE.SRGBColorSpace);
+    }
+  }
+  return out.setRGB(0.9, 0.12, 0.1, THREE.SRGBColorSpace);
 }
 
 export function placementMatrix(pl = {}) {
