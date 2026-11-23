@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.10 — 2026-11-23
+- Sketch dimensions: the dimension appears right after the first click and follows the mouse; the
+  next click places it. Clicking a second point (or circle centre / line) instead dimensions
+  between the two, e.g. vertex to vertex (horizontal, vertical or aligned by where you move).
+- Drag arrows in the viewport for fillet radius, chamfer distance, shell thickness, plane offset,
+  linear pattern distance, and angle handles for revolve, circular pattern and line-angle planes.
+- More ways to make a plane: offset, through a point, mid plane between two faces/planes, at an
+  angle about a line, normal to an edge at a position along it, and through three points, plus
+  flip normal. Available to AI agents through create_plane as well.
+
 ## v0.9 — 2026-11-23
 - Simulation tab (+ menu > Create Simulation), set up in a few clicks:
   - Strength: static stress analysis with CalculiX + Gmsh (both come with FreeCAD). Made for 3D
