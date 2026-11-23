@@ -857,20 +857,68 @@ export function entityPolyline(e) {
   return null;
 }
 
-// Centripetal Catmull-Rom through the points (close to the engine's interpolating B-spline)
-export function splinePolyline(pts, closed) {
-  if (pts.length < 2) return pts.slice();
-  const P = closed ? [pts[pts.length - 1], ...pts, pts[0], pts[1]] : [pts[0], ...pts, pts[pts.length - 1]];
-  const out = [];
-  const seg = closed ? pts.length : pts.length - 1;
-  for (let i = 0; i < seg; i++) {
-    const [p0, p1, p2, p3] = [P[i], P[i + 1], P[i + 2], P[i + 3]];
-    for (let k = 0; k < 16; k++) {
-      const t = k / 16, t2 = t * t, t3 = t2 * t;
-      out.push([0, 1].map((j) => 0.5 * (2 * p1[j] + (-p0[j] + p2[j]) * t + (2 * p0[j] - 5 * p1[j] + 4 * p2[j] - p3[j]) * t2 + (-p0[j] + 3 * p1[j] - 3 * p2[j] + p3[j]) * t3)));
+// Interpolating spline through the points: a C2 cubic spline with chord-length parameters and
+// natural ends (periodic when closed). engine/regen.py builds exactly the same curve as a B-spline,
+// so what you see in the sketch is the geometry you get.
+export function splineDerivs(pts, closed) {
+  const n = pts.length;
+  const m = closed ? n : n - 1;                       // segments
+  const h = [];
+  for (let i = 0; i < m; i++) { const a = pts[i], b = pts[(i + 1) % n]; h.push(Math.max(Math.hypot(b[0] - a[0], b[1] - a[1]), 1e-9)); }
+  if (n === 2 && !closed) { const d = [0, 1].map((j) => (pts[1][j] - pts[0][j]) / h[0]); return { h, d: [d, d] }; }
+  const N = n;
+  const A = Array.from({ length: N }, () => new Float64Array(N));
+  const R = [new Float64Array(N), new Float64Array(N)];
+  const row = (i, im, ip, hm, hp) => {
+    A[i][im] += 1 / hm; A[i][i] += 2 / hm + 2 / hp; A[i][ip] += 1 / hp;
+    for (let j = 0; j < 2; j++) R[j][i] = 3 * ((pts[i][j] - pts[im][j]) / (hm * hm) + (pts[ip][j] - pts[i][j]) / (hp * hp));
+  };
+  for (let i = 0; i < N; i++) {
+    if (closed) row(i, (i - 1 + N) % N, (i + 1) % N, h[(i - 1 + N) % N], h[i % m]);
+    else if (i === 0) { A[0][0] = 2; A[0][1] = 1; for (let j = 0; j < 2; j++) R[j][0] = 3 * (pts[1][j] - pts[0][j]) / h[0]; }
+    else if (i === N - 1) { A[i][i - 1] = 1; A[i][i] = 2; for (let j = 0; j < 2; j++) R[j][i] = 3 * (pts[i][j] - pts[i - 1][j]) / h[i - 1]; }
+    else row(i, i - 1, i + 1, h[i - 1], h[i]);
+  }
+  // Gaussian elimination (small systems)
+  const M = A.map((r) => Array.from(r)), X = R.map((r) => Array.from(r));
+  for (let c = 0; c < N; c++) {
+    let piv = c;
+    for (let r = c + 1; r < N; r++) if (Math.abs(M[r][c]) > Math.abs(M[piv][c])) piv = r;
+    [M[c], M[piv]] = [M[piv], M[c]]; for (const x of X) [x[c], x[piv]] = [x[piv], x[c]];
+    for (let r = c + 1; r < N; r++) {
+      const f = M[r][c] / M[c][c];
+      if (!f) continue;
+      for (let k = c; k < N; k++) M[r][k] -= f * M[c][k];
+      for (const x of X) x[r] -= f * x[c];
     }
   }
-  out.push(closed ? pts[0] : pts[pts.length - 1]);
+  const d = Array.from({ length: N }, () => [0, 0]);
+  for (let j = 0; j < 2; j++) {
+    for (let r = N - 1; r >= 0; r--) {
+      let v = X[j][r];
+      for (let k = r + 1; k < N; k++) v -= M[r][k] * d[k][j];
+      d[r][j] = v / M[r][r];
+    }
+  }
+  return { h, d };
+}
+
+export function splinePolyline(pts, closed) {
+  if (pts.length < 2) return pts.slice();
+  const n = pts.length;
+  if (closed && n < 3) return pts.slice();
+  const { h, d } = splineDerivs(pts, closed);
+  const out = [];
+  const m = closed ? n : n - 1;
+  for (let i = 0; i < m; i++) {
+    const p0 = pts[i], p1 = pts[(i + 1) % n], d0 = d[i], d1 = d[(i + 1) % n], hh = h[i];
+    for (let k = 0; k < 24; k++) {
+      const t = k / 24, t2 = t * t, t3 = t2 * t;
+      const h00 = 2 * t3 - 3 * t2 + 1, h10 = t3 - 2 * t2 + t, h01 = -2 * t3 + 3 * t2, h11 = t3 - t2;
+      out.push([0, 1].map((j) => h00 * p0[j] + h10 * hh * d0[j] + h01 * p1[j] + h11 * hh * d1[j]));
+    }
+  }
+  out.push(closed ? pts[0] : pts[n - 1]);
   return out;
 }
 

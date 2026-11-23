@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.14 — 2026-11-23
+- Sweep "Follow path" no longer flips the profile where the path changes direction (S-curves came
+  out as separate twisted pieces); "Keep orientation" keeps the profile as drawn. A swept tube now
+  builds in about 0.15 s.
+- The model shows a light mesh first and fills in full detail in the background.
+- With a .strata-dev file in the Strata folder, the engine can be restarted over HTTP and open
+  windows reload themselves when it comes back with new code.
+
 ## v0.13 — 2026-11-23
 - Much faster rebuilds:
   - Parts are meshed for display with an angle limit as well as a size limit. A swept tube went

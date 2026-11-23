@@ -199,7 +199,7 @@ function segDist(p, a, b) {
 }
 
 function pointUsed(id) {
-  return id === 'O' || SK().curves.some((c) => c.p1 === id || c.p2 === id || c.c === id || c.s === id || c.e === id);
+  return id === 'O' || SK().curves.some((c) => c.p1 === id || c.p2 === id || c.c === id || c.s === id || c.e === id || c.a === id || c.pts?.includes(id));
 }
 
 function hitPoint(p, exclude) {
@@ -422,11 +422,31 @@ const handlers = {
     if (!s.tool) {
       const raw = vp.screenToPlane(e.clientX, e.clientY, s.frame);
       const hc = hitCurve(raw);
+      if (hc && hc.c.type === 'spline' && !hitPoint(raw)) { insertSplinePoint(hc.c, hc.q); return; }
       if (hc && hc.c.type !== 'line') { s.tool = 'dimension'; s.pts = []; app.emit('sketch:tool'); dimensionClick(raw, e); }
     }
   },
   leave() { if (S()) { S().cursor = null; draw(); } },
 };
+
+// Double-click on a spline adds a point there (between the two points it passes)
+function insertSplinePoint(c, q) {
+  const s = S();
+  snapshot();
+  const pts = c.pts.map((id) => P(id));
+  const n = pts.length;
+  // which span: walk the drawn curve, 24 samples per span, as splinePolyline does
+  const pl = curvePolyline(c);
+  let bi = 0, bd = Infinity;
+  for (let i = 0; i + 1 < pl.length; i++) { const { d } = segDist(q, pl[i], pl[i + 1]); if (d < bd) { bd = d; bi = i; } }
+  const span = Math.min(Math.floor(bi / 24), (c.closed ? n : n - 1) - 1);
+  const id = uid('p');
+  SK().points[id] = { x: q[0], y: q[1] };
+  c.pts.splice(span + 1, 0, id);
+  s.selected.clear();
+  s.selected.add('pt:' + id);
+  changed();
+}
 
 function toolClick(raw) {
   const s = S();
@@ -576,7 +596,8 @@ function startDrag(item, raw) {
     const c = curveById(SK(), id);
     drag.curve = c;
     if (c.type === 'circle') drag.mode = 'radius';
-    else drag.pts = (c.type === 'line' ? [c.p1, c.p2] : [c.c, c.s, c.e]).map((pid) => [pid, ...P(pid)]);
+    else drag.pts = (c.type === 'line' ? [c.p1, c.p2] : c.type === 'spline' ? [...new Set(c.pts)] : c.type === 'ellipse' ? [c.c, c.a] : [c.c, c.s, c.e])
+      .filter((pid) => pid && pid !== 'O' && !SK().points[pid]?.fixed).map((pid) => [pid, ...P(pid)]);
   }
   s.drag = drag;
 }
@@ -632,7 +653,15 @@ function deleteSelected() {
     if (k.startsWith('cv:')) delCurves.add(id);
     if (k.startsWith('cn:')) delCons.add(id);
   }
-  for (const c of sk.curves) if ([c.p1, c.p2, c.c, c.s, c.e].some((p) => delPts.has(p))) delCurves.add(c.id);
+  for (const c of sk.curves) {
+    if (c.type === 'spline' && !delCurves.has(c.id) && c.pts.some((p) => delPts.has(p))) {
+      // deleting points of a spline removes them from it; the spline stays while it has enough points
+      const keep = c.pts.filter((p) => !delPts.has(p));
+      if (keep.length >= (c.closed ? 3 : 2)) { c.pts = keep; continue; }
+      delCurves.add(c.id);
+    }
+    if ([c.p1, c.p2, c.c, c.s, c.e, c.a].some((p) => delPts.has(p))) delCurves.add(c.id);
+  }
   sk.curves = sk.curves.filter((c) => !delCurves.has(c.id));
   for (const id of Object.keys(sk.points)) if (id !== 'O' && !pointUsed(id)) delPts.add(id);
   const refs = (k) => Object.values(k).flat();
