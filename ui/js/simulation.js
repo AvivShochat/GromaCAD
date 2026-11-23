@@ -21,9 +21,11 @@ const LOAD_META = {
   gravity: { label: 'Gravity', icon: 'simGravity', color: 0x7c5cd6, unit: 'g' },
 };
 const FIELDS = {
-  stress: { label: 'Stress (von Mises)', unit: 'MPa', digits: 2 },
-  disp: { label: 'Displacement', unit: 'mm', digits: 4 },
-  fos: { label: 'Safety factor', unit: '', digits: 2 },
+  stress: { label: 'Stress (von Mises)', unit: 'MPa', digits: 2, kind: 'structural' },
+  disp: { label: 'Displacement', unit: 'mm', digits: 4, kind: 'structural' },
+  fos: { label: 'Safety factor', unit: '', digits: 2, kind: 'structural' },
+  pressure: { label: 'Surface pressure', unit: 'Pa', digits: 1, kind: 'fluid' },
+  speed: { label: 'Flow speed (slice)', unit: 'm/s', digits: 2, kind: 'fluid' },
 };
 
 let catalog = null;
@@ -67,12 +69,24 @@ export function refreshSimViewport(t) {
   const r = results[t.id];
   const showing = r && ui.showResults && !app.simDialog;
   if (showing) {
-    const f = r.result.fields;
+    const res = r.result;
+    if (FIELDS[ui.field]?.kind !== res.kind) ui.field = res.kind === 'fluid' ? 'pressure' : 'stress';
+    if (res.kind === 'fluid') {
+      const onSlice = ui.field === 'speed' && res.slice;
+      const vals = onSlice ? res.slice.fields.speed : res.fields.pressure;
+      const min = Math.min(...vals), max = Math.max(...vals);
+      vp.setSimResult(res, { field: 'pressure', scale: 0, colormap: 'rainbow', min, max, plain: onSlice,
+        slice: res.slice ? { ...res.slice, field: onSlice ? 'speed' : null, min, max } : null });
+      renderLegend(t, min, max);
+      vp.setSimGlyphs([]);
+      return;
+    }
+    const f = res.fields;
     const isFos = ui.field === 'fos';
     const vals = f[ui.field];
     const max = isFos ? Math.min(5, Math.max(...vals)) : Math.max(...vals);
     const min = isFos ? 0 : Math.min(...vals);
-    vp.setSimResult(r.result, { field: ui.field, scale: deformScale(r.result), min, max, colormap: isFos ? 'fos' : 'rainbow', ghost: true });
+    vp.setSimResult(res, { field: ui.field, scale: deformScale(res), min, max, colormap: isFos ? 'fos' : 'rainbow', ghost: true });
     renderLegend(t, min, max);
     vp.setSimGlyphs([]);
   } else {
@@ -134,8 +148,9 @@ function renderLegend(t, min, max) {
     const v = max - (max - min) * (i / 5);
     ticks.push(el('div', { class: 'tick' }, fmt(v, F.digits) + (isFos && i === 0 && max >= 5 ? '+' : '')));
   }
+  const kind = results[t.id]?.result.kind || 'structural';
   const sel = el('select', { onchange: (e) => { ui.field = e.target.value; refreshSimViewport(t); } },
-    ...Object.entries(FIELDS).map(([k, f]) => el('option', { value: k, selected: k === ui.field }, f.label)));
+    ...Object.entries(FIELDS).filter(([, f]) => f.kind === kind).map(([k, f]) => el('option', { value: k, selected: k === ui.field }, f.label)));
   const scaleSel = el('select', { title: 'Deformation scale', onchange: (e) => { ui.scale = e.target.value === 'auto' ? null : Number(e.target.value); refreshSimViewport(t); } },
     el('option', { value: 'auto', selected: ui.scale == null }, 'Deformed (auto scale)'),
     el('option', { value: '1', selected: ui.scale === 1 }, 'Deformed (true scale)'),
@@ -143,7 +158,7 @@ function renderLegend(t, min, max) {
   box.innerHTML = '';
   box.append(sel, el('div', { class: 'legend-body' },
     el('div', { class: 'bar', style: { background: `linear-gradient(to bottom, ${stops.join(',')})` } }),
-    el('div', { class: 'ticks' }, ...ticks)), el('div', { class: 'unit' }, F.unit), scaleSel,
+    el('div', { class: 'ticks' }, ...ticks)), el('div', { class: 'unit' }, F.unit), kind === 'structural' ? scaleSel : '',
     el('div', { class: 'probe', id: 'simProbe' }, 'Hover the model to probe'));
 }
 
@@ -285,8 +300,10 @@ export function renderSimPanel(t, p) {
     } else {
       body.append(el('div', { class: 'sim-summary' },
         statRow('Drag', `${fmt(s.drag, 3)} N`), statRow('Lift', `${fmt(s.lift, 3)} N`), s.side != null ? statRow('Side force', `${fmt(s.side, 3)} N`) : '',
-        s.cd != null ? statRow('Drag coefficient Cd', fmt(s.cd, 3)) : '', statRow('Reference area', `${fmt(s.area, 1)} mm²`),
-        statRow('Cells', (s.cells || 0).toLocaleString()), statRow('Solve time', `${s.time} s`)));
+        s.cd != null ? statRow('Drag coefficient Cd', fmt(s.cd, 3)) : '', statRow('Frontal area (est.)', `${fmt(s.area, 1)} mm²`),
+        s.cells ? statRow('Cells', s.cells.toLocaleString()) : '', s.iterations ? statRow('Iterations', String(s.iterations)) : '',
+        statRow('Solve time', `${s.time} s`),
+        s.approximate ? el('div', { class: 'sim-warn' }, 'Preview: approximate picture only. Install OpenFOAM for a real flow simulation.') : ''));
     }
     body.append(el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: ui.showResults, onchange: (e) => { ui.showResults = e.target.checked; refreshSimViewport(t); } }), 'Show results on the model'));
   }
@@ -357,12 +374,23 @@ async function poll(tabId) {
       delete jobs[tabId].result;
       ui.showResults = true;
       ui.field = s.result.kind === 'fluid' ? 'pressure' : 'stress';
-      if (s.result.kind === 'fluid') FIELDS.pressure = { label: 'Surface pressure', unit: 'Pa', digits: 1 };
       toast('Simulation finished');
     }
     app.emit('simjob');
   } catch { /* engine busy or restarting */ }
   if (jobs[tabId]?.state === 'running') pollTimer = setTimeout(() => poll(tabId), 500);
+}
+
+// a run started elsewhere (an AI agent): follow it like our own
+const adopted = new Set();
+export function adoptSimJobs(map) {
+  for (const [tabId, jobId] of Object.entries(map || {})) {
+    if (adopted.has(jobId) || jobs[tabId]?.id === jobId || !tabById(tabId)) continue;
+    adopted.add(jobId);
+    jobs[tabId] = { id: jobId, state: 'running', progress: 0, stage: 'Starting', elapsed: 0, log: [], live: {}, sig: signature(tabById(tabId)) };
+    app.emit('simjob');
+    poll(tabId);
+  }
 }
 
 async function cancelRun(t) {

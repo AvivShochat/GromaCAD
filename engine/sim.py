@@ -758,3 +758,576 @@ def structural_mock(job, engine, req):
                "nodes": n, "elements": len(tris) // 3, "time": round(time.time() - job.t0, 1)}
     return {"kind": "structural", "verts": verts, "tris": tris, "disp": disp,
             "fields": {"stress": vm, "disp": um, "fos": fos, "mode": [0] * n}, "summary": summary}
+
+
+# =========================================================================== fluid (OpenFOAM)
+def find_openfoam():
+    """Where OpenFOAM is: {'kind': 'native', 'root', 'bin', 'version'} for the ESI Windows build,
+    or {'kind': 'wsl', 'bashrc'} for an install inside WSL. None if not found."""
+    import glob
+    if os.environ.get("STRATA_OPENFOAM"):
+        root = os.environ["STRATA_OPENFOAM"]
+        bins = glob.glob(os.path.join(root, "platforms", "*", "bin", "simpleFoam*"))
+        if bins:
+            return {"kind": "native", "root": root, "bin": os.path.dirname(bins[0]), "version": os.path.basename(root)}
+    pats = [r"%ProgramFiles%\ESI-OpenCFD\OpenFOAM\v*", r"%ProgramFiles%\OpenFOAM\v*", r"C:\OpenFOAM\v*", r"%LOCALAPPDATA%\ESI-OpenCFD\OpenFOAM\v*",
+            r"%ProgramFiles%\ESI-OpenCFD\OpenFOAM-v*", r"C:\msys64\opt\OpenFOAM*", r"%ProgramFiles%\blueCFD-Core-*\OpenFOAM-*"]
+    for pat in pats:
+        for root in sorted(glob.glob(os.path.expandvars(pat)), reverse=True):
+            bins = glob.glob(os.path.join(root, "platforms", "*", "bin", "simpleFoam*"))
+            if bins:
+                return {"kind": "native", "root": root, "bin": os.path.dirname(bins[0]), "version": os.path.basename(root)}
+    if os.name == "nt" and shutil.which("wsl"):
+        try:
+            r = subprocess.run(["wsl", "-e", "bash", "-lc", "ls -d /usr/lib/openfoam/openfoam*/etc/bashrc /opt/openfoam*/etc/bashrc "
+                                "$HOME/OpenFOAM/OpenFOAM-*/etc/bashrc 2>/dev/null | sort -r | head -1"],
+                               capture_output=True, timeout=25, creationflags=0x08000000)
+            line = r.stdout.decode("utf-8", "ignore").strip()
+            if line.endswith("bashrc"):
+                return {"kind": "wsl", "bashrc": line, "version": line.split("/")[-3]}
+        except Exception:
+            pass
+    return None
+
+
+def wsl_path(p):
+    p = os.path.abspath(p)
+    return "/mnt/%s%s" % (p[0].lower(), p[2:].replace("\\", "/"))
+
+
+class Foam:
+    """Runs OpenFOAM utilities either natively (Windows build) or through WSL."""
+
+    def __init__(self, job, inst, case):
+        self.job, self.inst, self.case = job, inst, case
+        self.env = None
+        if inst["kind"] == "native":
+            root = inst["root"]
+            plat = os.path.dirname(inst["bin"])
+            libs = [os.path.join(plat, "lib")] + [d for d in glob_dirs(os.path.join(plat, "lib"))]
+            extra = [inst["bin"]] + libs + glob_dirs(os.path.join(root, "ThirdParty"), "bin")
+            self.env = dict(os.environ, WM_PROJECT_DIR=root, WM_PROJECT="OpenFOAM", WM_PROJECT_VERSION=inst.get("version", ""),
+                            FOAM_ETC=os.path.join(root, "etc"), FOAM_SIGFPE="false",
+                            PATH=os.pathsep.join(extra + [os.environ.get("PATH", "")]))
+
+    def run(self, app, args=(), on_line=None):
+        if self.inst["kind"] == "native":
+            exe = os.path.join(self.inst["bin"], app + ".exe")
+            if not os.path.exists(exe):
+                exe = os.path.join(self.inst["bin"], app)
+            return self.job.run_proc([exe, "-case", self.case] + list(args), self.case, on_line, env=self.env)
+        cmd = "source %s >/dev/null 2>&1; cd '%s' && %s %s" % (self.inst["bashrc"], wsl_path(self.case), app, " ".join(args))
+        return self.job.run_proc(["wsl", "-e", "bash", "-lc", cmd], self.case, on_line)
+
+
+def glob_dirs(base, sub=None):
+    out = []
+    if not os.path.isdir(base):
+        return out
+    for root, dirs, files in os.walk(base):
+        if root.count(os.sep) - base.count(os.sep) > 3:
+            dirs[:] = []
+        if sub is None or os.path.basename(root) == sub:
+            out.append(root)
+    return out
+
+
+HDR = """FoamFile
+{
+    version 2.0;
+    format ascii;
+    class %s;
+    object %s;
+}
+"""
+
+
+def foam_file(case, rel, cls, body):
+    path = os.path.join(case, rel)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", newline="\n") as fh:
+        fh.write(HDR % (cls, os.path.basename(rel)) + body)
+
+
+def vec(v):
+    return "(%.9g %.9g %.9g)" % tuple(v)
+
+
+def fluid_case(case, stl_name, bb, fl, iters):
+    """Write a wind-tunnel case. bb: part bounding box in metres [x0,y0,z0,x1,y1,z1]."""
+    medium = FLUIDS.get(fl.get("medium", "air"), FLUIDS["air"])
+    U = float(fl.get("speed", 10))
+    d = unit(AXES.get(str(fl.get("direction", "x")).lower(), [1, 0, 0]))
+    ax = max(range(3), key=lambda i: abs(d[i]))
+    sgn = 1 if d[ax] > 0 else -1
+    size = [bb[3] - bb[0], bb[4] - bb[1], bb[5] - bb[2]]
+    L = max(size)
+    ground = bool(fl.get("ground")) and ax != 2
+    lo, hi = [0.0] * 3, [0.0] * 3
+    for i in range(3):
+        if i == ax:
+            up, down = 3 * L, 8 * L
+            lo[i] = bb[i] - (up if sgn > 0 else down)
+            hi[i] = bb[i + 3] + (down if sgn > 0 else up)
+        else:
+            lo[i] = bb[i] - 2.5 * L
+            hi[i] = bb[i + 3] + 2.5 * L
+    if ground:
+        lo[2] = bb[2]
+        hi[2] = bb[5] + 3 * L
+    q = {"coarse": 1.0, "medium": 1.4, "fine": 2.0}.get(fl.get("quality", "medium"), 1.4)
+    h = L / (3.0 * q)                    # background cell size
+    n = [max(4, int(round((hi[i] - lo[i]) / h))) for i in range(3)]
+    lvl = {"coarse": (2, 3), "medium": (3, 4), "fine": (4, 5)}.get(fl.get("quality", "medium"), (3, 4))
+
+    # faces of the box: min/max along each axis
+    names = {}
+    for i, axn in enumerate("xyz"):
+        names[(i, 0)] = names[(i, 1)] = "sides"
+    names[(ax, 0 if sgn > 0 else 1)] = "inlet"
+    names[(ax, 1 if sgn > 0 else 0)] = "outlet"
+    if ground:
+        names[(2, 0)] = "ground"
+    V = [[lo[0], lo[1], lo[2]], [hi[0], lo[1], lo[2]], [hi[0], hi[1], lo[2]], [lo[0], hi[1], lo[2]],
+         [lo[0], lo[1], hi[2]], [hi[0], lo[1], hi[2]], [hi[0], hi[1], hi[2]], [lo[0], hi[1], hi[2]]]
+    faces = {(0, 0): (0, 4, 7, 3), (0, 1): (1, 2, 6, 5), (1, 0): (0, 1, 5, 4), (1, 1): (3, 7, 6, 2), (2, 0): (0, 3, 2, 1), (2, 1): (4, 5, 6, 7)}
+    patches = {}
+    for k, nm in names.items():
+        patches.setdefault(nm, []).append(faces[k])
+    ptype = {"inlet": "patch", "outlet": "patch", "sides": "patch", "ground": "wall"}
+    bnd = "".join("    %s\n    {\n        type %s;\n        faces\n        (\n%s        );\n    }\n" % (
+        nm, ptype[nm], "".join("            (%d %d %d %d)\n" % f for f in fs)) for nm, fs in patches.items())
+    foam_file(case, "system/blockMeshDict", "dictionary",
+              "scale 1;\nvertices\n(\n%s);\nblocks\n(\n    hex (0 1 2 3 4 5 6 7) (%d %d %d) simpleGrading (1 1 1)\n);\nboundary\n(\n%s);\n"
+              % ("".join("    %s\n" % vec(v) for v in V), n[0], n[1], n[2], bnd))
+    cen = [(bb[i] + bb[i + 3]) / 2 for i in range(3)]
+    inside = list(cen)                    # a point in the fluid, upstream of the part
+    inside[ax] = (bb[ax] - 1.5 * L) if sgn > 0 else (bb[ax + 3] + 1.5 * L)
+    inside = [v + 1.234e-4 * L for v in inside]
+    wlo = [bb[i] - 0.4 * L for i in range(3)]
+    whi = [bb[i + 3] + 0.4 * L for i in range(3)]
+    if sgn > 0:
+        whi[ax] = bb[ax + 3] + 2.5 * L
+    else:
+        wlo[ax] = bb[ax] - 2.5 * L
+    if ground:
+        wlo[2] = lo[2]
+    foam_file(case, "system/snappyHexMeshDict", "dictionary", """castellatedMesh true;
+snap true;
+addLayers false;
+geometry
+{
+    part { type triSurfaceMesh; file "%s"; }
+    wake { type searchableBox; min %s; max %s; }
+}
+castellatedMeshControls
+{
+    maxLocalCells 2000000;
+    maxGlobalCells 6000000;
+    minRefinementCells 10;
+    maxLoadUnbalance 0.10;
+    nCellsBetweenLevels 3;
+    features ();
+    refinementSurfaces { part { level (%d %d); patchInfo { type wall; } } }
+    resolveFeatureAngle 30;
+    refinementRegions { wake { mode inside; levels ((1E15 %d)); } }
+    locationInMesh %s;
+    allowFreeStandingZoneFaces true;
+}
+snapControls
+{
+    nSmoothPatch 3;
+    tolerance 2.0;
+    nSolveIter 50;
+    nRelaxIter 5;
+    nFeatureSnapIter 10;
+    implicitFeatureSnap true;
+    explicitFeatureSnap false;
+    multiRegionFeatureSnap false;
+}
+addLayersControls
+{
+    relativeSizes true; layers {} expansionRatio 1.0; finalLayerThickness 0.3; minThickness 0.1;
+    nGrow 0; featureAngle 60; nRelaxIter 3; nSmoothSurfaceNormals 1; nSmoothNormals 3; nSmoothThickness 10;
+    maxFaceThicknessRatio 0.5; maxThicknessToMedialRatio 0.3; minMedialAxisAngle 90; nBufferCellsNoExtrude 0; nLayerIter 50;
+}
+meshQualityControls
+{
+    maxNonOrtho 65; maxBoundarySkewness 20; maxInternalSkewness 4; maxConcave 80; minVol 1e-30; minTetQuality 1e-30;
+    minArea -1; minTwist 0.02; minDeterminant 0.001; minFaceWeight 0.05; minVolRatio 0.01; minTriangleTwist -1;
+    nSmoothScale 4; errorReduction 0.75;
+}
+mergeTolerance 1e-6;
+""" % (stl_name, vec(wlo), vec(whi), lvl[0], lvl[1], max(1, lvl[0] - 1), vec(inside)))
+
+    Uv = vscale(d, U)
+    nu = medium["nu"]
+    I, ls = 0.01, 0.07 * L
+    k = 1.5 * (U * I) ** 2
+    om = math.sqrt(k) / (0.09 ** 0.25 * ls) if k > 0 else 1.0
+    gnd_U = "        ground { type fixedValue; value uniform %s; }\n" % vec(Uv) if ground else ""
+    gnd = lambda s: "        ground { %s }\n" % s if ground else ""
+    common = "        sides { type slip; }\n"
+    foam_file(case, "0/U", "volVectorField", "dimensions [0 1 -1 0 0 0 0];\ninternalField uniform %s;\nboundaryField\n{\n"
+              "        inlet { type fixedValue; value uniform %s; }\n        outlet { type inletOutlet; inletValue uniform (0 0 0); value uniform %s; }\n"
+              "%s        part { type noSlip; }\n%s}\n" % (vec(Uv), vec(Uv), vec(Uv), common, gnd_U))
+    foam_file(case, "0/p", "volScalarField", "dimensions [0 2 -2 0 0 0 0];\ninternalField uniform 0;\nboundaryField\n{\n"
+              "        inlet { type zeroGradient; }\n        outlet { type fixedValue; value uniform 0; }\n        sides { type slip; }\n"
+              "        part { type zeroGradient; }\n%s}\n" % gnd("type zeroGradient;"))
+    for fname, val, wall in (("k", k, "kqRWallFunction"), ("omega", om, "omegaWallFunction")):
+        foam_file(case, "0/" + fname, "volScalarField", "dimensions [0 2 %s 0 0 0 0];\ninternalField uniform %.6g;\nboundaryField\n{\n"
+                  "        inlet { type fixedValue; value uniform %.6g; }\n        outlet { type inletOutlet; inletValue uniform %.6g; value uniform %.6g; }\n"
+                  "        sides { type slip; }\n        part { type %s; value uniform %.6g; }\n%s}\n"
+                  % ("-2" if fname == "k" else "-1", val, val, val, val, wall, val, gnd("type %s; value uniform %.6g;" % (wall, val))))
+    foam_file(case, "0/nut", "volScalarField", "dimensions [0 2 -1 0 0 0 0];\ninternalField uniform 0;\nboundaryField\n{\n"
+              "        inlet { type calculated; value uniform 0; }\n        outlet { type calculated; value uniform 0; }\n        sides { type calculated; value uniform 0; }\n"
+              "        part { type nutUSpaldingWallFunction; value uniform 0; }\n%s}\n" % gnd("type nutUSpaldingWallFunction; value uniform 0;"))
+    foam_file(case, "constant/transportProperties", "dictionary", "transportModel Newtonian;\nnu %.6g;\n" % nu)
+    foam_file(case, "constant/turbulenceProperties", "dictionary", "simulationType RAS;\nRAS { RASModel kOmegaSST; turbulence on; printCoeffs off; }\n")
+    foam_file(case, "constant/momentumTransport", "dictionary", "simulationType RAS;\nRAS { model kOmegaSST; turbulence on; printCoeffs off; }\n")
+    lift_dir = [0, 0, 1] if ax != 2 else [1, 0, 0]
+    side_dir = vcross(d, lift_dir)
+    cut_n = side_dir
+    foam_file(case, "system/controlDict", "dictionary", """application simpleFoam;
+startFrom latestTime;
+startTime 0;
+stopAt endTime;
+endTime %d;
+deltaT 1;
+writeControl timeStep;
+writeInterval %d;
+purgeWrite 1;
+writeFormat ascii;
+writePrecision 8;
+timeFormat general;
+runTimeModifiable false;
+functions
+{
+    forces
+    {
+        type forces;
+        libs (forces);
+        writeControl timeStep;
+        writeInterval 1;
+        log true;
+        patches (part);
+        rho rhoInf;
+        rhoInf %.6g;
+        CofR %s;
+    }
+    surfaces
+    {
+        type surfaces;
+        libs (sampling);
+        writeControl onEnd;
+        surfaceFormat vtk;
+        formatOptions { vtk { legacy true; format ascii; } }
+        fields (p U);
+        interpolationScheme cellPoint;
+        surfaces
+        {
+            partSurface { type patch; patches (part); interpolate true; }
+            slice { type cuttingPlane; point %s; normal %s; interpolate true; }
+        }
+    }
+}
+""" % (iters, iters, medium["rho"], vec(cen), vec(cen), vec(cut_n)))
+    foam_file(case, "system/fvSchemes", "dictionary", """ddtSchemes { default steadyState; }
+gradSchemes { default Gauss linear; grad(U) cellLimited Gauss linear 1; }
+divSchemes
+{
+    default none;
+    div(phi,U) bounded Gauss linearUpwindV grad(U);
+    div(phi,k) bounded Gauss upwind;
+    div(phi,omega) bounded Gauss upwind;
+    div((nuEff*dev2(T(grad(U))))) Gauss linear;
+}
+laplacianSchemes { default Gauss linear limited corrected 0.5; }
+interpolationSchemes { default linear; }
+snGradSchemes { default limited corrected 0.5; }
+wallDist { method meshWave; }
+""")
+    foam_file(case, "system/fvSolution", "dictionary", """solvers
+{
+    p { solver GAMG; smoother GaussSeidel; tolerance 1e-7; relTol 0.05; }
+    "(U|k|omega)" { solver smoothSolver; smoother symGaussSeidel; tolerance 1e-8; relTol 0.1; }
+}
+SIMPLE
+{
+    nNonOrthogonalCorrectors 0;
+    consistent yes;
+    residualControl { p 1e-4; U 1e-5; "(k|omega)" 1e-5; }
+}
+relaxationFactors { equations { U 0.9; ".*" 0.7; } fields { p 0.9; } }
+""")
+    return {"U": U, "d": d, "lift": lift_dir, "side": side_dir, "rho": medium["rho"], "L": L, "ax": ax}
+
+
+def read_vtk_legacy(path):
+    """Points, triangles and point/cell fields from a legacy ASCII VTK polydata file."""
+    with open(path, "r", errors="replace") as fh:
+        tok = fh.read().split()
+    i, pts, polys, fields = 0, [], [], {}
+    npts = ncells = 0
+    mode = None
+    while i < len(tok):
+        t = tok[i]
+        if t == "POINTS":
+            npts = int(tok[i + 1]); i += 3
+            pts = [float(x) for x in tok[i:i + 3 * npts]]; i += 3 * npts; continue
+        if t == "POLYGONS":
+            nc = int(tok[i + 1]); i += 3
+            for _ in range(nc):
+                k = int(tok[i]); ids = [int(x) for x in tok[i + 1:i + 1 + k]]; i += 1 + k
+                for j in range(1, k - 1):
+                    polys.append((ids[0], ids[j], ids[j + 1]))
+            ncells = nc
+            continue
+        if t in ("POINT_DATA", "CELL_DATA"):
+            mode = t; i += 2; continue
+        if t == "FIELD":
+            nf = int(tok[i + 2]); i += 3
+            for _ in range(nf):
+                name, ncomp, ntup = tok[i], int(tok[i + 1]), int(tok[i + 2]); i += 4
+                vals = [float(x) for x in tok[i:i + ncomp * ntup]]; i += ncomp * ntup
+                fields[(mode, name)] = (ncomp, vals)
+            continue
+        if t in ("SCALARS", "VECTORS"):
+            name = tok[i + 1]; ncomp = 1 if t == "SCALARS" else 3
+            i += 3
+            if t == "SCALARS" and i < len(tok) and not _isnum(tok[i]) and tok[i] != "LOOKUP_TABLE":
+                ncomp = int(tok[i]); i += 1
+            if tok[i] == "LOOKUP_TABLE":
+                i += 2
+            cnt = (npts if mode == "POINT_DATA" else ncells) * ncomp
+            fields[(mode, name)] = (ncomp, [float(x) for x in tok[i:i + cnt]]); i += cnt
+            continue
+        i += 1
+    return pts, polys, fields
+
+
+def _isnum(s):
+    try:
+        float(s)
+        return True
+    except ValueError:
+        return False
+
+
+def point_field(pts, polys, fields, name, ncomp_want):
+    n = len(pts) // 3
+    f = fields.get(("POINT_DATA", name))
+    if f:
+        ncomp, vals = f
+    else:
+        f = fields.get(("CELL_DATA", name))
+        if not f:
+            return None
+        ncomp, cv = f
+        # cell data per source polygon; our polygons were split into triangles, so only map 1:1 when all were triangles
+        return None if len(cv) // ncomp != len(polys) else _cell_to_point(n, polys, ncomp, cv)
+    return ncomp, vals
+
+
+def _cell_to_point(n, polys, ncomp, cv):
+    acc = [0.0] * (n * ncomp); cnt = [0] * n
+    for c, tri in enumerate(polys):
+        for v in tri:
+            cnt[v] += 1
+            for k in range(ncomp):
+                acc[v * ncomp + k] += cv[c * ncomp + k]
+    return ncomp, [acc[i] / max(cnt[i // ncomp], 1) for i in range(len(acc))]
+
+
+def fluid(job, engine, req):
+    import MeshPart
+    inst = find_openfoam()
+    if not inst:
+        raise RuntimeError("OpenFOAM was not found. Install OpenFOAM for Windows (openfoam.com) and run again.")
+    fl = req.get("fluid") or {}
+    job.step("Building geometry", 0.02)
+    with engine_lock(req):
+        st = engine.Studio(req.get("features", [])).run()
+    want = req.get("parts") or list(st.parts.keys())
+    shapes = [st.parts[p] for p in want if p in st.parts]
+    if not shapes:
+        raise RuntimeError("No parts to simulate")
+    solid = shapes[0] if len(shapes) == 1 else shapes[0].fuse(shapes[1:]).removeSplitter()
+    m = solid.copy()
+    m.scale(0.001)                                   # OpenFOAM works in metres
+    case = workdir("cfd")
+    os.makedirs(os.path.join(case, "constant", "triSurface"), exist_ok=True)
+    mesh = MeshPart.meshFromShape(Shape=m, LinearDeflection=max(m.BoundBox.DiagonalLength / 800.0, 1e-5), AngularDeflection=0.25)
+    mesh.write(os.path.join(case, "constant", "triSurface", "part.stl"))
+    bbm = m.BoundBox
+    bb = [bbm.XMin, bbm.YMin, bbm.ZMin, bbm.XMax, bbm.YMax, bbm.ZMax]
+    iters = {"coarse": 300, "medium": 500, "fine": 900}.get(fl.get("quality", "medium"), 500)
+    info = fluid_case(case, "part.stl", bb, fl, iters)
+    job.live.update(folder=case, openfoam=inst.get("version"), engine=inst["kind"])
+    foam = Foam(job, inst, case)
+
+    job.step("Background mesh (blockMesh)", 0.05)
+    foam.run("blockMesh")
+    job.step("Fitting the mesh to the part (snappyHexMesh)", 0.08)
+
+    def snappy(line):
+        if "Refinement phase" in line or "Surface refinement iteration" in line:
+            job.progress = min(job.progress + 0.01, 0.2)
+        m2 = re.search(r"Snapped mesh : cells:(\d+)", line) or re.search(r"Mesh .*cells:(\d+)", line)
+        if m2:
+            job.live["cells"] = int(m2.group(1))
+        if "Morph iteration" in line or "Snapping" in line:
+            job.stage = "Snapping mesh to the part"
+            job.progress = max(job.progress, 0.22)
+    foam.run("snappyHexMesh", ["-overwrite"], snappy)
+    job.step("Solving flow (simpleFoam, up to %d iterations)" % iters, 0.27)
+    job.series["residuals"] = {}
+    state = {"it": 0}
+
+    def solver(line):
+        m2 = re.match(r"^Time = (\d+)", line)
+        if m2:
+            state["it"] = int(m2.group(1))
+            job.live["iteration"] = state["it"]
+            job.progress = 0.27 + 0.68 * min(1.0, state["it"] / float(iters))
+            return
+        m2 = re.search(r"Solving for (\w+), Initial residual = ([0-9.eE+-]+)", line)
+        if m2 and state["it"]:
+            name = m2.group(1)
+            if name in ("Uy", "Uz"):
+                return
+            name = "U" if name == "Ux" else name
+            s = job.series["residuals"].setdefault(name, [])
+            if not s or s[-1][0] != state["it"]:
+                s.append([state["it"], float(m2.group(2))])
+                if len(s) > 400:
+                    del s[::2]
+            return
+        m2 = re.search(r"Total\s*:\s*\(([^)]+)\)", line)
+        if m2 and state["it"]:
+            F = [float(x) for x in m2.group(1).split()]
+            if len(F) == 3:
+                job.live["drag"] = vdot(F, info["d"])
+        if "SIMPLE solution converged" in line:
+            job.say("Converged at iteration %d" % state["it"])
+    foam.run("simpleFoam", [], solver)
+    job.step("Reading results", 0.96)
+    return fluid_results(job, case, info, solid)
+
+
+def fluid_results(job, case, info, solid):
+    import glob
+    vtks = glob.glob(os.path.join(case, "postProcessing", "surfaces", "*", "*.vtk"))
+    part_files = [f for f in vtks if os.path.basename(f).startswith("partSurface")]
+    slice_files = [f for f in vtks if os.path.basename(f).startswith("slice")]
+    last = lambda fs: max(fs, key=lambda f: float(os.path.basename(os.path.dirname(f)) or 0)) if fs else None
+    rho = info["rho"]
+    out = {"kind": "fluid", "verts": [], "tris": [], "disp": None, "fields": {}, "slice": None}
+    pf = last([f for f in part_files if "_p" in os.path.basename(f) or os.path.basename(f) == "partSurface.vtk"])
+    if pf:
+        pts, polys, fields = read_vtk_legacy(pf)
+        p = point_field(pts, polys, fields, "p", 1)
+        out["verts"] = [round(v * 1000.0, 4) for v in pts]
+        out["tris"] = [i for t in polys for i in t]
+        if p:
+            out["fields"]["pressure"] = [round(v * rho, 3) for v in p[1]]
+    sf = last([f for f in slice_files if "_U" in os.path.basename(f) or os.path.basename(f) == "slice.vtk"])
+    if sf:
+        pts, polys, fields = read_vtk_legacy(sf)
+        u = point_field(pts, polys, fields, "U", 3)
+        if u:
+            sp = [math.sqrt(u[1][3 * i] ** 2 + u[1][3 * i + 1] ** 2 + u[1][3 * i + 2] ** 2) for i in range(len(u[1]) // 3)]
+            out["slice"] = {"verts": [round(v * 1000.0, 4) for v in pts], "tris": [i for t in polys for i in t], "fields": {"speed": [round(v, 4) for v in sp]}}
+    F = None
+    for path in sorted(glob.glob(os.path.join(case, "postProcessing", "forces", "*", "*.dat"))):
+        if "force" in os.path.basename(path) and "moment" not in os.path.basename(path):
+            with open(path) as fh:
+                rows = [l for l in fh if l.strip() and not l.startswith("#")]
+            if rows:
+                nums = [float(x) for x in re.findall(r"[-+0-9.eE]+", rows[-1])]
+                F = nums[1:4]
+    if F is None:
+        F = [0.0, 0.0, 0.0]
+    d, lift, side = info["d"], info["lift"], info["side"]
+    bbx = solid.BoundBox
+    dims = [bbx.XLength, bbx.YLength, bbx.ZLength]
+    area = 1.0
+    for i in range(3):
+        if i != info["ax"]:
+            area *= dims[i]
+    area_m2 = area * 1e-6 * 0.85                      # frontal area estimate (bounding box, mm² -> m²)
+    qinf = 0.5 * rho * info["U"] ** 2
+    drag = vdot(F, d)
+    out["summary"] = {"drag": round(drag, 5), "lift": round(vdot(F, lift), 5), "side": round(vdot(F, side), 5),
+                      "cd": round(drag / (qinf * area_m2), 4) if qinf > 0 else None, "area": round(area * 0.85, 2),
+                      "speed": info["U"], "cells": job.live.get("cells"), "iterations": job.live.get("iteration"),
+                      "time": round(time.time() - job.t0, 1), "maxPressure": max(out["fields"].get("pressure") or [0]),
+                      "minPressure": min(out["fields"].get("pressure") or [0])}
+    if not out["verts"]:
+        raise RuntimeError("OpenFOAM finished but wrote no surface results (see %s)" % case)
+    return out
+
+
+def fluid_mock(job, engine, req):
+    """Preview without OpenFOAM: potential-flow-like pressure picture on the part and a synthetic slice."""
+    fl = req.get("fluid") or {}
+    job.step("Preview engine: approximate flow picture (install OpenFOAM for real results)", 0.1)
+    with engine_lock(req):
+        res = engine.regenerate(req.get("features", []), None)
+    parts = [p for p in res["parts"] if not req.get("parts") or p["id"] in req["parts"]]
+    if not parts:
+        raise RuntimeError("No parts to simulate")
+    d = unit(AXES.get(str(fl.get("direction", "x")).lower(), [1, 0, 0]))
+    U = float(fl.get("speed", 10))
+    rho = FLUIDS.get(fl.get("medium", "air"), FLUIDS["air"])["rho"]
+    q = 0.5 * rho * U * U
+    verts, tris, pres = [], [], []
+    for p in parts:
+        base = len(verts) // 3
+        verts.extend(p["verts"]); tris.extend(i + base for i in p["idx"])
+    n = len(verts) // 3
+    normals = [[0.0, 0.0, 0.0] for _ in range(n)]
+    for t in range(0, len(tris), 3):
+        a, b, c = tris[t:t + 3]
+        P = [verts[3 * a:3 * a + 3], verts[3 * b:3 * b + 3], verts[3 * c:3 * c + 3]]
+        nn = vcross(vsub(P[1], P[0]), vsub(P[2], P[0]))
+        for v in (a, b, c):
+            normals[v] = vadd(normals[v], nn)
+    for i in range(n):
+        cp = -vdot(unit(normals[i]), d)
+        pres.append(q * (cp if cp > 0 else -0.6 * (1 - cp * cp)))
+    xs = [verts[3 * i:3 * i + 3] for i in range(n)]
+    lo = [min(p[k] for p in xs) for k in range(3)]
+    hi = [max(p[k] for p in xs) for k in range(3)]
+    L = max(hi[k] - lo[k] for k in range(3))
+    cen = [(lo[k] + hi[k]) / 2 for k in range(3)]
+    ax = max(range(3), key=lambda k: abs(d[k]))
+    up = 2 if ax != 2 else 0
+    side = [k for k in range(3) if k not in (ax, up)][0]
+    sv, st, ss = [], [], []
+    N = 40
+    for i in range(N + 1):
+        for j in range(N + 1):
+            pnt = list(cen)
+            pnt[ax] = cen[ax] + (i / N - 0.4) * 4 * L
+            pnt[up] = cen[up] + (j / N - 0.5) * 2.5 * L
+            sv.extend(pnt)
+            r = math.hypot((pnt[ax] - cen[ax]) / (0.5 * (hi[ax] - lo[ax]) + 1e-9), (pnt[up] - cen[up]) / (0.5 * (hi[up] - lo[up]) + 1e-9))
+            wake = 1.0 - 0.7 * math.exp(-((pnt[up] - cen[up]) / (0.5 * (hi[up] - lo[up]) + 1e-9)) ** 2) if pnt[ax] > cen[ax] else 1.0
+            ss.append(U * max(0.0, min(1.4, (1 + 0.4 / max(r * r, 0.3)) * wake)) if r > 1 else 0.0)
+    for i in range(N):
+        for j in range(N):
+            a = i * (N + 1) + j
+            st.extend([a, a + N + 1, a + 1, a + 1, a + N + 1, a + N + 2])
+    time.sleep(0.6)
+    area = 1.0
+    for k in range(3):
+        if k != ax:
+            area *= (hi[k] - lo[k])
+    drag = 0.9 * q * area * 0.85e-6
+    job.step("Preview result ready", 0.95)
+    return {"kind": "fluid", "verts": verts, "tris": tris, "disp": None, "fields": {"pressure": pres},
+            "slice": {"verts": sv, "tris": st, "fields": {"speed": ss}},
+            "summary": {"drag": round(drag, 5), "lift": 0.0, "side": 0.0, "cd": 0.9, "area": round(area * 0.85, 2), "speed": U,
+                        "cells": None, "time": round(time.time() - job.t0, 1), "approximate": True,
+                        "maxPressure": max(pres), "minPressure": min(pres)}}

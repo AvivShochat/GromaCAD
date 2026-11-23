@@ -177,7 +177,7 @@ class Viewport {
     const pos = new Float32Array(res.verts.length);
     const sc = opts.scale || 0;
     for (let i = 0; i < res.verts.length; i++) pos[i] = res.verts[i] + sc * (res.disp?.[i] || 0);
-    const vals = res.fields[opts.field] || res.fields.stress;
+    const vals = res.fields[opts.field] || res.fields.stress || res.fields.pressure;
     const lo = opts.min ?? Math.min(...vals), hi = opts.max ?? Math.max(...vals);
     // colour through a 1D texture so values interpolate along the colour scale (true contour bands)
     const uv = new Float32Array(n * 2);
@@ -192,7 +192,9 @@ class Viewport {
     geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     geo.setIndex(res.tris);
     geo.computeVertexNormals();
-    const mesh = new THREE.Mesh(geo, new THREE.MeshPhongMaterial({ map: simTexture(), shininess: 12, specular: 0x111111, side: THREE.DoubleSide }));
+    const mesh = new THREE.Mesh(geo, opts.plain
+      ? new THREE.MeshPhongMaterial({ color: 0xd5d9de, shininess: 12, specular: 0x111111, side: THREE.DoubleSide })
+      : new THREE.MeshPhongMaterial({ map: simTexture(), shininess: 12, specular: 0x111111, side: THREE.DoubleSide }));
     mesh.userData = { kind: 'simResult' };
     this.sim.add(mesh);
     if (opts.ghost && sc) {   // undeformed outline
@@ -202,6 +204,25 @@ class Viewport {
       const e = new THREE.LineSegments(new THREE.EdgesGeometry(g2, 30), new THREE.LineBasicMaterial({ color: 0x8a9099, transparent: true, opacity: 0.6 }));
       this.sim.add(e);
     }
+    if (opts.slice) {   // flow slice: coloured by its own field, or plain grey when the part is the one coloured
+      const sl = opts.slice;
+      const sg = new THREE.BufferGeometry();
+      sg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(sl.verts), 3));
+      sg.setIndex(sl.tris);
+      sg.computeVertexNormals();
+      let mat;
+      if (sl.field) {
+        const sv = sl.fields[sl.field], slo = sl.min ?? Math.min(...sv), shi = sl.max ?? Math.max(...sv);
+        const suv = new Float32Array(sv.length * 2);
+        sv.forEach((v, i) => { suv[2 * i] = Math.min(1, Math.max(0, shi > slo ? (v - slo) / (shi - slo) : 0)); suv[2 * i + 1] = 0.5; });
+        sg.setAttribute('uv', new THREE.BufferAttribute(suv, 2));
+        mat = new THREE.MeshBasicMaterial({ map: simTexture(), side: THREE.DoubleSide, transparent: true, opacity: 0.92 });
+      } else mat = new THREE.MeshBasicMaterial({ color: 0xc9ced4, side: THREE.DoubleSide, transparent: true, opacity: 0.25, depthWrite: false });
+      const sm = new THREE.Mesh(sg, mat);
+      sm.userData = { kind: 'simSlice' };
+      this.sim.add(sm);
+      if (sl.field) this.simSlice = { mesh: sm, vals: sl.fields[sl.field] };
+    } else this.simSlice = null;
     this.parts.visible = false;
     this.simMesh = { mesh, vals, n, res, scale: sc };
     this.requestRender();
@@ -211,15 +232,16 @@ class Viewport {
   simProbe(x, y) {
     if (!this.simMesh) return null;
     this.raycaster.setFromCamera(this.ndc(x, y), this.camera);
-    const h = this.raycaster.intersectObject(this.simMesh.mesh, false)[0];
+    const target = this.simSlice || this.simMesh;
+    const h = this.raycaster.intersectObject(target.mesh, false)[0];
     if (!h) return null;
     const f = h.face;
     const ids = [f.a, f.b, f.c];
     const p = h.point;
-    const P = (i) => new THREE.Vector3().fromBufferAttribute(this.simMesh.mesh.geometry.attributes.position, i);
+    const P = (i) => new THREE.Vector3().fromBufferAttribute(target.mesh.geometry.attributes.position, i);
     const w = ids.map((i) => 1 / Math.max(P(i).distanceTo(p), 1e-6));
     const ws = w[0] + w[1] + w[2];
-    return { point: [p.x, p.y, p.z], index: ids[w.indexOf(Math.max(...w))], value: ids.reduce((s, i, k) => s + this.simMesh.vals[i] * w[k], 0) / ws };
+    return { point: [p.x, p.y, p.z], index: ids[w.indexOf(Math.max(...w))], value: ids.reduce((s, i, k) => s + target.vals[i] * w[k], 0) / ws };
   }
 
   // Loads and supports drawn on the model: tinted faces and arrows. glyphs: [{type, keys, color, arrows: [{o, d}]}]

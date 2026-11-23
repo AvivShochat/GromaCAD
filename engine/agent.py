@@ -1007,6 +1007,109 @@ def t_shot(host, a):
     return {"__image__": png}
 
 
+# ======================================================================== simulation
+def find_sim(s, sel):
+    sims = [t for t in s.doc["tabs"] if t["type"] == "simulation"]
+    if not sims:
+        raise AgentError("This document has no simulation yet. Call create_simulation.")
+    if sel in (None, "last"):
+        return sims[-1]
+    for t in sims:
+        if sel in (t["id"], t["name"]):
+            return t
+    raise AgentError("Simulation %r not found. Simulations: %s" % (sel, ", ".join(t["name"] for t in sims)))
+
+
+SIM = {"type": "string", "description": "Simulation tab name or id. Default: the last one."}
+
+
+@tool("create_simulation", "Add a Simulation tab for a Part Studio. kind 'structural' = static stress analysis with CalculiX "
+      "(3D-print aware: walls + infill, build direction, layer adhesion); kind 'fluid' = wind tunnel with OpenFOAM.",
+      {"kind": {"type": "string", "enum": ["structural", "fluid"]}, "name": {"type": "string"},
+       "parts": PARTS, "material": {"type": "string", "description": "PLA, PETG, ABS, ASA, PA, PLA-CF, PETG-CF, PA-CF, TPU, RESIN, AL6061, STEEL, SS304, WOOD. Default PLA."},
+       "print": {"type": "object", "description": "3D print settings: {enabled, infill (%), pattern (gyroid|grid|rectilinear|triangles|cubic|honeycomb|lines|lightning), walls, lineWidth, shells (top/bottom layers), layerHeight, buildDir ('z'|'-z'|'x'|'-x'|'y'|'-y' = model axis pointing up on the bed)}. Defaults: enabled, 15% gyroid, 2 walls, 0.42 mm lines, 4 shells, 0.2 mm layers, z."},
+       "mesh": {"type": "string", "enum": ["coarse", "medium", "fine"]},
+       "fluid": {"type": "object", "description": "For kind 'fluid': {medium: 'air'|'water', speed (m/s), direction: 'x'|'-x'|'y'|'-y'|'z'|'-z' (flow direction), ground: bool, quality: coarse|medium|fine}"}},
+      ["kind"])
+def t_create_sim(host, a):
+    s = Session(host, a)
+    n = sum(1 for t in s.doc["tabs"] if t["type"] == "simulation") + 1
+    pr = {"enabled": True, "infill": 15, "pattern": "gyroid", "walls": 2, "lineWidth": 0.42, "shells": 4, "layerHeight": 0.2, "buildDir": "z"}
+    pr.update(a.get("print") or {})
+    fl = {"medium": "air", "speed": 10, "direction": "x", "ground": False, "quality": "medium"}
+    fl.update(a.get("fluid") or {})
+    parts = None
+    if a.get("parts") not in (None, "all"):
+        parts = [r["part"] for r in s.parts_refs(a["parts"])]
+    t = {"id": uid("T"), "type": "simulation", "name": a.get("name") or "Simulation %d" % n, "kind": a["kind"], "studio": s.studio["id"],
+         "parts": parts, "material": (a.get("material") or "PLA").upper(), "mesh": a.get("mesh", "medium"), "print": pr, "loads": [], "fluid": fl}
+    s.doc["tabs"].append(t)
+    s.save()
+    return {"simulation": t["name"], "id": t["id"], "part_studio": s.studio["name"]}
+
+
+@tool("add_simulation_load", "Add a support or load to a structural simulation. type fixed (faces held in place), force (N, total, shared over the faces), "
+      "pressure (MPa, pushes on the faces), gravity (in g, whole part).",
+      {"simulation": SIM, "type": {"type": "string", "enum": ["fixed", "force", "pressure", "gravity"]}, "part": PART, "faces": FACES,
+       "value": {"type": "number"}, "direction": {"type": "string", "description": "force: 'normal' (push, default) | '-normal' (pull) | 'x'|'-x'|'y'|'-y'|'z'|'-z'. gravity: default '-z'."},
+       "name": {"type": "string"}}, ["type"])
+def t_add_load(host, a):
+    s = Session(host, a)
+    sim_t = find_sim(s, a.get("simulation"))
+    s.studio = next(t for t in s.doc["tabs"] if t["id"] == sim_t["studio"])
+    s._res = None
+    typ = a["type"]
+    L = {"id": uid("L"), "type": typ, "name": a.get("name") or "", "faces": [],
+         "value": float(a.get("value", 1 if typ == "gravity" else 0)), "direction": a.get("direction") or ("-z" if typ == "gravity" else "normal")}
+    if typ != "gravity":
+        if a.get("faces") is None:
+            raise AgentError("faces is required for %s" % typ)
+        L["faces"] = [{k: f[k] for k in ("kind", "part", "c", "n", "planar", "key", "label")} for f in s.face_refs(a.get("part"), a["faces"])]
+        if typ != "fixed" and "value" not in a:
+            raise AgentError("value is required (N for force, MPa for pressure)")
+    sim_t["loads"].append(L)
+    s.save()
+    return {"simulation": sim_t["name"], "loads": [{"type": x["type"], "value": x.get("value"), "faces": len(x.get("faces") or [])} for x in sim_t["loads"]]}
+
+
+@tool("update_simulation", "Change simulation settings, e.g. {'material': 'PETG'}, {'print': {'infill': 40}}, {'fluid': {'speed': 25}}, {'mesh': 'fine'}, or {'loads': []} to clear loads.",
+      {"simulation": SIM, "changes": {"type": "object"}}, ["changes"])
+def t_update_sim(host, a):
+    s = Session(host, a)
+    t = find_sim(s, a.get("simulation"))
+    for k, v in a["changes"].items():
+        if k in ("print", "fluid") and isinstance(v, dict):
+            t[k].update(v)
+        elif k not in ("id", "type"):
+            t[k] = v
+    s.save()
+    return {k: t[k] for k in ("name", "kind", "material", "print", "mesh", "fluid") if k in t}
+
+
+@tool("run_simulation", "Run a simulation and return the results summary (structural: lowest safety factor and what governs it, max stress MPa, "
+      "max displacement mm; fluid: drag/lift N, Cd). Results also appear in the open Strata window. Structural runs take seconds to a minute; "
+      "fluid runs take minutes.",
+      {"simulation": SIM, "wait": {"type": "boolean", "description": "Wait for the result (default true)."}})
+def t_run_sim(host, a):
+    s = Session(host, a)
+    t = find_sim(s, a.get("simulation"))
+    st = next((x for x in s.doc["tabs"] if x["id"] == t["studio"]), None)
+    if st is None:
+        raise AgentError("The simulation's Part Studio no longer exists")
+    req = {"kind": t["kind"], "features": st["features"], "parts": t.get("parts"), "material": t.get("material"), "print": t.get("print"),
+           "loads": [L for L in t.get("loads", []) if not L.get("suppressed")], "mesh": t.get("mesh"), "fluid": t.get("fluid")}
+    if t["kind"] == "structural":
+        if not any(L["type"] == "fixed" for L in req["loads"]):
+            raise AgentError("Add a fixed support first (add_simulation_load type 'fixed')")
+        if not any(L["type"] != "fixed" for L in req["loads"]):
+            raise AgentError("Add a force, pressure or gravity load first")
+    out = host.run_simulation(s.doc_name, t["id"], req, a.get("wait", True))
+    if out.get("state") == "error":
+        raise AgentError("Simulation failed: %s" % out.get("error"))
+    out["simulation"] = t["name"]
+    return out
+
+
 def call(host, name, args):
     t = next((t for t in TOOLS if t["name"] == name), None)
     if t is None:

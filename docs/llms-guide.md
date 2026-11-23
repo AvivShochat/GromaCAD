@@ -135,6 +135,27 @@ Changing a design: update_feature "Extrude 1" {"depth": 12}; update_feature "Fil
 {"radius": 2}; update_sketch "Plate" with new entities (downstream features follow);
 update_feature X {"suppressed": true}; delete_feature X.
 
+## Simulation
+
+Structural (CalculiX, runs on the user's PC in seconds): create_simulation kind "structural" with a
+material ("PLA", "PETG", ... or "AL6061"/"STEEL") and, for 3D-printed parts, print settings
+(infill %, pattern, walls, buildDir = the model axis that points up on the print bed). Then
+add_simulation_load: at least one "fixed" (faces held in place) and a "force" (N, shared over the
+faces), "pressure" (MPa) or "gravity" (g). run_simulation returns the lowest safety factor and what
+governs it ("material strength" or "layer adhesion": printed layers are weakest when pulled apart
+across the build direction), max stress (MPa) and max displacement (mm). Below 1 means it breaks;
+aim for 2 or more. To improve a weak printed part, try more walls/infill, a different build
+direction, fillets at the stress hot spot, or a thicker section, then run again.
+
+Fluid (OpenFOAM, minutes): create_simulation kind "fluid" with fluid {medium, speed m/s,
+direction of the flow, ground}. run_simulation returns drag, lift and side force (N) and Cd.
+
+Example: a printed cantilever bracket
+1. create_simulation {"kind": "structural", "material": "PETG", "print": {"infill": 25, "walls": 3}}
+2. add_simulation_load {"type": "fixed", "faces": "left"}
+3. add_simulation_load {"type": "force", "faces": "right", "value": 50, "direction": "-z"}
+4. run_simulation -> {"summary": {"minFos": 1.4, "fosMode": "layer adhesion", ...}}
+
 ## Good habits
 
 - Call get_document first; respect what is already there and continue the user's tree.

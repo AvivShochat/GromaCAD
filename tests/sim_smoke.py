@@ -73,6 +73,18 @@ with sync_playwright() as p:
     pg.wait_for_timeout(400)
     pg.screenshot(path=os.path.join(OUT, "06_fos.png"))
     print("progress seen:", seen_progress)
+    # fluid study on the same part (preview engine without OpenFOAM)
+    pg.select_option(".sim-field select >> nth=0", "fluid")
+    pg.wait_for_timeout(500)
+    pg.screenshot(path=os.path.join(OUT, "07_fluid_setup.png"))
+    pg.locator(".sim-run").click()
+    pg.wait_for_selector(".sim-summary", timeout=20000)
+    pg.wait_for_timeout(600)
+    pg.screenshot(path=os.path.join(OUT, "08_fluid_pressure.png"))
+    pg.select_option("#simLegend select", "speed")
+    pg.wait_for_timeout(400)
+    pg.screenshot(path=os.path.join(OUT, "09_fluid_speed.png"))
+    assert "Drag" in pg.inner_text(".sim-summary")
     b.close()
 errs = [e for e in errors if "favicon" not in e]
 if errs:

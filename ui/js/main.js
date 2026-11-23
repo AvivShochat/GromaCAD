@@ -11,11 +11,11 @@ import { vp } from './viewport.js';
 import { icons } from './icons.js';
 import { api, clone, contextMenu, el, ico, modal, prompt, toast, uid } from './util.js';
 import { loadSlicers, startInsert, startTransform } from './actions.js';
-import { loadSimCatalog, newSimTab, refreshSimViewport, simAction, simHover } from './simulation.js';
+import { adoptSimJobs, loadSimCatalog, newSimTab, refreshSimViewport, simAction, simHover } from './simulation.js';
 import { activeMateDialog, assemblyHandlers, bakePlacements, connectorFromHit, drawConnectors, solveAssembly, startMate } from './assembly.js';
 
 // ------------------------------------------------------------ mode helpers
-const mode = () => (activeTab().type === 'assembly' ? 'assembly' : activeTab().type === 'simulation' ? 'simulation' : sketch.active ? 'sketch' : 'partStudio');
+const mode = () => (activeTab().type === 'assembly' ? 'assembly' : activeTab().type === 'simulation' ? (activeTab().kind === 'fluid' ? 'simulationFluid' : 'simulation') : sketch.active ? 'sketch' : 'partStudio');
 
 function refreshToolbar() {
   const active = new Set();
@@ -384,7 +384,7 @@ function run(action, e) {
 
 function contexts() {
   const m = mode();
-  return m === 'sketch' ? ['sketch', 'global'] : m === 'assembly' ? ['assembly', 'global'] : m === 'simulation' ? ['simulation', 'global'] : ['partStudio', 'global'];
+  return m === 'sketch' ? ['sketch', 'global'] : m === 'assembly' ? ['assembly', 'global'] : m.startsWith('simulation') ? ['simulation', 'global'] : ['partStudio', 'global'];
 }
 
 // ------------------------------------------------------------ top bar
@@ -613,6 +613,7 @@ async function pollEngine() {
       return;
     }
     if (r.rev > app.rev && r.writer !== app.clientId && !app.isEditing()) await pullExternal();
+    if (r.sims) adoptSimJobs(r.sims);
     if (r.shot) await answerShot(r.shot);
   } catch { /* engine restarting */ }
   polling = false;

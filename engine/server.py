@@ -185,6 +185,21 @@ class Host:
             write_shape(shape, fmt, path)
             return path
 
+    def run_simulation(self, doc, tab_id, req, wait):
+        req["features"] = to_engine(req["features"])
+        job = start_sim(req)
+        SIM_RUNS[(doc, tab_id)] = job.id
+        if not wait:
+            return job.status()
+        while job.state == "running":
+            time.sleep(0.5)
+        st = job.status(full=True)
+        res = st.pop("result", None)
+        if res:
+            st["summary"] = res.get("summary")
+        st.pop("series", None)
+        return st
+
     def screenshot(self, doc, view):
         if not any(time.time() - c["seen"] < 10 for c in UI_CLIENTS.values()):
             raise agent.AgentError("No Strata window is open. Open Strata (the app or http://127.0.0.1:%d) to take screenshots." % PORT)
@@ -219,7 +234,7 @@ def write_shape(shape, fmt, path):
 def agent_call(name, args):
     """Run one tool. Returns (ok, result_or_error)."""
     try:
-        if name == "screenshot":      # waits for the UI: must not hold the engine lock
+        if name in ("screenshot", "run_simulation"):      # long waits: must not hold the engine lock
             return True, agent.call(HOST, name, args)
         with ENGINE_LOCK:
             return True, agent.call(HOST, name, args)
@@ -278,6 +293,9 @@ def sim_tools():
         return {"structural": "preview", "openfoam": None}
     return {"structural": bool(sim.gmsh_exe() and sim.ccx_exe()), "gmsh": sim.gmsh_exe(), "ccx": sim.ccx_exe(),
             "openfoam": getattr(sim, "find_openfoam", lambda: None)()}
+
+
+SIM_RUNS = {}   # (document, simulation tab id) -> job id of the latest agent run, so open windows show it
 
 
 def start_sim(req):
@@ -491,7 +509,8 @@ class Handler(BaseHTTPRequestHandler):
         r = DOC_REV.get(name, {"rev": 0, "writer": None})
         follow = FOLLOW["doc"] if FOLLOW["doc"] and FOLLOW["doc"] != name and time.time() - FOLLOW["t"] < 30 \
             and os.path.exists(doc_file(FOLLOW["doc"])) else None
-        return self.send_json({"rev": r["rev"], "writer": r["writer"], "shot": shot, "open": follow})
+        sims = {tab: jid for (doc, tab), jid in SIM_RUNS.items() if doc == name}
+        return self.send_json({"rev": r["rev"], "writer": r["writer"], "shot": shot, "open": follow, "sims": sims})
 
     def serve_file(self, full, ctype):
         if not os.path.isfile(full):

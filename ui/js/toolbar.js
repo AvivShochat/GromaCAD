@@ -82,6 +82,9 @@ export const TOOLSETS = {
     '|',
     ['sim.run', 'simRun', 'Run simulation', 'Ctrl+Enter'],
   ],
+  simulationFluid: [
+    ['sim.run', 'simRun', 'Run simulation', 'Ctrl+Enter'],
+  ],
 };
 
 export function renderToolbar(mode, { active = new Set(), run, canUndo, canRedo, undoId = 'undo', redoId = 'redo' }) {
