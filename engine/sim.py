@@ -1043,10 +1043,10 @@ mergeTolerance 1e-6;
               "        inlet { type zeroGradient; }\n        outlet { type fixedValue; value uniform 0; }\n        sides { type slip; }\n"
               "        part { type zeroGradient; }\n%s}\n" % gnd("type zeroGradient;"))
     for fname, val, wall in (("k", k, "kqRWallFunction"), ("omega", om, "omegaWallFunction")):
-        foam_file(case, "0/" + fname, "volScalarField", "dimensions [0 2 %s 0 0 0 0];\ninternalField uniform %.6g;\nboundaryField\n{\n"
+        foam_file(case, "0/" + fname, "volScalarField", "dimensions %s;\ninternalField uniform %.6g;\nboundaryField\n{\n"
                   "        inlet { type fixedValue; value uniform %.6g; }\n        outlet { type inletOutlet; inletValue uniform %.6g; value uniform %.6g; }\n"
                   "        sides { type slip; }\n        part { type %s; value uniform %.6g; }\n%s}\n"
-                  % ("-2" if fname == "k" else "-1", val, val, val, val, wall, val, gnd("type %s; value uniform %.6g;" % (wall, val))))
+                  % ("[0 2 -2 0 0 0 0]" if fname == "k" else "[0 0 -1 0 0 0 0]", val, val, val, val, wall, val, gnd("type %s; value uniform %.6g;" % (wall, val))))
     foam_file(case, "0/nut", "volScalarField", "dimensions [0 2 -1 0 0 0 0];\ninternalField uniform 0;\nboundaryField\n{\n"
               "        inlet { type calculated; value uniform 0; }\n        outlet { type calculated; value uniform 0; }\n        sides { type calculated; value uniform 0; }\n"
               "        part { type nutUSpaldingWallFunction; value uniform 0; }\n%s}\n" % gnd("type nutUSpaldingWallFunction; value uniform 0;"))
