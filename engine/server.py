@@ -55,11 +55,13 @@ def load_freecad():
 
 if MOCK:
     import mock_engine as engine
+    engine.DOC_DIR = DOC_DIR
     ENGINE_NAME, ENGINE_VERSION = "mock", "-"
 else:
     load_freecad()
     import FreeCAD
     import regen as engine
+    engine.DOC_DIR = DOC_DIR
     ENGINE_NAME = "freecad"
     ENGINE_VERSION = ".".join(FreeCAD.Version()[:3])
 

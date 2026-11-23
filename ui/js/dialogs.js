@@ -1,7 +1,7 @@
 // modern CAD-style feature dialogs: float top-left over the graphics area, live preview,
 // green check / red X, selection boxes that take picks from the viewport.
-import { app, clearPreview, commit, dropPendingPreviews, nextName, partName, regenStudio, rollbackIndex } from './state.js';
-import { clone, debounce, el, ico, parseLength, uid } from './util.js';
+import { app, clearPreview, commit, dropPendingPreviews, engineFeatures, nextName, partName, regenStudio, rollbackIndex } from './state.js';
+import { api, clone, debounce, el, ico, parseLength, uid } from './util.js';
 import { icons } from './icons.js';
 import { vp } from './viewport.js';
 import { emptySketch } from './solver.js';
@@ -18,7 +18,8 @@ export function refFromHit(hit, studio) {
     case 'face': return { kind: 'face', part: d.part, c: d.c, n: d.n, planar: d.planar, key: d.key, label: `Face of ${pn(d.part)}` };
     case 'edge': return { kind: 'edge', part: d.part, c: d.c, key: d.key, label: `Edge of ${pn(d.part)}` };
     case 'plane': return { kind: 'plane', name: d.name, datum: d.datum, key: d.key, label: d.label };
-    case 'skline': return { kind: 'skline', sketch: d.sketch, a: d.a, b: d.b, key: d.key, label: d.label || 'Sketch line' };
+    case 'skline': return { kind: 'skline', sketch: d.sketch, entity: d.entity, a: d.a, b: d.b, key: d.key, label: d.label || 'Sketch line' };
+    case 'skcurve': return { kind: 'skcurve', sketch: d.sketch, entity: d.entity, key: d.key, label: d.label || 'Sketch curve' };
     default: return null;
   }
 }
@@ -451,6 +452,96 @@ FEATURES.boolean = {
       d.selField('Targets', 'targets', ['part', 'face', 'edge'], { asPart: true, placeholder: 'Select parts…' });
       d.checkbox('Keep tools', 'keepTools');
     }
+  },
+};
+
+FEATURES.sweep = {
+  label: 'Sweep', icon: icons.sweep,
+  defaults: () => ({ op: 'new', regions: [], path: [], profileControl: 'frenet', mergeAll: true }),
+  build(d) {
+    d.seg('body', [['solid', 'Solid'], ['surface', 'Surface'], ['thin', 'Thin']], { disabled: ['surface', 'thin'], cls: 'tabs' });
+    d.seg('op', [['new', 'New'], ['add', 'Add'], ['remove', 'Remove'], ['intersect', 'Intersect']]);
+    d.selField('Faces and sketch regions to sweep', 'regions', ['region', 'face'], { filter: planarFace });
+    d.selField('Sweep path', 'path', ['skline', 'skcurve', 'edge'], { placeholder: 'Select sketch curves or edges…' });
+    d.select('Profile control', 'profileControl', [['frenet', 'Follow path (Frenet)'], ['fixed', 'Keep orientation']]);
+    if (d.f.op !== 'new') d.checkbox('Merge with all', 'mergeAll');
+  },
+};
+
+FEATURES.loft = {
+  label: 'Loft', icon: icons.loft,
+  defaults: () => ({ op: 'new', profiles: [], ruled: false, closed: false, mergeAll: true }),
+  build(d) {
+    d.seg('body', [['solid', 'Solid'], ['surface', 'Surface'], ['thin', 'Thin']], { disabled: ['surface', 'thin'], cls: 'tabs' });
+    d.seg('op', [['new', 'New'], ['add', 'Add'], ['remove', 'Remove'], ['intersect', 'Intersect']]);
+    d.selField('Profiles (in order)', 'profiles', ['region', 'face'], { filter: planarFace, placeholder: 'Select at least two profiles…' });
+    d.checkbox('Ruled (straight sections)', 'ruled');
+    d.checkbox('Close loft back to the first profile', 'closed');
+    if (d.f.op !== 'new') d.checkbox('Merge with all', 'mergeAll');
+  },
+};
+
+FEATURES.split = {
+  label: 'Split', icon: icons.split,
+  defaults: () => ({ splitType: 'part', parts: [], tool: null }),
+  build(d) {
+    d.seg('splitType', [['part', 'Part'], ['face', 'Face']], { disabled: ['face'], cls: 'tabs' });
+    d.selField('Parts to split', 'parts', ['part', 'face', 'edge'], { asPart: true, placeholder: 'Select parts…' });
+    d.selField('Entity to split with', 'tool', ['plane', 'face'], { single: true, filter: planarFace, placeholder: 'Select a plane or planar face…' });
+  },
+};
+
+FEATURES.derived = {
+  label: 'Derived', icon: icons.derived,
+  defaults: () => ({ doc: null, tab: null, parts: [], names: {} }),
+  build(d) {
+    const box = el('div', { style: { display: 'flex', flexDirection: 'column', gap: '8px' } });
+    d.body.append(box);
+    const field = (label, ctrl) => el('div', { class: 'field' }, el('label', {}, label), el('div', { class: 'grow' }, ctrl));
+    const docSel = el('select', {}, el('option', { value: '' }, 'Loading documents…'));
+    const tabSel = el('select', { disabled: true }, el('option', { value: '' }, '—'));
+    const partsBox = el('div', { class: 'selbox' }, el('div', { class: 'ph' }, 'Choose a Part Studio'));
+    box.append(field('Document', docSel), field('Part Studio', tabSel), el('div', {}, el('div', { class: 'selbox-label' }, 'Parts to derive'), partsBox));
+    box.append(el('div', { class: 'fd-note' }, 'Derived parts stay linked: when the source changes, this Part Studio updates.'));
+    const loadParts = async () => {
+      partsBox.innerHTML = '';
+      if (!d.f.doc || !d.f.tab) { partsBox.append(el('div', { class: 'ph' }, 'Choose a Part Studio')); return; }
+      partsBox.append(el('div', { class: 'ph' }, 'Rebuilding source…'));
+      try {
+        const doc = d._docCache?.[d.f.doc] || (await api(`/api/doc?name=${encodeURIComponent(d.f.doc)}`));
+        (d._docCache ||= {})[d.f.doc] = doc;
+        const st = doc.tabs.find((t) => t.id === d.f.tab);
+        const res = await api('/api/regen', { features: engineFeatures(st.features), rollback: st.rollback ?? null });
+        partsBox.innerHTML = '';
+        if (!res.parts.length) partsBox.append(el('div', { class: 'ph' }, 'That Part Studio has no parts'));
+        for (const p of res.parts) {
+          const name = st.partNames?.[p.id] || p.defaultName;
+          const cb = el('input', { type: 'checkbox', checked: d.f.parts.includes(p.id), onchange: (e) => {
+            d.f.parts = e.target.checked ? [...d.f.parts, p.id] : d.f.parts.filter((x) => x !== p.id);
+            d.f.names = { ...d.f.names, [p.id]: name };
+            d.preview();
+          } });
+          partsBox.append(el('label', { class: 'check', style: { height: '24px' } }, cb, name));
+        }
+      } catch (e) { partsBox.innerHTML = ''; partsBox.append(el('div', { class: 'ph' }, 'Could not load: ' + e.message)); }
+    };
+    const fillTabs = async () => {
+      tabSel.innerHTML = '';
+      if (!d.f.doc) { tabSel.disabled = true; return; }
+      const doc = d._docCache?.[d.f.doc] || (await api(`/api/doc?name=${encodeURIComponent(d.f.doc)}`));
+      (d._docCache ||= {})[d.f.doc] = doc;
+      const studiosList = doc.tabs.filter((t) => t.type === 'partStudio' && !(d.f.doc === app.docName && t.id === d.studio.id));
+      tabSel.disabled = false;
+      tabSel.append(el('option', { value: '' }, 'Choose…'), ...studiosList.map((t) => el('option', { value: t.id, selected: t.id === d.f.tab }, t.name)));
+      loadParts();
+    };
+    docSel.addEventListener('change', () => { d.f.doc = docSel.value || null; d.f.tab = null; d.f.parts = []; fillTabs(); d.preview(); });
+    tabSel.addEventListener('change', () => { d.f.tab = tabSel.value || null; d.f.parts = []; loadParts(); d.preview(); });
+    api('/api/docs').then((docs) => {
+      docSel.innerHTML = '';
+      docSel.append(el('option', { value: '' }, 'Choose…'), ...docs.map((x) => el('option', { value: x.name, selected: x.name === d.f.doc }, x.name + (x.name === app.docName ? ' (this document)' : ''))));
+      if (d.f.doc) fillTabs();
+    }).catch(() => { docSel.innerHTML = '<option>Could not list documents</option>'; });
   },
 };
 

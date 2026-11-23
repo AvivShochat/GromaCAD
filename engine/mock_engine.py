@@ -4,7 +4,51 @@ Same request/response shape as regen.regenerate, but geometry is approximate:
 rectangles and circles become prisms, 'add' merges meshes without a boolean,
 'remove'/'intersect'/fillet/chamfer are reported as unsupported in mock mode.
 """
+import json
 import math
+import os
+
+DOC_DIR = None
+
+
+def sketch_to_entities(sk):
+    pts = sk.get("points", {})
+    P = lambda i: [pts.get(i, {}).get("x", 0.0), pts.get(i, {}).get("y", 0.0)]
+    out = []
+    for c in sk.get("curves", []):
+        base = {"id": c["id"], "construction": bool(c.get("construction"))}
+        t = c["type"]
+        if t == "line":
+            out.append(dict(base, type="line", a=P(c["p1"]), b=P(c["p2"])))
+        elif t == "circle":
+            out.append(dict(base, type="circle", c=P(c["c"]), r=c["r"]))
+        elif t == "ellipse":
+            out.append(dict(base, type="ellipse", c=P(c["c"]), a=P(c["a"]), r=c["r"]))
+        elif t == "spline":
+            out.append(dict(base, type="spline", pts=[P(i) for i in c["pts"]], closed=bool(c.get("closed"))))
+        elif t == "arc":
+            C, S, E = P(c["c"]), P(c["s"]), P(c["e"])
+            a0 = math.atan2(S[1] - C[1], S[0] - C[0])
+            a1 = math.atan2(E[1] - C[1], E[0] - C[0])
+            while a1 <= a0:
+                a1 += 2 * math.pi
+            out.append(dict(base, type="arc", c=C, r=math.hypot(S[0] - C[0], S[1] - C[1]), a0=a0, a1=a1))
+    return out
+
+
+def load_studio_features(doc, tab):
+    if not doc or not tab:
+        return None
+    path = os.path.join(DOC_DIR or "", doc + ".json")
+    if not DOC_DIR or not os.path.exists(path):
+        return None
+    with open(path, "r", encoding="utf-8") as fh:
+        d = json.load(fh)
+    for t in d.get("tabs", []):
+        if t.get("id") == tab and t.get("type") == "partStudio":
+            return [dict(f, entities=sketch_to_entities(f["sketch"])) if f.get("type") == "sketch" and "sketch" in f else f
+                    for f in t.get("features", [])]
+    return None
 
 PLANES = {
     "Top": ((0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)),
@@ -296,6 +340,21 @@ def regenerate(features, rollback=None):
                     parts[nid] = {"id": nid, "defaultName": "Part %d" % counter[0], "verts": nv, "idx": idx,
                                   "groups": src["groups"], "faces": faces, "edges": edges, "volume": 0}
                     order.append(nid)
+        elif t == "derived":
+            src = load_studio_features(f.get("doc"), f.get("tab"))
+            if src is None:
+                errors[f["id"]] = "Source document or Part Studio not found"
+                continue
+            res = regenerate(src)
+            byid = {p["id"]: p for p in res["parts"]}
+            for k, pid in enumerate(f.get("parts") or []):
+                if pid not in byid:
+                    errors[f["id"]] = "Some derived parts no longer exist in the source"
+                    continue
+                nid = "%s.%d" % (f["id"], k)
+                counter[0] += 1
+                parts[nid] = dict(byid[pid], id=nid, defaultName=(f.get("names") or {}).get(pid) or byid[pid]["defaultName"])
+                order.append(nid)
         else:
             errors[f["id"]] = "Mock engine: %s needs the FreeCAD engine" % t
     out_sk = []

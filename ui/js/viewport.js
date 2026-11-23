@@ -245,8 +245,11 @@ class Viewport {
       const l = add(pts, e.construction);
       l.userData = { entity: e.id };
       if (sketchId && e.type === 'line') {
-        l.userData = { kind: 'skline', sketch: sketchId, a: e.a, b: e.b, key: `l|${sketchId}|${e.id}`,
+        l.userData = { kind: 'skline', sketch: sketchId, entity: e.id, a: e.a, b: e.b, key: `l|${sketchId}|${e.id}`,
           baseColor: e.construction ? THEME.construction : color, label: `Line of ${sketchName || 'sketch'}` };
+      } else if (sketchId) {
+        l.userData = { kind: 'skcurve', sketch: sketchId, entity: e.id, key: `l|${sketchId}|${e.id}`,
+          baseColor: e.construction ? THEME.construction : color, label: `${e.type[0].toUpperCase() + e.type.slice(1)} of ${sketchName || 'sketch'}` };
       }
     }
     return g;

@@ -112,10 +112,97 @@ def touches(a, b):
         return False
 
 
+def entity_edge(frame, e):
+    """One edge for a sketch entity (used as sweep paths)."""
+    t = e["type"]
+    if t == "line":
+        a, b = to_world(frame, e["a"]), to_world(frame, e["b"])
+        return Part.LineSegment(a, b).toShape() if (a - b).Length > 1e-9 else None
+    if t == "circle":
+        return Part.makeCircle(float(e["r"]), to_world(frame, e["c"]), frame[3])
+    if t == "arc":
+        c, r = e["c"], float(e["r"])
+        pts = [to_world(frame, (c[0] + r * math.cos(u), c[1] + r * math.sin(u)))
+               for u in (e["a0"], (e["a0"] + e["a1"]) / 2.0, e["a1"])]
+        return Part.Arc(pts[0], pts[1], pts[2]).toShape()
+    if t == "spline":
+        pts = [to_world(frame, p) for p in e["pts"]]
+        bs = Part.BSplineCurve()
+        bs.interpolate(Points=pts, PeriodicFlag=bool(e.get("closed")) and len(pts) >= 3)
+        return bs.toShape()
+    if t == "ellipse":
+        c2 = e["c"]
+        u = (e["a"][0] - c2[0], e["a"][1] - c2[1])
+        L = math.hypot(*u) or 1.0
+        r = float(e["r"])
+        w = (-u[1] / L * r, u[0] / L * r)
+        cw, pu = to_world(frame, c2), to_world(frame, (c2[0] + u[0], c2[1] + u[1]))
+        pw = to_world(frame, (c2[0] + w[0], c2[1] + w[1]))
+        return (Part.Ellipse(pu, pw, cw) if L >= r else Part.Ellipse(pw, pu, cw)).toShape()
+    return None
+
+
+def sketch_to_entities(sk):
+    """Python twin of ui/js/solver.js toEngineEntities (stored sketches keep solved positions)."""
+    pts = sk.get("points", {})
+    P = lambda i: [pts.get(i, {}).get("x", 0.0), pts.get(i, {}).get("y", 0.0)]
+    out = []
+    for c in sk.get("curves", []):
+        base = {"id": c["id"], "construction": bool(c.get("construction"))}
+        t = c["type"]
+        if t == "line":
+            out.append(dict(base, type="line", a=P(c["p1"]), b=P(c["p2"])))
+        elif t == "circle":
+            out.append(dict(base, type="circle", c=P(c["c"]), r=c["r"]))
+        elif t == "ellipse":
+            out.append(dict(base, type="ellipse", c=P(c["c"]), a=P(c["a"]), r=c["r"]))
+        elif t == "spline":
+            out.append(dict(base, type="spline", pts=[P(i) for i in c["pts"]], closed=bool(c.get("closed"))))
+        elif t == "arc":
+            C, S, E = P(c["c"]), P(c["s"]), P(c["e"])
+            r = math.hypot(S[0] - C[0], S[1] - C[1])
+            a0 = math.atan2(S[1] - C[1], S[0] - C[0])
+            a1 = math.atan2(E[1] - C[1], E[0] - C[0])
+            while a1 <= a0:
+                a1 += 2 * math.pi
+            out.append(dict(base, type="arc", c=C, r=r, a0=a0, a1=a1))
+    return out
+
+
+DOC_DIR = None   # set by server.py
+_doc_cache = {}
+
+
+def load_studio_features(doc, tab):
+    import json, os
+    if not DOC_DIR:
+        return None
+    path = os.path.join(DOC_DIR, doc + ".json")
+    if not os.path.exists(path):
+        return None
+    mt = os.path.getmtime(path)
+    hit = _doc_cache.get(path)
+    if not hit or hit[0] != mt:
+        with open(path, "r", encoding="utf-8") as fh:
+            hit = (mt, json.load(fh))
+        _doc_cache[path] = hit
+    for t in hit[1].get("tabs", []):
+        if t.get("id") == tab and t.get("type") == "partStudio":
+            feats = []
+            for f in t.get("features", []):
+                if f.get("type") == "sketch" and "sketch" in f:
+                    f = dict(f, entities=sketch_to_entities(f["sketch"]))
+                feats.append(f)
+            rb = t.get("rollback")
+            return feats if rb is None else feats[:rb]
+    return None
+
+
 # ---------------------------------------------------------------- regenerator
 
 class Studio:
-    def __init__(self, features, rollback=None):
+    def __init__(self, features, rollback=None, depth=0):
+        self.depth = depth
         self.features = features
         self.rollback = len(features) if rollback is None else int(rollback)
         self.parts = {}        # partId -> shape (ordered by insertion)
@@ -351,9 +438,18 @@ class Studio:
         elif len(faces) > 1:
             result, _ = faces[0].generalFuse(faces[1:], 1e-7)
             regions = list(result.Faces)
+        curves = {}
+        for e in f.get("entities", []):
+            try:
+                edge = entity_edge(frame, e)
+                if edge is not None and e.get("id"):
+                    curves[e["id"]] = edge
+            except Exception:
+                pass
         self.sketches[f["id"]] = {
             "frame": frame,
             "regions": [(r, face_center(r), r.Area) for r in regions],
+            "curves": curves,
         }
 
     def f_extrude(self, f):
@@ -612,6 +708,129 @@ class Studio:
         if not f.get("keepTools"):
             for p in tools:
                 self.remove_part(p)
+
+
+    # -- helpers for sweep / loft
+    def resolve_profile(self, ref):
+        if ref.get("kind") == "region":
+            face, _ = self.resolve_region(ref)
+            return face
+        face = self.resolve_face(ref)
+        if not is_planar(face):
+            raise FeatureError("Profiles must be sketch regions or planar faces")
+        return face
+
+    def resolve_path_edges(self, refs):
+        edges = []
+        for r in refs or []:
+            if r.get("kind") in ("skline", "skcurve"):
+                sk = self.sketches.get(r.get("sketch"))
+                e = sk and sk["curves"].get(r.get("entity"))
+                if e is None:
+                    raise FeatureError("Missing reference: sketch curve")
+                edges.append(e)
+            else:
+                for es in self.resolve_edges([r]).values():
+                    edges.extend(es)
+        if not edges:
+            raise FeatureError("Select a path")
+        groups = Part.sortEdges(edges)
+        if len(groups) != 1:
+            raise FeatureError("The path must be one connected chain of curves")
+        return Part.Wire(groups[0])
+
+    # -- sweep
+    def f_sweep(self, f):
+        profiles = f.get("regions") or []
+        if not profiles:
+            raise FeatureError("Select profiles to sweep")
+        path = self.resolve_path_edges(f.get("path"))
+        tools = []
+        for ref in profiles:
+            face = self.resolve_profile(ref)
+            mode = f.get("profileControl", "frenet")
+            def sweep(wire):
+                ps = Part.BRepOffsetAPI.MakePipeShell(path)
+                ps.setFrenetMode(mode == "frenet")
+                ps.add(wire, False, False)
+                if not ps.isReady():
+                    raise FeatureError("Sweep could not be built for this profile and path")
+                ps.build()
+                ps.makeSolid()
+                return ps.shape()
+            try:
+                solid = sweep(face.OuterWire)
+                for w in face.Wires:
+                    if not w.isSame(face.OuterWire):
+                        solid = solid.cut(sweep(w))
+            except FeatureError:
+                raise
+            except Exception:
+                solid = path.makePipeShell([face.OuterWire], True, mode == "frenet")
+            tools.append(solid)
+        tool = tools[0] if len(tools) == 1 else tools[0].fuse(tools[1:]).removeSplitter()
+        if not solids_of(tool):
+            raise FeatureError("Sweep did not produce a solid: check that the profile is not tangent to the path")
+        self.apply_boolean(f, tool)
+
+    # -- loft
+    def f_loft(self, f):
+        refs = f.get("profiles") or []
+        if len(refs) < 2:
+            raise FeatureError("Select at least two profiles, in order")
+        wires = [self.resolve_profile(r).OuterWire for r in refs]
+        try:
+            tool = Part.makeLoft(wires, True, bool(f.get("ruled")), bool(f.get("closed")))
+        except Exception as e:
+            raise FeatureError("Loft failed: profiles may be twisted or self-intersecting (%s)" % e)
+        if not solids_of(tool):
+            raise FeatureError("Loft did not produce a solid")
+        self.apply_boolean(f, tool)
+
+    # -- split parts with a plane or planar face
+    def f_split(self, f):
+        pids = self.resolve_parts(f.get("parts"))
+        if not pids:
+            raise FeatureError("Select parts to split")
+        tool = f.get("tool")
+        if not tool:
+            raise FeatureError("Select a plane or planar face to split with")
+        o, x, y, n = self.resolve_frame(tool if tool.get("kind") != "face" else tool)
+        for pid in pids:
+            shape = self.parts[pid]
+            bb = shape.BoundBox
+            size = bb.DiagonalLength * 4 + 10
+            c = V((bb.XMin + bb.XMax) / 2, (bb.YMin + bb.YMax) / 2, (bb.ZMin + bb.ZMax) / 2)
+            c = c - n * (c - o).dot(n)
+            corner = c - x * (size / 2) - y * (size / 2)
+            half = Part.makePlane(size, size, corner, n, x).extrude(n * size)
+            a = shape.common(half).removeSplitter()
+            b = shape.cut(half).removeSplitter()
+            if not solids_of(a) or not solids_of(b):
+                raise FeatureError("The split plane does not cut %s" % pid)
+            keep = solids_of(a) + solids_of(b)
+            self.parts[pid] = keep[0]
+            for k, s2 in enumerate(keep[1:], start=1):
+                self.add_part("%s.%d" % (f["id"], len(self.part_order) * 10 + k), s2)
+
+    # -- derived: parts from another document's Part Studio, re-read on every regen
+    def f_derived(self, f):
+        doc, tab, pids = f.get("doc"), f.get("tab"), f.get("parts") or []
+        if not doc or not tab or not pids:
+            raise FeatureError("Choose a document, Part Studio and parts")
+        if self.depth > 4:
+            raise FeatureError("Derived parts nested too deeply")
+        src = load_studio_features(doc, tab)
+        if src is None:
+            raise FeatureError("Source document or Part Studio not found")
+        st = Studio(src, depth=self.depth + 1).run()
+        for k, pid in enumerate(pids):
+            shape = st.parts.get(pid)
+            if shape is None:
+                self.errors[f["id"]] = "Some derived parts no longer exist in the source"
+                continue
+            self.add_part("%s.%d" % (f["id"], k), shape.copy())
+            self.part_default_names["%s.%d" % (f["id"], k)] = (f.get("names") or {}).get(pid) or st.part_default_names.get(pid, pid)
 
 
 # ---------------------------------------------------------------- output
