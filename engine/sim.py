@@ -1496,3 +1496,7 @@ def dev_imports(q):
             elif not os.path.exists(os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", n)) and not n.lower().startswith("api-ms-"):
                 missing.add(n)
     return {"missing": sorted(missing), "checked": len(seen)}
+
+
+def dev_jobs(q):
+    return [dict(j.status(), log=[l.replace("\x00", "") for l in j.log[-25:]]) for j in list(JOBS.values())[-int(q.get("n", 3)):]]
