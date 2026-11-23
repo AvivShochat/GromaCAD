@@ -342,13 +342,18 @@ def structural(job, engine, req):
         vol_by_ent = {}
         for ent, el in tets:
             vol_by_ent[ent] = vol_by_ent.get(ent, 0.0) + abs(tet_volume([nodes[i] for i in el[:4]]))
-        core_entities = classify_core_entities(core_vols, vol_by_ent)
-        job.live.update(core_volumes=len(core_entities))
-        cn, wn = set(), set()
+        # the infill core is the volume that never reaches the outside surface
+        outer = set(n for f in boundary_faces(tets) for n in f[:3])
+        touch = {}
         for ent, el in tets:
-            (cn if ent in core_entities else wn).update(el[:4])
-        job.say("Mesh volumes %s; core entities %s; wall/core shared corner nodes: %d"
-                % ({k: round(v, 1) for k, v in vol_by_ent.items()}, sorted(core_entities), len(cn & wn)))
+            if ent not in touch:
+                touch[ent] = 0
+            touch[ent] += sum(1 for n in el[:4] if n in outer)
+        core_entities = set(e for e, c in touch.items() if c == 0)
+        if not core_entities or len(core_entities) == len(touch):
+            core_entities = classify_core_entities(core_vols, vol_by_ent)
+        job.live.update(core_volumes=len(core_entities))
+        job.say("Mesh: %d wall and %d infill volumes" % (len(touch) - len(core_entities), len(core_entities)))
 
     # 3 ---- loads -> nodes
     job.step("Applying supports and loads", 0.45)
