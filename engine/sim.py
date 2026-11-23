@@ -1403,6 +1403,16 @@ def dev_kill(q):
     return (r.stdout + r.stderr).decode("utf-8", "ignore")
 
 
+def dev_copy(q):
+    src, dst = os.path.expandvars(q.get("src", "")), os.path.expandvars(q.get("dst", ""))
+    os.makedirs(dst, exist_ok=True)
+    out = []
+    for f in os.listdir(src):
+        shutil.copy2(os.path.join(src, f), os.path.join(dst, f))
+        out.append(f)
+    return out
+
+
 def dev_imports(q):
     path = os.path.expandvars(q.get("path", ""))
     res = {}
