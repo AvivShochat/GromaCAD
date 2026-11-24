@@ -417,7 +417,10 @@ async function showAgentSetup() {
   let s;
   try { s = await api('/api/agent/setup'); } catch (e) { toast(e.message); return; }
   const body = el('div', { class: 'agent-setup' },
-    el('p', {}, 'Claude, Cursor, Gemini, Grok and other AI tools can build and edit models here. Everything they make is a normal, editable feature that shows up live in this window (Ctrl+Z undoes each step). Add Strata to your AI tool:'));
+    el('p', {}, 'Claude, Cursor, Gemini, Grok and other AI tools can build and edit models here. Everything they make is a normal, editable feature that shows up live in this window (Ctrl+Z undoes each step). Add Strata to your AI tool:'),
+    el('div', { class: 'agent-client' }, el('div', { class: 'ac-head' }, el('b', {}, 'Claude Desktop (easiest)'),
+      el('span', {}, 'Download the extension, then double-click it (or drag it into Claude › Settings › Extensions) and click Install. No config editing.'),
+      el('a', { class: 'btn primary', href: '/api/agent/claude-extension', download: 'Strata.mcpb' }, 'Download extension'))));
   for (const c of s.clients) {
     const pre = el('pre', {}, c.text);
     const btn = el('button', { class: 'btn', onclick: () => { navigator.clipboard?.writeText(c.text); btn.textContent = 'Copied'; setTimeout(() => { btn.textContent = 'Copy'; }, 1200); } }, 'Copy');

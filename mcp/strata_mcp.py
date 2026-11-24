@@ -18,7 +18,7 @@ import urllib.request
 
 PORT = int(os.environ.get("STRATA_PORT", "8765"))
 URL = "http://127.0.0.1:%d" % PORT
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = os.environ.get("STRATA_ROOT") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # set when run from a Claude extension
 
 
 def log(*a):

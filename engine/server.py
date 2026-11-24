@@ -355,6 +355,50 @@ def json_result(res):
     return res
 
 
+def claude_extension():
+    """A Claude Desktop extension (.mcpb, a zip): double-click it to add Strata's tools to Claude, no config editing.
+    It carries this machine's paths: FreeCAD's python and this Strata folder."""
+    import io
+    import zipfile
+    setup = agent_setup()
+    try:
+        ver = re.search(r"## v([\d.]+)", open(os.path.join(ROOT, "CHANGELOG.md"), encoding="utf-8").read()).group(1)
+    except Exception:
+        ver = "0.0"
+    ver = ".".join((ver.split(".") + ["0", "0"])[:3])
+    manifest = {
+        "manifest_version": "0.3",
+        "name": "strata-cad",
+        "display_name": "Strata CAD",
+        "version": ver,
+        "description": "Model, assemble and simulate in Strata, the local modern CAD-style CAD app on this PC.",
+        "long_description": "Gives Claude Strata's tools: sketches, features, assemblies, versions, strength and flow simulations "
+                            "and their results, screenshots, and math tools (equation curves, airfoils, propeller design). "
+                            "Strata starts by itself when Claude needs it.",
+        "author": {"name": "Strata"},
+        "icon": "icon.png",
+        "server": {
+            "type": "python",
+            "entry_point": "server/strata_mcp.py",
+            "mcp_config": {
+                "command": setup["python"],
+                "args": ["${__dirname}/server/strata_mcp.py"],
+                "env": {"STRATA_ROOT": ROOT, "STRATA_PORT": str(PORT)},
+            },
+        },
+        "tools_generated": True,
+        "compatibility": {"platforms": ["win32", "darwin", "linux"]},
+    }
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("manifest.json", json.dumps(manifest, indent=2))
+        z.write(os.path.join(ROOT, "mcp", "strata_mcp.py"), "server/strata_mcp.py")
+        icon = os.path.join(UI_DIR, "strata.png")
+        if os.path.exists(icon):
+            z.write(icon, "icon.png")
+    return buf.getvalue()
+
+
 def agent_setup():
     """Copy-paste configs for popular AI tools, with this machine's paths filled in."""
     py = sys.executable
@@ -659,6 +703,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json([{"id": x["id"], "name": x["name"]} for x in find_slicers()])
             if u.path == "/api/agent/setup":
                 return self.send_json(agent_setup())
+            if u.path == "/api/agent/claude-extension":
+                body = claude_extension()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Disposition", 'attachment; filename="Strata.mcpb"')
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
             if u.path == "/api/agent/tools":
                 return self.send_json({"tools": agent.tool_list()})
             if u.path in ("/llms.txt", "/llms-full.txt"):
