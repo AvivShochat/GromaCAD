@@ -73,6 +73,7 @@ function renderStudio(st, p) {
       row.addEventListener('click', (e) => selectRow(e, { kind: 'feature', id: f.id, key: 'F|' + f.id, label: f.name }));
       row.addEventListener('dblclick', () => editFeature(st, i));
       row.addEventListener('contextmenu', (e) => { e.preventDefault(); featureMenu(e, st, i); });
+      if (!dlg) row.addEventListener('pointerdown', (e) => dragFeature(e, st, i, row, list));
       list.append(row);
     });
     if (rb >= st.features.length) list.append(rollbackBar(st, list));
@@ -149,6 +150,86 @@ function rollbackBar(st, list) {
   return bar;
 }
 
+// ---- reordering features (drag a row, or Move up / Move down)
+// A feature can't go above something it uses (a sketch, a plane, a part an earlier feature made), and a feature
+// can't go below something that uses it.
+function usesFeature(f, other) {
+  const js = JSON.stringify(f);
+  if (js.includes(`"${other.id}"`) || js.includes(`"${other.id}.`) || js.includes(`|${other.id}|`) || js.includes(`|${other.id}.`)) return true;
+  if (other.type === 'variable' && other.varName) {   // expressions like "=L/2" use the variable by name
+    const re = new RegExp(`(^|[^A-Za-z0-9_])${other.varName.replace(/[^\w]/g, '')}([^A-Za-z0-9_]|$)`);
+    const exprs = [];
+    JSON.stringify(f, (k, v) => { if (typeof v === 'string' && v.trim().startsWith('=')) exprs.push(v); return v; });
+    if (f.type === 'variable' && f.expr != null) exprs.push(String(f.expr));
+    return exprs.some((x) => re.test(x));
+  }
+  return false;
+}
+
+export function moveBlocker(st, from, to) {
+  const f = st.features[from];
+  if (to < from) {
+    for (let k = to; k < from; k++) if (usesFeature(f, st.features[k])) return `${f.name} uses ${st.features[k].name}, so it has to stay below it`;
+  } else {
+    for (let k = from + 1; k <= to; k++) if (usesFeature(st.features[k], f)) return `${st.features[k].name} uses ${f.name}, so ${f.name} has to stay above it`;
+  }
+  return null;
+}
+
+export function moveFeature(st, from, to) {
+  if (to === from || to < 0 || to >= st.features.length) return;
+  const why = moveBlocker(st, from, to);
+  if (why) { toast(why, 3500); return; }
+  commit(() => {
+    const s = tabById(st.id);
+    const rb = rollbackIndex(s);
+    const [f] = s.features.splice(from, 1);
+    s.features.splice(to, 0, f);
+    // keep the rollback bar under the same features
+    if (s.rollback != null) {
+      let r = rb;
+      if (from < rb && to >= rb) r -= 1;
+      else if (from >= rb && to < rb) r += 1;
+      s.rollback = r >= s.features.length ? null : r;
+    }
+  });
+}
+
+function dragFeature(e, st, i, row, list) {
+  if (e.button !== 0 || e.shiftKey || e.ctrlKey) return;
+  const y0 = e.clientY;
+  let dragging = false, target = i;
+  const line = el('div', { class: 'drop-line' });
+  const rows = () => [...list.querySelectorAll('.row[data-index]')];
+  const mv = (ev) => {
+    if (!dragging) {
+      if (Math.abs(ev.clientY - y0) < 6) return;
+      dragging = true;
+      row.classList.add('dragging');
+      document.body.style.cursor = 'grabbing';
+    }
+    target = st.features.length;
+    let before = null;
+    for (const r of rows()) {
+      const b = r.getBoundingClientRect();
+      if (ev.clientY < b.top + b.height / 2) { target = +r.dataset.index; before = r; break; }
+    }
+    if (before) list.insertBefore(line, before); else list.append(line);
+    const to = target > i ? target - 1 : target;
+    line.classList.toggle('bad', to !== i && !!moveBlocker(st, i, to));
+  };
+  const up = () => {
+    removeEventListener('pointermove', mv); removeEventListener('pointerup', up);
+    document.body.style.cursor = '';
+    line.remove();
+    row.classList.remove('dragging');
+    if (!dragging) return;
+    const to = target > i ? target - 1 : target;
+    if (to !== i) moveFeature(st, i, to); else renderPanel();
+  };
+  addEventListener('pointermove', mv); addEventListener('pointerup', up);
+}
+
 function featureMenu(e, st, i) {
   const f = st.features[i];
   contextMenu(e.clientX, e.clientY, [
@@ -158,6 +239,8 @@ function featureMenu(e, st, i) {
       if (n) commit(() => { tabById(st.id).features[i].name = n; }, { regen: false });
     } },
     { label: f.suppressed ? 'Unsuppress' : 'Suppress', icon: 'suppress', action: () => commit(() => { tabById(st.id).features[i].suppressed = !f.suppressed; }) },
+    { label: 'Move up', icon: 'caret', disabled: i === 0, action: () => moveFeature(st, i, i - 1) },
+    { label: 'Move down', icon: 'caret', disabled: i >= st.features.length - 1, action: () => moveFeature(st, i, i + 1) },
     { label: 'Roll to here', icon: 'rollhere', action: () => commit(() => { tabById(st.id).rollback = i + 1 >= st.features.length ? null : i + 1; }) },
     f.type === 'sketch' ? { label: f.visible === false ? 'Show sketch' : 'Hide sketch', icon: 'eye', action: () => commit(() => { tabById(st.id).features[i].visible = f.visible === false; }, { regen: false }) } : null,
     '-',

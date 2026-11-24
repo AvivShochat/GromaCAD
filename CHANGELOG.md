@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.20 — 2026-11-24
+- **Reorder features.** Drag a feature in the list, or right-click → Move up / Move down.
+  - Strata won't let a feature go above something it uses (its sketch, a plane, a part or a
+    variable), or below something that uses it. The drop line turns red and it tells you why.
+  - The rollback bar stays with the same features.
+- **A feature can no longer pick its own result.** While an Extrude (or any feature) is open, clicking
+  the faces it is creating is refused with a message, instead of breaking the model.
+
 ## v0.19 — 2026-11-24
 - **Sketch: Trim, Extend and Split** (toolbar next to Mirror, and the right-click menu).
   - Trim removes the piece of a curve you click, cut back to the curves that cross it. The piece

@@ -20,6 +20,10 @@ A Strata **document** holds everything for one project: the parts, how they fit 
 | Click a face of the view cube | Look straight at that side |
 | **N** | Look straight at the sketch or face |
 
+## The feature list
+
+Features run from top to bottom. **Drag** one to change the order (or right-click → Move up / Move down); Strata won't let a feature move above the sketch or part it uses. Drag the blue **rollback bar** to see the model as it was at that point; new features go in at the bar.
+
 ## Undo, versions
 
 - **Ctrl+Z / Ctrl+Y** undo and redo.

@@ -1,7 +1,7 @@
 // modern CAD-style feature dialogs: float top-left over the graphics area, live preview,
 // green check / red X, selection boxes that take picks from the viewport.
 import { app, clearPreview, commit, dropPendingPreviews, engineFeatures, nextName, partName, regenStudio, rollbackIndex } from './state.js';
-import { api, clone, debounce, el, ico, parseLength, uid } from './util.js';
+import { api, clone, debounce, el, ico, parseLength, toast, uid } from './util.js';
 import { icons } from './icons.js';
 import { vp } from './viewport.js';
 import { emptySketch } from './solver.js';
@@ -39,6 +39,26 @@ export class FeatureDialog {
     this.touched = new Set();
     this.preview = debounce(() => this.runPreview(), 120);
     this.baseResult = app.results[studio.id];   // geometry the user picks from (before this feature)
+    // the model exactly as it is before this feature: picks must come from it, never from this feature's own result
+    const before = clone(studio.features);
+    if (!isNew) before.splice(index, 1);
+    api('/api/regen', { features: engineFeatures(before), rollback: index, detail: 'coarse', key: `${app.clientId}|${studio.id}:before`, seq: Date.now() })
+      .then((r) => { if (r && !r.stale) this.beforeResult = r; }).catch(() => {});
+  }
+
+  // Is this face / edge / part there before this feature? (A feature can't be built on its own result.)
+  existedBefore(ref) {
+    if (!ref || !['face', 'edge', 'part'].includes(ref.kind)) return true;
+    if (ref.part && String(ref.part).startsWith(this.f.id + '.')) return false;
+    const base = this.beforeResult || (this.isNew && this.index >= rollbackIndex(this.studio) ? this.baseResult : null);
+    if (!base) return true;
+    const part = (base.parts || []).find((p) => p.id === ref.part);
+    if (!part) return false;
+    if (ref.kind === 'part') return true;
+    const d3 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+    const tol = 0.02;
+    if (ref.kind === 'face') return (part.faces || []).some((f) => d3(f.c, ref.c) < tol && (!ref.n || !f.n || f.n[0] * ref.n[0] + f.n[1] * ref.n[1] + f.n[2] * ref.n[2] > 0.99));
+    return (part.edges || []).some((e) => e.c && d3(e.c, ref.c) < tol);
   }
 
   open() {
@@ -212,7 +232,13 @@ export class FeatureDialog {
   // Viewport pick while dialog open. Returns true if consumed.
   acceptPick(hit) {
     if (!hit) return false;
-    return this.acceptRef(refFromHit(hit, this.studio));
+    const ref = refFromHit(hit, this.studio);
+    const asPart = ref && this.activeField?.asPart && (ref.kind === 'face' || ref.kind === 'edge') ? { kind: 'part', part: ref.part } : ref;
+    if (!this.existedBefore(asPart)) {
+      toast(`That is part of this ${this.f.name}'s own result. Pick something that exists before it.`);
+      return true;
+    }
+    return this.acceptRef(ref);
   }
 
   acceptRef(ref) {

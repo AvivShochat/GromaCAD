@@ -386,3 +386,7 @@ body.rebuilding #viewport::after { content: ""; position: absolute; left: 0; rig
 .ai-app .ok { color: #2e9e6a; font-weight: 600; font-size: 12px; }
 .ai-app .muted { font-size: 12px; }
 .ai-app .sim-warn { grid-column: 1 / -1; }
+/* dragging features to reorder */
+.feature-list .row.dragging { opacity: 0.45; }
+.feature-list .drop-line { height: 2px; margin: 0 8px; background: var(--accent, #2f6fd6); border-radius: 1px; }
+.feature-list .drop-line.bad { background: #d4443b; }
