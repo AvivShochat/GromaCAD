@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.18 — 2026-11-24
+- **A spinning part on a still model.** Spin a propeller on an aircraft, or a fan in a housing,
+  while the rest stays still. Under Flow → More settings → **Something spins**:
+  - choose the **Spinning part**;
+  - pick a **mate connector** for the spin axis: a round hub face (its axis), a circular edge (its
+    centre and axis), a flat face (its centre and normal) or a straight edge;
+  - **Flip** reverses the axis.
+  The spinning zone is fitted around that part only; its radius and length can be set by hand.
+- Results split the propeller (thrust, torque, power, efficiency, Ct/Cp) from the still airframe
+  (lift, drag), plus the net total.
+- New guide: "Aircraft with a spinning propeller". AI agents: new set_spinning_part tool.
+
 ## v0.17 — 2026-11-24
 - **Flow inside a part** (pipes, hoses, ducts, nozzles, manifolds). In a Flow simulation choose
   "Inside the part", pick the inlet and outlet end faces, and set a speed or flow rate.

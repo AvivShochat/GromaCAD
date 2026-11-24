@@ -274,14 +274,15 @@ def build_bodies(engine, req):
             if m:      # three.js Matrix4.elements (column-major)
                 shape.transformShape(FreeCAD.Matrix(m[0], m[4], m[8], m[12], m[1], m[5], m[9], m[13],
                                                     m[2], m[6], m[10], m[14], 0, 0, 0, 1), True)
-            out.append({"name": b.get("name") or b.get("part"), "shape": shape, "material": b.get("material") or req.get("material")})
+            out.append({"id": b.get("id") or b.get("part"), "name": b.get("name") or b.get("part"), "shape": shape,
+                        "material": b.get("material") or req.get("material")})
         return out
     with engine_lock(req):
         st = engine.Studio(req.get("features", [])).run()
     pm = req.get("partMaterials") or {}
     for pid in (req.get("parts") or list(st.parts.keys())):
         if pid in st.parts:
-            out.append({"name": (req.get("partNames") or {}).get(pid) or st.part_default_names.get(pid, pid), "shape": st.parts[pid],
+            out.append({"id": pid, "name": (req.get("partNames") or {}).get(pid) or st.part_default_names.get(pid, pid), "shape": st.parts[pid],
                         "material": pm.get(pid) or req.get("material")})
     return out
 
@@ -1239,7 +1240,7 @@ def rot_toward(d, other, deg):
     return unit([d[i] * math.cos(a) + other[i] * math.sin(a) for i in range(3)])
 
 
-def fluid_case(case, stl_name, bb, fl, iters, thick=None, area=None):
+def fluid_case(case, stl_name, bb, fl, iters, thick=None, area=None, prop_stl=None):
     """Write a wind-tunnel case. bb: part bounding box in metres [x0,y0,z0,x1,y1,z1]."""
     fl = fluid_settings(fl)
     medium = dict(FLUIDS.get(fl["medium"], FLUIDS["air"]))
@@ -1320,7 +1321,7 @@ def fluid_case(case, stl_name, bb, fl, iters, thick=None, area=None):
         p1 = [org[i] + raxis[i] * (mid - half) for i in range(3)]
         p2 = [org[i] + raxis[i] * (mid + half) for i in range(3)]
         omega = float(rot["rpm"]) * 2 * math.pi / 60.0
-        rinfo = {"axis": raxis, "origin": org, "omega": omega, "radius": R, "rpm": float(rot["rpm"]), "part_radius": R_auto / 1.08}
+        rinfo = {"axis": raxis, "origin": org, "omega": omega, "radius": R, "rpm": float(rot["rpm"]), "part_radius": (float(rot["part_radius"]) / 1000.0) if rot.get("part_radius") else R_auto / 1.08}
         L = max(L, 2 * R)
 
     names = {}
@@ -1359,6 +1360,9 @@ def fluid_case(case, stl_name, bb, fl, iters, thick=None, area=None):
         wlo[2] = lo[2]
     geom = '    part { type triSurfaceMesh; file "%s"; }\n' % stl_name
     surfs = "part { level (%d %d); patchInfo { type wall; } }" % lvl
+    if prop_stl:      # the spinning part on its own patch, so only it spins and its forces are reported apart
+        geom += '    prop { type triSurfaceMesh; file "%s"; }\n' % prop_stl
+        surfs += " prop { level (%d %d); patchInfo { type wall; } }" % lvl
     regions = ""
     if fl["wake"]:
         geom += "    wake { type searchableBox; min %s; max %s; }\n" % (vec(wlo), vec(whi))
@@ -1401,7 +1405,7 @@ snapControls
 }
 addLayersControls
 {
-    relativeSizes true; layers { part { nSurfaceLayers %d; } } expansionRatio 1.2; finalLayerThickness 0.4; minThickness 0.1;
+    relativeSizes true; layers { "(part|prop)" { nSurfaceLayers %d; } } expansionRatio 1.2; finalLayerThickness 0.4; minThickness 0.1;
     nGrow 0; featureAngle 120; nRelaxIter 3; nSmoothSurfaceNormals 1; nSmoothNormals 3; nSmoothThickness 10;
     maxFaceThicknessRatio 0.5; maxThicknessToMedialRatio 0.3; minMedialAxisAngle 90; nBufferCellsNoExtrude 0; nLayerIter 50;
 }
@@ -1428,20 +1432,20 @@ mergeTolerance 1e-6;
     common = "        sides { type slip; }\n"
     foam_file(case, "0/U", "volVectorField", "dimensions [0 1 -1 0 0 0 0];\ninternalField uniform %s;\nboundaryField\n{\n"
               "        inlet { type fixedValue; value uniform %s; }\n        outlet { type inletOutlet; inletValue uniform (0 0 0); value uniform %s; }\n"
-              "%s        part { type noSlip; }\n%s}\n" % (vec(Uv), vec(Uv), vec(Uv), common, gnd_U))
+              "%s        \"(part|prop)\" { type noSlip; }\n%s}\n" % (vec(Uv), vec(Uv), vec(Uv), common, gnd_U))
     foam_file(case, "0/p", "volScalarField", "dimensions [0 2 -2 0 0 0 0];\ninternalField uniform 0;\nboundaryField\n{\n"
               "        inlet { type zeroGradient; }\n        outlet { type fixedValue; value uniform 0; }\n        sides { type slip; }\n"
-              "        part { type zeroGradient; }\n%s}\n" % gnd("type zeroGradient;"))
+              "        \"(part|prop)\" { type zeroGradient; }\n%s}\n" % gnd("type zeroGradient;"))
     for fname, val, wall, dims in (("k", k, "kqRWallFunction", "[0 2 -2 0 0 0 0]"), ("omega", om, "omegaWallFunction", "[0 0 -1 0 0 0 0]"),
                                    ("epsilon", eps, "epsilonWallFunction", "[0 2 -3 0 0 0 0]")):
         foam_file(case, "0/" + fname, "volScalarField", "dimensions %s;\ninternalField uniform %.6g;\nboundaryField\n{\n"
                   "        inlet { type fixedValue; value uniform %.6g; }\n        outlet { type inletOutlet; inletValue uniform %.6g; value uniform %.6g; }\n"
-                  "        sides { type slip; }\n        part { type %s; value uniform %.6g; }\n%s}\n"
+                  "        sides { type slip; }\n        \"(part|prop)\" { type %s; value uniform %.6g; }\n%s}\n"
                   % (dims, val, val, val, val, wall, val, gnd("type %s; value uniform %.6g;" % (wall, val))))
     nutw = "nutUSpaldingWallFunction" if model == "kOmegaSST" else "nutkWallFunction"
     foam_file(case, "0/nut", "volScalarField", "dimensions [0 2 -1 0 0 0 0];\ninternalField uniform 0;\nboundaryField\n{\n"
               "        inlet { type calculated; value uniform 0; }\n        outlet { type calculated; value uniform 0; }\n        sides { type calculated; value uniform 0; }\n"
-              "        part { type %s; value uniform 0; }\n%s}\n" % (nutw, gnd("type %s; value uniform 0;" % nutw)))
+              "        \"(part|prop)\" { type %s; value uniform 0; }\n%s}\n" % (nutw, gnd("type %s; value uniform 0;" % nutw)))
     foam_file(case, "constant/transportProperties", "dictionary", "transportModel Newtonian;\nnu %.6g;\n" % nu)
     if laminar:
         foam_file(case, "constant/turbulenceProperties", "dictionary", "simulationType laminar;\n")
@@ -1451,8 +1455,8 @@ mergeTolerance 1e-6;
         foam_file(case, "constant/momentumTransport", "dictionary", "simulationType RAS;\nRAS { model %s; turbulence on; printCoeffs off; }\n" % model)
     if rinfo:
         foam_file(case, "constant/MRFProperties", "dictionary",
-                  "MRF1\n{\n    cellZone rotor;\n    active yes;\n    nonRotatingPatches ();\n    origin %s;\n    axis %s;\n    omega %.9g;\n}\n"
-                  % (vec(rinfo["origin"]), vec(rinfo["axis"]), rinfo["omega"]))
+                  "MRF1\n{\n    cellZone rotor;\n    active yes;\n    nonRotatingPatches (%s);\n    origin %s;\n    axis %s;\n    omega %.9g;\n}\n"
+                  % ("part" if prop_stl else "", vec(rinfo["origin"]), vec(rinfo["axis"]), rinfo["omega"]))
     cut_n = side_dir
     cofr = rinfo["origin"] if rinfo else cen
     transient = fl.get("time") == "transient"
@@ -1475,6 +1479,23 @@ mergeTolerance 1e-6;
         log false;
     }
 """
+    pats = "part prop" if prop_stl else "part"
+    split_fos = ""
+    if prop_stl:      # forces on the spinning part and on the rest, separately
+        for nm, pt in (("forcesProp", "prop"), ("forcesBody", "part")):
+            split_fos += """    %s
+    {
+        type forces;
+        libs (forces);
+        writeControl timeStep;
+        writeInterval 1;
+        log false;
+        patches (%s);
+        rho rhoInf;
+        rhoInf %.6g;
+        CofR %s;
+    }
+""" % (nm, pt, medium["rho"], vec(rinfo["origin"] if (nm == "forcesProp" and rinfo) else cen))
     foam_file(case, "system/controlDict", "dictionary", timing + """writeFormat ascii;
 writePrecision 7;
 timeFormat general;
@@ -1488,7 +1509,7 @@ functions
         writeControl timeStep;
         writeInterval 1;
         log true;
-        patches (part);
+        patches (%s);
         rho rhoInf;
         rhoInf %.6g;
         CofR %s;
@@ -1497,7 +1518,7 @@ functions
     {
         type wallShearStress;
         libs (fieldFunctionObjects);
-        patches (part);
+        patches (%s);
         writeControl writeTime;
         log false;
     }
@@ -1512,12 +1533,12 @@ functions
         interpolationScheme cellPoint;
         surfaces
         {
-            partSurface { type patch; patches (part); interpolate true; }
+            partSurface { type patch; patches (%s); interpolate true; }
             slice { type cuttingPlane; point %s; normal %s; interpolate true; }
         }
     }
 }
-""" % (medium["rho"], vec(cofr), wall_fos, "" if laminar else " yPlus", vec(cen), vec(cut_n)))
+""" % (pats, medium["rho"], vec(cofr), pats, split_fos + wall_fos, "" if laminar else " yPlus", pats, vec(cen), vec(cut_n)))
     foam_file(case, "system/fvSchemes", "dictionary", ("ddtSchemes { default Euler; }\n" if transient else "ddtSchemes { default steadyState; }\n") + """
 gradSchemes { default Gauss linear; grad(U) cellLimited Gauss linear 1; }
 divSchemes
@@ -1686,19 +1707,51 @@ def _fluid(job, engine, req, inst=None):
         raise RuntimeError("OpenFOAM was not found. Install OpenFOAM for Windows (openfoam.com) and run again.")
     fl = req.get("fluid") or {}
     job.step("Building geometry", 0.02)
-    shapes = [b["shape"] for b in build_bodies(engine, req)]
+    bodies = build_bodies(engine, req)
+    shapes = [b["shape"] for b in bodies]
     if not shapes:
         raise RuntimeError("No parts to simulate")
     solid = shapes[0] if len(shapes) == 1 else shapes[0].fuse(shapes[1:]).removeSplitter()
     internal = fl.get("internal") or None
+    # a chosen spinning part (propeller on an aircraft): its own surface, and a rotating zone fitted to it
+    rot = dict(fl.get("rotation") or {})
+    rotor_shape, static_shape = None, None
+    if rot.get("rpm") and rot.get("part") and not internal:
+        hit = [b for b in bodies if b.get("id") == rot["part"]]
+        if not hit:
+            raise RuntimeError("The spinning part is no longer in this simulation. Pick it again under It spins.")
+        rotor_shape = hit[0]["shape"]
+        rest = [b["shape"] for b in bodies if b is not hit[0]]
+        if rest:
+            static_shape = rest[0] if len(rest) == 1 else rest[0].fuse(rest[1:]).removeSplitter()
+        fit = fit_rotor_zone(rotor_shape, rot)
+        rot.update(fit)
+        fl = dict(fl, rotation=rot)
+        job.say("Spinning part: %s at %g rpm about (%.3g, %.3g, %.3g) through (%.1f, %.1f, %.1f) mm; spinning zone radius %.1f mm, length %.1f mm"
+                % ((hit[0]["name"], float(rot["rpm"])) + tuple(rot["axis"]) + tuple(fit["hub"]) + (fit["radius"], fit["length"])))
+        if static_shape is not None:
+            near = zone_overlap(static_shape, fit)
+            if near:
+                job.say("Note: other parts reach into the spinning zone (%s). They are kept still, but the flow there is approximate." % near)
     case = workdir("cfd")
     os.makedirs(os.path.join(case, "constant", "triSurface"), exist_ok=True)
     if internal:
         return _fluid_inside(job, req, fl, solid, case, inst)
     m = solid.copy()
     m.scale(0.001)                                   # OpenFOAM works in metres
-    mesh = MeshPart.meshFromShape(Shape=m, LinearDeflection=max(m.BoundBox.DiagonalLength / 800.0, 1e-5), AngularDeflection=0.25)
-    mesh.write(os.path.join(case, "constant", "triSurface", "part.stl"))
+
+    def stl(shape, name):
+        sh = shape.copy()
+        sh.scale(0.001)
+        me = MeshPart.meshFromShape(Shape=sh, LinearDeflection=max(m.BoundBox.DiagonalLength / 800.0, 1e-5), AngularDeflection=0.25)
+        me.write(os.path.join(case, "constant", "triSurface", name))
+    prop_stl = None
+    if rotor_shape is not None and static_shape is not None:
+        stl(static_shape, "part.stl")
+        stl(rotor_shape, "prop.stl")
+        prop_stl = "prop.stl"
+    else:
+        stl(solid, "part.stl")
     bbm = m.BoundBox
     bb = [bbm.XMin, bbm.YMin, bbm.ZMin, bbm.XMax, bbm.YMax, bbm.ZMax]
     iters = int(fl.get("iterations") or {"coarse": 300, "medium": 500, "fine": 900}.get(fl.get("quality", "medium"), 500))
@@ -1709,7 +1762,8 @@ def _fluid(job, engine, req, inst=None):
         area_m2 = m.Area
     except Exception:
         thick_m = area_m2 = None
-    info = fluid_case(case, "part.stl", bb, fl, iters, thick_m, area_m2)
+    info = fluid_case(case, "part.stl", bb, fl, iters, thick_m, area_m2, prop_stl)
+    info["split"] = bool(prop_stl)
     if info.get("levels"):
         job.say("Mesh refinement at the part: level %d-%d (cells about %.2f mm), wake level %d" % tuple(info["levels"]))
     if info.get("rot"):
@@ -1955,6 +2009,50 @@ def _fluid_inside(job, req, fl, solid, case, inst):
     return out
 
 
+def fit_rotor_zone(rotor, rot):
+    """Rotating zone around just the spinning part: axis from the picked mate connector (or x/y/z),
+    radius = the part's reach from the axis + 8 %, length = its extent along the axis + margins."""
+    import MeshPart
+    ax = rot.get("axis", "z")
+    ax = unit(AXES.get(str(ax).lower(), [0, 0, 1]) if isinstance(ax, str) else [float(v) for v in ax])
+    org = [float(v) for v in rot["origin"]] if rot.get("origin") else None
+    me = MeshPart.meshFromShape(Shape=rotor, LinearDeflection=max(rotor.BoundBox.DiagonalLength / 300.0, 0.01), AngularDeflection=0.3)
+    pts = [[p.x, p.y, p.z] for p in me.Topology[0]]
+    if org is None:
+        c = rotor.BoundBox.Center
+        org = [c.x, c.y, c.z]
+    rs, ts = [], []
+    for p in pts:
+        v = vsub(p, org)
+        t = vdot(v, ax)
+        ts.append(t)
+        rs.append(math.sqrt(max(vdot(v, v) - t * t, 0.0)))
+    Rp = max(rs) if rs else 10.0
+    R = float(rot["radius"]) if rot.get("radius") else Rp * 1.08
+    t0, t1 = (min(ts), max(ts)) if ts else (-R * 0.2, R * 0.2)
+    margin = 0.06 * R
+    length = float(rot["length"]) if rot.get("length") else (t1 - t0) + 2 * margin
+    mid = (t0 + t1) / 2 if not rot.get("length") else 0.0
+    hub = [org[k] + ax[k] * mid for k in range(3)]
+    return {"axis": ax, "origin": hub, "radius": R, "length": length, "hub": org, "part_radius": Rp}
+
+
+def zone_overlap(static, fit):
+    """Does the still geometry reach into the spinning cylinder? Returns a short description or ''."""
+    import Part
+    import FreeCAD
+    try:
+        ax = FreeCAD.Vector(*fit["axis"])
+        base = FreeCAD.Vector(*fit["origin"]) - ax * (fit["length"] / 2)
+        cyl = Part.makeCylinder(fit["radius"], fit["length"], base, ax)
+        common = static.common(cyl)
+        if common.Volume > 1e-3:
+            return "%.0f mm3 of it" % common.Volume
+    except Exception:
+        return ""
+    return ""
+
+
 def remap_surface(out, solid, k=4):
     """Show the surface results on the part's own smooth shape instead of the CFD mesh surface
     (snapped to the part, but jagged where cells are coarse): each display vertex takes an
@@ -2091,6 +2189,9 @@ def flow_grid(case, info, target):
     if os.path.exists(stl):
         try:
             tris = read_stl(stl)
+            prop = os.path.join(case, "constant", "triSurface", "prop.stl")
+            if not internal and os.path.exists(prop):
+                tris = np.concatenate([tris, read_stl(prop)])
         except Exception:
             traceback.print_exc()
     enc = lambda a: base64.b64encode(np.ascontiguousarray(a, dtype=np.float32).tobytes()).decode()
@@ -2394,8 +2495,29 @@ def fluid_results(job, case, info, solid):
                 Lc = min((info["bb"][k + 3] - info["bb"][k]) for k in range(3) if abs(info["d"][k]) < 0.9) if info["U"] > 0 else 0
                 if info["U"] > 0 and Lc > 0:
                     out["summary_extra"]["strouhal"] = round(f * Lc / info["U"], 4)
+    split = {}
+    for nm in ("forcesProp", "forcesBody"):
+        Fs = Ms = None
+        for path in sorted(glob.glob(os.path.join(case, "postProcessing", nm, "*", "*.dat"))):
+            base = os.path.basename(path)
+            with open(path) as fh:
+                rows = [l for l in fh if l.strip() and not l.startswith("#")]
+            if rows and ("force" in base or "moment" in base):
+                nums = [float(x) for x in re.findall(r"[-+0-9.eE]+", rows[-1])]
+                if "moment" in base:
+                    Ms = nums[1:4]
+                else:
+                    Fs = nums[1:4]
+        if Fs is not None:
+            split[nm] = (Fs, Ms or [0.0, 0.0, 0.0])
+    if "forcesBody" in split:     # the still parts (airframe) on their own
+        Fb = split["forcesBody"][0]
+        out["summary"]["airframe"] = {"drag": round(vdot(Fb, d), 5), "lift": round(vdot(Fb, lift), 5), "side": round(vdot(Fb, side), 5),
+                                      "force": [round(v, 5) for v in Fb]}
     rot = info.get("rot")
     if rot:   # propeller / fan / rotor performance
+        if "forcesProp" in split:
+            F, M = split["forcesProp"]
         ax_ = rot["axis"]
         w = rot["omega"]
         torque = -vdot(M, ax_) * (1 if w >= 0 else -1)         # torque the motor has to supply, N·m

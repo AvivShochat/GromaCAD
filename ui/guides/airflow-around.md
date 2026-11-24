@@ -16,7 +16,7 @@ Like a wind tunnel: air blows past the part and Strata shows the drag, lift and 
 ## Useful settings (More settings)
 
 - **Ground under the part**: for cars and anything on the floor.
-- **It spins**: propellers, fans and rotors. Set the rpm and axis; you get thrust, torque, power and efficiency.
+- **Something spins**: propellers, fans and rotors. Choose the spinning part, pick a mate connector for its axis and set the rpm; you get thrust, torque, power and efficiency. See [Aircraft with a spinning propeller](#spinning-propeller).
 - **Mesh**: coarse is quick for trying things; fine is more accurate.
 
 > Tip: thin parts (tubes, blades, sheets) are meshed finer automatically. If a result looks blotchy, try **Fine**.

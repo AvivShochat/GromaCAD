@@ -79,7 +79,7 @@ function assemblyBodies(t, as) {
   const { mats } = solveAssembly(as);
   return as.instances.filter((i) => !i.hidden && (!t.parts || t.parts.includes(i.id))).map((i) => {
     const st = tabById(i.studio);
-    return { features: engineFeatures(st.features.slice(0, rollbackIndex(st))), part: i.part, name: i.name,
+    return { id: i.id, features: engineFeatures(st.features.slice(0, rollbackIndex(st))), part: i.part, name: i.name,
       matrix: mats.get(i.id).elements.slice(), material: t.partMaterials?.[i.id] || t.material };
   });
 }
@@ -234,7 +234,8 @@ function glyphs(t) {
   };
   if (t.kind === 'fluid') {
     const ins = t.fluid?.internal;
-    if (!ins) return [];
+    const rot = t.fluid?.rotation;
+    if (!ins) return rot?.connector ? [{ type: 'outlet', color: 0x7c5cd6, keys: [], arrows: [{ o: rot.connector.o, d: rot.connector.z }] }] : [];
     return ['inlet', 'outlet'].map((role) => {
       const faces = ins[role + 's'] || [];
       return { type: role === 'inlet' ? 'pressure' : 'outlet', color: OPENING[role].color, keys: faces.map((f) => f.key),
@@ -502,12 +503,25 @@ export function renderSimPanel(t, p) {
         el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: fl.ground, onchange: (e) => F((q) => { q.ground = e.target.checked; }) }), 'Ground under the part (car on a road)'),
         field('Mesh', select(fl.quality, [['coarse', 'Coarse (fastest)'], ['medium', 'Medium'], ['fine', 'Fine (most accurate)']], (v) => F((q) => { q.quality = v; }))),
         // rotating parts: propellers, fans, rotors (moving reference frame)
-        el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: !!fl.rotation, onchange: (e) => F((q) => { q.rotation = e.target.checked ? { rpm: 5000, axis: 'z' } : null; }) }), 'It spins (propeller, fan, rotor)'),
+        el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: !!fl.rotation, onchange: (e) => F((q) => {
+          q.rotation = e.target.checked ? { rpm: 5000, axis: 'z', part: null } : null; }) }), 'Something spins (propeller, fan, rotor)'),
         fl.rotation ? el('div', { class: 'sim-sub' },
-          field('Speed (rpm)', num(fl.rotation.rpm, (v) => F((q) => { q.rotation.rpm = v; }), { step: 100 }), 'Positive = counter-clockwise looking from +axis (right-hand rule)'),
-          field('Spin axis', select(fl.rotation.axis || 'z', [['x', 'X'], ['y', 'Y'], ['z', 'Z']], (v) => F((q) => { q.rotation.axis = v; }))),
-          field('Axis through (mm)', el('div', { class: 'sim-xyz' }, ...[0, 1, 2].map((k) => num(fl.rotation.origin?.[k] ?? 0, (v) => F((q) => { q.rotation.origin = [...(q.rotation.origin || [0, 0, 0])]; q.rotation.origin[k] = v; }))))),
-          field('Rotor radius (mm)', num(fl.rotation.radius || '', (v) => F((q) => { q.rotation.radius = v > 0 ? v : null; }), { min: 0 }), 'Blank = just around the part')) : '',
+          field('Spinning part', select(fl.rotation.part || '', [['', items.length > 1 ? 'The whole model' : 'The part'], ...(items.length > 1 ? items.map((it) => [it.id, it.name]) : [])],
+            (v) => F((q) => { q.rotation.part = v || null; })), 'Only this part spins (e.g. the propeller); the rest stays still and its lift and drag are reported apart'),
+          field('Spin axis', el('div', { class: 'sim-open' },
+            fl.rotation.connector
+              ? el('span', {}, `Mate connector: ${fl.rotation.connector.label}`)
+              : select(typeof fl.rotation.axis === 'string' ? fl.rotation.axis : 'z', [['x', 'X'], ['y', 'Y'], ['z', 'Z']], (v) => F((q) => { q.rotation.axis = v; })),
+            el('button', { class: 'btn small', title: 'Click a circular edge (its centre and axis), a face (its centre and normal) or a straight edge', onclick: () => openAxisDialog(t) },
+              fl.rotation.connector ? 'Change' : 'Pick mate connector'),
+            fl.rotation.connector ? el('button', { class: 'btn small', title: 'Reverse the axis (spins the other way for the same rpm)', onclick: () => F((q) => {
+              const r = q.rotation; r.axis = r.axis.map((v) => -v); r.connector = { ...r.connector, z: r.axis, flipped: !r.connector.flipped }; }) }, 'Flip') : '',
+            fl.rotation.connector ? el('button', { class: 'btn small', title: 'Back to an X, Y or Z axis', onclick: () => F((q) => { q.rotation.connector = null; q.rotation.axis = 'z'; q.rotation.origin = null; }) }, '×') : ''),
+            'The axis the part spins about. Pick a mate connector: click the hub hole edge or the spinner face of the propeller'),
+          field('Speed (rpm)', num(fl.rotation.rpm, (v) => F((q) => { q.rotation.rpm = v; }), { step: 100 }), 'Positive = counter-clockwise looking from the tip of the axis arrow (right-hand rule)'),
+          !fl.rotation.connector ? field('Axis through (mm)', el('div', { class: 'sim-xyz' }, ...[0, 1, 2].map((k) => num(fl.rotation.origin?.[k] ?? 0, (v) => F((q) => { q.rotation.origin = [...(q.rotation.origin || [0, 0, 0])]; q.rotation.origin[k] = v; }))))) : '',
+          field('Spinning zone radius (mm)', num(fl.rotation.radius || '', (v) => F((q) => { q.rotation.radius = v > 0 ? v : null; }), { min: 0 }), 'Blank = just around the spinning part'),
+          field('Spinning zone length (mm)', num(fl.rotation.length || '', (v) => F((q) => { q.rotation.length = v > 0 ? v : null; }), { min: 0 }), 'Along the axis. Blank = just around the spinning part')) : '',
         el('details', { class: 'sim-adv sim-expert', open: !!ui.advFluidExpert, ontoggle: (e) => { ui.advFluidExpert = e.target.open; } }, el('summary', {}, 'Expert'),
           field('Angle of attack (°)', num(fl.angle_of_attack || 0, (v) => F((q) => { q.angle_of_attack = v; }), { step: 1 })),
           field('Yaw (°)', num(fl.yaw || 0, (v) => F((q) => { q.yaw = v; }), { step: 1 })),
@@ -609,7 +623,9 @@ export function renderSimPanel(t, p) {
         ...(s.rotor ? [statRow('Thrust', `${fmt(s.rotor.thrust, 3)} N`), statRow('Torque', `${fmt(s.rotor.torque * 1000, 1)} N·mm`),
           statRow('Shaft power', `${fmt(s.rotor.power, 2)} W`), s.rotor.efficiency != null ? statRow('Efficiency', `${fmt(s.rotor.efficiency * 100, 1)} %`) : '',
           s.rotor.figure_of_merit != null ? statRow('Figure of merit', fmt(s.rotor.figure_of_merit, 3)) : '', s.rotor.ct != null ? statRow('Ct / Cp', `${fmt(s.rotor.ct, 4)} / ${fmt(s.rotor.cp, 4)}`) : ''] : []),
-        statRow('Drag', `${fmt(s.drag, 3)} N`), statRow('Lift', `${fmt(s.lift, 3)} N`), s.side != null ? statRow('Side force', `${fmt(s.side, 3)} N`) : '',
+        ...(s.airframe ? [el('div', { class: 'sim-note' }, 'Still parts (airframe):'), statRow('Airframe lift', `${fmt(s.airframe.lift, 3)} N`), statRow('Airframe drag', `${fmt(s.airframe.drag, 3)} N`),
+          el('div', { class: 'sim-note' }, 'Everything together (propeller included):')] : []),
+        statRow(s.airframe ? 'Net drag (− = pulled forward)' : 'Drag', `${fmt(s.drag, 3)} N`), statRow(s.airframe ? 'Net lift' : 'Lift', `${fmt(s.lift, 3)} N`), s.side != null ? statRow('Side force', `${fmt(s.side, 3)} N`) : '',
         s.cd != null ? statRow('Drag coefficient Cd', fmt(s.cd, 3)) : '', statRow('Frontal area (est.)', `${fmt(s.area, 1)} mm²`),
         s.cl != null ? statRow('Lift coefficient Cl', fmt(s.cl, 3)) : '',
         s.meanDrag != null ? statRow('Mean drag (2nd half)', `${fmt(s.meanDrag, 3)} N`) : '',
@@ -876,6 +892,72 @@ export function openLoadDialog(t, type, index = -1) {
   app.emit('selection');
   refreshSimViewport(t);
   highlight();
+}
+
+// mate connector from a click, in world coordinates (the spin axis)
+function connectorWorld(hit, t) {
+  const d = hit?.data;
+  if (!d) return null;
+  let c = null;
+  if (d.kind === 'edge' && d.curve === 'circle' && d.center && d.axis) c = { o: d.center, z: d.axis, label: 'circular edge' };
+  else if (d.kind === 'edge' && d.curve === 'line' && d.a && d.b) {
+    const a = new THREE.Vector3(...d.a), b = new THREE.Vector3(...d.b);
+    c = { o: a.clone().add(b).multiplyScalar(0.5).toArray(), z: b.sub(a).normalize().toArray(), label: 'straight edge' };
+  } else if (d.kind === 'face' && d.axis && d.axisPt && d.c) {
+    // round face (hub, spinner): its own axis, at the face's middle
+    const ax = new THREE.Vector3(...d.axis).normalize(), p0 = new THREE.Vector3(...d.axisPt);
+    const t = new THREE.Vector3(...d.c).sub(p0).dot(ax);
+    c = { o: p0.clone().addScaledVector(ax, t).toArray(), z: ax.toArray(), label: 'round face axis' };
+  } else if (d.kind === 'face' && d.c && d.n) c = { o: d.c, z: d.n, label: d.planar ? 'face centre' : 'face' };
+  if (!c) return null;
+  const as = simAssembly(t);
+  if (as && d.inst) {
+    const M = solveAssembly(as).mats.get(d.inst);
+    if (M) {
+      c.o = new THREE.Vector3(...c.o).applyMatrix4(M).toArray();
+      c.z = new THREE.Vector3(...c.z).transformDirection(M).toArray();
+    }
+  }
+  c.key = d.key || null;
+  return c;
+}
+
+export function openAxisDialog(t) {
+  closeSimDialog();
+  let conn = t.fluid.rotation?.connector ? clone(t.fluid.rotation.connector) : null;
+  const host = document.getElementById('dialogHost');
+  host.innerHTML = '';
+  const box = el('div', { class: 'selbox active' });
+  const paint = () => {
+    box.innerHTML = '';
+    box.append(conn ? el('div', { class: 'item' }, 'Mate connector: ' + conn.label) : el('div', { class: 'ph' }, 'Click a circular edge, a face or a straight edge'));
+    vp.setSimGlyphs(conn ? [{ type: 'outlet', color: 0x7c5cd6, keys: conn.key ? [conn.key] : [], arrows: [{ o: conn.o, d: conn.z }] }] : []);
+  };
+  const ok = () => {
+    if (!conn) { toast('Click an edge or face for the axis'); return; }
+    commit(() => { const r = tabById(t.id).fluid.rotation; r.connector = conn; r.axis = conn.z; r.origin = conn.o; }, { regen: false });
+    closeSimDialog();
+  };
+  host.append(el('div', { class: 'fdialog' },
+    el('div', { class: 'fd-head' }, el('span', { class: 'ico', html: icons.mate || icons.simForce }), el('div', { class: 'fd-title' }, 'Spin axis'),
+      el('button', { class: 'fd-btn ok', title: 'Accept (Enter)', html: icons.check, onclick: ok }),
+      el('button', { class: 'fd-btn cancel', title: 'Cancel (Esc)', html: icons.x, onclick: () => closeSimDialog() })),
+    el('div', { class: 'fd-body' }, el('div', {}, el('div', { class: 'selbox-label' }, 'Mate connector'), box),
+      el('div', { class: 'fd-note' }, 'A circular edge (like the propeller hub hole) gives its centre and axis. A face gives its centre and normal. The purple arrow is the axis; positive rpm turns counter-clockwise looking from its tip. Use Flip to reverse it.'))));
+  app.simDialog = {
+    ok, cancel: () => closeSimDialog(),
+    acceptPick(hit) {
+      const c = connectorWorld(hit, t);
+      if (!c) return;
+      conn = c;
+      paint();
+    },
+  };
+  app.selection = [];
+  app.emit('selection');
+  refreshSimViewport(t);
+  vp.hoverFilter = ['face', 'edge'];
+  paint();
 }
 
 // pick the inlet or outlet faces for flow inside

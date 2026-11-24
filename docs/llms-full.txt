@@ -336,6 +336,19 @@ Flow inside a part (pipes, ducts, nozzles, manifolds): switch a fluid simulation
 - `instance`: (string)
 - `around`: (boolean) true: switch back to flow around the part
 
+### set_spinning_part
+Make one part spin in a flow simulation (a propeller on an aircraft, a fan in a duct) while the rest stays still. The axis comes from a mate connector on that part: connector {'edge': selector} (a circular edge gives its centre and axis, a straight edge its midpoint and direction) or {'face': selector} (centre and normal), or {'origin': [x,y,z] mm, 'axis': [x,y,z]}. flip reverses the axis. rpm > 0 turns counter-clockwise looking from the axis tip (right-hand rule). Results then give the propeller's thrust, torque, power and efficiency, and the lift and drag of the still parts (airframe) separately. part null with the whole model spinning: give part 'all'. rpm 0 or off true removes the rotation.
+
+- `simulation`: (string) Simulation tab name or id. Default: the last one.
+- `part`: Part id, part name, index, or 'last'. Default 'last'.
+- `connector`: (object)
+- `rpm`: (number)
+- `flip`: (boolean)
+- `radius`: (number) spinning zone radius, mm (default: just around the part)
+- `length`: (number) spinning zone length along the axis, mm (default: just around the part)
+- `instance`: (string) assembly simulations: the spinning instance
+- `off`: (boolean)
+
 ### update_simulation
 Change simulation settings, e.g. {'material': 'PETG'}, {'print': {'infill': 40}}, {'fluid': {'speed': 25}}, {'mesh': 'fine'}, or {'loads': []} to clear loads.
 
@@ -659,6 +672,13 @@ outlet_speed, reynolds and flow_regime, hydraulic_diameter_mm, loss_coefficient 
 pumping_power (W), mass_balance_error; surface fields pressure, speed, shear, yplus on the walls;
 the history of pressure drop and flow rate; and the 3D flow inside (probe it like airflow).
 set_flow_openings {"around": true} switches back to flow around the part.
+
+A spinning part on a still model (propeller on an aircraft, fan in a housing): set_spinning_part
+{"part": "Propeller", "connector": {"edge": ...} | {"face": ...} | {"origin": [..], "axis": [..]},
+"rpm": 9000, "flip": false}. The axis is the mate connector's: a circular edge gives its centre and
+axis, a face its centre and normal. Only that part spins (a rotating zone fitted around it); results
+add an airframe block (lift, drag, side of the still parts) and the rotor block for the spinning
+part alone; drag/lift then are the totals.
 
 Spinning parts (propellers, fans, rotors): fluid {"rotation": {"rpm": 8000, "axis": "z",
 "origin": [0, 0, 0]}} adds a rotating zone (moving reference frame). Results then include a

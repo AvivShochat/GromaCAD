@@ -1319,6 +1319,95 @@ def t_set_openings(host, a):
             "inlet": ins["inlet"], "speed": ins.get("speed"), "flow_rate_lpm": ins.get("flow_rate"), "outlet_pressure": ins.get("outlet_pressure")}
 
 
+@tool("set_spinning_part", "Make one part spin in a flow simulation (a propeller on an aircraft, a fan in a duct) while the rest stays "
+      "still. The axis comes from a mate connector on that part: connector {'edge': selector} (a circular edge gives its centre and "
+      "axis, a straight edge its midpoint and direction) or {'face': selector} (centre and normal), or {'origin': [x,y,z] mm, 'axis': "
+      "[x,y,z]}. flip reverses the axis. rpm > 0 turns counter-clockwise looking from the axis tip (right-hand rule). Results then give "
+      "the propeller's thrust, torque, power and efficiency, and the lift and drag of the still parts (airframe) separately. "
+      "part null with the whole model spinning: give part 'all'. rpm 0 or off true removes the rotation.",
+      {"simulation": SIM, "part": PART, "connector": {"type": "object"}, "rpm": {"type": "number"}, "flip": {"type": "boolean"},
+       "radius": {"type": "number", "description": "spinning zone radius, mm (default: just around the part)"},
+       "length": {"type": "number", "description": "spinning zone length along the axis, mm (default: just around the part)"},
+       "instance": {"type": "string", "description": "assembly simulations: the spinning instance"}, "off": {"type": "boolean"}}, [])
+def t_set_spin(host, a):
+    s = Session(host, a)
+    sim_t = find_sim(s, a.get("simulation"))
+    if sim_t.get("kind") != "fluid":
+        raise AgentError("Spinning parts are for fluid simulations")
+    fl = sim_t.setdefault("fluid", {})
+    if a.get("off") or a.get("rpm") == 0:
+        fl["rotation"] = None
+        s.save()
+        return {"simulation": sim_t["name"], "rotation": None}
+    rot = dict(fl.get("rotation") or {"rpm": 5000, "axis": "z"})
+    if a.get("rpm") is not None:
+        rot["rpm"] = float(a["rpm"])
+    asm = next((x for x in s.doc["tabs"] if x["id"] == sim_t.get("assembly") and x["type"] == "assembly"), None) if sim_t.get("assembly") else None
+    part_id = None
+    if asm is not None and a.get("instance"):
+        part_id = find_inst(asm, a["instance"])["id"]
+    elif a.get("part") not in (None, "all"):
+        s.studio = next(t for t in s.doc["tabs"] if t["id"] == sim_t["studio"])
+        s._res = None
+        part_id = s.find_part(a["part"])["id"]
+    if a.get("part") == "all":
+        rot["part"] = None
+    elif part_id:
+        rot["part"] = part_id
+    con = a.get("connector")
+    if con:
+        if con.get("axis") is not None:
+            o, z, label = [float(v) for v in (con.get("origin") or [0, 0, 0])], [float(v) for v in con["axis"]], "point and axis"
+        else:
+            if asm is not None:
+                cc = connector_for(host, s, asm, dict(con, instance=a.get("instance")))
+                M = solve_assembly(asm)[find_inst(asm, a["instance"])["id"]]
+                o = [sum(M[r][k] * cc["o"][k] for k in range(3)) + M[r][3] for r in range(3)]
+                z = [sum(M[r][k] * cc["z"][k] for k in range(3)) for r in range(3)]
+                label = cc["label"].lower()
+            else:
+                s.studio = next(t for t in s.doc["tabs"] if t["id"] == sim_t["studio"])
+                s._res = None
+                pname = a.get("part") if a.get("part") not in (None, "all") else None
+                p = s.find_part(pname)
+                if con.get("face") is not None:
+                    f = s.face_refs(p["id"], con["face"])[0]
+                    Fr = p["faces"][int(f["key"].split("|")[-1])]
+                    if Fr.get("axis") and Fr.get("axisPt"):      # round face: its own axis
+                        ax_, p0 = Fr["axis"], Fr["axisPt"]
+                        tt = dot(sub(f["c"], p0), ax_) / (dot(ax_, ax_) or 1.0)
+                        o, z, label = [p0[k] + ax_[k] * tt for k in range(3)], ax_, "round face axis"
+                    else:
+                        o, z, label = f["c"], f["n"], "face centre" if f.get("planar") else "face"
+                elif con.get("edge") is not None:
+                    e = s.edge_refs(p["id"], con["edge"])[0]
+                    E = p["edges"][int(e["key"].split("|")[-1])]
+                    if E.get("kind") == "circle":
+                        o, z, label = E["center"], E["axis"], "circular edge"
+                    elif E.get("kind") == "line":
+                        dv = sub(E["b"], E["a"])
+                        L = norm(dv) or 1.0
+                        o, z, label = [(E["a"][k] + E["b"][k]) / 2 for k in range(3)], [v / L for v in dv], "straight edge"
+                    else:
+                        raise AgentError("Use a circular or straight edge, or a face, for the axis")
+                else:
+                    raise AgentError("connector needs edge, face, or origin and axis")
+        n_ = norm(z) or 1.0
+        z = [v / n_ for v in z]
+        rot["connector"] = {"o": [float(v) for v in o], "z": z, "label": label, "key": None}
+        rot["axis"], rot["origin"] = z, [float(v) for v in o]
+    if a.get("flip") and isinstance(rot.get("axis"), list):
+        rot["axis"] = [-v for v in rot["axis"]]
+        if rot.get("connector"):
+            rot["connector"]["z"] = rot["axis"]
+    for k in ("radius", "length"):
+        if a.get(k) is not None:
+            rot[k] = float(a[k]) if a[k] else None
+    fl["rotation"] = rot
+    s.save()
+    return {"simulation": sim_t["name"], "rotation": {k: rot.get(k) for k in ("rpm", "part", "axis", "origin", "radius", "length")}}
+
+
 @tool("update_simulation", "Change simulation settings, e.g. {'material': 'PETG'}, {'print': {'infill': 40}}, {'fluid': {'speed': 25}}, {'mesh': 'fine'}, or {'loads': []} to clear loads.",
       {"simulation": SIM, "changes": {"type": "object"}}, ["changes"])
 def t_update_sim(host, a):
@@ -2053,7 +2142,7 @@ def sim_req(s, t):
                 continue
             M = mats[i["id"]]
             feats = st["features"][:st["rollback"]] if st.get("rollback") is not None else st["features"]
-            bodies.append({"features": feats, "part": i["part"], "name": i["name"], "matrix": [M[r][c] for c in range(4) for r in range(4)],
+            bodies.append({"id": i["id"], "features": feats, "part": i["part"], "name": i["name"], "matrix": [M[r][c] for c in range(4) for r in range(4)],
                            "material": (t.get("partMaterials") or {}).get(i["id"]) or t.get("material")})
         if not bodies:
             raise AgentError("The simulation's assembly has no instances to simulate")

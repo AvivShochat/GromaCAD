@@ -308,7 +308,7 @@ class Viewport {
         side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
       const m = new THREE.Mesh(geo, mat);
       const f = p.faces[fi] || {};
-      m.userData = { kind: 'face', ...ident, faceIndex: fi, c: f.c, n: f.n, planar: f.planar,
+      m.userData = { kind: 'face', ...ident, faceIndex: fi, c: f.c, n: f.n, planar: f.planar, axis: f.axis, axisPt: f.axisPt,
         key: `f|${ident.inst || ident.part}|${fi}`, baseColor: baseColor.getHex() };
       g.add(m);
     }

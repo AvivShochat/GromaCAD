@@ -1153,8 +1153,15 @@ def tessellate_part(shape, level="fine"):
             else:
                 idx.extend((base + t[0], base + t[1], base + t[2]))
         groups.append([start, len(tris), fi])
-        faces.append({"c": arr(face_center(face)), "n": arr(n, 5), "planar": is_planar(face),
-                      "area": round(face.Area, 4)})
+        frec = {"c": arr(face_center(face)), "n": arr(n, 5), "planar": is_planar(face), "area": round(face.Area, 4)}
+        try:      # round faces carry their axis (a mate connector on a cylinder or cone sits on it)
+            srf = face.Surface
+            if srf.TypeId in ("Part::GeomCylinder", "Part::GeomCone"):
+                ap = srf.Center if srf.TypeId == "Part::GeomCylinder" else srf.Apex
+                frec.update(axis=arr(srf.Axis, 6), axisPt=arr(ap))
+        except Exception:
+            pass
+        faces.append(frec)
     edges = []
     for e in shape.Edges:
         try:

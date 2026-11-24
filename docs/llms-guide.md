@@ -232,6 +232,13 @@ pumping_power (W), mass_balance_error; surface fields pressure, speed, shear, yp
 the history of pressure drop and flow rate; and the 3D flow inside (probe it like airflow).
 set_flow_openings {"around": true} switches back to flow around the part.
 
+A spinning part on a still model (propeller on an aircraft, fan in a housing): set_spinning_part
+{"part": "Propeller", "connector": {"edge": ...} | {"face": ...} | {"origin": [..], "axis": [..]},
+"rpm": 9000, "flip": false}. The axis is the mate connector's: a circular edge gives its centre and
+axis, a face its centre and normal. Only that part spins (a rotating zone fitted around it); results
+add an airframe block (lift, drag, side of the still parts) and the rotor block for the spinning
+part alone; drag/lift then are the totals.
+
 Spinning parts (propellers, fans, rotors): fluid {"rotation": {"rpm": 8000, "axis": "z",
 "origin": [0, 0, 0]}} adds a rotating zone (moving reference frame). Results then include a
 rotor block: thrust (N), torque (N·m), shaft power (W), efficiency (forward flight), figure of
