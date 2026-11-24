@@ -1956,11 +1956,13 @@ def t_getasm(host, a):
     return {"assembly": asm["name"], "instances": insts, "mates": mates}
 
 
-@tool("add_instance", "Insert a part into an assembly. Part coordinates are those of its Part Studio. The first instance is fixed.",
+@tool("add_instance", "Insert a part into an assembly. Part coordinates are those of its Part Studio. The first instance is fixed. "
+      "Fix only one part per assembly: never set fixed on a second part; attach the others with mates instead.",
       {"assembly": ASM, "part": PART, "part_studio": {"type": "string", "description": "Studio that holds the part (default: active)"},
        "position": {"type": "array", "items": {"type": "number"}, "description": "[x,y,z] mm (default: placed beside the others)"},
        "rotation": {"type": "array", "items": {"type": "number"}, "description": "[rx,ry,rz] degrees, applied X then Y then Z"},
-       "fixed": {"type": "boolean"}, "name": {"type": "string"}}, ["part"])
+       "fixed": {"type": "boolean", "description": "Only for the one part that anchors the assembly (the first is fixed already). Never fix more than one part."},
+       "name": {"type": "string"}}, ["part"])
 def t_addinst(host, a):
     s = Session(host, a)
     asm = find_asm(s, a.get("assembly"))
@@ -1991,7 +1993,9 @@ def t_addinst(host, a):
 
 @tool("transform_instance", "Move/rotate an instance (absolute placement), or fix/unfree it. Mated instances follow their mates instead.",
       {"assembly": ASM, "instance": {"type": "string"}, "position": {"type": "array", "items": {"type": "number"}},
-       "rotation": {"type": "array", "items": {"type": "number"}}, "fixed": {"type": "boolean"}, "name": {"type": "string"}}, ["instance"])
+       "rotation": {"type": "array", "items": {"type": "number"}},
+       "fixed": {"type": "boolean", "description": "Keep exactly one fixed part per assembly; use mates for the rest, never a second fix"},
+       "name": {"type": "string"}}, ["instance"])
 def t_xform(host, a):
     s = Session(host, a)
     asm = find_asm(s, a.get("assembly"))

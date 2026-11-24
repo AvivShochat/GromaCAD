@@ -327,6 +327,10 @@ function renderAssembly(as, p) {
 export function instanceMenu(e, as, inst) {
   contextMenu(e.clientX, e.clientY, [
     { header: inst.name },
+    { label: inst.hidden ? 'Show' : 'Hide', icon: 'eye', action: () => commit(() => { tabById(as.id).instances.find((x) => x.id === inst.id).hidden = !inst.hidden; }, { regen: false }) },
+    as.instances.some((x) => x.hidden) ? { label: 'Show all', icon: 'eye', action: () => commit(() => { for (const x of tabById(as.id).instances) x.hidden = false; }, { regen: false }) } : null,
+    { label: 'Hide others', icon: 'isolate', action: () => commit(() => { for (const x of tabById(as.id).instances) x.hidden = x.id !== inst.id; }, { regen: false }) },
+    '-',
     { label: 'Transform…', icon: 'transform', kbd: 'T', action: () => startTransform(as, inst.id) },
     { label: inst.fixed ? 'Unfix' : 'Fix', icon: 'fix', action: () => commit(() => {
       const a = tabById(as.id);

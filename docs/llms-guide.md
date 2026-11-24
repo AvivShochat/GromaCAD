@@ -282,6 +282,8 @@ Example: a printed cantilever bracket
   add_mate {type "fastened"|"revolute"|"slider", first {instance, face|edge}, second {...}, value,
   flip, quarter_turns}; edit_assembly (change or delete a mate or instance). Mates work as in
   modern CAD: connector Z axes face each other; a circular edge gives its centre and axis.
+- Fix only ONE part per assembly (the first instance is fixed for you). Never set fixed on more than one
+  part: hold the others in place with mates (fastened, revolute, slider) to the fixed part instead.
 - create_tab, edit_tab (rename, duplicate, delete), versions (list, create, restore, delete).
 - move_feature (reorder), set_rollback (build only up to a feature; new features go there).
 - open_in_slicer: send parts or a placed assembly to Bambu Studio, Orca, Prusa, Cura and others.
