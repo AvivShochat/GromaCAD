@@ -632,6 +632,7 @@ async function boot() {
   loadSlicers();
   loadSimCatalog().then(() => { if (activeTab().type === 'simulation') renderPanel(); });
   window.strata = { app, vp, run, sketch }; // handy for debugging in the console
+  blockBrowserChrome();
   // Live sync with AI agents (also the heartbeat: the engine stops itself when nothing talks to it)
   app.isEditing = () => !!activeDialog() || !!sketchState();
   app.on('external', () => toast('Updated by an AI agent — Ctrl+Z to undo'));
@@ -700,3 +701,26 @@ async function answerShot(req) {
 }
 
 boot();
+
+// Strata runs in a Chrome/Edge app window: hide the browser's own right-click menu and page shortcuts so it
+// behaves like a desktop app. Text fields keep their menu (cut / copy / paste), and so does selected text.
+function blockBrowserChrome() {
+  const editable = (t) => t && (t.closest?.('input, textarea, [contenteditable=""], [contenteditable="true"]'));
+  document.addEventListener('contextmenu', (e) => {
+    if (editable(e.target)) return;
+    const sel = window.getSelection?.();
+    if (sel && !sel.isCollapsed && sel.toString().trim()) return;
+    e.preventDefault();
+  });
+  window.addEventListener('keydown', (e) => {
+    const k = e.key.toLowerCase(), ctrl = e.ctrlKey || e.metaKey;
+    const browserKeys = (ctrl && ['p', 'r', 'f', 'g', 'h', 'j', 'u', 's', 'n', 't', 'w', 'o', '=', '+', '-', '0'].includes(k) && !editable(e.target))
+      || k === 'f5' || k === 'f3' || k === 'f7' || (e.altKey && (k === 'arrowleft' || k === 'arrowright'));
+    if (browserKeys) e.preventDefault();
+  }, true);
+  // Ctrl + wheel / pinch would zoom the whole page instead of the model
+  window.addEventListener('wheel', (e) => { if (e.ctrlKey) e.preventDefault(); }, { passive: false });
+  // dropping a file on the window must not navigate away from Strata
+  window.addEventListener('dragover', (e) => e.preventDefault());
+  window.addEventListener('drop', (e) => { if (!e.defaultPrevented) e.preventDefault(); });
+}
