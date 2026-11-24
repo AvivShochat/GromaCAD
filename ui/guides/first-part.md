@@ -23,6 +23,14 @@ Strata adds simple rules (horizontal, vertical, touching) as you draw.
 
 Double-click a dimension later to change it.
 
+## Cutting and joining curves
+
+- **Trim**: click the piece of a curve you don't want. It is cut back to where other curves cross it (the piece turns red before you click).
+- **Extend**: click near the end of a line or arc. It grows until it meets the next curve.
+- **Split**: click a curve to cut it in two there (or at the crossing you click near).
+
+Every non-construction curve divides the areas it crosses: draw a line through a circle and you can pick either half to extrude. **Shift+click** picks several areas. Construction lines (**Q**) never divide areas.
+
 ## 4. Finish the sketch
 
 Press **Enter** (or the ✓ in the sketch dialog).

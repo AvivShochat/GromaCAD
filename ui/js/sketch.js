@@ -82,7 +82,7 @@ const S = () => sketch.active;
 const SK = () => sketch.active.d.f.sketch;
 
 const DRAW_TOOLS = ['line', 'rect', 'centerRect', 'circle', 'arc', 'centerArc', 'tangentArc', 'slot', 'polygon', 'ellipse', 'spline'];
-const PICK_TOOLS = ['use', 'mirror'];
+const PICK_TOOLS = ['use', 'mirror', 'trim', 'extend', 'split'];
 const CONS_TOOLS = ['coincident', 'horizontal', 'vertical', 'parallel', 'perpendicular', 'equal', 'midpoint', 'concentric', 'tangent', 'fix', 'symmetric', 'normal', 'pierce'];
 const ACTIONS = ['offset', 'linearPattern', 'circularPattern'];
 
@@ -366,6 +366,9 @@ const handlers = {
     if (s.tool === 'dimension') { dimensionClick(raw, e); return; }
     if (s.tool === 'use') { useClick(e); return; }
     if (s.tool === 'mirror') { mirrorClick(raw); return; }
+    if (s.tool === 'trim') { trimClick(raw); return; }
+    if (s.tool === 'extend') { extendClick(raw); return; }
+    if (s.tool === 'split') { splitClick(raw); return; }
     if (s.tool === 'pierce') { pierceClick(e, raw); return; }
     if (DRAW_TOOLS.includes(s.tool)) { toolClick(raw); return; }
     if (CONS_TOOLS.includes(s.tool)) { constraintToolClick(raw); return; }
@@ -397,6 +400,10 @@ const handlers = {
       vp.setHover(hit ? hit.obj : null);
       vp.canvas.style.cursor = hit ? 'pointer' : 'default';
       return;
+    } else if (s.tool === 'trim' || s.tool === 'extend' || s.tool === 'split') {
+      s.cursor = { p: raw };
+      s.hover = null;
+      trimHover(raw);
     } else {
       s.cursor = { p: raw };
       s.hover = itemAt(raw);
@@ -1070,6 +1077,11 @@ function drawNow() {
       document.getElementById('labels').append(tag); labelEls.push(tag);
     }
   }
+  if ((s.tool === 'trim' || s.tool === 'extend' || s.tool === 'split') && s.trimHover) {
+    const th = s.trimHover;
+    if (th.pl) addLine(th.pl, th.color, th.dashed, true);
+    if (th.pt) addPts([W(th.pt)], SK_COLORS.snap, 10);
+  }
   s.dimPreview = null;
   if (s.tool === 'dimension' && s.pts.length && s.mouse) {
     const k = dimCandidate(s.pts, s.mouse);
@@ -1390,6 +1402,269 @@ function previewNew(s, p0, cur) {
       break;
   }
   return out;
+}
+
+// ------------------------------------------------------------ Trim / Extend / Split (modern CAD-style)
+// Curves are cut at their intersections with every other sketch curve (construction curves included).
+const TAU = 2 * Math.PI;
+const normA = (a) => { a %= TAU; return a < 0 ? a + TAU : a; };
+
+// parameter of point p on curve geometry e: line t in [0,1]; circle/arc: angle
+function paramOf(e, p) {
+  if (e.type === 'line') {
+    const d = [e.b[0] - e.a[0], e.b[1] - e.a[1]], L = d[0] * d[0] + d[1] * d[1] || 1e-12;
+    return ((p[0] - e.a[0]) * d[0] + (p[1] - e.a[1]) * d[1]) / L;
+  }
+  const a = Math.atan2(p[1] - e.c[1], p[0] - e.c[0]);
+  if (e.type === 'arc') { let x = a; while (x < e.a0 - 1e-9) x += TAU; while (x > e.a0 + TAU) x -= TAU; return x; }
+  return normA(a);
+}
+function pointAt(e, t) {
+  if (e.type === 'line') return [e.a[0] + t * (e.b[0] - e.a[0]), e.a[1] + t * (e.b[1] - e.a[1])];
+  return [e.c[0] + e.r * Math.cos(t), e.c[1] + e.r * Math.sin(t)];
+}
+
+// intersections of polylines (splines, ellipses)
+function polyIntersect(pa, pb) {
+  const out = [];
+  for (let i = 0; i + 1 < pa.length; i++) for (let j = 0; j + 1 < pb.length; j++) {
+    const ip = intersect({ type: 'line', a: pa[i], b: pa[i + 1] }, { type: 'line', a: pb[j], b: pb[j + 1] });
+    for (const p of ip) if (!out.some((q) => dist(p, q) < 1e-7)) out.push(p);
+  }
+  return out;
+}
+function curveIntersections(c, geoOverride) {
+  const e = geoOverride || curveGeom(c);
+  const simple = (g) => g.type === 'line' || g.type === 'circle' || g.type === 'arc';
+  const pts = [];
+  for (const o of SK().curves) {
+    if (o.id === c.id) continue;
+    const g = curveGeom(o);
+    const ip = simple(e) && simple(g) ? intersect(e, g) : polyIntersect(entityPolyline(e), entityPolyline(g));
+    for (const p of ip) pts.push({ p, with: o });
+  }
+  return pts;
+}
+
+function newPoint(p) { const id = uid('p'); SK().points[id] = { x: p[0], y: p[1] }; return id; }
+// a curve end that other curves share must not move with this curve: give this curve its own point
+function ownEnd(c, key) {
+  const id = c[key];
+  const shared = id === 'O' || SK().curves.some((o) => o !== c && [o.p1, o.p2, o.c, o.s, o.e, o.a].includes(id)) || SK().cons.some((k) => k.type === 'coincident' && (k.p === id || k.q === id));
+  if (!shared) return id;
+  const nid = newPoint(P(id));
+  c[key] = nid;
+  return nid;
+}
+function stickTo(pid, other) {
+  if (!other) return;
+  if (other.type === 'line') SK().cons.push({ id: uid('k'), type: 'onLine', pt: pid, l: other.id });
+  else if (other.type === 'circle' || other.type === 'arc') SK().cons.push({ id: uid('k'), type: 'onCircle', pt: pid, c: other.id });
+}
+function cleanupSketch() {
+  const sk = SK();
+  const ids = new Set(sk.curves.map((c) => c.id));
+  for (const id of Object.keys(sk.points)) if (id !== 'O' && !pointUsed(id) && !sk.cons.some((k) => (k.type === 'fixMarker' || k.type === 'pierce') && k.pts?.includes(id))) delete sk.points[id];
+  const has = (v) => typeof v !== 'string' || ids.has(v) || sk.points[v] || !/^(c|p)/.test(v) || v === 'O';
+  sk.cons = sk.cons.filter((k) => Object.entries(k).every(([f, v]) => f === 'id' || f === 'type' || f === 'value' || f === 'pos' || (Array.isArray(v) ? v.every(has) : has(v))));
+}
+// constraints that describe a line's direction carry over to a new piece of it
+function copyLineCons(from, to) {
+  for (const k of [...SK().cons]) if ((k.type === 'horizontal' || k.type === 'vertical') && k.l === from.id) SK().cons.push({ ...k, id: uid('k'), l: to.id });
+}
+
+// the piece of curve c around param tc, bounded by intersections: [lo, hi, loWith, hiWith]
+function pieceAround(c, raw) {
+  const e = curveGeom(c);
+  if (!['line', 'circle', 'arc'].includes(e.type)) return null;
+  const tc = paramOf(e, raw);
+  const cuts = curveIntersections(c, e).map((x) => ({ t: paramOf(e, x.p), with: x.with }));
+  if (e.type === 'circle') {
+    const ts = cuts.map((x) => ({ ...x, d: normA(x.t - tc) })).sort((a, b) => a.d - b.d);
+    // unique angles
+    const u = ts.filter((x, i) => i === 0 || Math.abs(x.d - ts[i - 1].d) > 1e-7);
+    if (u.length < 2) return { e, whole: true };
+    const hi = u[0], lo = u[u.length - 1];
+    return { e, lo: tc - normA(tc - lo.t), hi: tc + hi.d, loWith: lo.with, hiWith: hi.with };
+  }
+  const t0 = e.type === 'line' ? 0 : e.a0, t1 = e.type === 'line' ? 1 : e.a1, eps = e.type === 'line' ? 1e-7 : 1e-7;
+  let lo = { t: t0, with: null }, hi = { t: t1, with: null };
+  for (const x of cuts) {
+    if (x.t > t0 + eps && x.t < tc && x.t > lo.t) lo = x;
+    if (x.t < t1 - eps && x.t > tc && x.t < hi.t) hi = x;
+  }
+  return { e, lo: lo.t, hi: hi.t, loWith: lo.with, hiWith: hi.with, atStart: lo.t <= t0 + eps, atEnd: hi.t >= t1 - eps };
+}
+
+function piecePolyline(pc) {
+  const e = pc.e;
+  if (pc.whole) return entityPolyline(e);
+  if (e.type === 'line') return [pointAt(e, pc.lo), pointAt(e, pc.hi)];
+  return entityPolyline({ type: 'arc', c: e.c, r: e.r, a0: pc.lo, a1: pc.hi });
+}
+
+function trimClick(raw) {
+  const hc = hitCurve(raw);
+  if (!hc) return;
+  const c = hc.c;
+  if (c.type === 'spline' || c.type === 'ellipse') { toast('Trim works on lines, arcs and circles'); return; }
+  const pc = pieceAround(c, hc.q);
+  if (!pc) return;
+  snapshot();
+  const sk = SK();
+  const e = pc.e;
+  if (pc.whole || (pc.atStart && pc.atEnd)) {
+    sk.curves = sk.curves.filter((x) => x !== c);
+  } else if (e.type === 'circle') {
+    // what is left is the arc from hi round to lo
+    const s = newPoint(pointAt(e, pc.hi)), en = newPoint(pointAt(e, pc.lo));
+    c.type = 'arc'; c.s = s; c.e = en; delete c.r;
+    stickTo(s, pc.hiWith); stickTo(en, pc.loWith);
+  } else if (e.type === 'line') {
+    if (pc.atStart) { const id = ownEnd(c, 'p1'); Object.assign(sk.points[id], xy(pointAt(e, pc.hi))); stickTo(id, pc.hiWith); }
+    else if (pc.atEnd) { const id = ownEnd(c, 'p2'); Object.assign(sk.points[id], xy(pointAt(e, pc.lo))); stickTo(id, pc.loWith); }
+    else {
+      const a = newPoint(pointAt(e, pc.lo)), b = newPoint(pointAt(e, pc.hi));
+      const n = { id: uid('c'), type: 'line', p1: b, p2: c.p2, construction: c.construction };
+      c.p2 = a;
+      sk.curves.push(n);
+      copyLineCons(c, n);
+      stickTo(a, pc.loWith); stickTo(b, pc.hiWith);
+    }
+  } else if (e.type === 'arc') {
+    if (pc.atStart) { const id = ownEnd(c, 's'); Object.assign(sk.points[id], xy(pointAt(e, pc.hi))); stickTo(id, pc.hiWith); }
+    else if (pc.atEnd) { const id = ownEnd(c, 'e'); Object.assign(sk.points[id], xy(pointAt(e, pc.lo))); stickTo(id, pc.loWith); }
+    else {
+      const a = newPoint(pointAt(e, pc.lo)), b = newPoint(pointAt(e, pc.hi));
+      const n = { id: uid('c'), type: 'arc', c: c.c, s: b, e: c.e, construction: c.construction };
+      c.e = a;
+      sk.curves.push(n);
+      sk.cons.push({ id: uid('k'), type: 'equal', c1: c.id, c2: n.id });
+      stickTo(a, pc.loWith); stickTo(b, pc.hiWith);
+    }
+  }
+  cleanupSketch();
+  S().selected.clear();
+  S().trimHover = null;
+  changed();
+}
+const xy = (p) => ({ x: p[0], y: p[1] });
+
+function splitClick(raw) {
+  const hc = hitCurve(raw);
+  if (!hc) return;
+  const c = hc.c;
+  if (!['line', 'arc', 'circle'].includes(c.type)) { toast('Split works on lines, arcs and circles'); return; }
+  const e = curveGeom(c);
+  const cuts = curveIntersections(c, e);
+  // split at the intersection nearest the click if it is close, else where you clicked
+  let at = hc.q, with_ = null;
+  let bd = tolW(10);
+  for (const x of cuts) { const d = dist(x.p, hc.q); if (d < bd) { bd = d; at = x.p; with_ = x.with; } }
+  snapshot();
+  const sk = SK();
+  if (e.type === 'line') {
+    const t = paramOf(e, at);
+    if (t <= 1e-6 || t >= 1 - 1e-6) { S().undo.pop(); toast('Click away from the ends to split'); return; }
+    const m = newPoint(at);
+    const n = { id: uid('c'), type: 'line', p1: m, p2: c.p2, construction: c.construction };
+    c.p2 = m;
+    sk.curves.push(n);
+    copyLineCons(c, n);
+    sk.cons.push({ id: uid('k'), type: 'parallel', l1: c.id, l2: n.id });
+    stickTo(m, with_);
+  } else if (e.type === 'arc') {
+    const t = paramOf(e, at);
+    if (t <= e.a0 + 1e-6 || t >= e.a1 - 1e-6) { S().undo.pop(); toast('Click away from the ends to split'); return; }
+    const m = newPoint(at);
+    const n = { id: uid('c'), type: 'arc', c: c.c, s: m, e: c.e, construction: c.construction };
+    c.e = m;
+    sk.curves.push(n);
+    sk.cons.push({ id: uid('k'), type: 'equal', c1: c.id, c2: n.id });
+    stickTo(m, with_);
+  } else {
+    // a circle splits into two arcs: at the click (or intersection) and at the next intersection round, else opposite
+    const t = paramOf(e, at);
+    const others = cuts.map((x) => ({ t: paramOf(e, x.p), with: x.with })).filter((x) => Math.abs(normA(x.t - t)) > 1e-6 && Math.abs(normA(x.t - t) - TAU) > 1e-6)
+      .sort((a, b) => normA(a.t - t) - normA(b.t - t));
+    const t2 = others.length ? others[0].t : t + Math.PI;
+    const m1 = newPoint(pointAt(e, t)), m2 = newPoint(pointAt(e, t2));
+    c.type = 'arc'; c.s = m1; c.e = m2; delete c.r;
+    const n = { id: uid('c'), type: 'arc', c: c.c, s: m2, e: m1, construction: c.construction };
+    sk.curves.push(n);
+    sk.cons.push({ id: uid('k'), type: 'equal', c1: c.id, c2: n.id });
+    stickTo(m1, with_); if (others.length) stickTo(m2, others[0].with);
+  }
+  cleanupSketch();
+  S().selected.clear();
+  changed();
+}
+
+// Extend: the end of a line or arc nearest the click grows to the next curve it would meet
+function extendTarget(raw) {
+  const hc = hitCurve(raw);
+  if (!hc) return null;
+  const c = hc.c;
+  if (c.type !== 'line' && c.type !== 'arc') return null;
+  const e = curveGeom(c);
+  let endKey, from, dir;
+  if (c.type === 'line') {
+    endKey = dist(hc.q, e.a) < dist(hc.q, e.b) ? 'p1' : 'p2';
+    from = endKey === 'p1' ? e.a : e.b;
+    const other = endKey === 'p1' ? e.b : e.a;
+    dir = unit([from[0] - other[0], from[1] - other[1]]);
+    const far = 1e5 * Math.max(1, dist(e.a, e.b));
+    const ray = { type: 'line', a: [from[0] + dir[0] * 1e-6, from[1] + dir[1] * 1e-6], b: [from[0] + dir[0] * far, from[1] + dir[1] * far] };
+    let best = null;
+    for (const x of curveIntersections(c, ray)) { const d = dist(x.p, from); if (d > 1e-6 && (!best || d < best.d)) best = { d, p: x.p, with: x.with }; }
+    return best ? { c, endKey, p: best.p, with: best.with, pl: [from, best.p] } : { c, none: true };
+  }
+  // arc: continue round the circle past the nearer end
+  const tq = paramOf(e, hc.q);
+  endKey = (tq - e.a0) < (e.a1 - tq) ? 's' : 'e';
+  const circ = { type: 'circle', c: e.c, r: e.r };
+  let best = null;
+  for (const x of curveIntersections(c, circ)) {
+    const a = Math.atan2(x.p[1] - e.c[1], x.p[0] - e.c[0]);
+    const d = endKey === 'e' ? normA(a - e.a1) : normA(e.a0 - a);
+    const room = TAU - (e.a1 - e.a0);
+    if (d > 1e-6 && d < room - 1e-6 && (!best || d < best.d)) best = { d, p: x.p, with: x.with };
+  }
+  if (!best) return { c, none: true };
+  const pl = endKey === 'e' ? entityPolyline({ type: 'arc', c: e.c, r: e.r, a0: e.a1, a1: e.a1 + best.d })
+    : entityPolyline({ type: 'arc', c: e.c, r: e.r, a0: e.a0 - best.d, a1: e.a0 });
+  return { c, endKey, p: best.p, with: best.with, pl };
+}
+
+function extendClick(raw) {
+  const tg = extendTarget(raw);
+  if (!tg) return;
+  if (tg.none) { toast('Nothing to extend to in that direction'); return; }
+  snapshot();
+  const id = ownEnd(tg.c, tg.endKey);
+  Object.assign(SK().points[id], xy(tg.p));
+  stickTo(id, tg.with);
+  cleanupSketch();
+  S().selected.clear();
+  changed();
+}
+
+function trimHover(raw) {
+  const s = S();
+  s.trimHover = null;
+  const hc = hitCurve(raw);
+  if (!hc) return;
+  if (s.tool === 'trim') {
+    const pc = ['line', 'arc', 'circle'].includes(hc.c.type) ? pieceAround(hc.c, hc.q) : null;
+    if (pc) s.trimHover = { pl: piecePolyline(pc), color: 0xd4443b };
+  } else if (s.tool === 'extend') {
+    const tg = extendTarget(raw);
+    if (tg && !tg.none) s.trimHover = { pl: tg.pl, color: SK_COLORS.preview, dashed: true };
+  } else if (s.tool === 'split') {
+    let at = hc.q, bd = tolW(10);
+    for (const x of curveIntersections(hc.c)) { const d = dist(x.p, hc.q); if (d < bd) { bd = d; at = x.p; } }
+    s.trimHover = { pt: at };
+  }
 }
 
 // ---- copying curves (mirror / pattern)

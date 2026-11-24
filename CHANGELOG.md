@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.19 — 2026-11-24
+- **Sketch: Trim, Extend and Split** (toolbar next to Mirror, and the right-click menu).
+  - Trim removes the piece of a curve you click, cut back to the curves that cross it. The piece
+    turns red before you click.
+  - Extend grows a line or arc to the next curve.
+  - Split cuts a curve at a point or crossing.
+  - New ends stay attached to the curve they were cut at.
+- **Sketch regions are split by every curve**, like modern CAD. A line through a circle gives two halves
+  you can pick separately (Shift+click for several). Construction lines don't split regions.
+- **Connect an AI agent → Add**: one click adds Strata to Claude Desktop, Claude Code, Cursor,
+  Windsurf, VS Code, Gemini CLI or LM Studio. Other settings are kept, and a backup is made.
+  Also available: a Claude Desktop extension (Strata.mcpb) to download, configs to copy, or the MCP
+  address.
+
 ## v0.18 — 2026-11-24
 - **A spinning part on a still model.** Spin a propeller on an aircraft, or a fan in a housing,
   while the rest stays still. Under Flow → More settings → **Something spins**:

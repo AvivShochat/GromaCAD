@@ -21,6 +21,7 @@ import base64
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 import threading
@@ -399,6 +400,73 @@ def claude_extension():
     return buf.getvalue()
 
 
+def ai_client_targets():
+    """Where each AI app keeps its MCP server list on this computer: (id, name, files, key, entry-style)."""
+    import glob
+    home = os.path.expanduser("~")
+    appdata = os.environ.get("APPDATA") or os.path.join(home, "AppData", "Roaming")
+    local = os.environ.get("LOCALAPPDATA") or os.path.join(home, "AppData", "Local")
+    claude = []
+    if os.name == "nt":
+        # Store (MSIX) builds keep their data under Claude-Data\<package>; classic installs under %APPDATA%\Claude
+        claude += [os.path.join(d, "claude_desktop_config.json") for d in glob.glob(os.path.join(local, "Claude-Data", "*")) if os.path.isdir(d)]
+        if os.path.isdir(os.path.join(appdata, "Claude")):
+            claude.append(os.path.join(appdata, "Claude", "claude_desktop_config.json"))
+    elif sys.platform == "darwin":
+        claude.append(os.path.join(home, "Library", "Application Support", "Claude", "claude_desktop_config.json"))
+    else:
+        claude.append(os.path.join(home, ".config", "Claude", "claude_desktop_config.json"))
+    vscode = os.path.join(appdata, "Code", "User", "mcp.json") if os.name == "nt" else (
+        os.path.join(home, "Library", "Application Support", "Code", "User", "mcp.json") if sys.platform == "darwin"
+        else os.path.join(home, ".config", "Code", "User", "mcp.json"))
+    return [
+        ("claude", "Claude Desktop", claude, "mcpServers", "plain"),
+        ("claude-code", "Claude Code", [os.path.join(home, ".claude.json")], "mcpServers", "typed"),
+        ("cursor", "Cursor", [os.path.join(home, ".cursor", "mcp.json")], "mcpServers", "plain"),
+        ("windsurf", "Windsurf", [os.path.join(home, ".codeium", "windsurf", "mcp_config.json")], "mcpServers", "plain"),
+        ("vscode", "VS Code (Copilot)", [vscode], "servers", "typed"),
+        ("gemini", "Gemini CLI", [os.path.join(home, ".gemini", "settings.json")], "mcpServers", "plain"),
+        ("lmstudio", "LM Studio", [os.path.join(home, ".lmstudio", "mcp.json")], "mcpServers", "plain"),
+    ]
+
+
+def ai_clients(install=None):
+    """Which AI apps are on this computer and whether Strata is added to them; with install=<id>, add it
+    (the file is merged, never replaced, and a .strata-backup copy is kept the first time)."""
+    setup = agent_setup()
+    out = []
+    for cid, name, files, key, style in ai_client_targets():
+        present = [f for f in files if os.path.isdir(os.path.dirname(f))]
+        if cid == "claude-code":
+            present = [f for f in files if os.path.exists(f)]
+        entry = {"command": setup["python"], "args": [setup["bridge"]]}
+        if style == "typed":
+            entry = dict(type="stdio", **entry)
+        status = {"id": cid, "name": name, "installed": bool(present), "added": False, "files": present, "error": None}
+        for f in present:
+            try:
+                data = {}
+                if os.path.exists(f) and os.path.getsize(f) > 0:
+                    with open(f, "r", encoding="utf-8") as fh:
+                        data = json.load(fh)
+                has = isinstance(data.get(key), dict) and "strata" in data[key]
+                if install == cid:
+                    if not os.path.exists(f + ".strata-backup") and os.path.exists(f):
+                        shutil.copyfile(f, f + ".strata-backup")
+                    data.setdefault(key, {})
+                    data[key]["strata"] = entry
+                    tmp = f + ".strata-tmp"
+                    with open(tmp, "w", encoding="utf-8") as fh:
+                        json.dump(data, fh, indent=2)
+                    os.replace(tmp, f)
+                    has = True
+                status["added"] = status["added"] or has
+            except Exception as e:
+                status["error"] = "%s: %s" % (os.path.basename(f), e)
+        out.append(status)
+    return out
+
+
 def agent_setup():
     """Copy-paste configs for popular AI tools, with this machine's paths filled in."""
     py = sys.executable
@@ -703,6 +771,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json([{"id": x["id"], "name": x["name"]} for x in find_slicers()])
             if u.path == "/api/agent/setup":
                 return self.send_json(agent_setup())
+            if u.path == "/api/agent/clients":
+                return self.send_json({"clients": ai_clients(), "url": "http://127.0.0.1:%d/mcp" % PORT})
             if u.path == "/api/agent/claude-extension":
                 body = claude_extension()
                 self.send_response(200)
@@ -797,6 +867,9 @@ class Handler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         q = parse_qs(u.query)
         try:
+            if u.path == "/api/agent/install":
+                cid = (q.get("client") or [""])[0]
+                return self.send_json({"clients": ai_clients(install=cid)})
             if u.path == "/api/regen":
                 req = self.read_json()
                 key, seq = req.get("key"), req.get("seq")

@@ -56,6 +56,8 @@ export const icons = {
   arc: wrap(`<path d="M4 17a9 9 0 0 1 16 0" stroke="${A}" stroke-width="1.8"/><circle cx="4" cy="17" r="1.6" fill="#fff"/><circle cx="20" cy="17" r="1.6" fill="#fff"/><circle cx="12" cy="8" r="1.4" fill="#fff"/>`),
   dimension: wrap(`<path d="M4 6v12M20 6v12"/><path d="M4 12h16M7 9.5L4 12l3 2.5M17 9.5l3 2.5-3 2.5" stroke="${A}"/>`),
   construction: wrap(`<path d="M5 19L19 5" stroke="${A}" stroke-width="1.8" stroke-dasharray="3 2.5"/>`),
+  skExtend: wrap(`<path d="M4 18L14 8" /><path d="M14 8l5-5" stroke="${A}" stroke-dasharray="2 2"/><path d="M20 3v8" stroke-width="1.8"/>`),
+  skSplit: wrap(`<path d="M3 17L10 10" /><path d="M14 6l7-3" /><circle cx="12" cy="8" r="2" fill="${A}" stroke="none"/>`),
   trim: wrap(`<path d="M4 12h16" stroke="${A}"/><path d="M12 4v16"/><path d="M14 10l6-6" stroke="#d4443b"/>`),
   flip: wrap(`<path d="M7 4v16M4 17l3 3 3-3M17 20V4M14 7l3-3 3 3"/>`),
   insert: wrap(`<path d="M4 8l8-4 8 4v8l-8 4-8-4z" fill="${F}"/><path d="M12 8v8M8 12h8" stroke="${A}" stroke-width="1.8"/>`),

@@ -48,7 +48,7 @@ export const TOOLSETS = {
     ['sk.offset', 'offset', 'Offset (select curves first)', 'O'],
     ['sk.mirror', 'skMirror', 'Mirror (pick a line, then curves)'],
     { group: [['sk.linearPattern', 'skLinearPattern', 'Linear pattern (select curves first)'], ['sk.circularPattern', 'skCircularPattern', 'Circular pattern (select curves first)']] },
-    ['soon', 'trim', 'Trim'],
+    { group: [['sk.trim', 'trim', 'Trim: click the piece of a curve to remove'], ['sk.extend', 'skExtend', 'Extend: click near the end of a line or arc'], ['sk.split', 'skSplit', 'Split: click a curve where it should be cut']] },
     '|',
     ['sk.dimension', 'dimension', 'Dimension', 'D'],
     '|',

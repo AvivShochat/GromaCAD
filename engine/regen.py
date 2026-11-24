@@ -7,6 +7,7 @@ Stateless: every call rebuilds from scratch. References are geometric signatures
 matched to the nearest entity, so editing an upstream sketch flows downstream.
 """
 import math
+import traceback
 
 import FreeCAD as App
 import Part
@@ -311,6 +312,56 @@ def _feature_hash(prev, f):
     return h.hexdigest()
 
 
+def sketch_regions(frame, loops, lines):
+    """Closed areas of a sketch, like modern CAD: every non-construction curve splits the areas it crosses
+    (a line across a circle gives two halves). The curves cut a big face around the sketch; the pieces that
+    don't touch its border are the regions."""
+    edges = [e for w in loops for e in w.Edges] + [e for l in lines for e in l.Edges]
+    if not edges:
+        return []
+    o, xa, ya, n = frame[0], frame[1], frame[2], frame[3]
+    uv = lambda p: ((p - o).dot(xa), (p - o).dot(ya))
+    us, vs = [], []
+    for e in edges:
+        for p in e.discretize(24):
+            u, v = uv(p)
+            us.append(u)
+            vs.append(v)
+    span = max(max(us) - min(us), max(vs) - min(vs), 1.0)
+    m = span * 0.25 + 1.0
+    u0, u1, v0, v1 = min(us) - m, max(us) + m, min(vs) - m, max(vs) + m
+    corners = [o + xa * u + ya * v for (u, v) in ((u0, v0), (u1, v0), (u1, v1), (u0, v1), (u0, v0))]
+    try:
+        big = Part.Face(Part.makePolygon(corners))
+        res, _ = big.generalFuse(edges, 1e-7)
+        tol = span * 1e-6 + 1e-7
+        out = []
+        for f in res.Faces:
+            border = False
+            for vx in f.Vertexes:
+                u, v = uv(vx.Point)
+                if min(abs(u - u0), abs(u - u1), abs(v - v0), abs(v - v1)) < tol:
+                    border = True
+                    break
+            if not border:
+                out.append(f)
+        if out or not loops:
+            return out
+    except Exception:
+        traceback.print_exc()
+    # fallback: the closed loops only (the old way)
+    faces = []
+    for w in loops:
+        try:
+            faces.append(Part.Face(w))
+        except Exception:
+            pass
+    if len(faces) <= 1:
+        return faces
+    result, _ = faces[0].generalFuse(faces[1:], 1e-7)
+    return list(result.Faces)
+
+
 class Studio:
     def __init__(self, features, rollback=None, depth=0):
         self.depth = depth
@@ -572,23 +623,7 @@ class Studio:
                 pts = [to_world(frame, (e["c"][0] + r * math.cos(t), e["c"][1] + r * math.sin(t)))
                        for t in (a0, (a0 + a1) / 2.0, a1)]
                 lines.append(Part.Arc(pts[0], pts[1], pts[2]).toShape())
-        if lines:
-            for group in Part.sortEdges(lines):
-                w = Part.Wire(group)
-                if w.isClosed():
-                    loops.append(w)
-        faces = []
-        for w in loops:
-            try:
-                faces.append(Part.Face(w))
-            except Exception:
-                pass
-        regions = []
-        if len(faces) == 1:
-            regions = [faces[0]]
-        elif len(faces) > 1:
-            result, _ = faces[0].generalFuse(faces[1:], 1e-7)
-            regions = list(result.Faces)
+        regions = sketch_regions(frame, loops, lines)
         curves = {}
         for e in f.get("entities", []):
             try:

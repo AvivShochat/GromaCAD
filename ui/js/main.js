@@ -230,6 +230,10 @@ function onContext(e, hit) {
       { label: 'Circle', icon: 'circle', kbd: 'C', action: () => sketchTool('circle') },
       { label: 'Dimension', icon: 'dimension', kbd: 'D', action: () => sketchTool('dimension') },
       '-',
+      { label: 'Trim', icon: 'trim', action: () => sketchTool('trim') },
+      { label: 'Extend', icon: 'skExtend', action: () => sketchTool('extend') },
+      { label: 'Split', icon: 'skSplit', action: () => sketchTool('split') },
+      '-',
       { label: 'Toggle construction', icon: 'construction', kbd: 'Q', action: () => sketchTool('construction') },
       { label: 'Delete', icon: 'trash', kbd: 'Del', disabled: !sketch.active.selected.size, action: () => sketchTool('delete') },
       '-',
@@ -414,19 +418,46 @@ async function docMenu(e) {
 }
 
 async function showAgentSetup() {
-  let s;
-  try { s = await api('/api/agent/setup'); } catch (e) { toast(e.message); return; }
+  let s, cl;
+  try { [s, cl] = await Promise.all([api('/api/agent/setup'), api('/api/agent/clients')]); } catch (e) { toast(e.message); return; }
   const body = el('div', { class: 'agent-setup' },
-    el('p', {}, 'Claude, Cursor, Gemini, Grok and other AI tools can build and edit models here. Everything they make is a normal, editable feature that shows up live in this window (Ctrl+Z undoes each step). Add Strata to your AI tool:'),
-    el('div', { class: 'agent-client' }, el('div', { class: 'ac-head' }, el('b', {}, 'Claude Desktop (easiest)'),
-      el('span', {}, 'Download the extension, then double-click it (or drag it into Claude › Settings › Extensions) and click Install. No config editing.'),
-      el('a', { class: 'btn primary', href: '/api/agent/claude-extension', download: 'Strata.mcpb' }, 'Download extension'))));
+    el('p', {}, 'Claude, Cursor, Gemini, Grok and other AI tools can build and edit models here. Everything they make is a normal, editable feature that shows up live in this window (Ctrl+Z undoes each step).'));
+  // one click: Strata writes itself into the AI app's MCP settings
+  const list = el('div', { class: 'ai-apps' });
+  const paint = (clients) => {
+    list.innerHTML = '';
+    for (const c of clients) {
+      const status = c.added ? el('span', { class: 'ok' }, '✓ Added') : c.installed ? el('span', { class: 'muted' }, 'Not added yet') : el('span', { class: 'muted' }, 'Not found on this PC');
+      const btn = !c.installed ? el('span') : el('button', { class: 'btn' + (c.added ? '' : ' primary'), onclick: async () => {
+        btn.disabled = true;
+        try {
+          const r = await api(`/api/agent/install?client=${c.id}`, {});
+          paint(r.clients);
+          const me = r.clients.find((x) => x.id === c.id);
+          if (me?.error) toast(me.error);
+          else toast(c.id === 'claude' ? 'Added. Quit Claude completely (tray icon › Quit) and open it again.' : `Added to ${c.name}. Restart it to load Strata.`);
+        } catch (e) { toast(e.message); btn.disabled = false; }
+      } }, c.added ? 'Add again' : 'Add');
+      list.append(el('div', { class: 'ai-app' }, el('b', {}, c.name), status, btn,
+        c.error ? el('div', { class: 'sim-warn' }, c.error) : ''));
+    }
+  };
+  paint(cl.clients);
+  body.append(el('div', { class: 'sim-sec' }, 'Add Strata to an AI app'), list,
+    el('p', { class: 'muted' }, 'Strata adds itself to the app’s MCP server list (your other settings are kept, and a backup is made). Then restart that app: for Claude, quit it from the tray icon and open it again.'));
+  // Claude extension: the other way into Claude Desktop
+  body.append(el('div', { class: 'agent-client' }, el('div', { class: 'ac-head' }, el('b', {}, 'Claude Desktop extension'),
+    el('span', {}, 'If Strata doesn’t show up in Claude after adding it: download this, then in Claude open Settings › Extensions (or Settings › Desktop app › Manage extensions) › Advanced settings › Install Extension… and pick the file.'),
+    el('a', { class: 'btn', href: '/api/agent/claude-extension', download: 'Strata.mcpb' }, 'Download'))));
+  // anything else: copy a config, or connect by address
+  const more = el('details', { class: 'sim-adv' }, el('summary', {}, 'Other AI tools (copy a config)'));
+  more.append(el('div', { class: 'agent-client' }, el('div', { class: 'ac-head' }, el('b', {}, 'By address'), el('span', {}, 'Any app that takes an MCP server URL, while Strata is running')), el('pre', {}, cl.url)));
   for (const c of s.clients) {
     const pre = el('pre', {}, c.text);
     const btn = el('button', { class: 'btn', onclick: () => { navigator.clipboard?.writeText(c.text); btn.textContent = 'Copied'; setTimeout(() => { btn.textContent = 'Copy'; }, 1200); } }, 'Copy');
-    body.append(el('div', { class: 'agent-client' }, el('div', { class: 'ac-head' }, el('b', {}, c.name), el('span', {}, c.where), btn), pre));
+    more.append(el('div', { class: 'agent-client' }, el('div', { class: 'ac-head' }, el('b', {}, c.name), el('span', {}, c.where), btn), pre));
   }
-  body.append(el('p', { class: 'muted' }, 'Docs for the AI: ', el('a', { href: '/llms-full.txt', target: '_blank' }, 'llms-full.txt'),
+  body.append(more, el('p', { class: 'muted' }, 'Docs for the AI: ', el('a', { href: '/llms-full.txt', target: '_blank' }, 'llms-full.txt'),
     ' · Tools: ', el('a', { href: '/api/agent/tools', target: '_blank' }, '/api/agent/tools')));
   modal('Connect an AI agent', body);
 }

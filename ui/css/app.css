@@ -380,3 +380,9 @@ body.rebuilding #viewport::after { content: ""; position: absolute; left: 0; rig
 #helpPanel .hp-doc a { color: var(--accent, #2f6fd6); }
 .sim-howto { display: block; margin: -2px 0 8px; font-size: 12px; color: var(--accent, #2f6fd6); cursor: pointer; background: none; border: 0; padding: 0; text-align: left; }
 .sim-howto:hover { text-decoration: underline; }
+/* connect an AI agent: one row per AI app */
+.ai-apps { display: flex; flex-direction: column; gap: 4px; margin: 4px 0 6px; }
+.ai-app { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 10px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 5px; }
+.ai-app .ok { color: #2e9e6a; font-weight: 600; font-size: 12px; }
+.ai-app .muted { font-size: 12px; }
+.ai-app .sim-warn { grid-column: 1 / -1; }
