@@ -323,6 +323,19 @@ Add a support or load to a structural simulation. type fixed (faces held in plac
 - `instance`: (string) For assembly simulations: the instance whose faces you select
 - `name`: (string)
 
+### set_flow_openings
+Flow inside a part (pipes, ducts, nozzles, manifolds): switch a fluid simulation to flow inside and set where the fluid enters and leaves. Pick the end faces of a hollow part (ring faces: Strata closes the holes with lids and fills the inside) or faces of a solid that is the fluid volume. Every opening must be an inlet or an outlet; all other faces are walls. inlet_speed in m/s or flow_rate in L/min (total over the inlet faces), outlet_pressure in Pa gauge (default 0 = open to the air). Results: pressure drop, flow rate, Reynolds number, loss coefficient, and the 3D flow inside.
+
+- `simulation`: (string) Simulation tab name or id. Default: the last one.
+- `part`: Part id, part name, index, or 'last'. Default 'last'.
+- `inlet_faces`: Face selector: 'top'|'bottom'|'front'|'back'|'left'|'right' (outermost planar face facing that way) | 'largest' | [x,y,z] nearest face centre | {'index': n} | a list of these.
+- `outlet_faces`: Face selector: 'top'|'bottom'|'front'|'back'|'left'|'right' (outermost planar face facing that way) | 'largest' | [x,y,z] nearest face centre | {'index': n} | a list of these.
+- `inlet_speed`: (number)
+- `flow_rate`: (number) L/min (instead of inlet_speed)
+- `outlet_pressure`: (number)
+- `instance`: (string)
+- `around`: (boolean) true: switch back to flow around the part
+
 ### update_simulation
 Change simulation settings, e.g. {'material': 'PETG'}, {'print': {'infill': 40}}, {'fluid': {'speed': 25}}, {'mesh': 'fine'}, or {'loads': []} to clear loads.
 
@@ -634,6 +647,18 @@ low|medium|high). get_simulation_results probe [[x,y,z]] returns the air speed, 
 and pressure at any point; stats include the air-speed range. screenshot {"tab": "Simulation 1",
 "sim_view": {...}} shows a chosen view: a slice (axis, position 0-1, field speed|p|cp|ux|uy|uz|k|
 vorticity|q, arrows), streamlines, or a wake iso-surface; for strength {"field": "fos"}.
+
+Flow inside a part (pipes, hoses, ducts, nozzles, manifolds): create_simulation kind "fluid", then
+set_flow_openings {"inlet_faces": ..., "outlet_faces": ..., "flow_rate": 5} (L/min, or
+"inlet_speed" in m/s; "outlet_pressure" in Pa gauge, default 0 = open to the air). Pick the end
+faces of a hollow part (ring faces): Strata closes each hole with a lid and fills the inside with
+fluid. Every opening must be an inlet or an outlet. If the part is itself the fluid volume (a solid
+shaped like the air or water), pick its faces. The turbulence model is chosen from the Reynolds
+number unless fluid.turbulence is set. Results: pressure_drop (Pa), flow_rate_lpm, speed (inlet),
+outlet_speed, reynolds and flow_regime, hydraulic_diameter_mm, loss_coefficient (K = dp / ½ρv²),
+pumping_power (W), mass_balance_error; surface fields pressure, speed, shear, yplus on the walls;
+the history of pressure drop and flow rate; and the 3D flow inside (probe it like airflow).
+set_flow_openings {"around": true} switches back to flow around the part.
 
 Spinning parts (propellers, fans, rotors): fluid {"rotation": {"rpm": 8000, "axis": "z",
 "origin": [0, 0, 0]}} adds a rotating zone (moving reference frame). Results then include a

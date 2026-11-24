@@ -220,6 +220,18 @@ and pressure at any point; stats include the air-speed range. screenshot {"tab":
 "sim_view": {...}} shows a chosen view: a slice (axis, position 0-1, field speed|p|cp|ux|uy|uz|k|
 vorticity|q, arrows), streamlines, or a wake iso-surface; for strength {"field": "fos"}.
 
+Flow inside a part (pipes, hoses, ducts, nozzles, manifolds): create_simulation kind "fluid", then
+set_flow_openings {"inlet_faces": ..., "outlet_faces": ..., "flow_rate": 5} (L/min, or
+"inlet_speed" in m/s; "outlet_pressure" in Pa gauge, default 0 = open to the air). Pick the end
+faces of a hollow part (ring faces): Strata closes each hole with a lid and fills the inside with
+fluid. Every opening must be an inlet or an outlet. If the part is itself the fluid volume (a solid
+shaped like the air or water), pick its faces. The turbulence model is chosen from the Reynolds
+number unless fluid.turbulence is set. Results: pressure_drop (Pa), flow_rate_lpm, speed (inlet),
+outlet_speed, reynolds and flow_regime, hydraulic_diameter_mm, loss_coefficient (K = dp / ½ρv²),
+pumping_power (W), mass_balance_error; surface fields pressure, speed, shear, yplus on the walls;
+the history of pressure drop and flow rate; and the 3D flow inside (probe it like airflow).
+set_flow_openings {"around": true} switches back to flow around the part.
+
 Spinning parts (propellers, fans, rotors): fluid {"rotation": {"rpm": 8000, "axis": "z",
 "origin": [0, 0, 0]}} adds a rotating zone (moving reference frame). Results then include a
 rotor block: thrust (N), torque (N·m), shaft power (W), efficiency (forward flight), figure of

@@ -1,4 +1,5 @@
 // Simulation tab: structural (CalculiX, 3D-print aware) and fluid (OpenFOAM) studies of a Part Studio.
+import { openGuide } from './help.js';
 import { app, commit, displayResult, engineFeatures, partName, regenStudio, rollbackIndex, tabById } from './state.js';
 import { solveAssembly } from './assembly.js';
 import * as THREE from 'three';
@@ -31,8 +32,9 @@ const FIELDS = {
   cp: { label: 'Pressure coefficient Cp', unit: '', digits: 2, kind: 'fluid' },
   shear: { label: 'Wall shear stress', unit: 'Pa', digits: 3, kind: 'fluid' },
   yplus: { label: 'y+ (wall cell size)', unit: '', digits: 1, kind: 'fluid' },
-  speed: { label: 'Flow speed (slice)', unit: 'm/s', digits: 2, kind: 'fluid' },
+  speed: { label: 'Flow speed', unit: 'm/s', digits: 2, kind: 'fluid' },
 };
+const OPENING = { inlet: { color: 0x2f6fd6, label: 'Inlet' }, outlet: { color: 0x2e9e6a, label: 'Outlet' } };
 
 let catalog = null;
 const ui = { field: 'stress', scale: null, showResults: true, logOpen: false,
@@ -135,7 +137,8 @@ export function refreshSimViewport(t) {
       const sf = F.surface !== 'none' && res.fields[F.surface] ? F.surface : (F.surface === 'none' ? 'none' : 'pressure');
       const vals = sf === 'none' ? [0, 1] : res.fields[sf];
       const [min, max] = robustRange(vals);
-      vp.setSimResult(res, { field: sf === 'none' ? 'pressure' : sf, scale: 0, colormap: 'rainbow', min, max, plain: sf === 'none', slice: null });
+      vp.setSimResult(res, { field: sf === 'none' ? 'pressure' : sf, scale: 0, colormap: 'rainbow', min, max, plain: sf === 'none', slice: null, partsGhost: !!res.internal,
+        opacity: res.internal && (F.slice.on || F.stream.on || F.iso.on) ? 0.25 : 1 });
       vp.setSimGlyphs([]);
       if (sf !== 'none') ui.field = sf;
       const legends = drawFlow(res.flow, F);
@@ -147,7 +150,7 @@ export function refreshSimViewport(t) {
       const onSlice = ui.field === 'speed' && res.slice;
       const vals = onSlice ? res.slice.fields.speed : res.fields.pressure;
       const min = Math.min(...vals), max = Math.max(...vals);
-      vp.setSimResult(res, { field: 'pressure', scale: 0, colormap: 'rainbow', min, max, plain: onSlice,
+      vp.setSimResult(res, { field: 'pressure', scale: 0, colormap: 'rainbow', min, max, plain: onSlice, partsGhost: !!res.internal,
         slice: res.slice ? { ...res.slice, field: onSlice ? 'speed' : null, min, max } : null });
       renderLegend(t, min, max);
       vp.setSimGlyphs([]);
@@ -200,7 +203,7 @@ function renderFluidLegend(t, sf, min, max, layers) {
       el('div', { class: 'legend-body' }, el('div', { class: 'bar', style: { background: `linear-gradient(to bottom, ${stops.join(',')})` } }),
         el('div', { class: 'ticks' }, ...ticks)), el('div', { class: 'unit' }, unit));
   };
-  const opts = [['pressure', 'Surface pressure'], ['cp', 'Pressure coefficient Cp'], ['shear', 'Wall shear stress'], ['yplus', 'y+ (wall cell size)'], ['none', 'Plain part']]
+  const opts = [['pressure', res?.internal ? 'Pressure on the walls' : 'Surface pressure'], ['speed', 'Speed next to the walls'], ['cp', 'Pressure coefficient Cp'], ['shear', 'Wall shear stress'], ['yplus', 'y+ (wall cell size)'], ['none', res?.internal ? 'Plain air volume' : 'Plain part']]
     .filter(([k]) => k === 'none' || res?.fields?.[k]);
   const sel = el('select', { onchange: (e) => { ui.flow.surface = e.target.value; ui.field = e.target.value === 'none' ? 'pressure' : e.target.value; refreshSimViewport(t); } },
     ...opts.map(([k, l]) => el('option', { value: k, selected: k === sf }, l)));
@@ -229,6 +232,15 @@ function glyphs(t) {
       Math.max(a[3], p.bbox[3]), Math.max(a[4], p.bbox[4]), Math.max(a[5], p.bbox[5])] : a), [1e9, 1e9, 1e9, -1e9, -1e9, -1e9]);
     return [(bb[0] + bb[3]) / 2, (bb[1] + bb[4]) / 2, (bb[2] + bb[5]) / 2];
   };
+  if (t.kind === 'fluid') {
+    const ins = t.fluid?.internal;
+    if (!ins) return [];
+    return ['inlet', 'outlet'].map((role) => {
+      const faces = ins[role + 's'] || [];
+      return { type: role === 'inlet' ? 'pressure' : 'outlet', color: OPENING[role].color, keys: faces.map((f) => f.key),
+        arrows: faces.map((f) => ({ o: f.c, d: (f.n || [0, 0, 1]).map((v) => (role === 'inlet' ? -v : v)) })) };
+    });
+  }
   return t.loads.filter((L) => !L.suppressed).map((L) => {
     const meta = LOAD_META[L.type];
     const g = { type: L.type, color: meta.color, keys: (L.faces || []).map((f) => f.key), arrows: [] };
@@ -306,9 +318,11 @@ export function renderSimPanel(t, p) {
 
   // study type: one click
   const seg = el('div', { class: 'sim-seg' },
-    ...[['structural', 'Strength'], ['fluid', 'Airflow']].map(([k, l]) => el('button', { class: 'seg' + (t.kind === k ? ' on' : ''),
+    ...[['structural', 'Strength'], ['fluid', 'Flow']].map(([k, l]) => el('button', { class: 'seg' + (t.kind === k ? ' on' : ''),
       onclick: () => { if (t.kind !== k) set((x) => { x.kind = k; }); } }, l)));
   body.append(seg);
+  const guide = t.kind === 'structural' ? 'strength' : t.fluid?.internal ? 'flow-inside' : 'airflow-around';
+  body.append(el('button', { class: 'sim-howto', onclick: () => openGuide(guide) }, 'How to set this up →'));
   const asms = app.doc.tabs.filter((x) => x.type === 'assembly' && x.instances?.length);
   const as = simAssembly(t);
   if (studios.length > 1 || asms.length) {
@@ -427,6 +441,58 @@ export function renderSimPanel(t, p) {
   } else {
     const fl = t.fluid;
     const F = (fn) => set((x) => fn(x.fluid));
+    const ins = fl.internal;
+    body.append(el('div', { class: 'seg sim-mode' },
+      el('button', { class: ins ? '' : 'on', title: 'Air flows around the part, like in a wind tunnel', onclick: () => F((q) => { q.internal = null; }) }, 'Around the part'),
+      el('button', { class: ins ? 'on' : '', title: 'Air or water flows through the part: pipes, ducts, nozzles, manifolds', onclick: () => F((q) => { q.internal = q.internal || { inlets: [], outlets: [], inlet: 'speed', speed: 1, flow_rate: null, outlet_pressure: 0 }; }) }, 'Inside the part')));
+  }
+  if (t.kind === 'fluid' && t.fluid.internal) {
+    // flow inside: pick the openings, say how much goes in; everything else is a wall
+    const fl = t.fluid, ins = fl.internal;
+    const F = (fn) => set((x) => fn(x.fluid));
+    const I = (fn) => set((x) => fn(x.fluid.internal));
+    const opening = (role) => {
+      const faces = ins[role + 's'] || [];
+      const meta = OPENING[role];
+      return field(meta.label, el('div', { class: 'sim-open' },
+        el('span', { class: 'dot', style: { background: '#' + meta.color.toString(16).padStart(6, '0') } }),
+        el('span', { class: faces.length ? '' : 'muted' }, faces.length ? `${faces.length} face${faces.length > 1 ? 's' : ''}` : 'not picked'),
+        el('button', { class: 'btn small', onclick: () => openOpeningDialog(t, role) }, faces.length ? 'Change' : 'Pick')),
+        role === 'inlet' ? 'Where the fluid goes in: click the end face of the tube (a ring face is fine)' : 'Where the fluid comes out');
+    };
+    body.append(el('div', { class: 'sim-sec' }, el('span', { class: 'step' }, '1'), 'Openings'),
+      opening('inlet'), opening('outlet'),
+      el('div', { class: 'sim-note' }, 'Click the end faces of the tube or duct. For a hollow part Strata closes the openings and fills the inside with fluid; if your part is the fluid itself, pick its faces.'),
+      el('div', { class: 'sim-sec' }, el('span', { class: 'step' }, '2'), 'Flow'),
+      field('Fluid', select(fl.medium, (catalog?.fluids || []).map((f) => [f.id, f.name]), (v) => F((q) => { q.medium = v; }))),
+      field('Set at the inlet', el('div', { class: 'seg mini' },
+        el('button', { class: ins.inlet !== 'flow_rate' ? 'on' : '', onclick: () => I((q) => { q.inlet = 'speed'; }) }, 'Speed'),
+        el('button', { class: ins.inlet === 'flow_rate' ? 'on' : '', onclick: () => I((q) => { q.inlet = 'flow_rate'; q.flow_rate = q.flow_rate || 10; }) }, 'Flow rate'))),
+      ins.inlet === 'flow_rate'
+        ? field('Flow rate', el('div', { class: 'sim-unit' }, num(ins.flow_rate ?? 10, (v) => I((q) => { q.flow_rate = v; }), { min: 0, step: 1 }), el('span', {}, 'L/min'),
+          el('span', { class: 'muted' }, `≈ ${fmt((ins.flow_rate || 0) / 60, 3)} L/s`)))
+        : field('Speed', el('div', { class: 'sim-unit' }, num(ins.speed ?? 1, (v) => I((q) => { q.speed = v; }), { min: 0, step: 0.5 }), el('span', {}, 'm/s'))),
+      advanced('advFluid',
+        field('Outlet pressure', el('div', { class: 'sim-unit' }, num(ins.outlet_pressure ?? 0, (v) => I((q) => { q.outlet_pressure = v; }), { step: 100 }), el('span', {}, 'Pa')),
+          'Gauge pressure at the outlet. 0 = open to the air'),
+        field('Mesh', select(fl.quality, [['coarse', 'Coarse (fastest)'], ['medium', 'Medium'], ['fine', 'Fine (most accurate)']], (v) => F((q) => { q.quality = v; }))),
+        el('details', { class: 'sim-adv sim-expert', open: !!ui.advFluidExpert, ontoggle: (e) => { ui.advFluidExpert = e.target.open; } }, el('summary', {}, 'Expert'),
+          field('Turbulence model', select(fl.turbulence || 'auto', [['auto', 'Automatic (laminar below Re 2300)'], ['kOmegaSST', 'k-ω SST'], ['kEpsilon', 'k-ε'], ['realizableKE', 'Realizable k-ε'], ['laminar', 'Laminar']],
+            (v) => F((q) => { q.turbulence = v === 'auto' ? null : v; }))),
+          field('Turbulence intensity (%)', num(fl.intensity ?? 5, (v) => F((q) => { q.intensity = v; }), { min: 0.01, step: 0.5 })),
+          field('Iterations', num(fl.iterations || '', (v) => F((q) => { q.iterations = v > 0 ? Math.round(v) : null; }), { min: 0, step: 100 }), 'Blank = from the mesh setting'),
+          field('Converged at residual', num(fl.convergence ?? 1e-4, (v) => F((q) => { q.convergence = v; }), { min: 1e-8, step: 1e-5 })),
+          field('Wall refinement level', num(fl.surface_level?.[0] ?? 1, (v) => F((q) => { q.surface_level = [Math.max(0, Math.round(v)), Math.max(0, Math.round(v))]; }), { min: 0, max: 5, step: 1 }), 'Extra splitting of cells at the walls'),
+          field('Boundary layers', num(fl.layers || 0, (v) => F((q) => { q.layers = Math.max(0, Math.round(v)); }), { min: 0, max: 10, step: 1 })),
+          field('Density (kg/m³)', num(fl.rho || '', (v) => F((q) => { q.rho = v > 0 ? v : null; }), { min: 0 }), 'Blank = the chosen fluid'),
+          field('Kinematic viscosity (m²/s)', num(fl.nu || '', (v) => F((q) => { q.nu = v > 0 ? v : null; }), { min: 0 }), 'Blank = the chosen fluid'),
+          field('Time', select(fl.time || 'steady', [['steady', 'Steady (settled flow)'], ['transient', 'Over time (start-up, pulsing)']], (v) => F((q) => { q.time = v; }))),
+          (fl.time === 'transient') ? field('Flow time (s)', num(fl.end_time || '', (v) => F((q) => { q.end_time = v > 0 ? v : null; }), { min: 0 }), 'Blank = long enough for the fluid to pass through about 5 times') : '',
+          field('3D flow kept for viewing', select(fl.flow_detail || 'medium', [['low', 'Low (smallest file)'], ['medium', 'Medium'], ['high', 'High (sharpest streamlines)']], (v) => F((q) => { q.flow_detail = v; }))))));
+    if (!catalog?.tools?.openfoam) body.append(el('div', { class: 'sim-warn' }, catalog?.tools?.openfoamNote || 'OpenFOAM was not found on this computer, so flow inside uses a rough straight-pipe estimate.'));
+  } else if (t.kind === 'fluid') {
+    const fl = t.fluid;
+    const F = (fn) => set((x) => fn(x.fluid));
     body.append(el('div', { class: 'sim-sec' }, el('span', { class: 'step' }, '1'), 'Flow'),
       field('Fluid', select(fl.medium, (catalog?.fluids || []).map((f) => [f.id, f.name]), (v) => F((q) => { q.medium = v; }))),
       field('Speed', el('div', { class: 'sim-unit' }, num(fl.speed, (v) => F((q) => { q.speed = v; }), { min: 0, step: 1 }), el('span', {}, 'm/s'),
@@ -485,10 +551,14 @@ export function renderSimPanel(t, p) {
       el('div', { class: 'sim-live' }, ...liveRows(job)),
       job.series?.residuals ? residualChart(job.series) : '',
       job.series?.forces?.drag?.length > 2 ? historyChart({ x: job.series.forces.drag.map((q) => q[0]), drag: job.series.forces.drag.map((q) => q[1]), lift: job.series.forces.lift.map((q) => q[1]) }) : '',
+      job.series?.flow?.pressure_drop?.length > 2 ? historyChart({ x: job.series.flow.pressure_drop.map((q) => q[0]), drag: job.series.flow.pressure_drop.map((q) => q[1]),
+        lift: job.series.flow.flow_rate.map((q) => q[1]), labels: ['pressure drop (Pa)', 'flow rate (L/min)'] }) : '',
       el('button', { class: 'btn', onclick: () => cancelRun(t) }, 'Cancel')));
   } else {
-    const need = t.kind === 'structural' && (!t.loads.some((L) => L.type === 'fixed' && !L.suppressed) ? 'Add a Fixed support'
-      : !t.loads.some((L) => L.type !== 'fixed' && !L.suppressed) ? 'Add a Force, Pressure or Gravity' : null);
+    const ins = t.kind === 'fluid' && t.fluid.internal;
+    const need = t.kind === 'structural' ? (!t.loads.some((L) => L.type === 'fixed' && !L.suppressed) ? 'Add a Fixed support'
+      : !t.loads.some((L) => L.type !== 'fixed' && !L.suppressed) ? 'Add a Force, Pressure or Gravity' : null)
+      : ins ? (!ins.inlets?.length ? 'Pick the inlet face' : !ins.outlets?.length ? 'Pick the outlet face' : null) : null;
     body.append(el('button', { class: 'btn primary sim-run', disabled: !!need, title: need || '', onclick: () => runSim(t) },
       el('span', { html: icons.simRun }), r ? 'Run again' : 'Run simulation'));
     if (need) body.append(el('div', { class: 'sim-note center' }, need + ' to run.'));
@@ -513,6 +583,27 @@ export function renderSimPanel(t, p) {
         statRow('Mesh', `${(s.nodes || 0).toLocaleString()} nodes · ${(s.elements || 0).toLocaleString()} elements`),
         statRow('Solve time', `${s.time} s`),
         s.approximate ? el('div', { class: 'sim-warn' }, 'Preview engine: approximate picture only. Run Strata with FreeCAD for a real analysis.') : ''));
+    } else if (s.internal) {
+      const dp = s.pressure_drop;
+      body.append(el('div', { class: 'sim-summary' },
+        el('div', { class: 'fos good' }, el('span', {}, 'Pressure drop'), el('b', {}, dp == null ? '—' : `${fmt(dp, 3)} Pa`)),
+        dp != null ? el('div', { class: 'sim-note' }, `${fmt(dp / 100, 3)} mbar · ${fmt(dp / 6894.76, 3)} psi from inlet to outlet`) : '',
+        s.flow_rate_lpm != null ? statRow('Flow rate', `${fmt(s.flow_rate_lpm, 3)} L/min`) : statRow('Flow rate (set)', `${fmt(s.set_flow_rate_lpm, 3)} L/min`),
+        statRow('Inlet speed', `${fmt(s.speed, 3)} m/s`),
+        s.outlet_speed != null ? statRow('Outlet speed (mean)', `${fmt(s.outlet_speed, 3)} m/s`) : '',
+        s.max_wall_speed != null ? statRow('Fastest near the walls', `${fmt(s.max_wall_speed, 3)} m/s`) : '',
+        statRow('Reynolds number', `${fmt(s.reynolds, 0)} (${s.flow_regime})`),
+        s.hydraulic_diameter_mm != null ? statRow('Passage size (hydraulic Ø)', `${fmt(s.hydraulic_diameter_mm, 2)} mm`) : '',
+        s.loss_coefficient != null ? statRow('Loss coefficient K', fmt(s.loss_coefficient, 3)) : '',
+        s.pumping_power != null ? statRow('Pumping power', `${fmt(s.pumping_power, 3)} W`) : '',
+        s.mass_balance_error != null ? statRow('In/out mismatch', `${fmt(s.mass_balance_error * 100, 2)} %`) : '',
+        s.cells ? statRow('Cells', s.cells.toLocaleString()) : '', s.iterations ? statRow('Iterations', String(s.iterations)) : '',
+        statRow('Solve time', `${s.time} s`),
+        s.approximate ? el('div', { class: 'sim-warn' }, r.result.note || 'Preview: approximate only.') : ''));
+      if (r.result.history) body.append(historyChart(r.result.history));
+      if (r.result.flow && ui.showResults) body.append(flowControls(t));
+      if (r.result.case) body.append(el('div', { class: 'sim-row' },
+        el('button', { class: 'btn', title: 'Open the OpenFOAM case folder (open case.foam in ParaView for any other view)', onclick: () => api(`/api/sim/open_folder?job=${encodeURIComponent(jobs[t.id]?.id || '')}&doc=${encodeURIComponent(app.docName)}&tab=${t.id}`, {}).catch((e) => toast(e.message)) }, 'Open case folder')));
     } else {
       body.append(el('div', { class: 'sim-summary' },
         ...(s.rotor ? [statRow('Thrust', `${fmt(s.rotor.thrust, 3)} N`), statRow('Torque', `${fmt(s.rotor.torque * 1000, 1)} N·mm`),
@@ -547,6 +638,8 @@ function liveRows(job) {
   if (L.cells) rows.push(['Cells', L.cells.toLocaleString()]);
   if (L.iteration) rows.push(['Iteration', `${L.iteration}`]);
   if (L.drag != null) rows.push(['Drag (live)', `${fmt(L.drag, 3)} N`]);
+  if (L.pressure_drop != null) rows.push(['Pressure drop (live)', `${fmt(L.pressure_drop, 3)} Pa`]);
+  if (L.flow_rate_lpm != null) rows.push(['Flow rate (live)', `${fmt(L.flow_rate_lpm, 3)} L/min`]);
   return rows.map(([k, v]) => statRow(k, v));
 }
 
@@ -559,7 +652,14 @@ function historyChart(h) {
   const lo = Math.min(...all), hi = Math.max(...all), x0 = xs[0], x1 = xs[xs.length - 1] || 1;
   const path = (vals) => vals.map((v, i) => `${i ? 'L' : 'M'}${((xs[i] - x0) / ((x1 - x0) || 1) * W).toFixed(1)},${(H - (v - lo) / ((hi - lo) || 1) * H).toFixed(1)}`).join('');
   const lines = series.map(([k, c]) => `<path d="${path(h[k])}" fill="none" stroke="${c}" stroke-width="1.3"/>`).join('');
-  const legend = series.map(([k, c]) => `<span style="color:${c}">${k} ${fmt(h[k][h[k].length - 1], 3)} N</span>`).join(' ');
+  const name = (k) => (h.labels ? h.labels[k === 'drag' ? 0 : 1] : k);
+  const legend = series.map(([k, c]) => `<span style="color:${c}">${name(k)} ${fmt(h[k][h[k].length - 1], 3)}${h.labels ? '' : ' N'}</span>`).join(' ');
+  if (h.labels) {
+    // two different units: scale each line on its own
+    const own = (k) => { const v = h[k], a = Math.min(...v), b = Math.max(...v); return v.map((x, i) => `${i ? 'L' : 'M'}${((xs[i] - x0) / ((x1 - x0) || 1) * W).toFixed(1)},${(H - 4 - (x - a) / ((b - a) || 1) * (H - 8)).toFixed(1)}`).join(''); };
+    const l2 = series.map(([k, c]) => `<path d="${own(k)}" fill="none" stroke="${c}" stroke-width="1.3"/>`).join('');
+    return el('div', { class: 'sim-chart', html: `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}">${l2}</svg><div class="leg">Over ${h.unit === 's' ? 'time' : 'iterations'}: ${legend}</div>` });
+  }
   return el('div', { class: 'sim-chart', html: `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}">${lines}</svg><div class="leg">Forces over ${h.unit === 's' ? 'time' : 'iterations'}: ${legend}</div>` });
 }
 
@@ -769,6 +869,56 @@ export function openLoadDialog(t, type, index = -1) {
       if (ref?.kind !== 'face') return;
       const i = L.faces.findIndex((f) => f.key === ref.key);
       if (i >= 0) L.faces.splice(i, 1); else L.faces.push(stripRef(ref));
+      paint(); highlight();
+    },
+  };
+  app.selection = [];
+  app.emit('selection');
+  refreshSimViewport(t);
+  highlight();
+}
+
+// pick the inlet or outlet faces for flow inside
+export function openOpeningDialog(t, role) {
+  closeSimDialog();
+  const meta = OPENING[role];
+  const faces = clone(t.fluid.internal?.[role + 's'] || []);
+  const host = document.getElementById('dialogHost');
+  host.innerHTML = '';
+  const box = el('div', { class: 'selbox active' });
+  const paint = () => {
+    box.innerHTML = '';
+    if (!faces.length) box.append(el('div', { class: 'ph' }, role === 'inlet' ? 'Click the face where the fluid goes in' : 'Click the face where the fluid comes out'));
+    faces.forEach((f, i) => box.append(el('div', { class: 'item' }, f.label || 'Face',
+      el('span', { class: 'x', html: icons.xs, onclick: (e) => { e.stopPropagation(); faces.splice(i, 1); paint(); highlight(); } }))));
+  };
+  const highlight = () => {
+    vp.hoverFilter = ['face'];
+    vp.extraHighlight = new Set(faces.map((f) => f.key));
+    vp.applyHighlight();
+  };
+  const ok = () => {
+    commit(() => { const x = tabById(t.id); x.fluid.internal[role + 's'] = faces; }, { regen: false });
+    closeSimDialog();
+  };
+  const root = el('div', { class: 'fdialog' },
+    el('div', { class: 'fd-head' }, el('span', { class: 'ico', html: icons.simPressure }), el('div', { class: 'fd-title' }, meta.label),
+      el('button', { class: 'fd-btn ok', title: 'Accept (Enter)', html: icons.check, onclick: ok }),
+      el('button', { class: 'fd-btn cancel', title: 'Cancel (Esc)', html: icons.x, onclick: () => closeSimDialog() })),
+    el('div', { class: 'fd-body' }, el('div', {}, el('div', { class: 'selbox-label' }, 'Faces'), box),
+      el('div', { class: 'fd-note' }, role === 'inlet'
+        ? 'For a tube, click its end face (the ring). Several faces are fine if fluid goes in at several places.'
+        : 'Click the end face where the fluid leaves. Every opening of the part must be an inlet or an outlet.')));
+  host.append(root);
+  paint();
+  app.simDialog = {
+    ok, cancel: () => closeSimDialog(),
+    acceptPick(hit) {
+      if (!hit) return;
+      const ref = worldFaceRef(hit, t);
+      if (ref?.kind !== 'face') return;
+      const i = faces.findIndex((f) => f.key === ref.key);
+      if (i >= 0) faces.splice(i, 1); else faces.push(stripRef(ref));
       paint(); highlight();
     },
   };

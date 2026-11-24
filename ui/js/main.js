@@ -5,7 +5,8 @@ import { activeDialog, editFeature, FeatureDialog, refFromHit, startFeature } fr
 import { deleteFeatures, instanceMenu, partMenu, renderPanel } from './featurePanel.js';
 import { enterSketch, exitSketch, frameFromRef, migrateSketch, setDatumLookup, sketch, sketchState, sketchTool, toEngineEntities } from './sketch.js';
 import { renderToolbar, showSKey } from './toolbar.js';
-import { bindShortcuts, SHORTCUT_HELP } from './shortcuts.js';
+import { bindShortcuts } from './shortcuts.js';
+import { openHelp, closeHelp, helpOpen } from './help.js';
 import { initViewCube } from './viewcube.js';
 import { vp } from './viewport.js';
 import { icons } from './icons.js';
@@ -327,6 +328,7 @@ function run(action, e) {
       return true;
     }
     case 'escape':
+      if (helpOpen()) { closeHelp(); return true; }
       if (sketch.active?.tool) { sketchTool(sketch.active.tool); return true; }
       if (sketch.active?.selected.size) { sketch.active.selected.clear(); sketchTool('__redraw'); return true; }
       if (sketch.active) return true; // like modern CAD, Esc never throws away a sketch; use the red X
@@ -344,7 +346,7 @@ function run(action, e) {
       showSKey(m.x, m.y, mode(), (id) => run(id));
       return true;
     }
-    case 'help': showHelp(); return true;
+    case 'help': if (helpOpen()) closeHelp(); else openHelp(); return true;
     case 'save': scheduleSave.flush(); toast('Saved'); return true;
     case 'toggle.planes': {
       const hp = t.hiddenPlanes || {};
@@ -390,15 +392,6 @@ function contexts() {
 }
 
 // ------------------------------------------------------------ top bar
-function showHelp() {
-  const tbl = el('table', { class: 'kbd-table' });
-  for (const [group, rows] of SHORTCUT_HELP) {
-    tbl.append(el('tr', { class: 'h' }, el('td', { colspan: 2 }, group)));
-    for (const [a, k] of rows) tbl.append(el('tr', {}, el('td', {}, a), el('td', {}, k)));
-  }
-  modal('Keyboard and mouse', tbl);
-}
-
 async function docMenu(e) {
   const r = e.currentTarget.getBoundingClientRect();
   let docs = [];
@@ -491,7 +484,7 @@ function setupTopbar() {
   document.getElementById('viewMenuBtn').innerHTML = icons.caret;
   document.getElementById('versionsBtn').innerHTML = icons.versions + '<span>Versions</span>';
   document.getElementById('docMenuBtn').addEventListener('click', docMenu);
-  document.getElementById('helpBtn').addEventListener('click', showHelp);
+  document.getElementById('helpBtn').addEventListener('click', () => (helpOpen() ? closeHelp() : openHelp()));
   document.getElementById('versionsBtn').addEventListener('click', toggleVersions);
   document.getElementById('addTabBtn').addEventListener('click', addTabMenu);
   document.getElementById('tabListBtn').addEventListener('click', (e) => {

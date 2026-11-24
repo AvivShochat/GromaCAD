@@ -280,6 +280,15 @@ function seeds(g, st, slice) {
     }
     return pts;
   }
+  if ((st.seed === 'part' || st.seed === 'inlet' || !st.seed) && g.flow.internal) {
+    // flow inside: start just inside the inlet(s), spread over the opening
+    const cand = inletCells(g);
+    if (cand.length) {
+      const stride = cand.length / n;
+      for (let s = 0; s < n && s * stride < cand.length; s++) pts.push(cand[Math.floor(s * stride + stride * 0.37) % cand.length]);
+      return pts;
+    }
+  }
   if (st.seed === 'part' || !st.seed) {
     // grid points just outside the part (a neighbour is inside it), spread evenly; traced both ways
     const near = nearPart(g);
@@ -316,6 +325,25 @@ function seeds(g, st, slice) {
     pts.push(P);
   }
   return pts;
+}
+
+function inletCells(g) {
+  if (g._inlet) return g._inlet;
+  const out = [];
+  const ops = (g.flow.openings || []).filter((o) => o.role === 'inlet');
+  for (let i = 0; i < g.nx; i++) for (let j = 0; j < g.ny; j++) for (let k = 0; k < g.nz; k++) {
+    if (Number.isNaN(g.U[3 * g.idx(i, j, k)])) continue;
+    const P = [g.o[0] + i * g.h, g.o[1] + j * g.h, g.o[2] + k * g.h];
+    for (const o of ops) {
+      const v = [P[0] - o.c[0], P[1] - o.c[1], P[2] - o.c[2]];
+      const t = v[0] * o.n[0] + v[1] * o.n[1] + v[2] * o.n[2];
+      if (t < 0 || t > 2.5 * g.h) continue;
+      const r2 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2] - t * t;
+      if (r2 <= o.r * o.r) { out.push(P); break; }
+    }
+  }
+  g._inlet = out;
+  return out;
 }
 
 function nearPart(g0) {

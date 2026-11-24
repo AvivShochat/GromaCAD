@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.17 — 2026-11-24
+- **Flow inside a part** (pipes, hoses, ducts, nozzles, manifolds). In a Flow simulation choose
+  "Inside the part", pick the inlet and outlet end faces, and set a speed or flow rate.
+  - For a hollow part, Strata closes the openings with lids and takes the fluid inside. A solid
+    modelled as the fluid works too.
+  - Results: pressure drop (Pa, mbar, psi), flow rate, inlet and outlet speed, Reynolds number and
+    flow regime (laminar or turbulent is chosen automatically), loss coefficient K, pumping power
+    and an in/out check.
+  - You see the walls coloured by pressure, speed or shear, and slices and streamlines inside
+    (streamlines start at the inlet). The part turns see-through.
+  - Checked on a straight tube against the textbook pressure drop for laminar flow that is still
+    developing: within about 10 %.
+  - AI agents: new set_flow_openings tool.
+- **Help guides**: the ? button opens step-by-step how-to guides beside the model: getting around,
+  first part, bent tube (sweep), strength, airflow around, flow inside, reading flow results, expert
+  flow settings and AI agents. Each simulation also has a "How to set this up" link.
+- The "Airflow" simulation type is now called "Flow" (air or water, around or inside).
+
 ## v0.16 — 2026-11-23
 - Airflow results look much better:
   - The part shows its results on its own smooth shape, not the jagged CFD mesh surface.

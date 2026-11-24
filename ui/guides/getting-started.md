@@ -1,0 +1,28 @@
+# Getting around Strata
+
+A Strata **document** holds everything for one project: the parts, how they fit together and the simulations. It saves itself as you work.
+
+## The window
+
+- **Document menu** (☰, top left): create, rename or open documents, make a version, connect an AI agent.
+- **Toolbar**: the tools for the tab you are on. Type in **Search tools…** (top right) to find any tool by name.
+- **Left panel**: the list of features in a Part Studio, or the settings of a simulation.
+- **Tabs** at the bottom: **Part Studio** (where parts are modelled), **Assembly** (parts put together) and **Simulation** tabs. Use **+** to add a tab.
+
+## Moving the view
+
+| Do this | To |
+|---|---|
+| Right drag | Rotate |
+| Middle drag, or Ctrl + right drag | Pan |
+| Scroll wheel | Zoom |
+| **F** | Zoom to fit |
+| Click a face of the view cube | Look straight at that side |
+| **N** | Look straight at the sketch or face |
+
+## Undo, versions
+
+- **Ctrl+Z / Ctrl+Y** undo and redo.
+- **Versions** (top right) shows the saved versions of the document. **Create version…** in the document menu saves a named snapshot you can go back to.
+
+> Tip: press **?** any time for all keyboard shortcuts, or open this help with the **?** button.

@@ -1283,6 +1283,42 @@ def t_add_load(host, a):
     return {"simulation": sim_t["name"], "loads": [{"type": x["type"], "value": x.get("value"), "faces": len(x.get("faces") or [])} for x in sim_t["loads"]]}
 
 
+@tool("set_flow_openings", "Flow inside a part (pipes, ducts, nozzles, manifolds): switch a fluid simulation to flow inside and set where "
+      "the fluid enters and leaves. Pick the end faces of a hollow part (ring faces: Strata closes the holes with lids and fills the "
+      "inside) or faces of a solid that is the fluid volume. Every opening must be an inlet or an outlet; all other faces are walls. "
+      "inlet_speed in m/s or flow_rate in L/min (total over the inlet faces), outlet_pressure in Pa gauge (default 0 = open to the air). "
+      "Results: pressure drop, flow rate, Reynolds number, loss coefficient, and the 3D flow inside.",
+      {"simulation": SIM, "part": PART, "inlet_faces": FACES, "outlet_faces": FACES,
+       "inlet_speed": {"type": "number"}, "flow_rate": {"type": "number", "description": "L/min (instead of inlet_speed)"},
+       "outlet_pressure": {"type": "number"}, "instance": {"type": "string"},
+       "around": {"type": "boolean", "description": "true: switch back to flow around the part"}}, [])
+def t_set_openings(host, a):
+    s = Session(host, a)
+    sim_t = find_sim(s, a.get("simulation"))
+    if sim_t.get("kind") != "fluid":
+        raise AgentError("This is a structural simulation; create one with kind 'fluid'")
+    fl = sim_t.setdefault("fluid", {})
+    if a.get("around"):
+        fl["internal"] = None
+        s.save()
+        return {"simulation": sim_t["name"], "mode": "around"}
+    ins = fl.get("internal") or {"inlets": [], "outlets": [], "inlet": "speed", "speed": 1, "flow_rate": None, "outlet_pressure": 0}
+    if a.get("inlet_faces") is not None:
+        ins["inlets"] = sim_face_refs(host, s, sim_t, a.get("part"), a["inlet_faces"], a.get("instance"))
+    if a.get("outlet_faces") is not None:
+        ins["outlets"] = sim_face_refs(host, s, sim_t, a.get("part"), a["outlet_faces"], a.get("instance"))
+    if a.get("flow_rate") is not None:
+        ins["inlet"], ins["flow_rate"] = "flow_rate", float(a["flow_rate"])
+    if a.get("inlet_speed") is not None:
+        ins["inlet"], ins["speed"] = "speed", float(a["inlet_speed"])
+    if a.get("outlet_pressure") is not None:
+        ins["outlet_pressure"] = float(a["outlet_pressure"])
+    fl["internal"] = ins
+    s.save()
+    return {"simulation": sim_t["name"], "mode": "inside", "inlets": len(ins["inlets"]), "outlets": len(ins["outlets"]),
+            "inlet": ins["inlet"], "speed": ins.get("speed"), "flow_rate_lpm": ins.get("flow_rate"), "outlet_pressure": ins.get("outlet_pressure")}
+
+
 @tool("update_simulation", "Change simulation settings, e.g. {'material': 'PETG'}, {'print': {'infill': 40}}, {'fluid': {'speed': 25}}, {'mesh': 'fine'}, or {'loads': []} to clear loads.",
       {"simulation": SIM, "changes": {"type": "object"}}, ["changes"])
 def t_update_sim(host, a):
@@ -2242,7 +2278,9 @@ def t_simres(host, a):
                 st["air_speed"] = {"min": round(min(sp), 4), "max": round(max(sp), 4), "mean": round(sum(sp) / len(sp), 4), "unit": "m/s"}
             st["flow_grid"] = {"dims": res["flow"]["dims"], "spacing_mm": res["flow"]["h"]}
         if res.get("history"):
-            st["history_last"] = {"drag": res["history"]["drag"][-1], "lift": res["history"]["lift"][-1], "unit": res["history"]["unit"]}
+            hh = res["history"]
+            st["history_last"] = ({hh["labels"][0]: hh["drag"][-1], hh["labels"][1]: hh["lift"][-1], "unit": hh["unit"]} if hh.get("labels")
+                                  else {"drag": hh["drag"][-1], "lift": hh["lift"][-1], "unit": hh["unit"]})
         if res.get("slice") and res["slice"].get("fields", {}).get("speed"):
             sp = res["slice"]["fields"]["speed"]
             st["slice_speed"] = {"min": round(min(sp), 4), "max": round(max(sp), 4), "mean": round(sum(sp) / len(sp), 4), "unit": "m/s"}

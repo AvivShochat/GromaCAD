@@ -172,6 +172,7 @@ class Viewport {
   // res: {verts, tris, disp, fields}; opts: {field, scale, min, max, colormap: 'rainbow'|'fos', ghost}
   setSimResult(res, opts = {}) {
     this.clearGroup(this.sim);
+    this.unghostParts();
     if (!res) { this.parts.visible = true; this.requestRender(); return; }
     const n = res.verts.length / 3;
     const pos = new Float32Array(res.verts.length);
@@ -195,6 +196,9 @@ class Viewport {
     const mesh = new THREE.Mesh(geo, opts.plain
       ? new THREE.MeshPhongMaterial({ color: 0xd5d9de, shininess: 12, specular: 0x111111, side: THREE.DoubleSide })
       : new THREE.MeshPhongMaterial({ map: simTexture(), shininess: 12, specular: 0x111111, side: THREE.DoubleSide }));
+    if (opts.opacity != null && opts.opacity < 1) {    // flow inside: see the slice and streamlines through the coloured walls
+      mesh.material.transparent = true; mesh.material.opacity = opts.opacity; mesh.material.depthWrite = false;
+    }
     mesh.userData = { kind: 'simResult' };
     this.sim.add(mesh);
     if (opts.ghost && sc) {   // undeformed outline
@@ -223,9 +227,30 @@ class Viewport {
       this.sim.add(sm);
       if (sl.field) this.simSlice = { mesh: sm, vals: sl.fields[sl.field] };
     } else this.simSlice = null;
-    this.parts.visible = false;
+    this.parts.visible = !!opts.partsGhost;
+    if (opts.partsGhost) this.ghostParts();     // flow inside: the part stays as a see-through shell around the coloured fluid
     this.simMesh = { mesh, vals, n, res, scale: sc };
     this.requestRender();
+  }
+
+  ghostParts() {
+    this._ghosted = [];
+    this.parts.traverse((o) => {
+      if (!o.material || o.userData?.ghostSaved) return;
+      const m = o.material;
+      o.userData.ghostSaved = { transparent: m.transparent, opacity: m.opacity, depthWrite: m.depthWrite };
+      m.transparent = true; m.opacity = o.isMesh ? 0.12 : 0.25; m.depthWrite = false;
+      this._ghosted.push(o);
+    });
+  }
+
+  unghostParts() {
+    for (const o of this._ghosted || []) {
+      const g = o.userData.ghostSaved;
+      if (g && o.material) Object.assign(o.material, g);
+      delete o.userData.ghostSaved;
+    }
+    this._ghosted = [];
   }
 
   // value of the shown field under the cursor (for the probe readout)

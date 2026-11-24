@@ -1,0 +1,11 @@
+[
+  {"id": "getting-started", "group": "Basics", "title": "Getting around Strata", "summary": "Documents, tabs, moving the view, undo and versions."},
+  {"id": "first-part", "group": "Basics", "title": "Make your first part", "summary": "Sketch a shape, dimension it and extrude it."},
+  {"id": "tube-sweep", "group": "Modelling", "title": "Make a bent tube (sweep)", "summary": "Sweep a ring along a path to make a pipe or duct."},
+  {"id": "strength", "group": "Simulation", "title": "Will it break? Strength simulation", "summary": "Fix faces, add forces, read the safety factor."},
+  {"id": "airflow-around", "group": "Simulation", "title": "Airflow around a part", "summary": "Wind-tunnel simulation: drag, lift and the flow around the part."},
+  {"id": "flow-inside", "group": "Simulation", "title": "Flow inside a tube or duct", "summary": "Pick the inlet and outlet, get pressure drop and flow rate."},
+  {"id": "flow-results", "group": "Simulation", "title": "Looking at flow results", "summary": "Slices, arrows, streamlines and wake shapes, and what they mean."},
+  {"id": "flow-expert", "group": "Simulation", "title": "Flow settings for experts", "summary": "Mesh, turbulence, unsteady flow, raw OpenFOAM entries, ParaView."},
+  {"id": "ai-agents", "group": "More", "title": "Let an AI work in Strata", "summary": "Connect Claude or another AI agent to model and simulate for you."}
+]

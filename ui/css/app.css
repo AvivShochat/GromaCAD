@@ -346,3 +346,37 @@ body.rebuilding #viewport::after { content: ""; position: absolute; left: 0; rig
 
 .sim-field .seg.mini { flex: 1; }
 #simLegend .legend-entry .legend-body { height: 84px; }
+/* flow inside: mode switch and opening pickers */
+.seg.sim-mode { margin: 2px 0 10px; }
+.seg.sim-mode button { height: 28px; font-size: 12px; }
+.sim-open { display: flex; align-items: center; gap: 6px; }
+.sim-open .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.sim-open .muted { color: var(--text-faint); }
+.sim-open .btn.small { margin-left: auto; height: 22px; padding: 0 8px; font-size: 11.5px; }
+/* help panel: how-to guides beside the model */
+#helpPanel { position: fixed; top: 40px; right: 0; bottom: 30px; width: 380px; max-width: 92vw; background: #fff; border-left: 1px solid var(--border);
+  box-shadow: -6px 0 18px rgba(0,0,0,0.08); z-index: 60; display: flex; flex-direction: column; transform: translateX(105%); transition: transform 0.18s ease; }
+#helpPanel.open { transform: none; }
+#helpPanel .hp-head { display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+#helpPanel .hp-title { flex: 1; font-weight: 600; font-size: 14px; }
+#helpPanel .hp-btn { border: 0; background: none; font-size: 18px; width: 28px; height: 28px; border-radius: 4px; cursor: pointer; color: var(--text-muted, #555); }
+#helpPanel .hp-btn:hover { background: var(--bg-hover); }
+#helpPanel .hp-body { flex: 1; overflow: auto; padding: 8px 14px 24px; font-size: 13px; line-height: 1.5; }
+#helpPanel .hp-group { margin: 14px 0 4px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-faint, #888); }
+#helpPanel .hp-item { display: block; width: 100%; text-align: left; border: 1px solid var(--border); background: #fff; border-radius: 5px; padding: 8px 10px; margin: 5px 0; cursor: pointer; }
+#helpPanel .hp-item:hover { border-color: var(--accent, #2f6fd6); background: #f5f8fe; }
+#helpPanel .hp-item b { display: block; font-size: 13px; }
+#helpPanel .hp-item span { color: var(--text-muted, #666); font-size: 12px; }
+#helpPanel .hp-doc h2 { font-size: 14px; margin: 16px 0 6px; }
+#helpPanel .hp-doc h3 { font-size: 13px; margin: 12px 0 4px; }
+#helpPanel .hp-doc ol, #helpPanel .hp-doc ul { padding-left: 20px; margin: 6px 0; }
+#helpPanel .hp-doc li { margin: 3px 0; }
+#helpPanel .hp-doc code { background: #f1f3f5; padding: 0 3px; border-radius: 3px; }
+#helpPanel .hp-doc table { border-collapse: collapse; width: 100%; margin: 8px 0; font-size: 12px; }
+#helpPanel .hp-doc th, #helpPanel .hp-doc td { border: 1px solid var(--border); padding: 4px 6px; text-align: left; vertical-align: top; }
+#helpPanel .hp-doc th { background: #f6f7f9; }
+#helpPanel .hp-doc .tip { background: #eef5ff; border-left: 3px solid var(--accent, #2f6fd6); padding: 6px 9px; margin: 10px 0; border-radius: 0 4px 4px 0; }
+#helpPanel .hp-doc img { max-width: 100%; border: 1px solid var(--border); border-radius: 4px; }
+#helpPanel .hp-doc a { color: var(--accent, #2f6fd6); }
+.sim-howto { display: block; margin: -2px 0 8px; font-size: 12px; color: var(--accent, #2f6fd6); cursor: pointer; background: none; border: 0; padding: 0; text-align: left; }
+.sim-howto:hover { text-decoration: underline; }

@@ -74,7 +74,7 @@ with sync_playwright() as p:
     pg.screenshot(path=os.path.join(OUT, "06_fos.png"))
     print("progress seen:", seen_progress)
     # fluid study on the same part (preview engine without OpenFOAM)
-    pg.locator('.sim-seg .seg', has_text='Airflow').click()
+    pg.locator('.sim-seg .seg', has_text='Flow').click()
     pg.wait_for_timeout(500)
     pg.screenshot(path=os.path.join(OUT, "07_fluid_setup.png"))
     pg.locator(".sim-run").click()

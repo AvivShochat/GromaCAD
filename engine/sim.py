@@ -1690,10 +1690,13 @@ def _fluid(job, engine, req, inst=None):
     if not shapes:
         raise RuntimeError("No parts to simulate")
     solid = shapes[0] if len(shapes) == 1 else shapes[0].fuse(shapes[1:]).removeSplitter()
-    m = solid.copy()
-    m.scale(0.001)                                   # OpenFOAM works in metres
+    internal = fl.get("internal") or None
     case = workdir("cfd")
     os.makedirs(os.path.join(case, "constant", "triSurface"), exist_ok=True)
+    if internal:
+        return _fluid_inside(job, req, fl, solid, case, inst)
+    m = solid.copy()
+    m.scale(0.001)                                   # OpenFOAM works in metres
     mesh = MeshPart.meshFromShape(Shape=m, LinearDeflection=max(m.BoundBox.DiagonalLength / 800.0, 1e-5), AngularDeflection=0.25)
     mesh.write(os.path.join(case, "constant", "triSurface", "part.stl"))
     bbm = m.BoundBox
@@ -1823,6 +1826,135 @@ def _fluid(job, engine, req, inst=None):
     return out
 
 
+def _fluid_inside(job, req, fl, solid, case, inst):
+    """Flow inside a part (pipe, duct, manifold): fluid volume from the picked openings, then simpleFoam/pimpleFoam."""
+    ins = fl.get("internal") or {}
+    job.step("Finding the air inside the part", 0.03)
+    fluid, openings = fluid_volume(solid, ins.get("inlets"), ins.get("outlets"))
+    groups = fluid_regions(fluid, openings)
+    if not groups["inlet"] or not groups["outlet"]:
+        raise RuntimeError("Could not match the inlet and outlet to the fluid volume. Pick the end faces again.")
+    job.say("Fluid volume: %.0f mm3, %d inlet and %d outlet face(s)" % (fluid.Volume, len(groups["inlet"]), len(groups["outlet"])))
+    write_region_stl(os.path.join(case, "constant", "triSurface", "fluid.stl"), groups, fluid)
+    iters = int(fl.get("iterations") or {"coarse": 300, "medium": 500, "fine": 900}.get(fl.get("quality", "medium"), 500))
+    info = internal_case(case, fluid, groups, fl, iters, bool(fl.get("turbulence")))
+    job.say("Inlet %.4g m/s (%.4g L/min), passage %.2f mm across, Reynolds number %.0f: %s flow (%s)" % (
+        info["U"], info["Q"] * 60000, info["Dh"] * 1000, info["Re"],
+        "laminar" if info["Re"] < 2300 else "turbulent", info["model"]))
+    job.live.update(folder=case, openfoam=inst.get("version"), engine=inst["kind"])
+    foam = Foam(job, inst, case)
+    job.step("Background mesh (blockMesh)", 0.05)
+    foam.run("blockMesh")
+    job.step("Meshing the inside of the part (snappyHexMesh)", 0.08)
+
+    def snappy(line):
+        m2 = re.search(r"Snapped mesh : cells:(\d+)", line) or re.search(r"Mesh .*cells:(\d+)", line)
+        if m2:
+            job.live["cells"] = int(m2.group(1))
+        if "Morph iteration" in line or "Snapping" in line:
+            job.stage = "Snapping mesh to the walls"
+            job.progress = max(job.progress, 0.22)
+    foam.run("snappyHexMesh", ["-overwrite"], snappy)
+    transient = info["transient"]
+    app = "pimpleFoam" if transient else "simpleFoam"
+    endt = float(info["end_time"])
+    job.step(("Solving flow over time (pimpleFoam, %.3g s of flow)" % endt) if transient else ("Solving flow (simpleFoam, up to %d iterations)" % iters), 0.27)
+    job.series["residuals"] = {}
+    job.series["flow"] = {"pressure_drop": [], "flow_rate": []}
+    state = {"it": 0, "t": 0.0, "dp_hist": []}
+    rho = info["rho"]
+
+    def solver(line):
+        if 'Could not load "' in line:
+            state["libfail"] = True
+        m2 = re.match(r"^Time = ([0-9.eE+-]+)s?\s*$", line.strip())
+        if m2:
+            try:
+                tv = float(m2.group(1))
+            except ValueError:
+                return
+            state["it"] += 1
+            state["t"] = tv
+            job.live["iteration"] = state["it"]
+            if transient:
+                job.live["flow_time"] = round(tv, 6)
+            job.progress = max(job.progress, 0.27 + 0.66 * min(1.0, tv / endt))
+            return
+        m2 = re.search(r"Solving for (\w+), Initial residual = ([0-9.eE+-]+)", line)
+        if m2 and state["it"]:
+            name = m2.group(1)
+            if name in ("Uy", "Uz"):
+                return
+            name = "U" if name == "Ux" else name
+            sr = job.series["residuals"].setdefault(name, [])
+            if not sr or sr[-1][0] != state["it"]:
+                sr.append([state["it"], float(m2.group(2))])
+                if len(sr) > 400:
+                    del sr[::2]
+            return
+        m2 = re.search(r"(areaAverage|sum)\((inlet|outlet)\) of (p|phi) = ([-+0-9.eE]+)", line)
+        if m2 and state["it"]:
+            v = float(m2.group(4))
+            key = {"p": "p_", "phi": "q_"}[m2.group(3)] + ("in" if m2.group(2) == "inlet" else "out")
+            state[key] = v
+            if key == "q_out" and state.get("p_in") is not None and state.get("p_out") is not None:
+                x = round(state["t"], 6) if transient else state["it"]
+                dp = (state["p_in"] - state["p_out"]) * rho
+                ql = abs(v) * 60000
+                job.live["pressure_drop"] = round(dp, 4)
+                job.live["flow_rate_lpm"] = round(ql, 5)
+                hs = state["dp_hist"]
+                if not hs or hs[-1][0] != x:
+                    hs.append([x, round(dp, 5), round(ql, 6)])
+                    if len(hs) > 600:
+                        del hs[::2]
+                    for k_, val in (("pressure_drop", dp), ("flow_rate", ql)):
+                        ser = job.series["flow"][k_]
+                        ser.append([x, round(val, 6)])
+                        if len(ser) > 400:
+                            del ser[::2]
+            return
+        if "SIMPLE solution converged" in line:
+            job.say("Converged at iteration %d" % state["it"])
+    foam.run(app, [], solver)
+    post = foam
+    if state.get("libfail") and inst["kind"] == "native":
+        winst = find_wsl_openfoam()
+        if winst:
+            mark_native_unusable(inst, "the Windows OpenFOAM build could not load its force and field libraries")
+        _FOAM_CACHE.update(t=0, v=None)
+        if winst:
+            job.say("The Windows OpenFOAM build could not load its field libraries; finishing the results with OpenFOAM in WSL (next runs use WSL)")
+            post = Foam(job, winst, case)
+            job.step("Pressure drop, flow rate and wall shear (OpenFOAM in WSL)", 0.93)
+            post.run(app, ["-postProcess", "-latestTime"], solver)
+    job.step("Collecting the 3D flow for viewing", 0.94)
+    flow = None
+    try:
+        post.run("postProcess", ["-func", "writeCellCentres", "-latestTime"])
+        post.run("postProcess", ["-func", "writeCellVolumes", "-latestTime"])
+        flow = flow_grid(case, info, FLOW_GRID.get(info.get("detail") or "medium", FLOW_GRID["medium"]))
+        if flow:
+            job.say("3D flow kept on a %d x %d x %d grid (%.2f mm spacing)" % (tuple(flow["dims"]) + (flow["h"],)))
+    except FoamBlocked:
+        raise
+    except Exception as e:
+        traceback.print_exc()
+        job.say("Could not keep the 3D flow for viewing (%s); surface results only" % e)
+    job.step("Reading results", 0.97)
+    out = internal_results(job, case, info, state)
+    try:
+        remap_surface(out, fluid)
+    except Exception:
+        traceback.print_exc()
+    if flow:
+        out["flow"] = flow
+    s_ = out["summary"]
+    if s_.get("pressure_drop") is not None:
+        job.say("Pressure drop %.4g Pa at %.4g L/min" % (s_["pressure_drop"], s_.get("flow_rate_lpm") or info["Q"] * 60000))
+    return out
+
+
 def remap_surface(out, solid, k=4):
     """Show the surface results on the part's own smooth shape instead of the CFD mesh surface
     (snapped to the part, but jagged where cells are coarse): each display vertex takes an
@@ -1938,16 +2070,24 @@ def flow_grid(case, info, target):
     if info.get("rot"):
         L = max(L, 2 * info["rot"]["radius"])
     d = info["d"]
-    lo = np.array(bb[:3]) - 0.6 * L
-    hi = np.array(bb[3:]) + 0.6 * L
+    internal = bool(info.get("internal"))
+    if internal:
+        pad = 0.02 * L + 2 * float(info.get("cs") or 0)
+        lo = np.array(bb[:3]) - pad
+        hi = np.array(bb[3:]) + pad
+    else:
+        lo = np.array(bb[:3]) - 0.6 * L
+        hi = np.array(bb[3:]) + 0.6 * L
     for k in range(3):                         # more room downstream for the wake
+        if internal:
+            break
         if d[k] > 0.3:
             hi[k] += 1.8 * L * d[k]
         elif d[k] < -0.3:
             lo[k] += 1.8 * L * d[k]
     vals = [U[:, 0], U[:, 1], U[:, 2], P] + ([K] if K is not None else [])
     tris = None
-    stl = os.path.join(case, "constant", "triSurface", "part.stl")
+    stl = os.path.join(case, "constant", "triSurface", "fluid.stl" if internal else "part.stl")
     if os.path.exists(stl):
         try:
             tris = read_stl(stl)
@@ -1961,7 +2101,11 @@ def flow_grid(case, info, target):
             fields["k"] = enc(grid[4])
         return {"origin": [round(float(v) * 1000, 4) for v in (o + h / 2)], "h": round(h * 1000, 5), "dims": [int(v) for v in dims],
                 "fields": fields}
-    out = pack(*resample_cells(C, size, vals, lo, hi, target, tris))
+    out = pack(*resample_cells(C, size, vals, lo, hi, target, tris, invert=internal))
+    if internal:
+        out.update({"order": "x,y,z (z fastest)", "Uinf": info["U"], "dir": [float(v) for v in info["d"]], "rho": info["rho"],
+                    "part_bb": [round(float(v) * 1000, 4) for v in info["bb"]], "internal": True, "openings": info.get("openings")})
+        return out
     # a finer grid close to the part, so thin parts (tubes, blades) show their flow in detail
     thick = float(info.get("thick") or 0) or 0.1 * L
     m_ = max(0.12 * L, 3.0 * thick)
@@ -1981,7 +2125,7 @@ def flow_grid(case, info, target):
     return out
 
 
-def resample_cells(C, size, vals, lo, hi, target, tris):
+def resample_cells(C, size, vals, lo, hi, target, tris, invert=False):
     """Average cell values onto a regular grid over [lo, hi] (about `target` points). Cells bigger than a grid
     step fill every grid point they cover; points no cell reached are filled from their neighbours; points
     inside the part are NaN. Returns (grid (nfields, N), o, h, dims)."""
@@ -2027,6 +2171,8 @@ def resample_cells(C, size, vals, lo, hi, target, tris):
     if tris is not None:
         try:
             solidmask = inside_mask(tris, o, h, dims).reshape(-1)
+            if invert:                           # flow inside: everything outside the fluid volume is "solid"
+                solidmask = ~solidmask
         except Exception:
             traceback.print_exc()
     valid = (cnt > 0) & ~solidmask
@@ -2278,6 +2424,496 @@ def fluid_results(job, case, info, solid):
     return out
 
 
+# --------------------------------------------------------------------------- flow inside (pipes, ducts, manifolds)
+def find_shape_face(shape, ref):
+    """The face of `shape` a UI face reference (centre c, normal n, mm) points at."""
+    c, n = ref.get("c"), ref.get("n")
+    if c is None:
+        return None
+    diag = shape.BoundBox.DiagonalLength
+    best, bd = None, 1e18
+    for f in shape.Faces:
+        try:
+            fc = f.CenterOfMass
+            d = vlen(vsub([fc.x, fc.y, fc.z], c))
+            if n is not None and f.Surface.TypeId == "Part::GeomPlane":
+                u0, v0, u1, v1 = f.ParameterRange
+                nn = f.normalAt((u0 + u1) / 2, (v0 + v1) / 2)
+                if abs(vdot([nn.x, nn.y, nn.z], unit(n))) < 0.7:
+                    d += diag
+        except Exception:
+            continue
+        if d < bd:
+            bd, best = d, f
+    return best if best is not None and bd < diag * 0.05 + 1e-6 else None
+
+
+def outward_normal(solid, face):
+    """Unit normal of a planar face pointing out of `solid`."""
+    import FreeCAD
+    u0, v0, u1, v1 = face.ParameterRange
+    nn = face.normalAt((u0 + u1) / 2, (v0 + v1) / 2)
+    if face.Orientation == "Reversed":
+        nn = nn * -1
+    c = face.CenterOfMass
+    eps = max(solid.BoundBox.DiagonalLength * 1e-4, 1e-4)
+    if solid.isInside(c + nn * eps, eps * 0.1, False):
+        nn = nn * -1
+    return [nn.x, nn.y, nn.z]
+
+
+def fluid_volume(solid, inlet_refs, outlet_refs):
+    """The air inside a part, with its openings. Two cases, like other CFD tools:
+    - the picked faces are rings (the ends of a hollow tube or duct): close each hole with a lid and take
+      the space enclosed by the part and the lids (flow volume extraction);
+    - the picked faces are plain faces: the part itself is the fluid volume someone modelled.
+    Returns (fluid solid, [(role, lid face), ...]) in mm."""
+    import Part
+    picked = []
+    for role, refs in (("inlet", inlet_refs), ("outlet", outlet_refs)):
+        for r in refs or []:
+            f = find_shape_face(solid, r)
+            if f is None:
+                raise RuntimeError("Could not find the %s face you picked on the part. Pick it again." % role)
+            picked.append((role, f))
+    if not any(r == "inlet" for r, _ in picked) or not any(r == "outlet" for r, _ in picked):
+        raise RuntimeError("Flow inside needs at least one inlet face and one outlet face.")
+    hollow = [len(f.Wires) > 1 for _, f in picked]
+    if not any(hollow):
+        return solid, picked
+    if not all(hollow):
+        raise RuntimeError("Pick either the ring-shaped end faces of a hollow part, or the faces of a solid that is the fluid itself, not a mix.")
+    lids = []
+    for role, f in picked:
+        outer = f.OuterWire
+        for w in f.Wires:
+            if w.isSame(outer):
+                continue
+            try:
+                lids.append((role, Part.Face(w)))
+            except Exception:
+                raise RuntimeError("The opening in the %s face is not flat, so Strata cannot close it with a lid." % role)
+    bb = solid.BoundBox
+    m = bb.DiagonalLength * 0.1
+    box = Part.makeBox(bb.XLength + 2 * m, bb.YLength + 2 * m, bb.ZLength + 2 * m)
+    box.translate(bb.Center.sub(box.BoundBox.Center))
+    void = box.cut(solid)
+    pieces = void.generalFuse([f for _, f in lids])[0]
+    bx = box.BoundBox
+    tol = m * 0.5
+    inner = [s for s in pieces.Solids
+             if s.BoundBox.XMin > bx.XMin + tol and s.BoundBox.YMin > bx.YMin + tol and s.BoundBox.ZMin > bx.ZMin + tol
+             and s.BoundBox.XMax < bx.XMax - tol and s.BoundBox.YMax < bx.YMax - tol and s.BoundBox.ZMax < bx.ZMax - tol]
+    if not inner:
+        raise RuntimeError("The openings you picked don't close off the inside of the part. Pick every opening as an inlet or outlet.")
+    fluid = inner[0] if len(inner) == 1 else inner[0].fuse(inner[1:]).removeSplitter()
+    if len(inner) > 1:
+        # several closed pockets: keep the ones touching a lid
+        keep = [s for s in inner if any(s.distToShape(l)[0] < 1e-6 * bb.DiagonalLength + 1e-6 for _, l in lids)]
+        fluid = keep[0] if len(keep) == 1 else (keep[0].fuse(keep[1:]).removeSplitter() if keep else fluid)
+    return fluid, lids
+
+
+def fluid_regions(fluid, openings):
+    """Split the fluid volume's faces into inlet / outlet / walls (openings: [(role, face)])."""
+    diag = fluid.BoundBox.DiagonalLength
+    groups = {"inlet": [], "outlet": [], "walls": []}
+    for f in fluid.Faces:
+        role = "walls"
+        if f.Surface.TypeId == "Part::GeomPlane":
+            fc = f.CenterOfMass
+            for r, o in openings:
+                oc = o.CenterOfMass
+                if (fc - oc).Length < diag * 1e-3 and abs(f.Area - o.Area) < 0.02 * o.Area + 1e-9:
+                    role = r
+                    break
+        groups[role].append(f)
+    return groups
+
+
+def write_region_stl(path, groups, fluid, scale=0.001):
+    """ASCII STL with one solid per region (snappyHexMesh turns each into a patch). The fluid is meshed as one
+    closed surface (so the regions share their seams), then each triangle goes to the region of its face."""
+    import MeshPart
+    diag = fluid.BoundBox.DiagonalLength
+    mesh = MeshPart.meshFromShape(Shape=fluid, LinearDeflection=max(diag / 800.0, 1e-3), AngularDeflection=0.2, Segments=True)
+    pts = mesh.Topology[0]
+    facets = mesh.Topology[1]
+    role_of = {}
+    for name, faces in groups.items():
+        for f in faces:
+            for k, g in enumerate(fluid.Faces):
+                if g.isSame(f):
+                    role_of[k] = name
+    seg_role = {}
+    nseg = mesh.countSegments()
+    for k in range(nseg):
+        seg_role[k] = role_of.get(k, "walls") if nseg == len(fluid.Faces) else "walls"
+    tri_role = ["walls"] * len(facets)
+    for k in range(nseg):
+        for t in mesh.getSegment(k):
+            tri_role[t] = seg_role[k]
+    if nseg != len(fluid.Faces):
+        # no per-face segments: give triangles to the nearest inlet/outlet face by centre
+        for t, tri in enumerate(facets):
+            c = [sum(pts[v][q] for v in tri) / 3.0 for q in range(3)]
+            for name in ("inlet", "outlet"):
+                for f in groups[name]:
+                    import FreeCAD
+                    if f.distToShape(Part_vertex(FreeCAD.Vector(*c)))[0] < diag * 1e-4:
+                        tri_role[t] = name
+    with open(path, "w", newline="\n") as fh:
+        for name in groups:
+            fh.write("solid %s\n" % name)
+            for t, tri in enumerate(facets):
+                if tri_role[t] != name:
+                    continue
+                a, b, c = (pts[v] for v in tri)
+                fh.write(" facet normal 0 0 0\n  outer loop\n")
+                for q in (a, b, c):
+                    fh.write("   vertex %.9g %.9g %.9g\n" % (q[0] * scale, q[1] * scale, q[2] * scale))
+                fh.write("  endloop\n endfacet\n")
+            fh.write("endsolid %s\n" % name)
+
+
+def Part_vertex(v):
+    import Part
+    return Part.Vertex(v)
+
+
+def internal_case(case, fluid, groups, fl, iters, turb_given):
+    """Write a flow-inside case. fluid: the fluid solid (mm)."""
+    fl = fluid_settings(fl)
+    ins = fl.get("internal") or {}
+    medium = dict(FLUIDS.get(fl["medium"], FLUIDS["air"]))
+    if fl.get("rho"):
+        medium["rho"] = float(fl["rho"])
+    if fl.get("nu"):
+        medium["nu"] = float(fl["nu"])
+    rho, nu = medium["rho"], medium["nu"]
+    V = fluid.Volume * 1e-9                      # m3
+    A = fluid.Area * 1e-6                        # m2
+    Dv = 4 * V / max(A, 1e-18)                   # passage size from the whole volume (sets the cell size)
+    A_in = sum(f.Area for f in groups["inlet"]) * 1e-6
+    A_out = sum(f.Area for f in groups["outlet"]) * 1e-6
+    P_in = sum(f.Length for f in groups["inlet"]) * 1e-3
+    Dh = 4 * A_in / P_in if P_in > 0 else Dv     # hydraulic diameter at the inlet (pipe: its bore)
+    if ins.get("inlet") == "flow_rate" and ins.get("flow_rate"):
+        Q = float(ins["flow_rate"]) / 60000.0    # L/min -> m3/s
+        U = Q / max(A_in, 1e-18)
+    else:
+        U = float(ins.get("speed") or fl.get("speed") or 1.0)
+        Q = U * A_in
+    Re = U * Dh / nu
+    model = str(fl["turbulence"])
+    if not turb_given:
+        model = "laminar" if Re < 2300 else "kOmegaSST"
+    laminar = model == "laminar"
+    # cells: about 12 across the passage (coarse 8, fine 18), within a cell budget
+    per, budget = {"coarse": (8, 60000), "medium": (12, 180000), "fine": (18, 500000)}.get(fl["quality"], (12, 180000))
+    cs = max(min(Dh, Dv) / per, (V / budget) ** (1 / 3.0))
+    h0 = 2 * cs
+    bb = fluid.BoundBox
+    lo = [bb.XMin * 1e-3 - 2 * h0, bb.YMin * 1e-3 - 2 * h0, bb.ZMin * 1e-3 - 2 * h0]
+    hi = [bb.XMax * 1e-3 + 2 * h0, bb.YMax * 1e-3 + 2 * h0, bb.ZMax * 1e-3 + 2 * h0]
+    n = [max(3, int(math.ceil((hi[i] - lo[i]) / h0))) for i in range(3)]
+    Vx = [[lo[0], lo[1], lo[2]], [hi[0], lo[1], lo[2]], [hi[0], hi[1], lo[2]], [lo[0], hi[1], lo[2]],
+          [lo[0], lo[1], hi[2]], [hi[0], lo[1], hi[2]], [hi[0], hi[1], hi[2]], [lo[0], hi[1], hi[2]]]
+    foam_file(case, "system/blockMeshDict", "dictionary",
+              "scale 1;\nvertices\n(\n%s);\nblocks\n(\n    hex (0 1 2 3 4 5 6 7) (%d %d %d) simpleGrading (1 1 1)\n);\n"
+              "boundary\n(\n    box { type patch; faces ((0 4 7 3) (1 2 6 5) (0 1 5 4) (3 7 6 2) (0 3 2 1) (4 5 6 7)); }\n);\n"
+              % ("".join("    %s\n" % vec(v) for v in Vx), n[0], n[1], n[2]))
+    # a point inside the fluid: just inside the first inlet
+    f0 = groups["inlet"][0]
+    nout = outward_normal(fluid, f0)
+    c0 = f0.CenterOfMass
+    inside = None
+    for k in (2.0, 1.0, 0.5, 4.0):
+        p = [c0.x - nout[0] * cs * 1000 * k, c0.y - nout[1] * cs * 1000 * k, c0.z - nout[2] * cs * 1000 * k]
+        import FreeCAD
+        if fluid.isInside(FreeCAD.Vector(*p), 1e-6, False):
+            inside = [v * 1e-3 + 1.37e-7 for v in p]
+            break
+    if inside is None:
+        raise RuntimeError("The passage at the inlet is too thin to mesh. Use a finer quality.")
+    lvl = int(fl["surface_level"][0]) if fl.get("surface_level") else 1
+    nl = int(fl.get("layers") or 0)
+    pinfo = "inlet { level (%d %d); patchInfo { type patch; } } outlet { level (%d %d); patchInfo { type patch; } } walls { level (%d %d); patchInfo { type wall; } }" % ((lvl,) * 6)
+    foam_file(case, "system/snappyHexMeshDict", "dictionary", """castellatedMesh true;
+snap true;
+addLayers %s;
+geometry
+{
+    fluid.stl { type triSurfaceMesh; name fluid; regions { inlet { name inlet; } outlet { name outlet; } walls { name walls; } } }
+}
+castellatedMeshControls
+{
+    maxLocalCells 3000000;
+    maxGlobalCells 8000000;
+    minRefinementCells 10;
+    maxLoadUnbalance 0.10;
+    nCellsBetweenLevels 3;
+    features ();
+    refinementSurfaces { fluid { level (%d %d); regions { %s } } }
+    resolveFeatureAngle 30;
+    refinementRegions { fluid { mode inside; levels ((1E15 %d)); } }
+    locationInMesh %s;
+    allowFreeStandingZoneFaces true;
+}
+snapControls
+{
+    nSmoothPatch 3;
+    tolerance 2.0;
+    nSolveIter 50;
+    nRelaxIter 5;
+    nFeatureSnapIter 10;
+    implicitFeatureSnap true;
+    explicitFeatureSnap false;
+    multiRegionFeatureSnap false;
+}
+addLayersControls
+{
+    relativeSizes true; layers { walls { nSurfaceLayers %d; } } expansionRatio 1.2; finalLayerThickness 0.4; minThickness 0.1;
+    nGrow 0; featureAngle 120; nRelaxIter 3; nSmoothSurfaceNormals 1; nSmoothNormals 3; nSmoothThickness 10;
+    maxFaceThicknessRatio 0.5; maxThicknessToMedialRatio 0.3; minMedialAxisAngle 90; nBufferCellsNoExtrude 0; nLayerIter 50;
+}
+meshQualityControls
+{
+    maxNonOrtho 65; maxBoundarySkewness 20; maxInternalSkewness 4; maxConcave 80; minVol 1e-30; minTetQuality 1e-30;
+    minArea -1; minTwist 0.02; minDeterminant 0.001; minFaceWeight 0.05; minVolRatio 0.01; minTriangleTwist -1;
+    nSmoothScale 4; errorReduction 0.75;
+}
+mergeTolerance 1e-6;
+""" % ("true" if nl > 0 else "false", lvl, lvl, pinfo, lvl, vec(inside), nl))
+    p_out = float(ins.get("outlet_pressure") or 0.0) / rho      # kinematic
+    I = max(float(fl["intensity"]), 0.01) / 100.0
+    I = I if fl.get("intensity") != FLUID_DEFAULTS["intensity"] else 0.05
+    ls = 0.07 * Dh
+    k = 1.5 * (max(U, 0.01) * I) ** 2
+    om = math.sqrt(k) / (0.09 ** 0.25 * ls)
+    eps = 0.09 ** 0.75 * k ** 1.5 / ls
+    foam_file(case, "0/U", "volVectorField", "dimensions [0 1 -1 0 0 0 0];\ninternalField uniform (0 0 0);\nboundaryField\n{\n"
+              "    inlet { type flowRateInletVelocity; volumetricFlowRate constant %.9g; extrapolateProfile false; value uniform (0 0 0); }\n"
+              "    outlet { type inletOutlet; inletValue uniform (0 0 0); value uniform (0 0 0); }\n"
+              "    walls { type noSlip; }\n}\n" % Q)
+    foam_file(case, "0/p", "volScalarField", "dimensions [0 2 -2 0 0 0 0];\ninternalField uniform %.9g;\nboundaryField\n{\n"
+              "    inlet { type zeroGradient; }\n    outlet { type fixedValue; value uniform %.9g; }\n    walls { type zeroGradient; }\n}\n" % (p_out, p_out))
+    for fname, val, wall, dims in (("k", k, "kqRWallFunction", "[0 2 -2 0 0 0 0]"), ("omega", om, "omegaWallFunction", "[0 0 -1 0 0 0 0]"),
+                                   ("epsilon", eps, "epsilonWallFunction", "[0 2 -3 0 0 0 0]")):
+        foam_file(case, "0/" + fname, "volScalarField", "dimensions %s;\ninternalField uniform %.6g;\nboundaryField\n{\n"
+                  "    inlet { type fixedValue; value uniform %.6g; }\n    outlet { type inletOutlet; inletValue uniform %.6g; value uniform %.6g; }\n"
+                  "    walls { type %s; value uniform %.6g; }\n}\n" % (dims, val, val, val, val, wall, val))
+    nutw = "nutUSpaldingWallFunction" if model == "kOmegaSST" else "nutkWallFunction"
+    foam_file(case, "0/nut", "volScalarField", "dimensions [0 2 -1 0 0 0 0];\ninternalField uniform 0;\nboundaryField\n{\n"
+              "    inlet { type calculated; value uniform 0; }\n    outlet { type calculated; value uniform 0; }\n"
+              "    walls { type %s; value uniform 0; }\n}\n" % nutw)
+    foam_file(case, "constant/transportProperties", "dictionary", "transportModel Newtonian;\nnu %.6g;\n" % nu)
+    if laminar:
+        foam_file(case, "constant/turbulenceProperties", "dictionary", "simulationType laminar;\n")
+        foam_file(case, "constant/momentumTransport", "dictionary", "simulationType laminar;\n")
+    else:
+        foam_file(case, "constant/turbulenceProperties", "dictionary", "simulationType RAS;\nRAS { RASModel %s; turbulence on; printCoeffs off; }\n" % model)
+        foam_file(case, "constant/momentumTransport", "dictionary", "simulationType RAS;\nRAS { model %s; turbulence on; printCoeffs off; }\n" % model)
+    transient = fl.get("time") == "transient"
+    Lpath = bb.DiagonalLength * 1e-3
+    if transient:
+        end_time = float(fl.get("end_time") or 5.0 * Lpath / max(U, 1e-3))
+        dt0 = 0.2 * cs / max(U, 1e-3)
+        timing = ("application pimpleFoam;\nstartFrom latestTime;\nstartTime 0;\nstopAt endTime;\nendTime %.6g;\ndeltaT %.6g;\n"
+                  "adjustTimeStep yes;\nmaxCo %.4g;\nmaxDeltaT %.6g;\nwriteControl adjustableRunTime;\nwriteInterval %.6g;\npurgeWrite 1;\n"
+                  % (end_time, dt0, float(fl.get("max_courant") or 1.0), end_time / 50.0, end_time))
+    else:
+        end_time = iters
+        timing = ("application simpleFoam;\nstartFrom latestTime;\nstartTime 0;\nstopAt endTime;\nendTime %d;\ndeltaT 1;\n"
+                  "writeControl timeStep;\nwriteInterval %d;\npurgeWrite 1;\n" % (iters, iters))
+    sfv = lambda name, patch, op, fields: """    %s
+    {
+        type surfaceFieldValue;
+        libs (fieldFunctionObjects);
+        regionType patch;
+        name %s;
+        operation %s;
+        fields (%s);
+        writeFields false;
+        writeControl timeStep;
+        writeInterval 1;
+        log true;
+    }
+""" % (name, patch, op, fields)
+    yplus = "" if laminar else "    yPlus { type yPlus; libs (fieldFunctionObjects); writeControl writeTime; log false; }\n"
+    foam_file(case, "system/controlDict", "dictionary", timing + """writeFormat ascii;
+writePrecision 7;
+timeFormat general;
+runTimeModifiable false;
+functions
+{
+%s%s%s%s    wallShearStress { type wallShearStress; libs (fieldFunctionObjects); patches (walls); writeControl writeTime; log false; }
+%s    surfaces
+    {
+        type surfaces;
+        libs (sampling);
+        writeControl onEnd;
+        surfaceFormat vtk;
+        formatOptions { vtk { legacy true; format ascii; } }
+        fields (p U wallShearStress%s);
+        interpolationScheme cellPoint;
+        surfaces
+        {
+            partSurface { type patch; patches (walls inlet outlet); interpolate true; }
+        }
+    }
+}
+""" % (sfv("inletP", "inlet", "areaAverage", "p"), sfv("outletP", "outlet", "areaAverage", "p"),
+       sfv("inletQ", "inlet", "sum", "phi"), sfv("outletQ", "outlet", "sum", "phi"), yplus, "" if laminar else " yPlus"))
+    foam_file(case, "system/fvSchemes", "dictionary", ("ddtSchemes { default Euler; }\n" if transient else "ddtSchemes { default steadyState; }\n") + """
+gradSchemes { default Gauss linear; grad(U) cellLimited Gauss linear 1; }
+divSchemes
+{
+    default none;
+    div(phi,U) %sGauss linearUpwindV grad(U);
+    div(phi,k) %sGauss upwind;
+    div(phi,omega) %sGauss upwind;
+    div(phi,epsilon) %sGauss upwind;
+    div((nuEff*dev2(T(grad(U))))) Gauss linear;
+}
+laplacianSchemes { default Gauss linear limited corrected 0.5; }
+interpolationSchemes { default linear; }
+snGradSchemes { default limited corrected 0.5; }
+wallDist { method meshWave; }
+""" % (("",) * 4 if transient else ("bounded ",) * 4))
+    conv = float(fl["convergence"])
+    if transient:
+        foam_file(case, "system/fvSolution", "dictionary", """solvers
+{
+    p { solver GAMG; smoother GaussSeidel; tolerance 1e-6; relTol 0.05; }
+    pFinal { $p; relTol 0; }
+    "(U|k|omega|epsilon)" { solver smoothSolver; smoother symGaussSeidel; tolerance 1e-7; relTol 0.1; }
+    "(U|k|omega|epsilon)Final" { $U; relTol 0; }
+}
+PIMPLE { nOuterCorrectors 2; nCorrectors 2; nNonOrthogonalCorrectors 0; momentumPredictor yes; }
+relaxationFactors { equations { ".*" 1; } }
+""")
+    else:
+        foam_file(case, "system/fvSolution", "dictionary", """solvers
+{
+    p { solver GAMG; smoother GaussSeidel; tolerance 1e-7; relTol 0.05; }
+    "(U|k|omega|epsilon)" { solver smoothSolver; smoother symGaussSeidel; tolerance 1e-8; relTol 0.1; }
+}
+SIMPLE
+{
+    nNonOrthogonalCorrectors 0;
+    consistent yes;
+    residualControl { p %.3g; U %.3g; "(k|omega|epsilon)" %.3g; }
+}
+relaxationFactors { equations { U 0.9; ".*" 0.7; } fields { p 0.9; } }
+""" % (conv, conv / 10, conv / 10))
+    files = {"controlDict": "system/controlDict", "fvSchemes": "system/fvSchemes", "fvSolution": "system/fvSolution",
+             "snappyHexMeshDict": "system/snappyHexMeshDict", "transportProperties": "constant/transportProperties",
+             "blockMeshDict": "system/blockMeshDict"}
+    for key, txt in (fl.get("custom") or {}).items():
+        if txt and str(txt).strip() and key in files:
+            with open(os.path.join(case, files[key]), "a", newline="\n") as fh:
+                fh.write("\n// ---- entries added in Strata (expert settings)\n%s\n" % txt)
+    open(os.path.join(case, "case.foam"), "w").close()
+    d_in = [-v for v in outward_normal(fluid, groups["inlet"][0])]
+    bbm = [bb.XMin * 1e-3, bb.YMin * 1e-3, bb.ZMin * 1e-3, bb.XMax * 1e-3, bb.YMax * 1e-3, bb.ZMax * 1e-3]
+    openings = []
+    for role in ("inlet", "outlet"):
+        for f in groups[role]:
+            c = f.CenterOfMass
+            nrm = outward_normal(fluid, f)
+            openings.append({"role": role, "c": [round(c.x, 4), round(c.y, 4), round(c.z, 4)],
+                             "n": [round(-v if role == "inlet" else v, 5) for v in nrm],
+                             "r": round(math.sqrt(f.Area / math.pi) * 1.2, 4), "area": round(f.Area, 4)})
+    return {"internal": True, "U": U, "Q": Q, "d": d_in, "lift": [0, 0, 1], "side": [0, 1, 0], "rho": rho, "nu": nu, "L": Lpath,
+            "ax": 0, "rot": None, "transient": transient, "end_time": end_time, "bb": bbm, "detail": fl.get("flow_detail", "medium"),
+            "Dh": Dh, "Re": Re, "model": model, "A_in": A_in, "A_out": A_out, "p_out": p_out * rho, "cs": cs, "openings": openings,
+            "thick": Dh, "cofr": [(bbm[i] + bbm[i + 3]) / 2 for i in range(3)], "ref_area": None, "ref_length": None}
+
+
+def internal_results(job, case, info, state):
+    """Flow-inside results: pressure drop, flow rate, speeds; surface fields on the walls and openings."""
+    import glob
+    vtks = glob.glob(os.path.join(case, "postProcessing", "surfaces", "*", "*.vtk"))
+    part_files = [f for f in vtks if os.path.basename(f).startswith("partSurface")]
+    rho = info["rho"]
+    out = {"kind": "fluid", "verts": [], "tris": [], "disp": None, "fields": {}, "slice": None, "internal": True}
+    lastdir = max((os.path.dirname(f) for f in part_files), key=lambda d_: float(os.path.basename(d_) or 0)) if part_files else None
+    q = 0.5 * info["U"] ** 2
+    for pf in sorted(f for f in part_files if os.path.dirname(f) == lastdir):
+        pts, polys, fields = read_vtk_legacy(pf)
+        if not out["verts"]:
+            out["verts"] = [round(v * 1000.0, 4) for v in pts]
+            out["tris"] = [i for t in polys for i in t]
+        elif len(pts) != len(out["verts"]):
+            continue
+        p = point_field(pts, polys, fields, "p", 1)
+        if p and "pressure" not in out["fields"]:
+            out["fields"]["pressure"] = [round(v * rho, 3) for v in p[1]]
+            if q > 0:
+                out["fields"]["cp"] = [round((v - info["p_out"] / rho) / q, 4) for v in p[1]]
+        u = point_field(pts, polys, fields, "U", 3)
+        if u and "speed" not in out["fields"]:
+            vv = u[1]
+            out["fields"]["speed"] = [round(math.sqrt(vv[3 * i] ** 2 + vv[3 * i + 1] ** 2 + vv[3 * i + 2] ** 2), 4) for i in range(len(vv) // 3)]
+        w = point_field(pts, polys, fields, "wallShearStress", 3)
+        if w and "shear" not in out["fields"]:
+            vv = w[1]
+            out["fields"]["shear"] = [round(math.sqrt(vv[3 * i] ** 2 + vv[3 * i + 1] ** 2 + vv[3 * i + 2] ** 2) * rho, 5) for i in range(len(vv) // 3)]
+        y = point_field(pts, polys, fields, "yPlus", 1)
+        if y and "yplus" not in out["fields"]:
+            out["fields"]["yplus"] = [round(v, 3) for v in y[1]]
+
+    def last_value(name):
+        for path in sorted(glob.glob(os.path.join(case, "postProcessing", name, "*", "*.dat"))):
+            with open(path) as fh:
+                rows = [l for l in fh if l.strip() and not l.startswith("#")]
+            if rows:
+                nums = re.findall(r"[-+0-9.eE]+", rows[-1])
+                if len(nums) >= 2:
+                    return float(nums[1]), rows
+        return None, []
+    pin, rows_in = last_value("inletP")
+    pout, rows_out = last_value("outletP")
+    qin, _ = last_value("inletQ")
+    qout, _ = last_value("outletQ")
+    pin = state.get("p_in") if pin is None else pin
+    pout = state.get("p_out") if pout is None else pout
+    qout = state.get("q_out") if qout is None else qout
+    s = {"internal": True, "speed": round(info["U"], 5), "cells": job.live.get("cells"), "iterations": job.live.get("iteration"),
+         "time": round(time.time() - job.t0, 1), "hydraulic_diameter_mm": round(info["Dh"] * 1000, 3), "reynolds": round(info["Re"], 1),
+         "flow_regime": "laminar" if info["Re"] < 2300 else ("transitional" if info["Re"] < 4000 else "turbulent"),
+         "turbulence_model": info["model"], "inlet_area_mm2": round(info["A_in"] * 1e6, 3), "outlet_area_mm2": round(info["A_out"] * 1e6, 3),
+         "set_flow_rate_lpm": round(info["Q"] * 60000, 5)}
+    if pin is not None and pout is not None:
+        dp = (pin - pout) * rho
+        s.update({"pressure_drop": round(dp, 4), "inlet_pressure": round(pin * rho, 4), "outlet_pressure": round(pout * rho, 4)})
+        s["loss_coefficient"] = round(dp / (0.5 * rho * info["U"] ** 2), 4) if info["U"] > 0 else None
+        s["pumping_power"] = round(dp * info["Q"], 6)
+    if qout is not None:
+        s["flow_rate_lpm"] = round(abs(qout) * 60000, 5)
+        s["outlet_speed"] = round(abs(qout) / max(info["A_out"], 1e-18), 5)
+    if qin is not None and qout is not None and abs(qin) > 0:
+        s["mass_balance_error"] = round(abs(abs(qout) - abs(qin)) / abs(qin), 5)
+    if out["fields"].get("speed"):
+        s["max_wall_speed"] = max(out["fields"]["speed"])
+    if out["fields"].get("pressure"):
+        s["maxPressure"] = max(out["fields"]["pressure"])
+        s["minPressure"] = min(out["fields"]["pressure"])
+    if info.get("transient"):
+        s["flowTime"] = info.get("end_time")
+    hist = state.get("dp_hist") or []
+    if hist:
+        out["history"] = {"x": [h_[0] for h_ in hist], "drag": [h_[1] for h_ in hist], "lift": [h_[2] for h_ in hist],
+                          "unit": "s" if info.get("transient") else "iteration", "labels": ["pressure drop (Pa)", "flow rate (L/min)"]}
+    out["summary"] = s
+    out["openings"] = info.get("openings")
+    if not out["verts"]:
+        raise RuntimeError("OpenFOAM finished but wrote no surface results (see %s)" % case)
+    out["case"] = case
+    return out
+
+
 def mock_flow_grid(lo, hi, d, U, rho):
     """Preview engine: potential flow around an ellipsoid the size of the part, with a wake."""
     import base64
@@ -2318,6 +2954,49 @@ def mock_flow_grid(lo, hi, d, U, rho):
             "part_bb": list(lo) + list(hi)}
 
 
+def internal_mock(job, fl, parts):
+    """Preview of flow inside: a straight-pipe estimate (Darcy-Weisbach) and a pressure falling from inlet to outlet."""
+    ins = fl.get("internal") or {}
+    if not ins.get("inlets") or not ins.get("outlets"):
+        raise RuntimeError("Flow inside needs at least one inlet face and one outlet face.")
+    medium = FLUIDS.get(fl.get("medium", "air"), FLUIDS["air"])
+    rho, nu = medium["rho"], medium["nu"]
+    verts, tris = [], []
+    for p in parts:
+        base = len(verts) // 3
+        verts.extend(p["verts"]); tris.extend(i + base for i in p["idx"])
+    c_in, c_out = ins["inlets"][0]["c"], ins["outlets"][0]["c"]
+    Lp = max(vlen(vsub(c_out, c_in)), 1e-6) / 1000.0
+    xs = [verts[3 * i:3 * i + 3] for i in range(len(verts) // 3)]
+    lo = [min(p[k] for p in xs) for k in range(3)]
+    hi = [max(p[k] for p in xs) for k in range(3)]
+    D = max(sorted(hi[k] - lo[k] for k in range(3))[0] * 0.6, 1e-3) / 1000.0
+    A = math.pi * D * D / 4
+    if ins.get("inlet") == "flow_rate" and ins.get("flow_rate"):
+        Q = float(ins["flow_rate"]) / 60000.0
+        U = Q / A
+    else:
+        U = float(ins.get("speed") or 1.0)
+        Q = U * A
+    Re = U * D / nu
+    f = 64 / max(Re, 1e-9) if Re < 2300 else 0.316 / Re ** 0.25
+    dp = f * Lp / D * 0.5 * rho * U * U
+    dirv = unit(vsub(c_out, c_in))
+    span = max(vdot(vsub(c_out, c_in), dirv), 1e-9)
+    pres = [round(dp * (1 - min(1, max(0, vdot(vsub(p, c_in), dirv) / span))), 4) for p in xs]
+    time.sleep(0.5)
+    job.step("Preview result ready", 0.95)
+    s = {"internal": True, "speed": round(U, 5), "pressure_drop": round(dp, 4), "flow_rate_lpm": round(Q * 60000, 5),
+         "set_flow_rate_lpm": round(Q * 60000, 5), "reynolds": round(Re, 1), "hydraulic_diameter_mm": round(D * 1000, 3),
+         "flow_regime": "laminar" if Re < 2300 else "turbulent", "loss_coefficient": round(dp / (0.5 * rho * U * U), 4) if U else None,
+         "outlet_speed": round(U, 5), "approximate": True, "time": 0.5, "maxPressure": max(pres), "minPressure": min(pres)}
+    hist = {"x": list(range(1, 101)), "drag": [round(dp * (1 - 0.6 * math.exp(-i / 12.0)), 5) for i in range(1, 101)],
+            "lift": [round(Q * 60000, 5)] * 100, "unit": "iteration", "labels": ["pressure drop (Pa)", "flow rate (L/min)"]}
+    return {"kind": "fluid", "internal": True, "verts": verts, "tris": tris, "disp": None, "fields": {"pressure": pres},
+            "slice": None, "summary": s, "history": hist, "approximate": True,
+            "note": "Preview: a straight-pipe estimate. Install OpenFOAM for a real simulation of the flow inside."}
+
+
 def fluid_mock(job, engine, req):
     """Preview without OpenFOAM: potential-flow-like pressure picture on the part and a synthetic slice."""
     fl = req.get("fluid") or {}
@@ -2325,6 +3004,8 @@ def fluid_mock(job, engine, req):
     parts = mock_parts(engine, req)
     if not parts:
         raise RuntimeError("No parts to simulate")
+    if fl.get("internal"):
+        return internal_mock(job, fl, parts)
     d = unit(AXES.get(str(fl.get("direction", "x")).lower(), [1, 0, 0]))
     U = float(fl.get("speed", 10))
     rho = FLUIDS.get(fl.get("medium", "air"), FLUIDS["air"])["rho"]
