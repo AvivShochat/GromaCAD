@@ -638,7 +638,7 @@ export function renderSimPanel(t, p) {
       if (r.result.case) body.append(el('div', { class: 'sim-row' },
         el('button', { class: 'btn', title: 'Open the OpenFOAM case folder (open case.foam in ParaView for any other view)', onclick: () => api(`/api/sim/open_folder?job=${encodeURIComponent(jobs[t.id]?.id || '')}&doc=${encodeURIComponent(app.docName)}&tab=${t.id}`, {}).catch((e) => toast(e.message)) }, 'Open case folder')));
     }
-    body.append(el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: ui.showResults, onchange: (e) => { ui.showResults = e.target.checked; refreshSimViewport(t); } }), 'Show results on the model'));
+    body.append(el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: ui.showResults, onchange: (e) => { ui.showResults = e.target.checked; refreshSimViewport(t); renderNow(t); } }), 'Show results on the model'));
   }
 }
 
