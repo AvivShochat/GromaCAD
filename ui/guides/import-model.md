@@ -18,7 +18,7 @@ You can bring in parts made in other programs or downloaded from the web.
    - **As in file**: where the other program put it.
 5. Move or rotate it with **Move X Y Z** and **Rotate X Y Z** if needed, then press the green check.
 
-Each body in the file becomes its own part, named after the file. Hover over the Import row in the feature list to see notes, for example if a large mesh was reduced.
+Each body in the file becomes its own part, named after the file. Files with many bodies, like a circuit board with all its chips and pins, come in as one part; change **Bodies** to **Separate parts** to split them. Hover over the Import row in the feature list to see notes, for example if a large mesh was reduced.
 
 ## Tips
 

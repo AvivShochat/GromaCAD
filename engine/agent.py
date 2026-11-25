@@ -1075,7 +1075,10 @@ def t_bool(host, a):
       {"path": {"type": "string"}, "url": {"type": "string"}, "data_base64": {"type": "string"}, "filename": {"type": "string"},
        "units": {"type": "string", "enum": ["mm", "cm", "m", "in", "ft"]}, "placement": {"type": "string", "enum": ["file", "center", "floor"]},
        "position": {"type": "array", "items": {"type": "number"}}, "rotation": {"type": "array", "items": {"type": "number"}},
-       "max_triangles": {"type": "integer"}, "part_name": {"type": "string"}, "name": {"type": "string"}}, [])
+       "max_triangles": {"type": "integer"}, "part_name": {"type": "string"}, "name": {"type": "string"},
+       "bodies": {"type": "string", "enum": ["auto", "one", "separate"],
+                  "description": "One part, or a part per body in the file. auto (default): separate up to 12 bodies, otherwise one part "
+                                 "(component models such as circuit boards often hold hundreds of small solids)."}}, [])
 def t_import(host, a):
     import base64
     import os
@@ -1102,7 +1105,7 @@ def t_import(host, a):
     f = {"id": uid("F"), "type": "import", "name": a.get("name") or next_name(s.studio, "Import"), "file": stored["file"],
          "label": stored["name"], "units": a.get("units") or "mm", "placement": a.get("placement") or "file",
          "position": a.get("position") or [0, 0, 0], "rotation": a.get("rotation") or [0, 0, 0],
-         "maxTriangles": int(a.get("max_triangles") or 60000), "partName": a.get("part_name")}
+         "maxTriangles": int(a.get("max_triangles") or 60000), "partName": a.get("part_name"), "bodies": a.get("bodies") or "auto"}
     out = s.add_feature(f)
     note = (s.result().get("notes") or {}).get(f["id"])
     if note and isinstance(out, dict):

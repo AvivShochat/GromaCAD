@@ -297,13 +297,21 @@ class Viewport {
 
   buildPart(p, color, ident, matrix) {
     const g = new THREE.Group();
-    const pos = new Float32Array(p.verts);
+    // one position and one normal buffer for the whole part, shared by every face. (Computing normals per face
+    // made a full-size normal array for each face: a circuit board with 5000 faces needed gigabytes.)
+    const posAttr = new THREE.BufferAttribute(new Float32Array(p.verts), 3);
+    const all = new THREE.BufferGeometry();
+    all.setAttribute('position', posAttr);
+    all.setIndex(p.idx);
+    all.computeVertexNormals();
+    const nrmAttr = all.getAttribute('normal');
+    const idxArr = p.idx.length > 65535 * 3 || p.verts.length / 3 > 65535 ? Uint32Array : Uint16Array;
     const baseColor = color != null ? new THREE.Color(color) : new THREE.Color(THEME.part);
     for (const [start, count, fi] of p.groups) {
       const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-      geo.setIndex(p.idx.slice(start * 3, (start + count) * 3));
-      geo.computeVertexNormals();
+      geo.setAttribute('position', posAttr);
+      geo.setAttribute('normal', nrmAttr);
+      geo.setIndex(new THREE.BufferAttribute(idxArr.from(p.idx.slice(start * 3, (start + count) * 3)), 1));
       const mat = new THREE.MeshPhongMaterial({ color: baseColor, shininess: 25, specular: 0x1a1a1a,
         side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
       const m = new THREE.Mesh(geo, mat);

@@ -148,7 +148,8 @@ assemble and simulate. Say which `units` the file uses (STL files usually use mm
 bounding box comes back 25.4× or 1000× too small or big, update_feature with the right units).
 `placement` "file" (default) keeps the file's own coordinates, "floor" centres the part and stands
 it on the Top plane, "center" puts its middle at the origin; then `position` [x,y,z] mm and
-`rotation` [rx,ry,rz] degrees. Each body in the file becomes its own part. Read the returned
+`rotation` [rx,ry,rz] degrees. `bodies`: up to 12 bodies become separate parts, more (a circuit
+board model can hold hundreds) come in as one part; force it with "one" or "separate". Read the returned
 `note` (e.g. "mesh was reduced", "mesh is not closed").
 
 Changing a design: update_feature "Extrude 1" {"depth": 12}; update_feature "Fillet 1"

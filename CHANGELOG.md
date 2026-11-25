@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.24 — 2026-11-25
+- **Big imported models open fast.** Component models such as an ESP32 module (738 bodies, 5700 faces) used
+  to run the window out of memory. Each face shared nothing, so the window used gigabytes; now it uses
+  about 300 MB.
+- **Import → Bodies**: files with more than 12 bodies come in as one part by default (you want a circuit
+  board as one thing to place and measure). Choose One part or Separate parts to override.
+
 ## v0.23 — 2026-11-25
 - **The tab bar scrolls** when there are more tabs than fit: use the mouse wheel over the tabs, the ‹ › arrows
   at its ends, or the thin scrollbar. The open tab is always scrolled into view. Before, many tabs

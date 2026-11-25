@@ -277,6 +277,9 @@ def import_files_dir():
     return os.path.join(DOC_DIR, "_files") if DOC_DIR else None
 
 
+SEPARATE_MAX = 12
+
+
 def load_model(path, max_triangles=60000):
     """Solids from a model file, cached by file and size. CAD formats come in exactly; meshes (STL, OBJ, 3MF...)
     become solids made of their triangles (simplified first if they are very dense)."""
@@ -1250,6 +1253,13 @@ class Studio:
                     sh.rotate(V(0, 0, 0), axis, ang)
             if any(pos):
                 sh.translate(V(*pos))
+        # a component file (e.g. a circuit board) can hold hundreds of little solids: by default more than
+        # SEPARATE_MAX of them come in as one part, which is what you want to place and measure
+        mode = f.get("bodies") or "auto"
+        if len(shapes) > 1 and (mode == "one" or (mode == "auto" and len(shapes) > SEPARATE_MAX)):
+            if mode == "auto":
+                notes = list(notes) + ["%d bodies combined into one part (choose Separate parts to split them)" % len(shapes)]
+            shapes = [("", Part.makeCompound([sh for _, sh in shapes]))]
         base = f.get("partName") or os.path.splitext(os.path.basename(f.get("label") or name))[0]
         taken = set(self.part_default_names.values())
         for k, (nm, sh) in enumerate(shapes):

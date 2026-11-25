@@ -844,7 +844,7 @@ export async function uploadModel(file) {
 
 FEATURES.import = {
   label: 'Import', icon: icons.importModel,
-  defaults: () => ({ file: null, label: '', units: 'mm', placement: 'floor', position: [0, 0, 0], rotation: [0, 0, 0], maxTriangles: 60000 }),
+  defaults: () => ({ file: null, label: '', units: 'mm', placement: 'floor', bodies: 'auto', position: [0, 0, 0], rotation: [0, 0, 0], maxTriangles: 60000 }),
   build(d) {
     const status = el('div', { class: 'fd-note' }, d.f.file ? d.f.label : 'STEP, IGES, BREP, STL, OBJ, 3MF or PLY');
     const pick = el('input', { type: 'file', accept: IMPORT_ACCEPT, style: { display: 'none' } });
@@ -863,6 +863,7 @@ FEATURES.import = {
     d.body.append(el('div', { class: 'field' }, el('label', {}, 'File'), el('div', { class: 'grow', style: { display: 'flex', flexDirection: 'column', gap: '4px' } }, btn, status)), pick);
     d.select('Units in file', 'units', [['mm', 'Millimeter'], ['cm', 'Centimeter'], ['m', 'Meter'], ['in', 'Inch'], ['ft', 'Foot']]);
     d.seg('placement', [['file', 'As in file'], ['center', 'Centered'], ['floor', 'On Top plane']]);
+    d.select('Bodies', 'bodies', [['auto', 'Automatic'], ['one', 'One part'], ['separate', 'Separate parts']]);
     const vec = (label, key, unit) => {
       const row = el('div', { class: 'num', style: { display: 'flex', gap: '4px' } });
       [0, 1, 2].forEach((i) => {
