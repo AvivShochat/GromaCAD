@@ -780,7 +780,11 @@ def t_get(host, a):
     res_f = {f["id"]: f for f in mathx.resolve_features(s.studio["features"])}
     out["variables"] = [{"name": f["varName"], "expression": f.get("expr"), "value": res_f[f["id"]].get("value"),
                          "feature": f["name"]} for f in s.studio["features"] if f["type"] == "variable"]
-    out["tabs"] = [{"name": t["name"], "id": t["id"], "type": {"partStudio": "part_studio"}.get(t["type"], t["type"])} for t in s.doc["tabs"]]
+    fn = {f["id"]: f["name"] for f in s.doc.get("folders") or []}
+    out["tabs"] = [dict({"name": t["name"], "id": t["id"], "type": {"partStudio": "part_studio"}.get(t["type"], t["type"])},
+                        **({"folder": fn[t["folder"]]} if fn.get(t.get("folder")) else {})) for t in s.doc["tabs"]]
+    if fn:
+        out["folders"] = list(fn.values())
     out["versions"] = [v["name"] for v in s.doc.get("versions", [])]
     return out
 
@@ -1788,8 +1792,9 @@ def find_tab(s, sel, typ=None):
     raise AgentError("Tab %r not found. Tabs: %s" % (sel, ", ".join(t["name"] for t in s.doc["tabs"])))
 
 
-@tool("create_tab", "Add a Part Studio or Assembly tab (simulations: create_simulation).",
-      {"type": {"type": "string", "enum": ["part_studio", "assembly"]}, "name": {"type": "string"}}, ["type"])
+@tool("create_tab", "Add a Part Studio or Assembly tab (simulations: create_simulation). folder: put it in this tab folder "
+      "(created if needed).",
+      {"type": {"type": "string", "enum": ["part_studio", "assembly"]}, "name": {"type": "string"}, "folder": {"type": "string"}}, ["type"])
 def t_newtab(host, a):
     s = Session(host, a)
     if a["type"] == "part_studio":
@@ -1799,18 +1804,68 @@ def t_newtab(host, a):
     else:
         n = sum(1 for t in s.doc["tabs"] if t["type"] == "assembly") + 1
         t = {"id": uid("T"), "type": "assembly", "name": a.get("name") or "Assembly %d" % n, "instances": [], "mates": []}
+    if a.get("folder"):
+        t["folder"] = tab_folder(s.doc, a["folder"])["id"]
     s.doc["tabs"].append(t)
     s.save()
-    return {"tab": t["name"], "id": t["id"]}
+    return {"tab": t["name"], "id": t["id"], "folder": a.get("folder")}
 
 
-@tool("edit_tab", "Rename, duplicate (Part Studios) or delete a tab.",
-      {"tab": {"type": "string"}, "action": {"type": "string", "enum": ["rename", "duplicate", "delete"]}, "name": {"type": "string"}},
+def tab_folder(doc, name, create=True):
+    """The tab folder called name (folders sit in the bottom tab bar and group tabs)."""
+    fs = doc.setdefault("folders", [])
+    f = next((f for f in fs if f["id"] == name or f["name"].lower() == str(name).strip().lower()), None)
+    if f is None:
+        if not create:
+            raise AgentError("No tab folder %r. Folders: %s" % (name, ", ".join(x["name"] for x in fs) or "none"))
+        f = {"id": uid("G"), "name": str(name).strip(), "open": True}
+        fs.append(f)
+    return f
+
+
+def tabs_summary(doc):
+    names = {f["id"]: f["name"] for f in doc.get("folders") or []}
+    out = []
+    for x in doc["tabs"]:
+        r = {"name": x["name"], "id": x["id"], "type": x["type"]}
+        if names.get(x.get("folder")):
+            r["folder"] = names[x["folder"]]
+        out.append(r)
+    return {"tabs": out, "folders": [f["name"] for f in doc.get("folders") or []]}
+
+
+@tool("edit_tab", "Rename, duplicate (Part Studios) or delete a tab, or organise tabs into folders in the bottom bar: "
+      "move_to_folder (folder name; created if needed; \"\" takes it out of its folder), rename_folder (tab = the folder's "
+      "name, name = new name), delete_folder (tab = the folder's name; its tabs stay, outside any folder).",
+      {"tab": {"type": "string"}, "action": {"type": "string", "enum": ["rename", "duplicate", "delete", "move_to_folder", "rename_folder",
+                                                                       "delete_folder"]},
+       "name": {"type": "string"}, "folder": {"type": "string"}},
       ["tab", "action"])
 def t_edittab(host, a):
     s = Session(host, a)
-    t = find_tab(s, a["tab"])
     act = a["action"]
+    if act in ("rename_folder", "delete_folder"):
+        f = tab_folder(s.doc, a["tab"], create=False)
+        if act == "rename_folder":
+            if not a.get("name"):
+                raise AgentError("name is required")
+            f["name"] = a["name"]
+        else:
+            s.doc["folders"].remove(f)
+            for x in s.doc["tabs"]:
+                if x.get("folder") == f["id"]:
+                    x.pop("folder", None)
+        s.save()
+        return tabs_summary(s.doc)
+    t = find_tab(s, a["tab"])
+    if act == "move_to_folder":
+        name = a.get("folder") if a.get("folder") is not None else a.get("name")
+        if name:
+            t["folder"] = tab_folder(s.doc, name)["id"]
+        else:
+            t.pop("folder", None)
+        s.save()
+        return tabs_summary(s.doc)
     if act == "rename":
         if not a.get("name"):
             raise AgentError("name is required")
@@ -1829,7 +1884,7 @@ def t_edittab(host, a):
         if s.doc.get("activeTab") == t["id"]:
             s.doc["activeTab"] = s.doc["tabs"][0]["id"]
     s.save()
-    return {"tabs": [{"name": x["name"], "id": x["id"], "type": x["type"]} for x in s.doc["tabs"]]}
+    return tabs_summary(s.doc)
 
 
 @tool("versions", "Document versions (named snapshots), as in the Versions panel: list, create, restore (the current state is replaced; "

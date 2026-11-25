@@ -448,17 +448,19 @@ Move the rollback bar: features after it are not built (new features are inserte
 - `end`: (boolean)
 
 ### create_tab
-Add a Part Studio or Assembly tab (simulations: create_simulation).
+Add a Part Studio or Assembly tab (simulations: create_simulation). folder: put it in this tab folder (created if needed).
 
 - `type`*: (string, one of "part_studio" | "assembly")
 - `name`: (string)
+- `folder`: (string)
 
 ### edit_tab
-Rename, duplicate (Part Studios) or delete a tab.
+Rename, duplicate (Part Studios) or delete a tab, or organise tabs into folders in the bottom bar: move_to_folder (folder name; created if needed; "" takes it out of its folder), rename_folder (tab = the folder's name, name = new name), delete_folder (tab = the folder's name; its tabs stay, outside any folder).
 
 - `tab`*: (string)
-- `action`*: (string, one of "rename" | "duplicate" | "delete")
+- `action`*: (string, one of "rename" | "duplicate" | "delete" | "move_to_folder" | "rename_folder" | "delete_folder")
 - `name`: (string)
+- `folder`: (string)
 
 ### versions
 Document versions (named snapshots), as in the Versions panel: list, create, restore (the current state is replaced; make a version first if you may want it back), or delete.
@@ -752,6 +754,10 @@ Example: a printed cantilever bracket
 - Fix only ONE part per assembly (the first instance is fixed for you). Never set fixed on more than one
   part: hold the others in place with mates (fastened, revolute, slider) to the fixed part instead.
 - create_tab, edit_tab (rename, duplicate, delete), versions (list, create, restore, delete).
+- Tab folders (bottom bar) keep big documents tidy: create_tab {folder} or edit_tab {action "move_to_folder",
+  folder} (the folder is created if needed; "" takes the tab out); rename_folder / delete_folder (its tabs
+  stay). get_document lists each tab's folder. Group related tabs, e.g. a folder per subassembly with
+  its Part Studios, Assembly and Simulations.
 - move_feature (reorder), set_rollback (build only up to a feature; new features go there).
 - open_in_slicer: send parts or a placed assembly to Bambu Studio, Orca, Prusa, Cura and others.
 

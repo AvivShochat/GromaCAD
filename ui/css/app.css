@@ -390,3 +390,18 @@ body.rebuilding #viewport::after { content: ""; position: absolute; left: 0; rig
 .feature-list .row.dragging { opacity: 0.45; }
 .feature-list .drop-line { height: 2px; margin: 0 8px; background: var(--accent, #2f6fd6); border-radius: 1px; }
 .feature-list .drop-line.bad { background: #d4443b; }
+
+/* tab folders in the bottom bar */
+.tabgroup { display: flex; align-items: stretch; }
+.tabgroup.open { background: color-mix(in srgb, var(--accent) 5%, transparent); border-bottom: 2px solid color-mix(in srgb, var(--accent) 35%, transparent); }
+.tab.folder { gap: 5px; padding: 0 10px 0 6px; font-weight: 500; color: var(--text); }
+.tab.folder .caret { display: inline-block; width: 10px; color: var(--text-faint); transition: transform .12s; font-size: 14px; line-height: 1; }
+.tab.folder.open .caret { transform: rotate(90deg); }
+.tab.folder .sub { color: var(--text-dim); font-weight: 400; }
+.tab.folder .count { font-size: 10px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--bg-hover); color: var(--text-dim); display: inline-flex; align-items: center; justify-content: center; }
+.tab.infolder { padding-left: 12px; }
+.tab.drop { box-shadow: inset 3px 0 0 var(--accent); }
+.tab.folder.drop { box-shadow: inset 0 0 0 2px var(--accent); }
+.tabtail { flex: 1; min-width: 40px; }
+.tabtail.drop { box-shadow: inset 3px 0 0 var(--accent); }
+#tabs { flex: 1; }

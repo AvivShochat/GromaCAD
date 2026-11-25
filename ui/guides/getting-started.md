@@ -8,6 +8,7 @@ A Strata **document** holds everything for one project: the parts, how they fit 
 - **Toolbar**: the tools for the tab you are on. Type in **Search tools…** (top right) to find any tool by name.
 - **Left panel**: the list of features in a Part Studio, or the settings of a simulation.
 - **Tabs** at the bottom: **Part Studio** (where parts are modelled), **Assembly** (parts put together) and **Simulation** tabs. Use **+** to add a tab.
+- **Folders** keep tabs tidy: right-click a tab → **Move to folder** → **New folder…**, or drag a tab onto a folder. Click a folder to open or close it; right-click it to rename or delete it (its tabs stay).
 
 ## Moving the view
 

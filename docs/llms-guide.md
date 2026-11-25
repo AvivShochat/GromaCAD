@@ -296,6 +296,10 @@ Example: a printed cantilever bracket
 - Fix only ONE part per assembly (the first instance is fixed for you). Never set fixed on more than one
   part: hold the others in place with mates (fastened, revolute, slider) to the fixed part instead.
 - create_tab, edit_tab (rename, duplicate, delete), versions (list, create, restore, delete).
+- Tab folders (bottom bar) keep big documents tidy: create_tab {folder} or edit_tab {action "move_to_folder",
+  folder} (the folder is created if needed; "" takes the tab out); rename_folder / delete_folder (its tabs
+  stay). get_document lists each tab's folder. Group related tabs, e.g. a folder per subassembly with
+  its Part Studios, Assembly and Simulations.
 - move_feature (reorder), set_rollback (build only up to a feature; new features go there).
 - open_in_slicer: send parts or a placed assembly to Bambu Studio, Orca, Prusa, Cura and others.
 

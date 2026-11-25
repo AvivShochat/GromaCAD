@@ -135,30 +135,151 @@ function updateMeasure() {
 }
 
 // ------------------------------------------------------------ tabs
+const tabIcon = (t) => (t.type === 'assembly' ? icons.assembly : t.type === 'simulation' ? icons.simulation : icons.partStudio);
+const tabIconName = (t) => (t.type === 'assembly' ? 'assembly' : t.type === 'simulation' ? 'simulation' : 'partStudio');
+const folders = () => app.doc.folders || [];
+const folderOf = (t) => folders().find((f) => f.id === t.folder) || null;
+
+// tabs can be dragged onto a folder (moves it in), onto a tab (moves it there, into that tab's folder)
+// or onto empty bar space (moves it to the end, out of any folder)
+let dragTab = null;
+function dropTarget(node, onDrop) {
+  node.addEventListener('dragover', (e) => { if (!dragTab) return; e.preventDefault(); e.stopPropagation(); node.classList.add('drop'); });
+  node.addEventListener('dragleave', () => node.classList.remove('drop'));
+  node.addEventListener('drop', (e) => {
+    node.classList.remove('drop');
+    if (!dragTab) return;
+    e.preventDefault(); e.stopPropagation();
+    const id = dragTab; dragTab = null;
+    onDrop(id);
+  });
+}
+
+function moveTab(id, { before = null, folder }) {
+  if (id === before) return;
+  commit((d) => {
+    const t = d.tabs.find((x) => x.id === id);
+    d.tabs.splice(d.tabs.indexOf(t), 1);
+    const i = before ? d.tabs.findIndex((x) => x.id === before) : -1;
+    if (i >= 0) d.tabs.splice(i, 0, t); else d.tabs.push(t);
+    if (folder) t.folder = folder; else delete t.folder;
+    const f = (d.folders || []).find((x) => x.id === folder);
+    if (f) f.open = true;
+  }, { regen: false });
+}
+
+function tabChip(t, inFolder) {
+  const tab = el('div', { class: 'tab' + (t.id === app.activeTabId ? ' active' : '') + (inFolder ? ' infolder' : ''), draggable: 'true' },
+    el('span', { html: tabIcon(t), style: { display: 'inline-flex' } }), t.name);
+  tab.addEventListener('click', () => switchTab(t.id));
+  tab.addEventListener('dblclick', () => renameTab(t));
+  tab.addEventListener('dragstart', (e) => { dragTab = t.id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', t.name); });
+  tab.addEventListener('dragend', () => { dragTab = null; });
+  dropTarget(tab, (id) => moveTab(id, { before: t.id, folder: t.folder }));
+  tab.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); tabMenu(e, t); });
+  return tab;
+}
+
+function tabMenu(e, t) {
+  const cur = folderOf(t);
+  contextMenu(e.clientX, e.clientY, [
+    { label: 'Rename', icon: 'rename', action: () => renameTab(t) },
+    { label: 'Duplicate', icon: 'insert', disabled: t.type !== 'partStudio', action: () => commit((d) => {
+      const c = clone(t); c.id = uid('T'); c.name = t.name + ' (copy)'; d.tabs.splice(d.tabs.indexOf(tabById(t.id)) + 1, 0, c);
+    }) },
+    '-',
+    { header: 'Move to folder' },
+    { label: 'New folder…', icon: 'folder', action: async () => {
+      const n = await prompt('New folder', nextFolderName());
+      if (n) commit((d) => { const f = { id: uid('G'), name: n, open: true }; (d.folders ||= []).push(f); tabById(t.id).folder = f.id; }, { regen: false });
+    } },
+    ...folders().filter((f) => f.id !== t.folder).map((f) => ({ label: f.name, icon: 'folder', action: () => moveTab(t.id, { before: lastInFolder(f.id, t.id), folder: f.id }) })),
+    cur ? { label: `Take out of "${cur.name}"`, icon: 'folder', action: () => commit(() => { delete tabById(t.id).folder; }, { regen: false }) } : null,
+    '-',
+    { label: 'Delete', icon: 'trash', disabled: app.doc.tabs.length < 2, action: () => commit((d) => {
+      d.tabs = d.tabs.filter((x) => x.id !== t.id);
+      if (app.activeTabId === t.id) app.activeTabId = d.tabs[0].id;
+    }) },
+  ]);
+}
+
+// a tab moved into a folder goes after the folder's last tab, so the folder stays together
+function lastInFolder(fid, except) {
+  const tabs = app.doc.tabs;
+  const idx = tabs.map((x, i) => (x.folder === fid && x.id !== except ? i : -1)).filter((i) => i >= 0);
+  return idx.length ? tabs[idx[idx.length - 1] + 1]?.id ?? null : null;
+}
+
+function nextFolderName() {
+  let n = folders().length + 1;
+  while (folders().some((f) => f.name === `Folder ${n}`)) n++;
+  return `Folder ${n}`;
+}
+
+function folderChip(f, tabs) {
+  const hasActive = tabs.some((t) => t.id === app.activeTabId);
+  const active = tabs.find((t) => t.id === app.activeTabId);
+  const chip = el('div', { class: 'tab folder' + (f.open ? ' open' : '') + (hasActive && !f.open ? ' active' : ''), title: `${f.name} (${tabs.length} tab${tabs.length === 1 ? '' : 's'})` },
+    el('span', { class: 'caret', html: icons.chevron || '›' }),
+    el('span', { html: icons.folder, style: { display: 'inline-flex' } }),
+    f.name,
+    !f.open && active ? el('span', { class: 'sub' }, '› ' + active.name) : null,
+    el('span', { class: 'count' }, String(tabs.length)));
+  chip.addEventListener('click', () => {
+    if (!tabs.length) { folderMenu(chip.getBoundingClientRect(), f, tabs); return; }
+    commit((d) => { const x = d.folders.find((y) => y.id === f.id); x.open = !x.open; }, { regen: false });
+  });
+  chip.addEventListener('dblclick', (e) => { e.stopPropagation(); renameFolder(f); });
+  chip.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); folderMenu({ left: e.clientX, top: e.clientY }, f, tabs); });
+  dropTarget(chip, (id) => moveTab(id, { before: lastInFolder(f.id, id), folder: f.id }));
+  return chip;
+}
+
+function folderMenu(r, f, tabs) {
+  contextMenu(r.left, r.top - 30 * (tabs.length + 5), [
+    ...tabs.map((t) => ({ label: t.name, icon: tabIconName(t), action: () => switchTab(t.id) })),
+    tabs.length ? '-' : { header: 'Empty folder: drag tabs onto it' },
+    { label: f.open ? 'Collapse' : 'Expand', icon: 'folder', disabled: !tabs.length,
+      action: () => commit((d) => { const x = d.folders.find((y) => y.id === f.id); x.open = !x.open; }, { regen: false }) },
+    { label: 'Rename folder', icon: 'rename', action: () => renameFolder(f) },
+    { label: 'Delete folder (keep its tabs)', icon: 'trash', action: () => commit((d) => {
+      d.folders = d.folders.filter((x) => x.id !== f.id);
+      d.tabs.forEach((t) => { if (t.folder === f.id) delete t.folder; });
+    }, { regen: false }) },
+  ]);
+}
+
+async function renameFolder(f) {
+  const n = await prompt('Rename folder', f.name);
+  if (n) commit((d) => { d.folders.find((x) => x.id === f.id).name = n; }, { regen: false });
+}
+
 function renderTabs() {
   const host = document.getElementById('tabs');
   host.innerHTML = '';
+  const fs = folders();
+  const done = new Set();
   for (const t of app.doc.tabs) {
-    const tab = el('div', { class: 'tab' + (t.id === app.activeTabId ? ' active' : '') },
-      el('span', { html: t.type === 'assembly' ? icons.assembly : t.type === 'simulation' ? icons.simulation : icons.partStudio, style: { display: 'inline-flex' } }), t.name);
-    tab.addEventListener('click', () => switchTab(t.id));
-    tab.addEventListener('dblclick', () => renameTab(t));
-    tab.addEventListener('contextmenu', (e) => {
-      e.preventDefault();
-      contextMenu(e.clientX, e.clientY, [
-        { label: 'Rename', icon: 'rename', action: () => renameTab(t) },
-        { label: 'Duplicate', icon: 'insert', disabled: t.type !== 'partStudio', action: () => commit((d) => {
-          const c = clone(t); c.id = uid('T'); c.name = t.name + ' (copy)'; d.tabs.splice(d.tabs.indexOf(tabById(t.id)) + 1, 0, c);
-        }) },
-        '-',
-        { label: 'Delete', icon: 'trash', disabled: app.doc.tabs.length < 2, action: () => commit((d) => {
-          d.tabs = d.tabs.filter((x) => x.id !== t.id);
-          if (app.activeTabId === t.id) app.activeTabId = d.tabs[0].id;
-        }) },
-      ]);
-    });
-    host.append(tab);
+    const f = folderOf(t);
+    if (!f) { host.append(tabChip(t, false)); continue; }
+    if (done.has(f.id)) continue;
+    done.add(f.id);
+    const inside = app.doc.tabs.filter((x) => x.folder === f.id);
+    const group = el('div', { class: 'tabgroup' + (f.open ? ' open' : '') }, folderChip(f, inside));
+    if (f.open) inside.forEach((x) => group.append(tabChip(x, true)));
+    host.append(group);
   }
+  for (const f of fs) if (!done.has(f.id)) host.append(el('div', { class: 'tabgroup' }, folderChip(f, [])));
+  const tail = el('div', { class: 'tabtail' });
+  dropTarget(tail, (id) => moveTab(id, { before: null, folder: null }));
+  tail.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    contextMenu(e.clientX, e.clientY - 40, [{ label: 'New folder…', icon: 'folder', action: async () => {
+      const n = await prompt('New folder', nextFolderName());
+      if (n) commit((d) => { (d.folders ||= []).push({ id: uid('G'), name: n, open: true }); }, { regen: false });
+    } }]);
+  });
+  host.append(tail);
 }
 
 async function renameTab(t) {
@@ -523,8 +644,17 @@ function setupTopbar() {
   document.getElementById('addTabBtn').addEventListener('click', addTabMenu);
   document.getElementById('tabListBtn').addEventListener('click', (e) => {
     const r = e.currentTarget.getBoundingClientRect();
-    contextMenu(r.left, r.top - 30 * app.doc.tabs.length - 10, app.doc.tabs.map((t) => ({
-      label: t.name, icon: t.type === 'assembly' ? 'assembly' : t.type === 'simulation' ? 'simulation' : 'partStudio', action: () => switchTab(t.id) })));
+    const loose = app.doc.tabs.filter((t) => !folderOf(t));
+    const item = (t, pad) => ({ label: (pad ? '\u2003' : '') + t.name, icon: tabIconName(t), action: () => switchTab(t.id) });
+    const items = [...loose.map((t) => item(t, false))];
+    for (const f of folders()) {
+      items.push('-', { header: f.name }, ...app.doc.tabs.filter((t) => t.folder === f.id).map((t) => item(t, true)));
+    }
+    items.push('-', { label: 'New folder…', icon: 'folder', action: async () => {
+      const n = await prompt('New folder', nextFolderName());
+      if (n) commit((d) => { (d.folders ||= []).push({ id: uid('G'), name: n, open: true }); }, { regen: false });
+    } });
+    contextMenu(r.left, r.top - 28 * items.length - 10, items);
   });
   document.getElementById('viewMenuBtn').addEventListener('click', (e) => {
     const r = e.currentTarget.getBoundingClientRect();

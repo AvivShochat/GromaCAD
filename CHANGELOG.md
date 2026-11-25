@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.22 — 2026-11-25
+- **Tab folders** in the bottom bar, to group Part Studios, Assemblies and Simulations.
+  - Right-click a tab → Move to folder → New folder… (or an existing folder). Or drag a tab onto a folder.
+  - Click a folder to open or close it. A closed folder shows which of its tabs you're on.
+  - Drag tabs to reorder them; drop a tab on the empty bar to take it out of its folder.
+  - Right-click a folder to rename or delete it (its tabs stay). The tab list button shows tabs by folder.
+- AI agents can organise tabs into folders too (create_tab folder, edit_tab move_to_folder / rename_folder / delete_folder).
+
 ## v0.21 — 2026-11-25
 - **Import 3D models.** Toolbar → Import (or drag a file onto the window) in a Part Studio.
   - STEP, IGES and BREP keep exact faces and edges: sketch on them, fillet, shell, cut.
