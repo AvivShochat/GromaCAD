@@ -280,6 +280,39 @@ function renderTabs() {
     } }]);
   });
   host.append(tail);
+  // keep the open tab in view, and show the scroll arrows only when the tabs don't fit
+  requestAnimationFrame(() => {
+    host.querySelector('.tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    updateTabArrows();
+  });
+}
+
+function updateTabArrows() {
+  const host = document.getElementById('tabs');
+  const L = document.getElementById('tabLeft'), R = document.getElementById('tabRight');
+  if (!L || !R) return;
+  const over = host.scrollWidth > host.clientWidth + 2;
+  L.hidden = !over || host.scrollLeft <= 0;
+  R.hidden = !over || host.scrollLeft + host.clientWidth >= host.scrollWidth - 2;
+}
+
+function setupTabScroll() {
+  const host = document.getElementById('tabs');
+  const bar = document.getElementById('tabbar');
+  const arrow = (id, txt, dir) => el('button', { id, class: 'tabscroll', title: dir < 0 ? 'Scroll tabs left' : 'Scroll tabs right', hidden: true,
+    onclick: () => host.scrollBy({ left: dir * host.clientWidth * 0.7 }) }, txt);
+  bar.insertBefore(arrow('tabLeft', '‹', -1), host);
+  bar.append(arrow('tabRight', '›', 1));
+  // the mouse wheel scrolls the tab bar sideways
+  host.addEventListener('wheel', (e) => {
+    if (e.ctrlKey) return;
+    const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+    if (!d) return;
+    e.preventDefault();
+    host.scrollBy({ left: d, behavior: 'auto' });
+  }, { passive: false });
+  host.addEventListener('scroll', updateTabArrows);
+  window.addEventListener('resize', updateTabArrows);
 }
 
 async function renameTab(t) {
@@ -642,6 +675,7 @@ function setupTopbar() {
   document.getElementById('helpBtn').addEventListener('click', () => (helpOpen() ? closeHelp() : openHelp()));
   document.getElementById('versionsBtn').addEventListener('click', toggleVersions);
   document.getElementById('addTabBtn').addEventListener('click', addTabMenu);
+  setupTabScroll();
   document.getElementById('tabListBtn').addEventListener('click', (e) => {
     const r = e.currentTarget.getBoundingClientRect();
     const loose = app.doc.tabs.filter((t) => !folderOf(t));

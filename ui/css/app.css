@@ -34,7 +34,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; font-family: var(--font)
 button { font: inherit; color: inherit; }
 input, select { font: inherit; color: var(--text); }
 
-#app { display: grid; grid-template-rows: var(--topbar-h) var(--toolbar-h) 1fr var(--tabbar-h); height: 100vh; }
+#app { display: grid; grid-template-rows: var(--topbar-h) var(--toolbar-h) 1fr var(--tabbar-h); grid-template-columns: minmax(0, 1fr); height: 100vh; overflow: hidden; }
 
 /* ---------- top bar */
 #topbar { display: flex; align-items: center; justify-content: space-between; padding: 0 8px; border-bottom: 1px solid var(--border); background: var(--bg); }
@@ -172,7 +172,7 @@ input, select { font: inherit; color: var(--text); }
 .fd-note { color: var(--text-dim); font-size: 11px; }
 
 /* ---------- tab bar */
-#tabbar { display: flex; align-items: stretch; border-top: 1px solid var(--border); background: var(--bg-chrome); padding-left: 4px; }
+#tabbar { min-width: 0; overflow: hidden; display: flex; align-items: stretch; border-top: 1px solid var(--border); background: var(--bg-chrome); padding-left: 4px; }
 #tabbar > .icon-btn { width: 30px; height: 30px; }
 #tabbar > .icon-btn svg { width: 16px; height: 16px; }
 #tabs { display: flex; align-items: stretch; overflow-x: auto; }
@@ -404,4 +404,11 @@ body.rebuilding #viewport::after { content: ""; position: absolute; left: 0; rig
 .tab.folder.drop { box-shadow: inset 0 0 0 2px var(--accent); }
 .tabtail { flex: 1; min-width: 40px; }
 .tabtail.drop { box-shadow: inset 3px 0 0 var(--accent); }
-#tabs { flex: 1; }
+#tabs { flex: 1; min-width: 0; scrollbar-width: thin; scroll-behavior: smooth; }
+#tabs::-webkit-scrollbar { height: 4px; }
+#tabs::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+#tabbar > .icon-btn { flex: none; }
+#tabs .tab, #tabs .tabgroup { flex: none; }
+#tabbar .tabscroll { flex: none; width: 22px; height: 30px; border: 0; background: transparent; color: var(--text-dim); cursor: pointer; font-size: 15px; }
+#tabbar .tabscroll:hover { background: var(--bg-hover); color: var(--text); }
+#tabbar .tabscroll[hidden] { display: none; }

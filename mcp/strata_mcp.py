@@ -93,6 +93,12 @@ def forward(msg):
 
 
 def main():
+    # MCP messages are UTF-8. On Windows Python reads stdin as cp1252 by default, which turned "·" into "Â·"
+    for stream in (sys.stdin, sys.stdout):
+        try:
+            stream.reconfigure(encoding="utf-8")
+        except Exception:
+            pass
     if not engine_up():
         start_engine()
     for line in sys.stdin:

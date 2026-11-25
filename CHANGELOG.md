@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.23 — 2026-11-25
+- **The tab bar scrolls** when there are more tabs than fit: use the mouse wheel over the tabs, the ‹ › arrows
+  at its ends, or the thin scrollbar. The open tab is always scrolled into view. Before, many tabs
+  made the whole window wider than the screen.
+- Fixed: names sent by AI apps through the MCP bridge on Windows lost their special characters ("·" became "Â·").
+
 ## v0.22 — 2026-11-25
 - **Tab folders** in the bottom bar, to group Part Studios, Assemblies and Simulations.
   - Right-click a tab → Move to folder → New folder… (or an existing folder). Or drag a tab onto a folder.
