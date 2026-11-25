@@ -3386,3 +3386,4 @@ def dev_takeover(q):
                          stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                          creationflags=0x00000008 | 0x00000200 | 0x08000000, close_fds=True)
     return {"stopped": sorted(pids), "started": p.pid, "log": logp}
+

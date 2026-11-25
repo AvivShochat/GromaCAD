@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.25 — 2026-11-25
+- **STEP imports keep their colours.** Strata reads the colours from the file itself (FreeCAD only keeps them
+  with its own window open). Each solid and face gets its colour, e.g. gold pads and a silver shield on an
+  ESP32 module. Setting a colour on the part in Strata still overrides them.
+- **Big parts draw fast.** A part with more than 400 faces is now drawn as one coloured mesh plus one set of
+  edges: 2 objects instead of ~18,000 for the ESP32, and about 35 MB of memory. Faces and edges can still
+  be hovered, picked and used for mates as before.
+
 ## v0.24 — 2026-11-25
 - **Big imported models open fast.** Component models such as an ESP32 module (738 bodies, 5700 faces) used
   to run the window out of memory. Each face shared nothing, so the window used gigabytes; now it uses

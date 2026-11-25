@@ -24,6 +24,8 @@ export const MOUSE = {
 
 const PLANE_SIZE = 60;
 
+const BIG_PART_FACES = 400;   // above this a part is drawn merged (buildBigPart)
+
 class Viewport {
   constructor() { this.onViewChange = []; }
 
@@ -276,7 +278,7 @@ class Viewport {
     for (const g of glyphs || []) {
       for (const key of g.keys || []) {
         const o = this.objByKey(key);
-        if (o?.material) { o.material.color.setHex(g.color); o.userData.baseColor = g.color; }
+        if (o?.material) { o.material.color.setHex(g.color); o.userData.baseColor = g.color; o.userData.keep = true; }
       }
       for (const a of g.arrows || []) {
         const d = new THREE.Vector3(...a.d).normalize();
@@ -296,6 +298,7 @@ class Viewport {
   }
 
   buildPart(p, color, ident, matrix) {
+    if (p.groups.length > BIG_PART_FACES) return this.buildBigPart(p, color, ident, matrix);
     const g = new THREE.Group();
     // one position and one normal buffer for the whole part, shared by every face. (Computing normals per face
     // made a full-size normal array for each face: a circuit board with 5000 faces needed gigabytes.)
@@ -312,12 +315,14 @@ class Viewport {
       geo.setAttribute('position', posAttr);
       geo.setAttribute('normal', nrmAttr);
       geo.setIndex(new THREE.BufferAttribute(idxArr.from(p.idx.slice(start * 3, (start + count) * 3)), 1));
-      const mat = new THREE.MeshPhongMaterial({ color: baseColor, shininess: 25, specular: 0x1a1a1a,
+      // colours from the imported file, unless the part was given a colour in Strata
+      const fc = color == null && p.faceColors?.[fi] != null ? new THREE.Color(p.faceColors[fi]) : baseColor;
+      const mat = new THREE.MeshPhongMaterial({ color: fc, shininess: 25, specular: 0x1a1a1a,
         side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
       const m = new THREE.Mesh(geo, mat);
       const f = p.faces[fi] || {};
       m.userData = { kind: 'face', ...ident, faceIndex: fi, c: f.c, n: f.n, planar: f.planar, axis: f.axis, axisPt: f.axisPt,
-        key: `f|${ident.inst || ident.part}|${fi}`, baseColor: baseColor.getHex() };
+        key: `f|${ident.inst || ident.part}|${fi}`, baseColor: fc.getHex() };
       g.add(m);
     }
     p.edges.forEach((e, i) => {
@@ -332,6 +337,124 @@ class Viewport {
     if (matrix) { g.matrixAutoUpdate = false; g.matrix.copy(matrix); }
     g.userData = { kind: 'partGroup', ...ident };
     return g;
+  }
+
+  // A part with thousands of faces (an imported circuit board) drawn as one mesh with per-face colours and
+  // one set of edge lines: a few draw calls instead of one per face and edge. The face or edge under the
+  // mouse gets its own small object only when it is hovered or selected (faceProxy / edgeProxy).
+  buildBigPart(p, color, ident, matrix) {
+    const g = new THREE.Group();
+    const posAttr = new THREE.BufferAttribute(new Float32Array(p.verts), 3);
+    const Idx = p.verts.length / 3 > 65535 ? Uint32Array : Uint16Array;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', posAttr);
+    geo.setIndex(new THREE.BufferAttribute(Idx.from(p.idx), 1));
+    geo.computeVertexNormals();
+    const nrmAttr = geo.getAttribute('normal');
+    const base = new THREE.Color(color ?? THEME.part);
+    const col = new Float32Array(p.verts.length);
+    const faceCol = new Map();
+    const c = new THREE.Color();
+    const starts = new Int32Array(p.groups.length);
+    const byFace = new Map();
+    p.groups.forEach(([start, count, fi], gi) => {
+      starts[gi] = start;
+      byFace.set(fi, gi);
+      const hex = color == null && p.faceColors?.[fi] != null ? p.faceColors[fi] : base.getHex();
+      faceCol.set(fi, hex);
+      c.setHex(hex);
+      for (let t = start * 3; t < (start + count) * 3; t++) {
+        const v = p.idx[t] * 3;
+        col[v] = c.r; col[v + 1] = c.g; col[v + 2] = c.b;
+      }
+    });
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    const mat = new THREE.MeshPhongMaterial({ color: 0xffffff, vertexColors: true, shininess: 25, specular: 0x1a1a1a,
+      side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.userData = { kind: 'bigFaces', ...ident, starts };
+    g.add(mesh);
+    // all edges as one LineSegments; segEdge maps a segment back to its edge
+    let nseg = 0;
+    for (const e of p.edges) nseg += Math.max(0, e.p.length / 3 - 1);
+    const lp = new Float32Array(nseg * 6);
+    const segEdge = new Int32Array(nseg);
+    let k = 0;
+    p.edges.forEach((e, ei) => {
+      for (let i = 0; i + 5 < e.p.length; i += 3) {
+        lp.set(e.p.slice(i, i + 6), k * 6);
+        segEdge[k++] = ei;
+      }
+    });
+    const lgeo = new THREE.BufferGeometry();
+    lgeo.setAttribute('position', new THREE.BufferAttribute(lp, 3));
+    const lines = new THREE.LineSegments(lgeo, new THREE.LineBasicMaterial({ color: THEME.edge }));
+    lines.userData = { kind: 'bigEdges', ...ident, segEdge };
+    lines.renderOrder = 2;
+    g.add(lines);
+    if (matrix) { g.matrixAutoUpdate = false; g.matrix.copy(matrix); }
+    g.userData = { kind: 'partGroup', ...ident, big: { p, posAttr, nrmAttr, Idx, faceCol, byFace, proxies: new Map(), mesh } };
+    return g;
+  }
+
+  faceProxy(g, fi) {
+    const B = g.userData.big, id = g.userData.inst || g.userData.part;
+    const key = `f|${id}|${fi}`;
+    if (B.proxies.has(key)) return B.proxies.get(key);
+    const gi = B.byFace.get(fi);
+    if (gi == null) return null;
+    const [start, count] = B.p.groups[gi];
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', B.posAttr);
+    geo.setAttribute('normal', B.nrmAttr);
+    geo.setIndex(new THREE.BufferAttribute(B.Idx.from(B.p.idx.slice(start * 3, (start + count) * 3)), 1));
+    const hex = B.faceCol.get(fi);
+    const m = new THREE.Mesh(geo, new THREE.MeshPhongMaterial({ color: hex, shininess: 25, specular: 0x1a1a1a, side: THREE.DoubleSide }));
+    const f = B.p.faces[fi] || {};
+    const ident = { part: g.userData.part, ...(g.userData.inst ? { inst: g.userData.inst, studio: g.userData.studio } : {}) };
+    m.userData = { kind: 'face', ...ident, faceIndex: fi, c: f.c, n: f.n, planar: f.planar, axis: f.axis, axisPt: f.axisPt,
+      key, baseColor: hex, proxy: true };
+    m.visible = false;
+    g.add(m);
+    B.proxies.set(key, m);
+    return m;
+  }
+
+  edgeProxy(g, ei) {
+    const B = g.userData.big, id = g.userData.inst || g.userData.part;
+    const key = `e|${id}|${ei}`;
+    if (B.proxies.has(key)) return B.proxies.get(key);
+    const e = B.p.edges[ei];
+    if (!e) return null;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(e.p), 3));
+    const l = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: THEME.edge }));
+    const ident = { part: g.userData.part, ...(g.userData.inst ? { inst: g.userData.inst, studio: g.userData.studio } : {}) };
+    l.userData = { kind: 'edge', ...ident, edgeIndex: ei, c: e.c, key, baseColor: THEME.edge, proxy: true,
+      curve: e.kind, center: e.center, axis: e.axis, r: e.r, a: e.a, b: e.b, len: e.len };
+    l.renderOrder = 3;
+    l.visible = false;
+    g.add(l);
+    B.proxies.set(key, l);
+    return l;
+  }
+
+  // a hit on a big part's merged mesh or lines becomes a hit on that one face or edge
+  resolveBigHit(h) {
+    const d = h.object.userData;
+    if (d.kind === 'bigFaces') {
+      const st = d.starts;
+      let lo = 0, hi = st.length - 1;
+      while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (st[mid] <= h.faceIndex) lo = mid; else hi = mid - 1; }
+      const g = h.object.parent;
+      const o = this.faceProxy(g, g.userData.big.p.groups[lo][2]);
+      return o ? { ...h, object: o } : null;
+    }
+    if (d.kind === 'bigEdges') {
+      const o = this.edgeProxy(h.object.parent, d.segEdge[(h.index / 2) | 0]);
+      return o ? { ...h, object: o } : null;
+    }
+    return h;
   }
 
   frameBasis(fr) {
@@ -433,7 +556,7 @@ class Viewport {
     this.raycaster.setFromCamera(this.ndc(x, y), this.camera);
     const wpp = this.worldPerPixel();
     this.raycaster.params.Line.threshold = wpp * 5;
-    const hits = this.raycaster.intersectObjects(this.pickables, false);
+    const hits = this.raycaster.intersectObjects(this.pickables, false).map((h) => this.resolveBigHit(h)).filter(Boolean);
     const ok = (h) => !accept || accept.includes(h.object.userData.kind);
     const front = hits.find((h) => h.object.isMesh && h.object.userData.kind !== 'plane' && h.object.userData.kind !== 'region');
     const frontDist = front ? front.distance : Infinity;
@@ -473,6 +596,13 @@ class Viewport {
       g.traverse((o) => { if (!found && o.userData?.key === key) found = o; });
       if (found) break;
     }
+    const m = !found && /^([fe])\|(.+)\|(\d+)$/.exec(key || '');
+    if (m) {
+      for (const grp of [...this.parts.children, ...this.asm.children]) {
+        const u = grp.userData;
+        if (u?.big && (u.inst || u.part) === m[2]) { found = m[1] === 'f' ? this.faceProxy(grp, +m[3]) : this.edgeProxy(grp, +m[3]); break; }
+      }
+    }
     return found;
   }
 
@@ -502,11 +632,20 @@ class Viewport {
       if (c != null) o.material.color.setHex(c);
       if (op != null) o.material.opacity = op;
       if (d.kind === 'edge') o.material.linewidth = 1;
+      if (d.proxy) o.visible = !!d.keep || sel.has(d.key) || extra.has(d.key) || hk === d.key;
     };
     for (const g of [this.parts, this.sketches, this.asm]) g.traverse(paint);
     for (const g of [...this.planes.children, ...this.datums.children]) paint(g.children[0]);
     // whole-part selection (from parts list) tints every face
     const partSel = new Set(app.selection.filter((s) => s.kind === 'part' || s.kind === 'instance').map((s) => s.inst || s.part));
+    for (const g of [...this.parts.children, ...this.asm.children]) {
+      const B = g.userData?.big;
+      if (!B) continue;
+      const on = partSel.has(g.userData.inst || g.userData.part);
+      const m = B.mesh.material;
+      if (m.vertexColors === on) { m.vertexColors = !on; m.needsUpdate = true; }
+      m.color.setHex(on ? THEME.select : 0xffffff);
+    }
     if (partSel.size) {
       for (const g of [this.parts, this.asm]) g.traverse((o) => {
         if (o.isMesh && o.userData.kind === 'face' && partSel.has(o.userData.inst || o.userData.part)) o.material.color.setHex(THEME.select);

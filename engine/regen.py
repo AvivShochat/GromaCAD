@@ -269,6 +269,200 @@ _doc_cache = {}
 IMPORT_FORMATS = {"step": "cad", "stp": "cad", "iges": "cad", "igs": "cad", "brep": "cad", "brp": "cad",
                   "stl": "mesh", "obj": "mesh", "3mf": "mesh", "ply": "mesh", "off": "mesh", "amf": "mesh"}
 _import_cache = {}
+
+# ---------------------------------------------------------------- STEP colours
+# FreeCAD without its GUI drops the colours in a STEP file, so they are read here from the file itself:
+# STYLED_ITEM -> ... -> COLOUR_RGB, for solids (MANIFOLD_SOLID_BREP) and single faces (ADVANCED_FACE).
+# A styled entity is matched to the imported geometry by its vertices (count + bounding box) in its own
+# coordinates, which OpenCASCADE reads unchanged.
+_STEP_ENT = None
+_PREDEF = {"red": (1, 0, 0), "green": (0, 1, 0), "blue": (0, 0, 1), "yellow": (1, 1, 0), "magenta": (1, 0, 1),
+           "cyan": (0, 1, 1), "black": (0, 0, 0), "white": (1, 1, 1)}
+
+
+def _step_entities(txt):
+    import re
+    i = txt.find("DATA;")
+    body = txt[i + 5:] if i >= 0 else txt
+    ents = {}
+    for m in re.finditer(r"#(\d+)\s*=\s*((?:[^;']|'[^']*')*);", body):
+        rhs = m.group(2).strip()
+        if rhs.startswith("("):          # complex entity: keep the whole text, type is the first word inside
+            mt = re.match(r"\(\s*([A-Z0-9_]+)", rhs)
+            ents[int(m.group(1))] = (mt.group(1) if mt else "", rhs)
+        else:
+            k = rhs.find("(")
+            ents[int(m.group(1))] = (rhs[:k].strip(), rhs[k:])
+    return ents
+
+
+def step_colours(path):
+    """{"solid": {key: rgb}, "face": {key: rgb}} for the styled solids and faces in a STEP file."""
+    import re
+    try:
+        with open(path, "r", errors="ignore") as fh:
+            txt = fh.read()
+    except Exception:
+        return None
+    if "STYLED_ITEM" not in txt:
+        return None
+    ents = _step_entities(txt)
+    refs = lambda a: [int(x) for x in re.findall(r"#(\d+)", a)]
+    # length unit of the file, to compare with FreeCAD's millimetres
+    scale = 1.0
+    for tp, a in ents.values():
+        if "LENGTH_UNIT" in a:
+            if ".MILLI." in a:
+                scale = 1.0
+            elif ".CENTI." in a:
+                scale = 10.0
+            elif "SI_UNIT($,.METRE.)" in a.replace(" ", "") or "SI_UNIT(*,$,.METRE.)" in a.replace(" ", ""):
+                scale = 1000.0
+            elif "INCH" in a.upper():
+                scale = 25.4
+            break
+    memo = {}
+
+    def colour(eid, depth=0):
+        if depth > 10 or eid not in ents:
+            return None
+        if eid in memo:
+            return memo[eid]
+        tp, a = ents[eid]
+        res = None
+        if tp == "COLOUR_RGB":
+            nums = re.findall(r"[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?", a.split(",", 1)[1])
+            if len(nums) >= 3:
+                res = tuple(max(0.0, min(1.0, float(v))) for v in nums[:3])
+        elif tp == "DRAUGHTING_PRE_DEFINED_COLOUR":
+            mm = re.search(r"'([^']*)'", a)
+            res = _PREDEF.get((mm.group(1) if mm else "").lower())
+        elif tp not in ("CURVE_STYLE", "POINT_STYLE", "SURFACE_STYLE_TRANSPARENT"):
+            for r in refs(a):
+                res = colour(r, depth + 1)
+                if res:
+                    break
+        memo[eid] = res
+        return res
+
+    def verts_of(eid):
+        """unique vertex points under a solid or face"""
+        seen, pts, stack = set(), [], [eid]
+        while stack:
+            e = stack.pop()
+            if e in seen or e not in ents:
+                continue
+            seen.add(e)
+            tp, a = ents[e]
+            rr = refs(a)
+            if tp == "VERTEX_POINT":
+                cp = ents.get(rr[0]) if rr else None
+                if cp:
+                    nums = re.findall(r"[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?", cp[1].split(",", 1)[1] if "," in cp[1] else "")
+                    if len(nums) >= 3:
+                        pts.append(tuple(float(v) * scale for v in nums[:3]))
+            elif tp == "EDGE_CURVE":
+                stack.extend(rr[:2])
+            elif tp == "ADVANCED_FACE" or tp == "FACE_SURFACE":
+                stack.extend(rr[:-1])
+            elif tp in ("MANIFOLD_SOLID_BREP", "BREP_WITH_VOIDS", "CLOSED_SHELL", "OPEN_SHELL", "ORIENTED_CLOSED_SHELL",
+                        "FACE_BOUND", "FACE_OUTER_BOUND", "EDGE_LOOP", "ORIENTED_EDGE", "SHELL_BASED_SURFACE_MODEL",
+                        "VERTEX_LOOP"):
+                stack.extend(rr)
+        return pts
+
+    def items_of(eid, depth=0):
+        """solids and faces a style applies to (a style on a representation covers all its items)"""
+        if depth > 4 or eid not in ents:
+            return []
+        tp, a = ents[eid]
+        if tp in ("MANIFOLD_SOLID_BREP", "BREP_WITH_VOIDS", "SHELL_BASED_SURFACE_MODEL"):
+            return [("solid", eid)]
+        if tp == "ADVANCED_FACE":
+            return [("face", eid)]
+        if "REPRESENTATION" in tp or tp == "MAPPED_ITEM":
+            out = []
+            for r in refs(a):
+                out += items_of(r, depth + 1)
+            return out
+        return []
+
+    solids, faces = {}, {}
+    over = []
+    for eid, (tp, a) in ents.items():
+        if tp not in ("STYLED_ITEM", "OVER_RIDING_STYLED_ITEM"):
+            continue
+        rr = refs(a)
+        if len(rr) < 2:
+            continue
+        item = rr[-1] if tp == "STYLED_ITEM" else rr[-2]
+        col = None
+        for r in rr[:-1] if tp == "STYLED_ITEM" else rr[:-2]:
+            col = colour(r)
+            if col:
+                break
+        if not col:
+            continue
+        for kind, e in items_of(item):
+            key = vert_key(verts_of(e))
+            if key:
+                (solids if kind == "solid" else faces)[key] = col
+    return {"solid": solids, "face": faces} if (solids or faces) else None
+
+
+def vert_key(pts):
+    if not pts:
+        return None
+    xs, ys, zs = zip(*pts)
+    r = lambda v: round(v, 3)
+    return (len(set(pts)), r(min(xs)), r(min(ys)), r(min(zs)), r(max(xs)), r(max(ys)), r(max(zs)))
+
+
+def shape_vert_key(sh):
+    return vert_key([(v.Point.x, v.Point.y, v.Point.z) for v in sh.Vertexes])
+
+
+def rgb_int(c):
+    return (int(round(c[0] * 255)) << 16) | (int(round(c[1] * 255)) << 8) | int(round(c[2] * 255))
+
+
+def load_step_coloured(path, cols):
+    """Solids from a STEP file with a colour (0xRRGGBB or None) for every face, using FreeCAD's document
+    reader so each solid is still in its own coordinates when it is matched to the file's styles."""
+    import Import
+    try:
+        doc = App.newDocument("strata_import", hidden=True)
+    except TypeError:
+        doc = App.newDocument("strata_import")
+    out = []
+    try:
+        Import.insert(path, doc.Name)
+        for o in doc.Objects:
+            if o.TypeId != "Part::Feature" or o.Shape.isNull():
+                continue
+            local = o.Shape.copy()
+            local.Placement = App.Placement()
+            glob = o.getGlobalPlacement()
+            for so in (local.Solids or local.Shells or []):
+                sc = cols["solid"].get(shape_vert_key(so))
+                fcols = []
+                for fc in so.Faces:
+                    c = cols["face"].get(shape_vert_key(fc)) if cols["face"] else None
+                    c = c or sc
+                    fcols.append(rgb_int(c) if c else None)
+                g = so.copy()
+                g.Placement = glob.multiply(g.Placement)
+                if g.ShapeType != "Solid":
+                    try:
+                        g = Part.Solid(g)
+                    except Exception:
+                        pass
+                out.append(("Solid %d" % (len(out) + 1), g, fcols))
+    finally:
+        App.closeDocument(doc.Name)
+    return out
+
+
 UNITS_MM = {"mm": 1.0, "cm": 10.0, "m": 1000.0, "in": 25.4, "ft": 304.8}
 
 
@@ -293,6 +487,18 @@ def load_model(path, max_triangles=60000):
         return _import_cache[key]
     notes = []
     out = []
+    cols = step_colours(path) if ext in ("step", "stp") else None
+    if cols:
+        try:
+            out = load_step_coloured(path, cols)
+            n = sum(1 for b in out for c in b[2] if c is not None)
+            if out and n:
+                _import_cache[key] = (out, notes)
+                return out, notes
+            out = []
+        except Exception as e:
+            notes.append("Colours could not be read (%s)" % e)
+            out = []
     if kind == "cad":
         shape = Part.Shape()
         shape.read(path)
@@ -306,9 +512,9 @@ def load_model(path, max_triangles=60000):
                 except Exception:
                     pass
         if solids:
-            out = [("Solid %d" % (k + 1), so) for k, so in enumerate(solids)]
+            out = [("Solid %d" % (k + 1), so, None) for k, so in enumerate(solids)]
         elif shape.Faces:
-            out = [("Surface", Part.makeCompound(shape.Faces))]
+            out = [("Surface", Part.makeCompound(shape.Faces), None)]
             notes.append("The file has surfaces but no closed solids; it came in as a surface body")
     else:
         import Mesh
@@ -345,8 +551,8 @@ def load_model(path, max_triangles=60000):
                         body.reverse()
             except Exception:
                 pass
-            out.append(("Mesh %d" % (k + 1), body))
-        if out and not any(b.ShapeType == "Solid" for _, b in out):
+            out.append(("Mesh %d" % (k + 1), body, None))
+        if out and not any(b[1].ShapeType == "Solid" for b in out):
             notes.append("The mesh is not closed (watertight), so it came in as a surface body")
     if not out:
         raise FeatureError("Nothing to import in that file")
@@ -392,6 +598,18 @@ import time as _time
 _PREFIX = collections.OrderedDict()
 _PREFIX_MAX = 160
 _MESH = collections.OrderedDict()      # id(shape) -> (shape, tessellation) for unchanged parts
+_FACE_COLOURS = collections.OrderedDict()   # id(shape) -> (shape, [0xRRGGBB or None per face]) from imported files
+
+
+def set_face_colours(shape, cols):
+    _FACE_COLOURS[id(shape)] = (shape, cols)
+    while len(_FACE_COLOURS) > 64:
+        _FACE_COLOURS.popitem(last=False)
+
+
+def face_colours(shape):
+    hit = _FACE_COLOURS.get(id(shape))
+    return hit[1] if hit is not None and hit[0] is shape else None
 _MESH_MAX = 400
 
 
@@ -1229,11 +1447,13 @@ class Studio:
         bodies, notes = load_model(path, int(f.get("maxTriangles") or 60000))
         scale = UNITS_MM.get(f.get("units") or "mm", 1.0)
         shapes = []
-        for nm, sh in bodies:
+        colours = []
+        for nm, sh, fc in bodies:
             sh = sh.copy()
             if scale != 1.0:
                 sh.scale(scale)
             shapes.append((nm, sh))
+            colours.append(fc)
         # where it goes: as in the file, centred on the origin, or standing on the Top plane
         place = f.get("placement") or "file"
         if place in ("center", "floor"):
@@ -1259,6 +1479,10 @@ class Studio:
         if len(shapes) > 1 and (mode == "one" or (mode == "auto" and len(shapes) > SEPARATE_MAX)):
             if mode == "auto":
                 notes = list(notes) + ["%d bodies combined into one part (choose Separate parts to split them)" % len(shapes)]
+            flat = []
+            for (_, sh), fc in zip(shapes, colours):
+                flat += fc or [None] * len(sh.Faces)
+            colours = [flat if any(c is not None for c in flat) else None]
             shapes = [("", Part.makeCompound([sh for _, sh in shapes]))]
         base = f.get("partName") or os.path.splitext(os.path.basename(f.get("label") or name))[0]
         taken = set(self.part_default_names.values())
@@ -1271,6 +1495,9 @@ class Studio:
                 label, n = "%s (%d)" % (want, n), n + 1
             taken.add(label)
             self.part_default_names[pid] = label
+            fc = colours[k] if k < len(colours) else None
+            if fc and len(fc) == len(sh.Faces) and any(c is not None for c in fc):
+                set_face_colours(sh, fc)
         if notes:
             self.notes[f["id"]] = "; ".join(notes)
 
@@ -1437,6 +1664,9 @@ def regenerate(features, rollback=None, detail="fine"):
     for pid in st.part_order:
         shape = st.parts[pid]
         d = dict(cached_mesh(shape, detail))
+        fc = face_colours(shape)
+        if fc:
+            d["faceColors"] = fc
         d["id"] = pid
         d["defaultName"] = st.part_default_names[pid]
         parts.append(d)
