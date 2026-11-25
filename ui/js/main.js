@@ -1,7 +1,7 @@
 // Strata — app bootstrap and wiring.
 import { activeTab, app, commit, displayResult, loadDoc, newDoc, pullExternal, partName, redo, regenAll, regenStudio,
   scheduleSave, setDoc, setMigrator, studios, tabById, undo } from './state.js';
-import { activeDialog, editFeature, FeatureDialog, refFromHit, startFeature } from './dialogs.js';
+import { activeDialog, editFeature, FeatureDialog, refFromHit, startFeature, uploadModel } from './dialogs.js';
 import { deleteFeatures, instanceMenu, partMenu, renderPanel } from './featurePanel.js';
 import { enterSketch, exitSketch, frameFromRef, migrateSketch, setDatumLookup, sketch, sketchState, sketchTool, toEngineEntities } from './sketch.js';
 import { renderToolbar, showSKey } from './toolbar.js';
@@ -722,5 +722,23 @@ function blockBrowserChrome() {
   window.addEventListener('wheel', (e) => { if (e.ctrlKey) e.preventDefault(); }, { passive: false });
   // dropping a file on the window must not navigate away from Strata
   window.addEventListener('dragover', (e) => e.preventDefault());
-  window.addEventListener('drop', (e) => { if (!e.defaultPrevented) e.preventDefault(); });
+  window.addEventListener('drop', (e) => {
+    if (!e.defaultPrevented) e.preventDefault();
+    const file = [...(e.dataTransfer?.files || [])].find((f) => /\.(step|stp|iges|igs|brep|brp|stl|obj|3mf|ply|off|amf)$/i.test(f.name));
+    if (file) importDropped(file);
+  });
+}
+
+// a model file dropped on the window becomes an Import feature in the open Part Studio
+async function importDropped(file) {
+  const t = activeTab();
+  if (!t || t.type !== 'partStudio') { toast('Open a Part Studio to import a 3D model'); return; }
+  const d = activeDialog();
+  if (d) { if (d.f.type === 'sketch' && sketch.active) d.ok(); else d.cancel(); }
+  toast(`Uploading ${file.name}…`, 6000);
+  try {
+    const up = await uploadModel(file);
+    startFeature('import', t, { file: up.file, label: up.name, name: up.name.replace(/\.[^.]+$/, '') });
+    toast(`Imported ${up.name}. Set units and placement, then press the check`);
+  } catch (err) { toast('Could not import: ' + err.message, 5000); }
 }

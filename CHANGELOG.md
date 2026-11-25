@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.21 — 2026-11-25
+- **Import 3D models.** Toolbar → Import (or drag a file onto the window) in a Part Studio.
+  - STEP, IGES and BREP keep exact faces and edges: sketch on them, fillet, shell, cut.
+  - STL, OBJ, 3MF and PLY become solid parts made of triangles. Big meshes are reduced to
+    "Max triangles" (60000 by default).
+  - Choose the file's units, place it as in the file, centred, or standing on the Top plane, then move
+    and rotate it. Each body in the file becomes its own part.
+  - The file is kept with your documents, so the import still works if the original is deleted.
+- **AI agents can import models too** (import_model tool: a file path, a URL, or the file's data).
+- New guide: Help → Import a 3D model.
+
 ## v0.20 — 2026-11-24
 - **Reorder features.** Drag a feature in the list, or right-click → Move up / Move down.
   - Strata won't let a feature go above something it uses (its sketch, a plane, a part or a

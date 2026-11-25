@@ -1061,6 +1061,51 @@ def t_bool(host, a):
     return s.add_feature(f)
 
 
+@tool("import_model", "Import a 3D model into a Part Studio as parts: STEP/STP, IGES/IGS, BREP (exact CAD) or STL, OBJ, 3MF, "
+      "PLY (meshes; each closed piece becomes a solid made of its triangles, simplified above max_triangles). Give the file as "
+      "path (a file on this computer), url (downloaded), or data_base64 + filename. units: what one unit in the file means "
+      "(mm default; STL from many sites is mm, some are inches). placement: 'file' (keep the file's coordinates), 'center' "
+      "(centre on the origin) or 'floor' (centred, standing on the Top plane). position [x,y,z] mm and rotation [rx,ry,rz] deg "
+      "(applied X, Y, Z) move it after that. Imported parts can be used like any other: booleans, fillets on STEP edges, "
+      "assemblies, simulations. Check the result with get_part_geometry or screenshot.",
+      {"path": {"type": "string"}, "url": {"type": "string"}, "data_base64": {"type": "string"}, "filename": {"type": "string"},
+       "units": {"type": "string", "enum": ["mm", "cm", "m", "in", "ft"]}, "placement": {"type": "string", "enum": ["file", "center", "floor"]},
+       "position": {"type": "array", "items": {"type": "number"}}, "rotation": {"type": "array", "items": {"type": "number"}},
+       "max_triangles": {"type": "integer"}, "part_name": {"type": "string"}, "name": {"type": "string"}}, [])
+def t_import(host, a):
+    import base64
+    import os
+    import urllib.request
+    s = Session(host, a)
+    if a.get("path"):
+        p = os.path.expanduser(os.path.expandvars(a["path"]))
+        if not os.path.isfile(p):
+            raise AgentError("No file at %s" % p)
+        with open(p, "rb") as fh:
+            data = fh.read()
+        fname = os.path.basename(p)
+    elif a.get("url"):
+        req = urllib.request.Request(a["url"], headers={"User-Agent": "Strata"})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            data = r.read(300 * 1024 * 1024 + 1)
+        fname = a.get("filename") or os.path.basename(a["url"].split("?")[0]) or "model.stl"
+    elif a.get("data_base64"):
+        data = base64.b64decode(a["data_base64"])
+        fname = a.get("filename") or "model.stl"
+    else:
+        raise AgentError("Give path, url or data_base64")
+    stored = host.store_import(fname, data)
+    f = {"id": uid("F"), "type": "import", "name": a.get("name") or next_name(s.studio, "Import"), "file": stored["file"],
+         "label": stored["name"], "units": a.get("units") or "mm", "placement": a.get("placement") or "file",
+         "position": a.get("position") or [0, 0, 0], "rotation": a.get("rotation") or [0, 0, 0],
+         "maxTriangles": int(a.get("max_triangles") or 60000), "partName": a.get("part_name")}
+    out = s.add_feature(f)
+    note = (s.result().get("notes") or {}).get(f["id"])
+    if note and isinstance(out, dict):
+        out["note"] = note
+    return out
+
+
 @tool("split", "Split parts with a plane or planar face.", {"parts": PARTS, "plane": PLANE, "name": {"type": "string"}}, ["parts", "plane"])
 def t_split(host, a):
     s = Session(host, a)

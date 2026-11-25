@@ -240,6 +240,21 @@ Combine parts: union, or subtract/intersect tools from targets.
 - `keep_tools`: (boolean)
 - `name`: (string)
 
+### import_model
+Import a 3D model into a Part Studio as parts: STEP/STP, IGES/IGS, BREP (exact CAD) or STL, OBJ, 3MF, PLY (meshes; each closed piece becomes a solid made of its triangles, simplified above max_triangles). Give the file as path (a file on this computer), url (downloaded), or data_base64 + filename. units: what one unit in the file means (mm default; STL from many sites is mm, some are inches). placement: 'file' (keep the file's coordinates), 'center' (centre on the origin) or 'floor' (centred, standing on the Top plane). position [x,y,z] mm and rotation [rx,ry,rz] deg (applied X, Y, Z) move it after that. Imported parts can be used like any other: booleans, fillets on STEP edges, assemblies, simulations. Check the result with get_part_geometry or screenshot.
+
+- `path`: (string)
+- `url`: (string)
+- `data_base64`: (string)
+- `filename`: (string)
+- `units`: (string, one of "mm" | "cm" | "m" | "in" | "ft")
+- `placement`: (string, one of "file" | "center" | "floor")
+- `position`: (array of number)
+- `rotation`: (array of number)
+- `max_triangles`: (integer)
+- `part_name`: (string)
+- `name`: (string)
+
 ### split
 Split parts with a plane or planar face.
 
@@ -580,6 +595,17 @@ Sweep: profile sketch on one plane (e.g. a circle on "Right"), path sketch on an
 arcs that start at the profile), then sweep profile_sketch / path_sketch.
 
 Loft: two or more sketches on parallel planes (create_plane offsets), then loft profiles in order.
+
+Importing a 3D model: import_model with `path` (a file on the computer running Strata), `url`, or
+`data_base64` plus `filename`. STEP/IGES/BREP keep exact faces and edges, so sketches, fillets,
+shells and cuts work on them; STL/OBJ/3MF/PLY become solids made of triangles (up to
+`max_triangles`, default 60000, reduced if larger), which you can measure, cut with booleans,
+assemble and simulate. Say which `units` the file uses (STL files usually use mm; if the part's
+bounding box comes back 25.4× or 1000× too small or big, update_feature with the right units).
+`placement` "file" (default) keeps the file's own coordinates, "floor" centres the part and stands
+it on the Top plane, "center" puts its middle at the origin; then `position` [x,y,z] mm and
+`rotation` [rx,ry,rz] degrees. Each body in the file becomes its own part. Read the returned
+`note` (e.g. "mesh was reduced", "mesh is not closed").
 
 Changing a design: update_feature "Extrude 1" {"depth": 12}; update_feature "Fillet 1"
 {"radius": 2}; update_sketch "Plate" with new entities (downstream features follow);

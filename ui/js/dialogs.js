@@ -832,6 +832,59 @@ FEATURES.derived = {
   },
 };
 
+export const IMPORT_ACCEPT = '.step,.stp,.iges,.igs,.brep,.brp,.stl,.obj,.3mf,.ply,.off,.amf';
+
+// send a model file to the engine, which keeps it with the documents; returns {file, name, size}
+export async function uploadModel(file) {
+  const r = await fetch(`/api/import/upload?name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+
+FEATURES.import = {
+  label: 'Import', icon: icons.importModel,
+  defaults: () => ({ file: null, label: '', units: 'mm', placement: 'floor', position: [0, 0, 0], rotation: [0, 0, 0], maxTriangles: 60000 }),
+  build(d) {
+    const status = el('div', { class: 'fd-note' }, d.f.file ? d.f.label : 'STEP, IGES, BREP, STL, OBJ, 3MF or PLY');
+    const pick = el('input', { type: 'file', accept: IMPORT_ACCEPT, style: { display: 'none' } });
+    const btn = el('button', { class: 'btn', onclick: () => pick.click() }, d.f.file ? 'Replace file…' : 'Choose file…');
+    pick.addEventListener('change', async () => {
+      const file = pick.files[0];
+      if (!file) return;
+      status.textContent = `Uploading ${file.name}…`;
+      try {
+        const up = await uploadModel(file);
+        d.f.label = up.name;
+        if (d.isNew && /^Import \d+$/.test(d.f.name || '')) d.f.name = up.name.replace(/\.[^.]+$/, '');
+        d.set('file', up.file, { rebuild: true });
+      } catch (e) { status.textContent = 'Could not import: ' + e.message; }
+    });
+    d.body.append(el('div', { class: 'field' }, el('label', {}, 'File'), el('div', { class: 'grow', style: { display: 'flex', flexDirection: 'column', gap: '4px' } }, btn, status)), pick);
+    d.select('Units in file', 'units', [['mm', 'Millimeter'], ['cm', 'Centimeter'], ['m', 'Meter'], ['in', 'Inch'], ['ft', 'Foot']]);
+    d.seg('placement', [['file', 'As in file'], ['center', 'Centered'], ['floor', 'On Top plane']]);
+    const vec = (label, key, unit) => {
+      const row = el('div', { class: 'num', style: { display: 'flex', gap: '4px' } });
+      [0, 1, 2].forEach((i) => {
+        const inp = el('input', { type: 'text', value: String(d.f[key]?.[i] ?? 0), title: ['X', 'Y', 'Z'][i] + ' (' + unit + ')', style: { width: '33%' } });
+        inp.addEventListener('change', () => {
+          const n = unit === 'deg' ? parseFloat(inp.value) : parseLength(inp.value);
+          if (!Number.isFinite(n)) { inp.style.borderColor = 'var(--error)'; return; }
+          inp.style.borderColor = ''; const v = [...(d.f[key] || [0, 0, 0])]; v[i] = n; d.set(key, v);
+        });
+        row.append(inp);
+      });
+      d.body.append(el('div', { class: 'field' }, el('label', {}, label), row));
+    };
+    vec('Move X Y Z', 'position', 'mm');
+    vec('Rotate X Y Z', 'rotation', 'deg');
+    if (/\.(stl|obj|3mf|ply|off|amf)$/i.test(d.f.file || d.f.label || '.stl')) {
+      d.number('Max triangles', 'maxTriangles', { unit: '', min: 100 });
+      d.note('Meshes become solid parts made of triangles. Fillets and shells work best on STEP files.');
+    }
+  },
+};
+
 FEATURES.sketch = {
   label: 'Sketch', icon: icons.sketch,
   defaults: () => ({ plane: null, sketch: emptySketch(), visible: true }),
@@ -860,10 +913,10 @@ FEATURES.sketch = {
   onClose(d) { app.emit('sketch:exit', d); },
 };
 
-export function startFeature(type, studio) {
+export function startFeature(type, studio, preset = {}) {
   const spec = FEATURES[type];
   const idx = rollbackIndex(studio);
-  const f = { id: uid('F'), type, name: nextName(studio, spec.label), ...spec.defaults() };
+  const f = { id: uid('F'), type, name: nextName(studio, spec.label), ...spec.defaults(), ...preset };
   new FeatureDialog({ studio, feature: f, isNew: true, index: idx }).open();
 }
 

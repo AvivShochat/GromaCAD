@@ -265,6 +265,92 @@ DOC_DIR = None   # set by server.py
 _doc_cache = {}
 
 
+# ---------------------------------------------------------------- imported 3D models (STEP, IGES, BREP, STL, OBJ, 3MF, PLY)
+IMPORT_FORMATS = {"step": "cad", "stp": "cad", "iges": "cad", "igs": "cad", "brep": "cad", "brp": "cad",
+                  "stl": "mesh", "obj": "mesh", "3mf": "mesh", "ply": "mesh", "off": "mesh", "amf": "mesh"}
+_import_cache = {}
+UNITS_MM = {"mm": 1.0, "cm": 10.0, "m": 1000.0, "in": 25.4, "ft": 304.8}
+
+
+def import_files_dir():
+    import os
+    return os.path.join(DOC_DIR, "_files") if DOC_DIR else None
+
+
+def load_model(path, max_triangles=60000):
+    """Solids from a model file, cached by file and size. CAD formats come in exactly; meshes (STL, OBJ, 3MF...)
+    become solids made of their triangles (simplified first if they are very dense)."""
+    import os
+    ext = os.path.splitext(path)[1].lower().lstrip(".")
+    kind = IMPORT_FORMATS.get(ext)
+    if not kind:
+        raise FeatureError("Can't import .%s files. Use STEP, IGES, BREP, STL, OBJ, 3MF or PLY." % ext)
+    key = (path, os.path.getmtime(path), max_triangles)
+    if key in _import_cache:
+        return _import_cache[key]
+    notes = []
+    out = []
+    if kind == "cad":
+        shape = Part.Shape()
+        shape.read(path)
+        solids = list(shape.Solids)
+        if not solids:
+            for sh in shape.Shells:
+                try:
+                    so = Part.Solid(sh)
+                    if so.isValid() and abs(so.Volume) > 1e-9:
+                        solids.append(so)
+                except Exception:
+                    pass
+        if solids:
+            out = [("Solid %d" % (k + 1), so) for k, so in enumerate(solids)]
+        elif shape.Faces:
+            out = [("Surface", Part.makeCompound(shape.Faces))]
+            notes.append("The file has surfaces but no closed solids; it came in as a surface body")
+    else:
+        import Mesh
+        m = Mesh.Mesh(path)
+        n0 = m.CountFacets
+        if n0 == 0:
+            raise FeatureError("The file has no triangles")
+        if n0 > max_triangles:
+            try:
+                try:
+                    m.decimate(int(max_triangles))                       # target triangle count
+                except TypeError:
+                    m.decimate(0.1, max(0.0, min(0.99, 1.0 - float(max_triangles) / n0)))
+                notes.append("Simplified from %d to %d triangles" % (n0, m.CountFacets))
+            except Exception:
+                notes.append("%d triangles: heavy, consider simplifying it first" % n0)
+        comps = m.getSeparateComponents() if m.CountFacets < 400000 else [m]
+        for k, cm in enumerate(comps):
+            if cm.CountFacets < 4:
+                continue
+            sh = Part.Shape()
+            sh.makeShapeFromMesh(cm.Topology, 0.01, True)
+            if cm.CountFacets <= 20000:
+                try:      # merge flat triangles into real faces (a meshed box becomes 6 faces again)
+                    sh = sh.removeSplitter()
+                except Exception:
+                    pass
+            body = sh
+            try:
+                shell = Part.Shell(sh.Faces)
+                if shell.isClosed():
+                    body = Part.Solid(shell)
+                    if body.Volume < 0:
+                        body.reverse()
+            except Exception:
+                pass
+            out.append(("Mesh %d" % (k + 1), body))
+        if out and not any(b.ShapeType == "Solid" for _, b in out):
+            notes.append("The mesh is not closed (watertight), so it came in as a surface body")
+    if not out:
+        raise FeatureError("Nothing to import in that file")
+    _import_cache[key] = (out, notes)
+    return out, notes
+
+
 def load_studio_features(doc, tab):
     import json, os
     if not DOC_DIR:
@@ -374,6 +460,7 @@ class Studio:
         self.sketches = {}     # featureId -> {"frame":..., "regions":[(face, center, area)]}
         self.datums = {}       # featureId -> frame (construction planes)
         self.errors = {}
+        self.notes = {}       # warnings that do not stop a feature (shown as a tooltip)
         self.timings = {}      # featureId -> seconds this rebuild spent on it (0 when it came from the cache)
         self.reused = 0        # how many leading features came from the cache
 
@@ -1127,6 +1214,56 @@ class Studio:
                 self.add_part("%s.%d" % (f["id"], len(self.part_order) * 10 + k), s2)
 
     # -- derived: parts from another document's Part Studio, re-read on every regen
+    def f_import(self, f):
+        import os
+        name = f.get("file")
+        d = import_files_dir()
+        if not name or not d:
+            raise FeatureError("Choose a file to import")
+        path = os.path.join(d, os.path.basename(name))
+        if not os.path.exists(path):
+            raise FeatureError("The imported file is missing (%s)" % name)
+        bodies, notes = load_model(path, int(f.get("maxTriangles") or 60000))
+        scale = UNITS_MM.get(f.get("units") or "mm", 1.0)
+        shapes = []
+        for nm, sh in bodies:
+            sh = sh.copy()
+            if scale != 1.0:
+                sh.scale(scale)
+            shapes.append((nm, sh))
+        # where it goes: as in the file, centred on the origin, or standing on the Top plane
+        place = f.get("placement") or "file"
+        if place in ("center", "floor"):
+            bb = None
+            for _, sh in shapes:
+                b = sh.BoundBox
+                bb = b if bb is None else bb.united(b)
+            dz = -bb.ZMin if place == "floor" else -bb.Center.z
+            off = V(-bb.Center.x, -bb.Center.y, dz)
+            for _, sh in shapes:
+                sh.translate(off)
+        rot = [float(v or 0) for v in (f.get("rotation") or [0, 0, 0])]
+        pos = [float(v or 0) for v in (f.get("position") or [0, 0, 0])]
+        for _, sh in shapes:
+            for axis, ang in ((V(1, 0, 0), rot[0]), (V(0, 1, 0), rot[1]), (V(0, 0, 1), rot[2])):
+                if ang:
+                    sh.rotate(V(0, 0, 0), axis, ang)
+            if any(pos):
+                sh.translate(V(*pos))
+        base = f.get("partName") or os.path.splitext(os.path.basename(f.get("label") or name))[0]
+        taken = set(self.part_default_names.values())
+        for k, (nm, sh) in enumerate(shapes):
+            pid = "%s.%d" % (f["id"], k)
+            self.add_part(pid, sh)
+            want = base if len(shapes) == 1 else "%s %s" % (base, nm)
+            label, n = want, 2
+            while label in taken:      # two imports of the same file must not share a name
+                label, n = "%s (%d)" % (want, n), n + 1
+            taken.add(label)
+            self.part_default_names[pid] = label
+        if notes:
+            self.notes[f["id"]] = "; ".join(notes)
+
     def f_derived(self, f):
         doc, tab, pids = f.get("doc"), f.get("tab"), f.get("parts") or []
         if not doc or not tab or not pids:
@@ -1151,7 +1288,41 @@ class Studio:
 MESH_LEVELS = {"coarse": (4.0, 0.8), "fine": (1.0, 0.4)}   # (size factor, angle limit in radians)
 
 
+def tessellate_triangles(shape):
+    """Display data for a shape made of thousands of triangle faces (an imported mesh): each face is already a
+    triangle, so take its corners instead of meshing face by face; edges are left out (there are too many)."""
+    verts, idx, groups, faces = [], [], [], []
+    for fi, face in enumerate(shape.Faces):
+        vs = face.Vertexes
+        if len(vs) != 3:
+            continue
+        a, b, c = (v.Point for v in vs)
+        n = (b - a).cross(c - a)
+        L = n.Length
+        if L < 1e-12:
+            continue
+        n = n * (1.0 / L)
+        fn = face_normal(face)
+        base = len(verts) // 3
+        for p in (a, b, c):
+            verts.extend((round(p.x, 4), round(p.y, 4), round(p.z, 4)))
+        if n.dot(fn) < 0:
+            idx.extend((base, base + 2, base + 1))
+        else:
+            idx.extend((base, base + 1, base + 2))
+        groups.append([len(idx) // 3 - 1, 1, fi])
+        cen = (a + b + c) * (1.0 / 3)
+        faces.append({"c": arr(cen), "n": arr(fn, 4), "planar": True, "area": round(L / 2, 4)})
+    bb = shape.BoundBox
+    return {"verts": verts, "idx": idx, "groups": groups, "faces": faces, "edges": [], "volume": round(shape.Volume, 4) if shape.Solids else 0.0,
+            "bbox": [bb.XMin, bb.YMin, bb.ZMin, bb.XMax, bb.YMax, bb.ZMax]}
+
+
 def tessellate_part(shape, level="fine"):
+    if len(shape.Faces) > 3000:
+        tri = sum(1 for f in shape.Faces[:200] if len(f.Vertexes) == 3)
+        if tri > 180:
+            return tessellate_triangles(shape)
     diag = max(shape.BoundBox.DiagonalLength, 1.0)
     k, ang = MESH_LEVELS.get(level, MESH_LEVELS["fine"])
     tol = max(0.01, diag * 0.0015) * k
@@ -1277,7 +1448,7 @@ def regenerate(features, rollback=None, detail="fine"):
     planes = []
     for pid, (o, x, y, n) in st.datums.items():
         planes.append({"id": pid, "frame": {"o": arr(o), "x": arr(x, 6), "y": arr(y, 6), "n": arr(n, 6)}})
-    return {"parts": parts, "sketches": sketches, "planes": planes, "errors": st.errors,
+    return {"parts": parts, "sketches": sketches, "planes": planes, "errors": st.errors, "notes": st.notes,
             "timings": st.timings, "reused": st.reused, "detail": detail, "buildTime": round(t1 - t0, 3), "totalTime": round(_time.time() - t0, 3)}
 
 

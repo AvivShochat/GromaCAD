@@ -174,6 +174,9 @@ class Host:
     def list_documents(self):
         return list_docs()
 
+    def store_import(self, name, data):
+        return store_import(name, data)
+
     def open_in_app(self):
         return open_in_ui()
 
@@ -354,6 +357,29 @@ def json_result(res):
     if isinstance(res, dict) and "__image__" in res:
         return {"image_png_base64": base64.b64encode(res["__image__"]).decode()}
     return res
+
+
+IMPORT_EXTS = {"step", "stp", "iges", "igs", "brep", "brp", "stl", "obj", "3mf", "ply", "off", "amf"}
+
+
+def store_import(name, data):
+    """Keep an imported model file with the documents (documents/_files), named by its content so the same
+    file is stored once. Returns the name a feature refers to."""
+    import hashlib
+    ext = os.path.splitext(name)[1].lower()
+    if ext.lstrip(".") not in IMPORT_EXTS:
+        raise ValueError("Can't import %s files. Use STEP, IGES, BREP, STL, OBJ, 3MF or PLY." % (ext or "these"))
+    if len(data) > 300 * 1024 * 1024:
+        raise ValueError("That file is over 300 MB")
+    d = os.path.join(DOC_DIR, "_files")
+    os.makedirs(d, exist_ok=True)
+    stem = re.sub(r"[^A-Za-z0-9_.-]+", "_", os.path.splitext(os.path.basename(name))[0])[:40] or "model"
+    fn = "%s_%s%s" % (hashlib.sha1(data).hexdigest()[:10], stem, ext)
+    path = os.path.join(d, fn)
+    if not os.path.exists(path):
+        with open(path, "wb") as fh:
+            fh.write(data)
+    return {"file": fn, "name": os.path.basename(name), "size": len(data)}
 
 
 def claude_extension():
@@ -867,6 +893,10 @@ class Handler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         q = parse_qs(u.query)
         try:
+            if u.path == "/api/import/upload":
+                n = int(self.headers.get("Content-Length", 0))
+                name = (q.get("name") or ["model.stl"])[0]
+                return self.send_json(store_import(name, self.rfile.read(n)))
             if u.path == "/api/agent/install":
                 cid = (q.get("client") or [""])[0]
                 return self.send_json({"clients": ai_clients(install=cid)})

@@ -18,6 +18,12 @@
     "summary": "Sweep a ring along a path to make a pipe or duct."
   },
   {
+    "id": "import-model",
+    "group": "Modelling",
+    "title": "Import a 3D model",
+    "summary": "Bring in STEP, IGES, STL, OBJ or 3MF files from other programs."
+  },
+  {
     "id": "strength",
     "group": "Simulation",
     "title": "Will it break? Strength simulation",

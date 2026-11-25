@@ -140,6 +140,17 @@ arcs that start at the profile), then sweep profile_sketch / path_sketch.
 
 Loft: two or more sketches on parallel planes (create_plane offsets), then loft profiles in order.
 
+Importing a 3D model: import_model with `path` (a file on the computer running Strata), `url`, or
+`data_base64` plus `filename`. STEP/IGES/BREP keep exact faces and edges, so sketches, fillets,
+shells and cuts work on them; STL/OBJ/3MF/PLY become solids made of triangles (up to
+`max_triangles`, default 60000, reduced if larger), which you can measure, cut with booleans,
+assemble and simulate. Say which `units` the file uses (STL files usually use mm; if the part's
+bounding box comes back 25.4× or 1000× too small or big, update_feature with the right units).
+`placement` "file" (default) keeps the file's own coordinates, "floor" centres the part and stands
+it on the Top plane, "center" puts its middle at the origin; then `position` [x,y,z] mm and
+`rotation` [rx,ry,rz] degrees. Each body in the file becomes its own part. Read the returned
+`note` (e.g. "mesh was reduced", "mesh is not closed").
+
 Changing a design: update_feature "Extrude 1" {"depth": 12}; update_feature "Fillet 1"
 {"radius": 2}; update_sketch "Plate" with new entities (downstream features follow);
 update_feature X {"suppressed": true}; delete_feature X.

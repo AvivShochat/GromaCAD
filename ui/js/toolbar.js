@@ -32,6 +32,7 @@ export const TOOLSETS = {
     ['tool.plane', 'plane', 'Plane'],
     ['tool.variable', 'variable', 'Variable (#name = value, use as =name in any number field)'],
     ['tool.derived', 'derived', 'Derived (parts from another document)'],
+    ['tool.import', 'importModel', 'Import 3D model (STEP, IGES, STL, OBJ, 3MF…). You can also drop a file on the window'],
     ['soon', 'measure', 'Measure'],
   ],
   sketch: [

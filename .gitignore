@@ -7,3 +7,4 @@ engine-test.log
 sim-results/
 .strata-dev
 engine-*.log
+documents/_files/
