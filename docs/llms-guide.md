@@ -1,11 +1,11 @@
-# Strata: complete guide for AI agents
+# GromaCAD (Groma): complete guide for AI agents
 
-You are connected to Strata, a parametric CAD application running on the user's own computer.
+You are connected to Groma, a parametric CAD application running on the user's own computer.
 It works like modern CAD: a document has Part Studios; a Part Studio is an ordered list of features
 (sketch, extrude, fillet, ...) that is regenerated top to bottom into solid parts. The geometry
 kernel is FreeCAD/OpenCASCADE. You build models by adding features through the tools below.
 
-Everything you create is stored exactly like features a person makes in the Strata window:
+Everything you create is stored exactly like features a person makes in the Groma window:
 sketches have real constraints (horizontal, vertical, tangent, equal...) and real driving
 dimensions (lengths, diameters, offsets from the origin), features have the same fields and
 names ("Extrude 1"), and the user can double-click any of it and edit it. Each tool call is one
@@ -18,7 +18,7 @@ The engine listens on http://127.0.0.1:8765 (local machine only).
 
 - MCP (streamable HTTP): POST JSON-RPC to http://127.0.0.1:8765/mcp
   (methods: initialize, tools/list, tools/call, ping). Responses are plain JSON.
-- MCP (stdio): `<FreeCAD>/bin/python.exe <Strata>/mcp/strata_mcp.py` (starts the engine if needed).
+- MCP (stdio): `<FreeCAD>/bin/python.exe <Groma>/mcp/groma_mcp.py` (starts the engine if needed).
 - Plain HTTP: `GET /api/agent/tools` lists tools with JSON Schemas.
   `POST /api/agent/call` with `{"tool": "extrude", "arguments": {...}}` returns
   `{"ok": true, "result": {...}}` or HTTP 400 `{"ok": false, "error": "message"}`.
@@ -26,8 +26,8 @@ The engine listens on http://127.0.0.1:8765 (local machine only).
 - `GET /api/status` -> `{"engine": "freecad"}` (or "mock": approximate preview engine where
   remove/fillet/chamfer/revolve/shell/sweep/loft are unavailable).
 
-If the connection is refused, Strata is not running: ask the user to open Strata (desktop
-shortcut "Strata"), or use the stdio bridge which starts it.
+If the connection is refused, Groma is not running: ask the user to open Groma (desktop
+shortcut "Groma"), or use the stdio bridge which starts it.
 
 ## Coordinates and units
 
@@ -48,7 +48,7 @@ shortcut "Strata"), or use the stdio bridge which starts it.
 ## Selecting things (no clicking needed)
 
 - Documents and Part Studios: by name. Omit `document` to use the one the agent last created,
-  else the one open in the Strata window. Omit `part_studio` for the active one.
+  else the one open in the Groma window. Omit `part_studio` for the active one.
 - Features: by name ("Sketch 1", "Extrude 2") or id. Name sketches meaningfully with `name`.
 - Sketch regions: a point inside the region in sketch coordinates, e.g. `[[0, 0]]`
   (the smallest region containing the point wins, so a point inside a hole selects the hole),
@@ -140,7 +140,7 @@ arcs that start at the profile), then sweep profile_sketch / path_sketch.
 
 Loft: two or more sketches on parallel planes (create_plane offsets), then loft profiles in order.
 
-Importing a 3D model: import_model with `path` (a file on the computer running Strata), `url`, or
+Importing a 3D model: import_model with `path` (a file on the computer running Groma), `url`, or
 `data_base64` plus `filename`. STEP/IGES/BREP keep exact faces and edges, so sketches, fillets,
 shells and cuts work on them; STL/OBJ/3MF/PLY become solids made of triangles (up to
 `max_triangles`, default 60000, reduced if larger), which you can measure, cut with booleans,
@@ -250,7 +250,7 @@ results add the force history over time, mean drag and lift over the second half
 shedding frequency (Hz) and the Strouhal number. max_courant limits the time step.
 Raw OpenFOAM: fluid {"custom": {"controlDict": "...", "fvSchemes": "...", "fvSolution": "...",
 "snappyHexMeshDict": "...", "transportProperties": "..."}} appends entries to those files (later
-entries override), for anything Strata has no setting for.
+entries override), for anything Groma has no setting for.
 
 Airflow results: surface fields pressure (Pa), cp, shear (wall shear stress, Pa) and yplus; drag
 and lift history; and the 3D flow around the part (kept on a grid, fluid flow_detail
@@ -262,7 +262,7 @@ vorticity|q, arrows), streamlines, or a wake iso-surface; for strength {"field":
 Flow inside a part (pipes, hoses, ducts, nozzles, manifolds): create_simulation kind "fluid", then
 set_flow_openings {"inlet_faces": ..., "outlet_faces": ..., "flow_rate": 5} (L/min, or
 "inlet_speed" in m/s; "outlet_pressure" in Pa gauge, default 0 = open to the air). Pick the end
-faces of a hollow part (ring faces): Strata closes each hole with a lid and fills the inside with
+faces of a hollow part (ring faces): Groma closes each hole with a lid and fills the inside with
 fluid. Every opening must be an inlet or an outlet. If the part is itself the fluid volume (a solid
 shaped like the air or water), pick its faces. The turbulence model is chosen from the Reynolds
 number unless fluid.turbulence is set. Results: pressure_drop (Pa), flow_rate_lpm, speed (inlet),

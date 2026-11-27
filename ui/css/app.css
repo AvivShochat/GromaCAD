@@ -1,4 +1,4 @@
-/* Strata — modern CAD-style theme. All colours in :root so they can be tuned in one place. */
+/* Groma — modern CAD-style theme. All colours in :root so they can be tuned in one place. */
 :root {
   --font: "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --fs: 12px;
@@ -319,12 +319,12 @@ input, select { font: inherit; color: var(--text); }
   background: #eaf1fc; color: var(--accent, #2f6fd6); border: 1px solid #cddcf5; margin-right: 6px; }
 .rebuild-chip[hidden] { display: none; }
 .rebuild-chip .spin, .row .spin { width: 10px; height: 10px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent;
-  animation: strata-spin 0.8s linear infinite; display: inline-block; }
-@keyframes strata-spin { to { transform: rotate(360deg); } }
+  animation: groma-spin 0.8s linear infinite; display: inline-block; }
+@keyframes groma-spin { to { transform: rotate(360deg); } }
 body.rebuilding #viewport::after { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; z-index: 5;
   background: linear-gradient(90deg, transparent, var(--accent, #2f6fd6), transparent); background-size: 40% 100%; background-repeat: no-repeat;
-  animation: strata-bar 1.1s ease-in-out infinite; }
-@keyframes strata-bar { from { background-position: -40% 0; } to { background-position: 140% 0; } }
+  animation: groma-bar 1.1s ease-in-out infinite; }
+@keyframes groma-bar { from { background-position: -40% 0; } to { background-position: 140% 0; } }
 .row .ftime { margin-left: auto; font-size: 10px; color: var(--text-dim, #7a828c); padding: 0 4px; }
 .row .ftime.slow { color: #b9822a; }
 .flow-ctl .chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 6px; }

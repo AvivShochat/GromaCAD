@@ -9,7 +9,7 @@ import time
 import urllib.error
 import urllib.request
 
-URL = os.environ.get("STRATA_URL", "http://127.0.0.1:8765/")
+URL = os.environ.get("GROMA_URL", "http://127.0.0.1:8765/")
 
 
 def call(tool, expect_error=False, **args):

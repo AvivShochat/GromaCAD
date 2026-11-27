@@ -1,6 +1,6 @@
 # Aircraft with a spinning propeller
 
-Strata can keep an aircraft still in the wind and spin only its propeller, about an axis you choose with a mate connector. You get the propeller's thrust, torque and power, and the lift and drag of the airframe on its own.
+Groma can keep an aircraft still in the wind and spin only its propeller, about an axis you choose with a mate connector. You get the propeller's thrust, torque and power, and the lift and drag of the airframe on its own.
 
 ## 1. Model it
 
@@ -23,7 +23,7 @@ Put the airframe and the propeller in the same Part Studio as **separate parts**
 4. **Speed (rpm)**. Positive rpm turns **counter-clockwise looking from the tip of the purple arrow** (right-hand rule). If the propeller would turn the wrong way, press **Flip** (or use a negative rpm).
 5. **Run simulation**.
 
-Strata puts a spinning zone tightly around the propeller only (you can set its radius and length by hand). Inside it the air turns with the blades; everything else, including the airframe, stays still.
+Groma puts a spinning zone tightly around the propeller only (you can set its radius and length by hand). Inside it the air turns with the blades; everything else, including the airframe, stays still.
 
 ## 4. Read the result
 

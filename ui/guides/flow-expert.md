@@ -19,14 +19,14 @@ Everything below is under **More settings → Expert** in a Flow simulation. Beg
 ## Time
 
 - **Steady** (simpleFoam) finds the settled flow.
-- **Over time** (pimpleFoam) follows the flow moment by moment: vortex shedding behind a cylinder, start-up, pulsing. Set the **flow time** and the **max Courant number** (time-step limit). Strata reports mean forces, the lift swing, the shedding frequency and the Strouhal number.
+- **Over time** (pimpleFoam) follows the flow moment by moment: vortex shedding behind a cylinder, start-up, pulsing. Set the **flow time** and the **max Courant number** (time-step limit). Groma reports mean forces, the lift swing, the shedding frequency and the Strouhal number.
 
 ## OpenFOAM directly
 
-- **OpenFOAM files (raw entries)**: text typed here is added to the end of controlDict, fvSchemes, fvSolution, snappyHexMeshDict or transportProperties, so it overrides what Strata wrote. Use it for extra function objects or different schemes.
-- **Open case folder**: opens the OpenFOAM case on your PC. Open **case.foam** in ParaView for any view Strata doesn't have.
-- **Solver log**: every step Strata ran, with timings.
+- **OpenFOAM files (raw entries)**: text typed here is added to the end of controlDict, fvSchemes, fvSolution, snappyHexMeshDict or transportProperties, so it overrides what Groma wrote. Use it for extra function objects or different schemes.
+- **Open case folder**: opens the OpenFOAM case on your PC. Open **case.foam** in ParaView for any view Groma doesn't have.
+- **Solver log**: every step Groma ran, with timings.
 
 ## On Windows
 
-Strata uses the Windows OpenFOAM build if it works, otherwise OpenFOAM in WSL (Windows Subsystem for Linux). Smart App Control can block parts of the Windows build; Strata notices and switches to WSL by itself.
+Groma uses the Windows OpenFOAM build if it works, otherwise OpenFOAM in WSL (Windows Subsystem for Linux). Smart App Control can block parts of the Windows build; Groma notices and switches to WSL by itself.

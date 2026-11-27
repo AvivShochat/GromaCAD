@@ -1,6 +1,6 @@
 # Looking at flow results
 
-After an airflow or flow-inside run, Strata keeps the whole 3D flow, so you can look at it any way without running again. Use the chips under **Show**:
+After an airflow or flow-inside run, Groma keeps the whole 3D flow, so you can look at it any way without running again. Use the chips under **Show**:
 
 | Chip | Shows | Good for |
 |---|---|---|

@@ -1,7 +1,7 @@
 """Assembly smoke test (run after ui_smoke.py, which leaves a document with Part 1)."""
 import os, sys
 from playwright.sync_api import sync_playwright
-OUT = sys.argv[1] if len(sys.argv) > 1 else "/tmp/strata_shots"
+OUT = sys.argv[1] if len(sys.argv) > 1 else "/tmp/groma_shots"
 errors = []
 with sync_playwright() as p:
     b = p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--use-gl=swiftshader", "--enable-unsafe-swiftshader"])
@@ -17,7 +17,7 @@ with sync_playwright() as p:
     pg.keyboard.press("f"); pg.wait_for_timeout(500)
     shot("20_two_instances")
     # face centers of both instances, in screen space
-    pts = pg.evaluate("""() => { const v = window.strata.vp; const out = {};
+    pts = pg.evaluate("""() => { const v = window.groma.vp; const out = {};
       v.asm.children.forEach((g) => { const faces = g.children.filter((o) => o.userData.kind === 'face' && o.userData.n && o.userData.n[2] > 0.9);
         if (!faces.length) return; const f = faces[0]; const p = new f.position.constructor(...f.userData.c).applyMatrix4(g.matrix);
         const s = v.project(p); const b = v.canvas.getBoundingClientRect(); out[g.userData.inst] = [s.x + b.left, s.y + b.top]; });
@@ -32,6 +32,6 @@ with sync_playwright() as p:
     pg.keyboard.press("Enter"); pg.wait_for_timeout(500)
     pg.keyboard.press("f"); pg.wait_for_timeout(500)
     shot("22_mated")
-    print("mates:", pg.evaluate("() => window.strata.app.doc.tabs.find(t => t.type==='assembly').mates.length"))
+    print("mates:", pg.evaluate("() => window.groma.app.doc.tabs.find(t => t.type==='assembly').mates.length"))
     b.close()
 print("errors:", errors[:10])

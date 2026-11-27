@@ -1,41 +1,41 @@
-# Strata Agent API: letting AI build CAD
+# GromaCAD Agent API: letting AI build CAD
 
 Any AI tool (Claude, Cursor, Gemini, Grok, ChatGPT, local models...) can create and edit models in
-Strata: sketches, extrudes, revolves, fillets, shells, patterns, sweeps, lofts, booleans, exports.
+Groma: sketches, extrudes, revolves, fillets, shells, patterns, sweeps, lofts, booleans, exports.
 
 What the AI makes is indistinguishable from hand-made work:
 - sketches are constraint sketches with real dimensions (double-click a sketch: everything is black
   and every value is an editable dimension, exactly as if you had drawn it);
 - features are ordinary features ("Extrude 1", "Fillet 2") with the usual dialogs;
-- each AI step appears live in the open Strata window and is one Ctrl+Z.
+- each AI step appears live in the open Groma window and is one Ctrl+Z.
 
 ## Connect your AI tool
 
-Easiest: in Strata open the document menu (top left) > **Connect an AI agent…**. It shows these
+Easiest: in Groma open the document menu (top left) > **Connect an AI agent…**. It shows these
 configs with the paths on your computer already filled in, each with a Copy button.
 
-The stdio bridge `mcp/strata_mcp.py` needs only the Python that ships with FreeCAD, and starts the
-Strata engine in the background if it isn't running. Replace the paths below with yours
-(`FREECAD` = e.g. `C:\Program Files\FreeCAD 1.1`, `STRATA` = the Strata folder).
+The stdio bridge `mcp/groma_mcp.py` needs only the Python that ships with FreeCAD, and starts the
+Groma engine in the background if it isn't running. Replace the paths below with yours
+(`FREECAD` = e.g. `C:\Program Files\FreeCAD 1.1`, `GROMA` = the Groma folder).
 
 **Claude Desktop** — Settings > Developer > Edit Config, add, restart Claude:
 ```json
-{ "mcpServers": { "strata": { "command": "FREECAD\\bin\\python.exe", "args": ["STRATA\\mcp\\strata_mcp.py"] } } }
+{ "mcpServers": { "groma": { "command": "FREECAD\\bin\\python.exe", "args": ["GROMA\\mcp\\groma_mcp.py"] } } }
 ```
 
 **Claude Code**
 ```
-claude mcp add strata --scope user -- "FREECAD\bin\python.exe" "STRATA\mcp\strata_mcp.py"
+claude mcp add groma --scope user -- "FREECAD\bin\python.exe" "GROMA\mcp\groma_mcp.py"
 ```
 
 **Cursor** — Settings > MCP > Add new MCP server (`~/.cursor/mcp.json`): same JSON as Claude Desktop.
-Or, while Strata is running: `{ "mcpServers": { "strata": { "url": "http://127.0.0.1:8765/mcp" } } }`
+Or, while Groma is running: `{ "mcpServers": { "groma": { "url": "http://127.0.0.1:8765/mcp" } } }`
 
 **Gemini CLI** — `~/.gemini/settings.json`: same JSON as Claude Desktop
-(or `"httpUrl": "http://127.0.0.1:8765/mcp"` while Strata is running).
+(or `"httpUrl": "http://127.0.0.1:8765/mcp"` while Groma is running).
 
 **Grok, ChatGPT, or any agent that can run commands or fetch URLs** — no setup; paste:
-> You can control my CAD app Strata at http://127.0.0.1:8765. Read http://127.0.0.1:8765/llms-full.txt
+> You can control my CAD app Groma at http://127.0.0.1:8765. Read http://127.0.0.1:8765/llms-full.txt
 > first, then call tools with `curl -s http://127.0.0.1:8765/api/agent/call -H "Content-Type: application/json" -d '{"tool": "get_document", "arguments": {}}'`
 
 (Cloud-only chatbots cannot reach `127.0.0.1` on your PC; they need a local agent/CLI.)
@@ -90,7 +90,7 @@ Arguments and conventions: `docs/llms-full.txt`.
   one undo step (deferred while a dialog or sketch is open), follows the agent to a document it
   created, and answers screenshot requests by rendering the canvas. Saves from a window holding
   an older revision get HTTP 409 and the window pulls the agent's version instead of overwriting it.
-- `mcp/strata_mcp.py` — stdlib stdio↔HTTP bridge that starts the engine on demand.
+- `mcp/groma_mcp.py` — stdlib stdio↔HTTP bridge that starts the engine on demand.
 - Docs: edit `docs/llms-guide.md`, then `python scripts/gen_llms.py` regenerates `docs/llms-full.txt`
   with the tool reference taken from the live schemas.
 - Test: `python tests/agent_smoke.py` (mock server + Playwright).

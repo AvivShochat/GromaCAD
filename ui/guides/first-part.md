@@ -13,7 +13,7 @@ Every part starts as a flat **sketch** that you turn into 3D.
 - **Center point circle** (**C**): click the centre, then the edge.
 - **Line** (**L**): click point after point; **Esc** ends the line.
 
-Strata adds simple rules (horizontal, vertical, touching) as you draw.
+Groma adds simple rules (horizontal, vertical, touching) as you draw.
 
 ## 3. Set the sizes
 

@@ -1,6 +1,6 @@
-"""Strata agent API: high-level CAD operations for AI agents (MCP or plain HTTP).
+"""Groma agent API: high-level CAD operations for AI agents (MCP or plain HTTP).
 
-Everything written here uses exactly the same document format as the Strata UI, so the
+Everything written here uses exactly the same document format as the Groma UI, so the
 result is indistinguishable from hand-made work: sketches are constraint models with
 real dimensions (editable by double-click), features have the same fields, references
 carry the same labels, and each operation is one undoable change in the open window.
@@ -31,7 +31,7 @@ def new_document(name):
     ps = {"id": uid("T"), "type": "partStudio", "name": "Part Studio 1", "features": [], "rollback": None,
           "partNames": {}, "partColors": {}, "hidden": {}}
     asm = {"id": uid("T"), "type": "assembly", "name": "Assembly 1", "instances": [], "mates": []}
-    return {"format": "strata/1", "name": name, "tabs": [ps, asm], "activeTab": ps["id"], "versions": []}
+    return {"format": "groma/1", "name": name, "tabs": [ps, asm], "activeTab": ps["id"], "versions": []}
 
 
 def next_name(studio, base):
@@ -44,7 +44,7 @@ def next_name(studio, base):
 
 # ======================================================================== sketch builder
 class SketchBuilder:
-    """Turns simple shape descriptions into a Strata constraint sketch (points/curves/cons)
+    """Turns simple shape descriptions into a Groma constraint sketch (points/curves/cons)
     with the constraints and dimensions a careful human would add."""
 
     def __init__(self, existing=None, env=None):
@@ -841,7 +841,7 @@ def tool(name, description, props, required=()):
 
 
 COMMON = {
-    "document": {"type": "string", "description": "Document name. Default: the one open in Strata, else the most recent."},
+    "document": {"type": "string", "description": "Document name. Default: the one open in Groma, else the most recent."},
     "part_studio": {"type": "string", "description": "Part Studio name or id. Default: the active one."},
 }
 OP = {"type": "string", "enum": ["new", "add", "remove", "intersect"],
@@ -853,7 +853,7 @@ FACES = {"description": "Face selector: 'top'|'bottom'|'front'|'back'|'left'|'ri
 PLANE = {"description": "'Top' (XY) | 'Front' (XZ) | 'Right' (YZ) | a plane feature name | {'part': ..., 'face': face selector}."}
 
 
-@tool("list_documents", "List saved Strata documents and which one is open in the app.", {})
+@tool("list_documents", "List saved Groma documents and which one is open in the app.", {})
 def t_list(host, a):
     return {"documents": host.list_documents(), "open_in_app": host.open_in_app(), "default_for_calls": host.active_document()}
 
@@ -1192,7 +1192,7 @@ def t_import(host, a):
             data = fh.read()
         fname = os.path.basename(p)
     elif a.get("url"):
-        req = urllib.request.Request(a["url"], headers={"User-Agent": "Strata"})
+        req = urllib.request.Request(a["url"], headers={"User-Agent": "GromaCAD"})
         with urllib.request.urlopen(req, timeout=60) as r:
             data = r.read(300 * 1024 * 1024 + 1)
         fname = a.get("filename") or os.path.basename(a["url"].split("?")[0]) or "model.stl"
@@ -1297,7 +1297,7 @@ def t_partprops(host, a):
     return s.summary()
 
 
-@tool("export_part", "Export a part as STEP or STL into the Strata 'exports' folder; returns the file path.",
+@tool("export_part", "Export a part as STEP or STL into the Groma 'exports' folder; returns the file path.",
       {"part": PART, "format": {"type": "string", "enum": ["step", "stl"]}}, ["format"])
 def t_export(host, a):
     s = Session(host, a)
@@ -1306,7 +1306,7 @@ def t_export(host, a):
     return {"path": path, "part": s.part_name(p["id"])}
 
 
-@tool("screenshot", "PNG image of the model as shown in the Strata window (the document must be open there). "
+@tool("screenshot", "PNG image of the model as shown in the Groma window (the document must be open there). "
       "Pass tab to show another tab first, e.g. a Simulation tab to see its result colours. Pass section to cut the model open.",
       {"view": {"type": "string", "enum": ["current", "iso", "top", "front", "right", "back", "left", "bottom"]},
        "tab": {"type": "string", "description": "Tab name or id to switch the window to (Part Studio, Assembly or Simulation)."},
@@ -1444,7 +1444,7 @@ def t_add_load(host, a):
 
 
 @tool("set_flow_openings", "Flow inside a part (pipes, ducts, nozzles, manifolds): switch a fluid simulation to flow inside and set where "
-      "the fluid enters and leaves. Pick the end faces of a hollow part (ring faces: Strata closes the holes with lids and fills the "
+      "the fluid enters and leaves. Pick the end faces of a hollow part (ring faces: Groma closes the holes with lids and fills the "
       "inside) or faces of a solid that is the fluid volume. Every opening must be an inlet or an outlet; all other faces are walls. "
       "inlet_speed in m/s or flow_rate in L/min (total over the inlet faces), outlet_pressure in Pa gauge (default 0 = open to the air). "
       "Results: pressure drop, flow rate, Reynolds number, loss coefficient, and the 3D flow inside.",
@@ -1592,7 +1592,7 @@ def t_update_sim(host, a):
 
 
 @tool("run_simulation", "Run a simulation and return the results summary (structural: lowest safety factor and what governs it, max stress MPa, "
-      "max displacement mm; fluid: drag/lift N, Cd). Results also appear in the open Strata window. Structural runs take seconds to a minute; "
+      "max displacement mm; fluid: drag/lift N, Cd). Results also appear in the open Groma window. Structural runs take seconds to a minute; "
       "fluid runs take minutes.",
       {"simulation": SIM, "wait": {"type": "boolean", "description": "Wait for the result (default true)."}})
 def t_run_sim(host, a):
@@ -2905,14 +2905,14 @@ def t_measure(host, a):
 
 
 # ---------------------------------------------------------------- reaching tools the client has not loaded yet
-@tool("list_tools", "Every Strata tool with a one-line description. Your app may load Strata's tool list only when it starts, "
-      "so tools added in a Strata update can be missing from your list: use call_tool to run them.", {})
+@tool("list_tools", "Every Groma tool with a one-line description. Your app may load Groma's tool list only when it starts, "
+      "so tools added in a Groma update can be missing from your list: use call_tool to run them.", {})
 def t_listtools(host, a):
     return {"tools": [{"name": t["name"], "description": t["description"].split(". ")[0][:160],
                        "parameters": sorted(k for k in t["inputSchema"]["properties"] if k != "document")} for t in TOOLS]}
 
 
-@tool("call_tool", "Run any Strata tool by name, e.g. one missing from your tool list after a Strata update "
+@tool("call_tool", "Run any Groma tool by name, e.g. one missing from your tool list after a Groma update "
       "(see list_tools): {name: 'import_model', arguments: {...}}.",
       {"name": {"type": "string"}, "arguments": {"type": "object"}}, ["name"])
 def t_calltool(host, a):

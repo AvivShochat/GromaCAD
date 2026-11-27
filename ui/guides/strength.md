@@ -1,6 +1,6 @@
 # Will it break? Strength simulation
 
-Strata calculates the stress in a part under load and tells you how close it is to breaking (CalculiX does the maths).
+Groma calculates the stress in a part under load and tells you how close it is to breaking (CalculiX does the maths).
 
 1. Add a **Simulation** tab: **+** at the bottom → **Create Simulation**. Choose **Strength** at the top of the panel.
 2. Choose the **Material**. For 3D prints keep **3D printed** on and pick how it is printed (Light, Standard, Strong, Solid, or your own infill and walls): printed parts are weaker than solid ones.

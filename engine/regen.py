@@ -431,9 +431,9 @@ def load_step_coloured(path, cols):
     reader so each solid is still in its own coordinates when it is matched to the file's styles."""
     import Import
     try:
-        doc = App.newDocument("strata_import", hidden=True)
+        doc = App.newDocument("groma_import", hidden=True)
     except TypeError:
-        doc = App.newDocument("strata_import")
+        doc = App.newDocument("groma_import")
     out = []
     try:
         Import.insert(path, doc.Name)

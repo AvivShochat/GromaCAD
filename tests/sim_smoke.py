@@ -10,8 +10,8 @@ import urllib.request
 
 from playwright.sync_api import sync_playwright
 
-URL = os.environ.get("STRATA_URL", "http://127.0.0.1:8765/")
-OUT = sys.argv[1] if len(sys.argv) > 1 else "/tmp/strata_sim"
+URL = os.environ.get("GROMA_URL", "http://127.0.0.1:8765/")
+OUT = sys.argv[1] if len(sys.argv) > 1 else "/tmp/groma_sim"
 os.makedirs(OUT, exist_ok=True)
 DOC = "Sim smoke %d" % int(time.time())
 
@@ -32,23 +32,23 @@ with sync_playwright() as p:
     pg = b.new_page(viewport={"width": 1400, "height": 860})
     pg.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
     pg.on("pageerror", lambda e: errors.append(str(e)))
-    pg.add_init_script("localStorage.setItem('strata.lastDoc', %s)" % json.dumps(DOC))
+    pg.add_init_script("localStorage.setItem('groma.lastDoc', %s)" % json.dumps(DOC))
     pg.goto(URL)
     pg.wait_for_timeout(1800)
     pg.click("#addTabBtn")
     pg.locator(".mi", has_text="Create Simulation").click()
     pg.wait_for_timeout(1200)
-    assert pg.evaluate("strata.app.doc.tabs.find(t => t.id === strata.app.activeTabId).type") == "simulation"
+    assert pg.evaluate("groma.app.doc.tabs.find(t => t.id === groma.app.activeTabId).type") == "simulation"
     pg.screenshot(path=os.path.join(OUT, "01_sim_tab.png"))
 
     def add_load(tool, face_x):
         pg.locator(".sim-addloads .btn", has_text=tool.split()[0]).click()
         pg.wait_for_timeout(300)
-        pg.evaluate("""(x) => { const st = strata.app.doc.tabs.find(t => t.type === 'partStudio');
-            const p = strata.app.results[st.id].parts[0];
+        pg.evaluate("""(x) => { const st = groma.app.doc.tabs.find(t => t.type === 'partStudio');
+            const p = groma.app.results[st.id].parts[0];
             const i = p.faces.findIndex(f => Math.abs(f.c[0] - x) < 1e-6);
             const f = p.faces[i];
-            strata.app.simDialog.acceptPick({ data: { kind: 'face', part: p.id, c: f.c, n: f.n, planar: true, key: 'f|' + p.id + '|' + i } }); }""", face_x)
+            groma.app.simDialog.acceptPick({ data: { kind: 'face', part: p.id, c: f.c, n: f.n, planar: true, key: 'f|' + p.id + '|' + i } }); }""", face_x)
         pg.wait_for_timeout(200)
         pg.screenshot(path=os.path.join(OUT, "02_%s.png" % tool.split()[0].lower()))
         pg.keyboard.press("Enter")
@@ -56,7 +56,7 @@ with sync_playwright() as p:
 
     add_load("Fixed support", 0)
     add_load("Force", 120)
-    loads = pg.evaluate("strata.app.doc.tabs.find(t => t.type === 'simulation').loads.map(l => l.type + ':' + l.faces.length)")
+    loads = pg.evaluate("groma.app.doc.tabs.find(t => t.type === 'simulation').loads.map(l => l.type + ':' + l.faces.length)")
     assert loads == ["fixed:1", "force:1"], loads
     pg.screenshot(path=os.path.join(OUT, "03_loads.png"))
     pg.locator(".sim-run").click()

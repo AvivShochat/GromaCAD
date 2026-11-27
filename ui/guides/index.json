@@ -2,7 +2,7 @@
   {
     "id": "getting-started",
     "group": "Basics",
-    "title": "Getting around Strata",
+    "title": "Getting around Groma",
     "summary": "Documents, tabs, moving the view, undo and versions."
   },
   {
@@ -74,7 +74,7 @@
   {
     "id": "ai-agents",
     "group": "More",
-    "title": "Let an AI work in Strata",
+    "title": "Let an AI work in Groma",
     "summary": "Connect Claude or another AI agent to model and simulate for you."
   }
 ]

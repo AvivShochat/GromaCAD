@@ -1,18 +1,18 @@
-# Strata
+# GromaCAD
 
-> Strata is a free, local, parametric CAD app (modern CAD-style UI, FreeCAD geometry kernel) running on
+> Groma is a free, local, parametric CAD app (modern CAD-style UI, FreeCAD geometry kernel) running on
 > the user's computer. AI agents can build and edit real CAD models in it: sketches with constraints
 > and dimensions, extrudes, revolves, fillets, shells, patterns, sweeps, lofts and more. Everything an
 > agent makes is an ordinary editable feature, identical to what a person would make by hand, and it
-> appears live in the user's open Strata window (one Ctrl+Z per agent step).
+> appears live in the user's open Groma window (one Ctrl+Z per agent step).
 
 The engine runs at http://127.0.0.1:8765 (only on the user's machine). Units are millimetres, world is Z-up.
 
 ## How to connect
 
 - MCP, streamable HTTP: `http://127.0.0.1:8765/mcp` (JSON-RPC 2.0, plain JSON responses)
-- MCP, stdio: run `mcp/strata_mcp.py` from the Strata folder with FreeCAD's python.exe
-  (it starts the engine if needed). In Strata: menu > "Connect an AI agent" shows ready-made configs.
+- MCP, stdio: run `mcp/groma_mcp.py` from the Groma folder with FreeCAD's python.exe
+  (it starts the engine if needed). In Groma: menu > "Connect an AI agent" shows ready-made configs.
 - Plain HTTP (any agent that can make web requests or run curl):
   - `GET  /api/agent/tools` -> every tool with its JSON Schema
   - `POST /api/agent/call` with body `{"tool": "<name>", "arguments": {...}}` -> `{"ok": true, "result": ...}` or `{"ok": false, "error": "..."}`
@@ -31,7 +31,7 @@ The engine runs at http://127.0.0.1:8765 (only on the user's machine). Units are
    `operation`: new / add / remove / intersect.
 4. Finish with `fillet`, `chamfer`, `shell`, `linear_pattern`, `circular_pattern`, `mirror`, `boolean`, `split`, `sweep`, `loft`, `revolve`.
 5. Change things later with `update_feature` (e.g. `{"depth": 12}`) or `update_sketch`; never rebuild from scratch.
-6. `screenshot` to look at the result (needs the Strata window open), `get_part_geometry` for exact faces/edges.
+6. `screenshot` to look at the result (needs the Groma window open), `get_part_geometry` for exact faces/edges.
 
 Example (HTTP):
 

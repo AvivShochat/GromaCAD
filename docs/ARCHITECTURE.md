@@ -23,7 +23,7 @@ comes in (see ROADMAP).
 ## Document model (ui/js/state.js)
 
 ```js
-doc = { format: 'strata/1', name, activeTab, versions: [...],
+doc = { format: 'groma/1', name, activeTab, versions: [...],
   tabs: [
     { id, type: 'partStudio', name, features: [...], rollback: null|index,
       partNames: {pid: name}, partColors: {pid: hex}, hidden: {pid: true}, hiddenPlanes },

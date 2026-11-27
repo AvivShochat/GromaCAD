@@ -1,7 +1,7 @@
 @echo off
-rem Strata launcher: starts the FreeCAD-powered engine and opens the app window.
+rem Groma launcher: starts the FreeCAD-powered engine and opens the app window.
 setlocal
-set "STRATA_ROOT=%~dp0.."
+set "GROMA_ROOT=%~dp0.."
 set "PORT=8765"
 
 if not "%FREECAD_DIR%"=="" goto found
@@ -21,6 +21,6 @@ if "%FREECAD_DIR%"=="" (
 
 :found
 echo Using FreeCAD at %FREECAD_DIR%
-set "STRATA_PORT=%PORT%"
-start "Strata engine" /min cmd /k ""%FREECAD_DIR%\bin\python.exe" "%STRATA_ROOT%\engine\server.py""
+set "GROMA_PORT=%PORT%"
+start "Groma engine" /min cmd /k ""%FREECAD_DIR%\bin\python.exe" "%GROMA_ROOT%\engine\server.py""
 call "%~dp0open-window.bat"

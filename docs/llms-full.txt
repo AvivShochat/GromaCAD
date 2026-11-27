@@ -1,11 +1,11 @@
-# Strata: complete guide for AI agents
+# GromaCAD (Groma): complete guide for AI agents
 
-You are connected to Strata, a parametric CAD application running on the user's own computer.
+You are connected to Groma, a parametric CAD application running on the user's own computer.
 It works like modern CAD: a document has Part Studios; a Part Studio is an ordered list of features
 (sketch, extrude, fillet, ...) that is regenerated top to bottom into solid parts. The geometry
 kernel is FreeCAD/OpenCASCADE. You build models by adding features through the tools below.
 
-Everything you create is stored exactly like features a person makes in the Strata window:
+Everything you create is stored exactly like features a person makes in the Groma window:
 sketches have real constraints (horizontal, vertical, tangent, equal...) and real driving
 dimensions (lengths, diameters, offsets from the origin), features have the same fields and
 names ("Extrude 1"), and the user can double-click any of it and edit it. Each tool call is one
@@ -18,7 +18,7 @@ The engine listens on http://127.0.0.1:8765 (local machine only).
 
 - MCP (streamable HTTP): POST JSON-RPC to http://127.0.0.1:8765/mcp
   (methods: initialize, tools/list, tools/call, ping). Responses are plain JSON.
-- MCP (stdio): `<FreeCAD>/bin/python.exe <Strata>/mcp/strata_mcp.py` (starts the engine if needed).
+- MCP (stdio): `<FreeCAD>/bin/python.exe <Groma>/mcp/groma_mcp.py` (starts the engine if needed).
 - Plain HTTP: `GET /api/agent/tools` lists tools with JSON Schemas.
   `POST /api/agent/call` with `{"tool": "extrude", "arguments": {...}}` returns
   `{"ok": true, "result": {...}}` or HTTP 400 `{"ok": false, "error": "message"}`.
@@ -26,8 +26,8 @@ The engine listens on http://127.0.0.1:8765 (local machine only).
 - `GET /api/status` -> `{"engine": "freecad"}` (or "mock": approximate preview engine where
   remove/fillet/chamfer/revolve/shell/sweep/loft are unavailable).
 
-If the connection is refused, Strata is not running: ask the user to open Strata (desktop
-shortcut "Strata"), or use the stdio bridge which starts it.
+If the connection is refused, Groma is not running: ask the user to open Groma (desktop
+shortcut "Groma"), or use the stdio bridge which starts it.
 
 ## Coordinates and units
 
@@ -48,7 +48,7 @@ shortcut "Strata"), or use the stdio bridge which starts it.
 ## Selecting things (no clicking needed)
 
 - Documents and Part Studios: by name. Omit `document` to use the one the agent last created,
-  else the one open in the Strata window. Omit `part_studio` for the active one.
+  else the one open in the Groma window. Omit `part_studio` for the active one.
 - Features: by name ("Sketch 1", "Extrude 2") or id. Name sketches meaningfully with `name`.
 - Sketch regions: a point inside the region in sketch coordinates, e.g. `[[0, 0]]`
   (the smallest region containing the point wins, so a point inside a hole selects the hole),
@@ -103,7 +103,7 @@ The full list with JSON Schemas comes from `tools/list` (MCP) or `GET /api/agent
 Summary (arguments marked * are required). Every tool also accepts `document` and `part_studio`.
 
 ### list_documents
-List saved Strata documents and which one is open in the app.
+List saved Groma documents and which one is open in the app.
 
 - (no arguments besides document / part_studio)
 
@@ -300,13 +300,13 @@ Rename a part and/or set its colour (hex like '#d9706a').
 - `color`: (string)
 
 ### export_part
-Export a part as STEP or STL into the Strata 'exports' folder; returns the file path.
+Export a part as STEP or STL into the Groma 'exports' folder; returns the file path.
 
 - `part`: Part id, part name, index, or 'last'. Default 'last'.
 - `format`*: (string, one of "step" | "stl")
 
 ### screenshot
-PNG image of the model as shown in the Strata window (the document must be open there). Pass tab to show another tab first, e.g. a Simulation tab to see its result colours. Pass section to cut the model open.
+PNG image of the model as shown in the Groma window (the document must be open there). Pass tab to show another tab first, e.g. a Simulation tab to see its result colours. Pass section to cut the model open.
 
 - `view`: (string, one of "current" | "iso" | "top" | "front" | "right" | "back" | "left" | "bottom")
 - `tab`: (string) Tab name or id to switch the window to (Part Studio, Assembly or Simulation).
@@ -341,7 +341,7 @@ Add a support or load to a structural simulation. type fixed (faces held in plac
 - `name`: (string)
 
 ### set_flow_openings
-Flow inside a part (pipes, ducts, nozzles, manifolds): switch a fluid simulation to flow inside and set where the fluid enters and leaves. Pick the end faces of a hollow part (ring faces: Strata closes the holes with lids and fills the inside) or faces of a solid that is the fluid volume. Every opening must be an inlet or an outlet; all other faces are walls. inlet_speed in m/s or flow_rate in L/min (total over the inlet faces), outlet_pressure in Pa gauge (default 0 = open to the air). Results: pressure drop, flow rate, Reynolds number, loss coefficient, and the 3D flow inside.
+Flow inside a part (pipes, ducts, nozzles, manifolds): switch a fluid simulation to flow inside and set where the fluid enters and leaves. Pick the end faces of a hollow part (ring faces: Groma closes the holes with lids and fills the inside) or faces of a solid that is the fluid volume. Every opening must be an inlet or an outlet; all other faces are walls. inlet_speed in m/s or flow_rate in L/min (total over the inlet faces), outlet_pressure in Pa gauge (default 0 = open to the air). Results: pressure drop, flow rate, Reynolds number, loss coefficient, and the 3D flow inside.
 
 - `simulation`: (string) Simulation tab name or id. Default: the last one.
 - `part`: Part id, part name, index, or 'last'. Default 'last'.
@@ -373,7 +373,7 @@ Change simulation settings, e.g. {'material': 'PETG'}, {'print': {'infill': 40}}
 - `changes`*: (object)
 
 ### run_simulation
-Run a simulation and return the results summary (structural: lowest safety factor and what governs it, max stress MPa, max displacement mm; fluid: drag/lift N, Cd). Results also appear in the open Strata window. Structural runs take seconds to a minute; fluid runs take minutes.
+Run a simulation and return the results summary (structural: lowest safety factor and what governs it, max stress MPa, max displacement mm; fluid: drag/lift N, Cd). Results also appear in the open Groma window. Structural runs take seconds to a minute; fluid runs take minutes.
 
 - `simulation`: (string) Simulation tab name or id. Default: the last one.
 - `wait`: (boolean) Wait for the result (default true).
@@ -600,12 +600,12 @@ Exact measurements between parts or assembly instances: minimum distance (cleara
 - `assembly`: (string)
 
 ### list_tools
-Every Strata tool with a one-line description. Your app may load Strata's tool list only when it starts, so tools added in a Strata update can be missing from your list: use call_tool to run them.
+Every Groma tool with a one-line description. Your app may load Groma's tool list only when it starts, so tools added in a Groma update can be missing from your list: use call_tool to run them.
 
 - (no arguments besides document / part_studio)
 
 ### call_tool
-Run any Strata tool by name, e.g. one missing from your tool list after a Strata update (see list_tools): {name: 'import_model', arguments: {...}}.
+Run any Groma tool by name, e.g. one missing from your tool list after a Groma update (see list_tools): {name: 'import_model', arguments: {...}}.
 
 - `name`*: (string)
 - `arguments`: (object)
@@ -647,7 +647,7 @@ arcs that start at the profile), then sweep profile_sketch / path_sketch.
 
 Loft: two or more sketches on parallel planes (create_plane offsets), then loft profiles in order.
 
-Importing a 3D model: import_model with `path` (a file on the computer running Strata), `url`, or
+Importing a 3D model: import_model with `path` (a file on the computer running Groma), `url`, or
 `data_base64` plus `filename`. STEP/IGES/BREP keep exact faces and edges, so sketches, fillets,
 shells and cuts work on them; STL/OBJ/3MF/PLY become solids made of triangles (up to
 `max_triangles`, default 60000, reduced if larger), which you can measure, cut with booleans,
@@ -757,7 +757,7 @@ results add the force history over time, mean drag and lift over the second half
 shedding frequency (Hz) and the Strouhal number. max_courant limits the time step.
 Raw OpenFOAM: fluid {"custom": {"controlDict": "...", "fvSchemes": "...", "fvSolution": "...",
 "snappyHexMeshDict": "...", "transportProperties": "..."}} appends entries to those files (later
-entries override), for anything Strata has no setting for.
+entries override), for anything Groma has no setting for.
 
 Airflow results: surface fields pressure (Pa), cp, shear (wall shear stress, Pa) and yplus; drag
 and lift history; and the 3D flow around the part (kept on a grid, fluid flow_detail
@@ -769,7 +769,7 @@ vorticity|q, arrows), streamlines, or a wake iso-surface; for strength {"field":
 Flow inside a part (pipes, hoses, ducts, nozzles, manifolds): create_simulation kind "fluid", then
 set_flow_openings {"inlet_faces": ..., "outlet_faces": ..., "flow_rate": 5} (L/min, or
 "inlet_speed" in m/s; "outlet_pressure" in Pa gauge, default 0 = open to the air). Pick the end
-faces of a hollow part (ring faces): Strata closes each hole with a lid and fills the inside with
+faces of a hollow part (ring faces): Groma closes each hole with a lid and fills the inside with
 fluid. Every opening must be an inlet or an outlet. If the part is itself the fluid volume (a solid
 shaped like the air or water), pick its faces. The turbulence model is chosen from the Reynolds
 number unless fluid.turbulence is set. Results: pressure_drop (Pa), flow_rate_lpm, speed (inlet),

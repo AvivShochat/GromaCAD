@@ -1,4 +1,4 @@
-// Strata — app bootstrap and wiring.
+// Groma — app bootstrap and wiring.
 import { activeTab, app, commit, displayResult, loadDoc, newDoc, pullExternal, partName, redo, regenAll, regenStudio,
   scheduleSave, setDoc, setMigrator, studios, tabById, undo } from './state.js';
 import { activeDialog, editFeature, FeatureDialog, refFromHit, startFeature, uploadModel } from './dialogs.js';
@@ -614,7 +614,7 @@ async function showAgentSetup() {
   try { [s, cl] = await Promise.all([api('/api/agent/setup'), api('/api/agent/clients')]); } catch (e) { toast(e.message); return; }
   const body = el('div', { class: 'agent-setup' },
     el('p', {}, 'Claude, Cursor, Gemini, Grok and other AI tools can build and edit models here. Everything they make is a normal, editable feature that shows up live in this window (Ctrl+Z undoes each step).'));
-  // one click: Strata writes itself into the AI app's MCP settings
+  // one click: Groma writes itself into the AI app's MCP settings
   const list = el('div', { class: 'ai-apps' });
   const paint = (clients) => {
     list.innerHTML = '';
@@ -627,7 +627,7 @@ async function showAgentSetup() {
           paint(r.clients);
           const me = r.clients.find((x) => x.id === c.id);
           if (me?.error) toast(me.error);
-          else toast(c.id === 'claude' ? 'Added. Quit Claude completely (tray icon › Quit) and open it again.' : `Added to ${c.name}. Restart it to load Strata.`);
+          else toast(c.id === 'claude' ? 'Added. Quit Claude completely (tray icon › Quit) and open it again.' : `Added to ${c.name}. Restart it to load Groma.`);
         } catch (e) { toast(e.message); btn.disabled = false; }
       } }, c.added ? 'Add again' : 'Add');
       list.append(el('div', { class: 'ai-app' }, el('b', {}, c.name), status, btn,
@@ -635,15 +635,15 @@ async function showAgentSetup() {
     }
   };
   paint(cl.clients);
-  body.append(el('div', { class: 'sim-sec' }, 'Add Strata to an AI app'), list,
-    el('p', { class: 'muted' }, 'Strata adds itself to the app’s MCP server list (your other settings are kept, and a backup is made). Then restart that app: for Claude, quit it from the tray icon and open it again.'));
+  body.append(el('div', { class: 'sim-sec' }, 'Add Groma to an AI app'), list,
+    el('p', { class: 'muted' }, 'Groma adds itself to the app’s MCP server list (your other settings are kept, and a backup is made). Then restart that app: for Claude, quit it from the tray icon and open it again.'));
   // Claude extension: the other way into Claude Desktop
   body.append(el('div', { class: 'agent-client' }, el('div', { class: 'ac-head' }, el('b', {}, 'Claude Desktop extension'),
-    el('span', {}, 'If Strata doesn’t show up in Claude after adding it: download this, then in Claude open Settings › Extensions (or Settings › Desktop app › Manage extensions) › Advanced settings › Install Extension… and pick the file.'),
-    el('a', { class: 'btn', href: '/api/agent/claude-extension', download: 'Strata.mcpb' }, 'Download'))));
+    el('span', {}, 'If Groma doesn’t show up in Claude after adding it: download this, then in Claude open Settings › Extensions (or Settings › Desktop app › Manage extensions) › Advanced settings › Install Extension… and pick the file.'),
+    el('a', { class: 'btn', href: '/api/agent/claude-extension', download: 'GromaCAD.mcpb' }, 'Download'))));
   // anything else: copy a config, or connect by address
   const more = el('details', { class: 'sim-adv' }, el('summary', {}, 'Other AI tools (copy a config)'));
-  more.append(el('div', { class: 'agent-client' }, el('div', { class: 'ac-head' }, el('b', {}, 'By address'), el('span', {}, 'Any app that takes an MCP server URL, while Strata is running')), el('pre', {}, cl.url)));
+  more.append(el('div', { class: 'agent-client' }, el('div', { class: 'ac-head' }, el('b', {}, 'By address'), el('span', {}, 'Any app that takes an MCP server URL, while Groma is running')), el('pre', {}, cl.url)));
   for (const c of s.clients) {
     const pre = el('pre', {}, c.text);
     const btn = el('button', { class: 'btn', onclick: () => { navigator.clipboard?.writeText(c.text); btn.textContent = 'Copied'; setTimeout(() => { btn.textContent = 'Copy'; }, 1200); } }, 'Copy');
@@ -660,7 +660,7 @@ async function renameDoc() {
   const old = app.docName;
   try { await api(`/api/rename?from=${encodeURIComponent(old)}&to=${encodeURIComponent(n)}`, {}); } catch (err) { toast(err.message); return; }
   app.docName = n; app.doc.name = n;
-  localStorage.setItem('strata.lastDoc', n);
+  localStorage.setItem('groma.lastDoc', n);
   scheduleSave();
   refreshAll();
 }
@@ -827,7 +827,7 @@ async function boot() {
 
   let docs = [];
   try { docs = await api('/api/docs'); } catch { /* ignore */ }
-  const last = localStorage.getItem('strata.lastDoc');
+  const last = localStorage.getItem('groma.lastDoc') ?? localStorage.getItem('strata.lastDoc');
   const pick = docs.find((d) => d.name === last) || docs.sort((a, b) => b.modified - a.modified)[0];
   if (pick) {
     try { await loadDoc(pick.name); } catch { setDoc(newDoc(), 'Untitled document'); }
@@ -838,7 +838,7 @@ async function boot() {
   loadSlicers();
   loadStandards();
   loadSimCatalog().then(() => { if (activeTab().type === 'simulation') renderPanel(); });
-  window.strata = { app, vp, run, sketch }; // handy for debugging in the console
+  window.groma = { app, vp, run, sketch }; // handy for debugging in the console
   blockBrowserChrome();
   // Live sync with AI agents (also the heartbeat: the engine stops itself when nothing talks to it)
   app.isEditing = () => !!activeDialog() || !!sketchState();
@@ -858,7 +858,7 @@ async function pollEngine() {
       scheduleSave.flush();
       await loadDoc(r.open);
       vp.setView('iso', false); vp.fit(false);
-      localStorage.setItem('strata.lastDoc', r.open);
+      localStorage.setItem('groma.lastDoc', r.open);
       toast(`An AI agent is working in “${r.open}”`);
       polling = false;
       return;
@@ -910,7 +910,7 @@ async function answerShot(req) {
 
 boot();
 
-// Strata runs in a Chrome/Edge app window: hide the browser's own right-click menu and page shortcuts so it
+// Groma runs in a Chrome/Edge app window: hide the browser's own right-click menu and page shortcuts so it
 // behaves like a desktop app. Text fields keep their menu (cut / copy / paste), and so does selected text.
 function blockBrowserChrome() {
   const editable = (t) => t && (t.closest?.('input, textarea, [contenteditable=""], [contenteditable="true"]'));
@@ -928,7 +928,7 @@ function blockBrowserChrome() {
   }, true);
   // Ctrl + wheel / pinch would zoom the whole page instead of the model
   window.addEventListener('wheel', (e) => { if (e.ctrlKey) e.preventDefault(); }, { passive: false });
-  // dropping a file on the window must not navigate away from Strata
+  // dropping a file on the window must not navigate away from Groma
   window.addEventListener('dragover', (e) => e.preventDefault());
   window.addEventListener('drop', (e) => {
     if (!e.defaultPrevented) e.preventDefault();

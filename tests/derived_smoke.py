@@ -1,7 +1,7 @@
 """Derived parts across documents + sweep/loft/split dialogs open (run after ui_smoke.py)."""
 import os, sys, json
 from playwright.sync_api import sync_playwright
-OUT = sys.argv[1] if len(sys.argv) > 1 else "/tmp/strata_shots"
+OUT = sys.argv[1] if len(sys.argv) > 1 else "/tmp/groma_shots"
 errors = []
 with sync_playwright() as p:
     b = p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--use-gl=swiftshader", "--enable-unsafe-swiftshader"])
@@ -10,12 +10,12 @@ with sync_playwright() as p:
     pg.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
     pg.goto("http://127.0.0.1:8765/"); pg.wait_for_timeout(1200)
     pg.evaluate("""async () => {
-      const doc = { format: 'strata/1', name: 'Second', versions: [], tabs: [
+      const doc = { format: 'groma/1', name: 'Second', versions: [], tabs: [
         { id: 'T2', type: 'partStudio', name: 'Part Studio 1', features: [], rollback: null, partNames: {}, partColors: {}, hidden: {} }], activeTab: 'T2' };
       await fetch('/api/doc?name=Second', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(doc) });
-      localStorage.setItem('strata.lastDoc', 'Second'); }""")
+      localStorage.setItem('groma.lastDoc', 'Second'); }""")
     pg.reload(); pg.wait_for_timeout(1500)
-    pg.evaluate("() => window.strata.run('tool.derived')"); pg.wait_for_timeout(800)
+    pg.evaluate("() => window.groma.run('tool.derived')"); pg.wait_for_timeout(800)
     sels = pg.locator(".fdialog select")
     sels.nth(0).select_option("Untitled document"); pg.wait_for_timeout(800)
     opts = sels.nth(1).locator("option").all_inner_texts(); print("studios:", opts)
@@ -30,9 +30,9 @@ with sync_playwright() as p:
     pg.screenshot(path=os.path.join(OUT, "51_derived.png"))
     print("parts in Second:", pg.locator(".parts-list .row").all_inner_texts())
     for tool in ("sweep", "loft", "split"):
-        pg.evaluate(f"() => window.strata.run('tool.{tool}')"); pg.wait_for_timeout(300)
+        pg.evaluate(f"() => window.groma.run('tool.{tool}')"); pg.wait_for_timeout(300)
         print(tool, "dialog:", pg.locator(".fd-title").inner_text())
         pg.keyboard.press("Escape"); pg.wait_for_timeout(200)
-    pg.evaluate("() => localStorage.setItem('strata.lastDoc', 'Untitled document')")
+    pg.evaluate("() => localStorage.setItem('groma.lastDoc', 'Untitled document')")
     b.close()
 print("errors:", errors[:10])

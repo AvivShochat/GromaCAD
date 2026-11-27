@@ -14,7 +14,7 @@
   mirror, linear pattern, circular pattern, boolean (union/subtract/intersect).
 - Sketch inference snaps to curve intersections (constrains the point to both curves);
   one-click dimensions (Shift+click for between two items).
-- Desktop app launcher (Strata.vbs): shortcuts with icon, hidden engine, idle shutdown.
+- Desktop app launcher (Groma.vbs): shortcuts with icon, hidden engine, idle shutdown.
 - Sketch "Use" tool: project part edges (lines, circles, arcs, others as polylines).
 - Measurements of the selection (length, diameter, area, volume, approximate distance).
 - Assemblies: insert linked instances, fix, transform, mate connectors inferred from faces and

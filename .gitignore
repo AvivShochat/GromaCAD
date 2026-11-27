@@ -5,6 +5,7 @@ engine.log
 exports/
 engine-test.log
 sim-results/
+.groma-dev
 .strata-dev
 engine-*.log
 documents/_files/

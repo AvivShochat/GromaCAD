@@ -1,4 +1,4 @@
-# Strata — an modern CAD-style CAD app on a FreeCAD engine
+# GromaCAD (Groma) — an modern CAD-style CAD app on a FreeCAD engine
 
 Owner: Aviv. Goal: a free, local CAD app that feels like **modern CAD itself** — not FreeCAD
 reskinned. Someone fluent in modern CAD should be productive with zero relearning.
@@ -41,7 +41,7 @@ The UI never uses FreeCAD's Qt interface. FreeCAD is the geometry/regeneration e
 
 Read HANDOFF.md first when picking this project up.
 
-- Windows: double-click `Strata.vbs` (creates Desktop/Start menu shortcuts, starts the engine hidden,
+- Windows: double-click `Groma.vbs` (creates Desktop/Start menu shortcuts, starts the engine hidden,
   opens the app window). `scripts\run.bat` is the older console-window launcher.
 - Dev without FreeCAD: `python engine/server.py --mock` uses engine/mock_engine.py
   (boxes/prisms only, no booleans) so the UI can be worked on anywhere.

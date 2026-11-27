@@ -1,4 +1,4 @@
-// Original line icons drawn for Strata (similar visual weight to modern CAD's toolbar, not copies).
+// Original line icons drawn for Groma (similar visual weight to modern CAD's toolbar, not copies).
 const A = '#2f6fd6';      // accent
 const S = '#3b4148';      // stroke
 const F = '#cfdcf2';      // light fill

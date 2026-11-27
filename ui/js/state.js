@@ -25,7 +25,7 @@ export function newDoc(name = 'Untitled document') {
   const ps = { id: uid('T'), type: 'partStudio', name: 'Part Studio 1', features: [], rollback: null,
     partNames: {}, partColors: {}, hidden: {} };
   const as = { id: uid('T'), type: 'assembly', name: 'Assembly 1', instances: [], mates: [] };
-  return { format: 'strata/1', name, tabs: [ps, as], activeTab: ps.id, versions: [] };
+  return { format: 'groma/1', name, tabs: [ps, as], activeTab: ps.id, versions: [] };
 }
 
 // While a Library model is being edited, it acts as the active Part Studio.
@@ -217,7 +217,7 @@ export const scheduleSave = debounce(async () => {
   try {
     const r = await api(`/api/doc?name=${encodeURIComponent(app.docName)}&client=${app.clientId}&base=${app.rev}`, app.doc);
     if (r.rev) app.rev = r.rev;
-    localStorage.setItem('strata.lastDoc', app.docName);
+    localStorage.setItem('groma.lastDoc', app.docName);
     app.emit('save', 'saved');
   } catch (e) {
     if (e.message === 'conflict') { await pullExternal(); app.emit('save', 'saved'); return; }

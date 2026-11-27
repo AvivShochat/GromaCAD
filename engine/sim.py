@@ -1,4 +1,4 @@
-"""Strata simulation: structural (CalculiX + Gmsh, both bundled with FreeCAD) and fluid (OpenFOAM).
+"""Groma simulation: structural (CalculiX + Gmsh, both bundled with FreeCAD) and fluid (OpenFOAM).
 
 Structural is 3D-print aware: a printed part is modelled the way a slicer builds it, as a solid
 skin (walls / top / bottom layers) around a weaker infill core. The skin is orthotropic: layers
@@ -182,7 +182,7 @@ def ccx_exe():
 
 
 def workdir(tag):
-    base = os.path.join(tempfile.gettempdir(), "strata-sim")
+    base = os.path.join(tempfile.gettempdir(), "groma-sim")
     os.makedirs(base, exist_ok=True)
     d = tempfile.mkdtemp(prefix=tag + "-", dir=base)
     return d
@@ -535,7 +535,7 @@ def write_inp_groups(path, nodes, tets, ent_group, groups, ax, fixed, cload, gra
     x, y, _ = ax
     with open(path, "w") as fh:
         w = fh.write
-        w("** Strata structural analysis\n*NODE, NSET=NALL\n")
+        w("** Groma structural analysis\n*NODE, NSET=NALL\n")
         for i, p in nodes.items():
             w("%d,%.9g,%.9g,%.9g\n" % (i, p[0], p[1], p[2]))
         els = {}
@@ -780,7 +780,7 @@ def write_inp(path, nodes, tets, core_ents, skin, core, ax, fixed, cload, grav):
     x, y, _ = ax
     with open(path, "w") as fh:
         w = fh.write
-        w("** Strata structural analysis\n*NODE, NSET=NALL\n")
+        w("** Groma structural analysis\n*NODE, NSET=NALL\n")
         for i, p in nodes.items():
             w("%d,%.9g,%.9g,%.9g\n" % (i, p[0], p[1], p[2]))
         groups = {"EWALL": [], "ECORE": []}
@@ -1027,8 +1027,8 @@ def _find_openfoam():
     """Where OpenFOAM is: {'kind': 'native', 'root', 'bin', 'version'} for the ESI Windows build,
     or {'kind': 'wsl', 'bashrc'} for an install inside WSL. None if not found."""
     import glob
-    if os.environ.get("STRATA_OPENFOAM"):
-        root = os.environ["STRATA_OPENFOAM"]
+    if os.environ.get("GROMA_OPENFOAM"):
+        root = os.environ["GROMA_OPENFOAM"]
         bins = glob.glob(os.path.join(root, "platforms", "*", "bin", "simpleFoam*"))
         if bins:
             return {"kind": "native", "root": root, "bin": os.path.dirname(bins[0]), "version": os.path.basename(root)}
@@ -1065,7 +1065,7 @@ BLOCKED = {}
 
 
 def _native_note():
-    return os.path.join(tempfile.gettempdir(), "strata-sim", "native-openfoam-unusable.txt")
+    return os.path.join(tempfile.gettempdir(), "groma-sim", "native-openfoam-unusable.txt")
 
 
 def mark_native_unusable(inst, why):
@@ -1594,7 +1594,7 @@ relaxationFactors { equations { U %s; ".*" 0.7; } fields { p 0.9; } }
     for key, txt in (fl.get("custom") or {}).items():
         if txt and str(txt).strip() and key in files:
             with open(os.path.join(case, files[key]), "a", newline="\n") as fh:
-                fh.write("\n// ---- entries added in Strata (expert settings)\n%s\n" % txt)
+                fh.write("\n// ---- entries added in Groma (expert settings)\n%s\n" % txt)
     open(os.path.join(case, "case.foam"), "w").close()         # lets ParaView open the case directly
     return {"U": U, "d": d, "lift": lift_dir, "side": side_dir, "rho": medium["rho"], "L": L, "ax": ax, "rot": rinfo,
             "transient": transient, "end_time": end_time, "bb": bb, "nu": nu, "detail": fl.get("flow_detail", "medium"),
@@ -2614,7 +2614,7 @@ def fluid_volume(solid, inlet_refs, outlet_refs):
             try:
                 lids.append((role, Part.Face(w)))
             except Exception:
-                raise RuntimeError("The opening in the %s face is not flat, so Strata cannot close it with a lid." % role)
+                raise RuntimeError("The opening in the %s face is not flat, so Groma cannot close it with a lid." % role)
     bb = solid.BoundBox
     m = bb.DiagonalLength * 0.1
     box = Part.makeBox(bb.XLength + 2 * m, bb.YLength + 2 * m, bb.ZLength + 2 * m)
@@ -2935,7 +2935,7 @@ relaxationFactors { equations { U 0.9; ".*" 0.7; } fields { p 0.9; } }
     for key, txt in (fl.get("custom") or {}).items():
         if txt and str(txt).strip() and key in files:
             with open(os.path.join(case, files[key]), "a", newline="\n") as fh:
-                fh.write("\n// ---- entries added in Strata (expert settings)\n%s\n" % txt)
+                fh.write("\n// ---- entries added in Groma (expert settings)\n%s\n" % txt)
     open(os.path.join(case, "case.foam"), "w").close()
     d_in = [-v for v in outward_normal(fluid, groups["inlet"][0])]
     bbm = [bb.XMin * 1e-3, bb.YMin * 1e-3, bb.ZMin * 1e-3, bb.XMax * 1e-3, bb.YMax * 1e-3, bb.ZMax * 1e-3]
@@ -3189,7 +3189,7 @@ def fluid_mock(job, engine, req):
                         "maxPressure": max(pres), "minPressure": min(pres)}}
 
 
-# --------------------------------------------------------------------------- diagnostics (STRATA_DEV only)
+# --------------------------------------------------------------------------- diagnostics (GROMA_DEV only)
 def pe_imports(path):
     """DLL names imported by a Windows PE file."""
     import struct
@@ -3233,7 +3233,7 @@ def dev_kill(q):
 
 
 def dev_foam(q):
-    """Run one OpenFOAM utility with Strata's environment (diagnostics)."""
+    """Run one OpenFOAM utility with Groma's environment (diagnostics)."""
     inst = find_openfoam()
     case = q.get("case") or workdir("dev")
 
@@ -3334,7 +3334,7 @@ def dev_tess(q):
     import json as _j
     import MeshPart
     import regen
-    root = os.environ.get("STRATA_ROOT") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    root = os.environ.get("GROMA_ROOT") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     with open(os.path.join(root, "documents", q.get("doc", "") + ".json"), encoding="utf-8") as fh:
         d = _j.load(fh)
     feats = [dict(f, entities=regen.sketch_to_entities(f["sketch"])) if f.get("type") == "sketch" and "sketch" in f else f
@@ -3377,9 +3377,9 @@ def dev_takeover(q):
     for pid in pids:
         subprocess.run(["taskkill", "/F", "/PID", pid], capture_output=True, creationflags=0x08000000)
     time.sleep(1.0)
-    root = os.environ.get("STRATA_ROOT") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    env = dict(os.environ, STRATA_PORT=str(port), STRATA_ROOT=root, STRATA_RESTARTED="1")
-    env.pop("STRATA_DEV", None)
+    root = os.environ.get("GROMA_ROOT") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = dict(os.environ, GROMA_PORT=str(port), GROMA_ROOT=root, GROMA_RESTARTED="1")
+    env.pop("GROMA_DEV", None)
     logp = os.path.join(root, "engine-%d.log" % (int(time.time()) % 100000))
     log = open(logp, "a")
     p = subprocess.Popen([sys.executable, os.path.join(root, "engine", "server.py"), "--idle-exit"], env=env, cwd=root,

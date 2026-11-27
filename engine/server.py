@@ -1,4 +1,4 @@
-"""Strata engine server.
+"""Groma engine server.
 
 Serves the UI and a small JSON API on http://127.0.0.1:8765
 
@@ -30,14 +30,19 @@ import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-ROOT = os.environ.get("STRATA_ROOT") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# Renamed from Strata: launchers, Claude extensions and MCP configs made before the rename still set STRATA_*.
+for _k, _v in list(os.environ.items()):
+    if _k.startswith("STRATA_"):
+        os.environ.setdefault("GROMA_" + _k[7:], _v)
+
+ROOT = os.environ.get("GROMA_ROOT") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 UI_DIR = os.path.join(ROOT, "ui")
 DOC_DIR = os.path.join(ROOT, "documents")
 EXPORT_DIR = os.path.join(ROOT, "exports")
 SIM_DIR = os.path.join(ROOT, "sim-results")
-PORT = int(os.environ.get("STRATA_PORT", "8765"))
-MOCK = "--mock" in sys.argv or os.environ.get("STRATA_MOCK") == "1"
-IDLE_EXIT = "--idle-exit" in sys.argv   # used by Strata.vbs: stop when no window has pinged for a while
+PORT = int(os.environ.get("GROMA_PORT", "8765"))
+MOCK = "--mock" in sys.argv or os.environ.get("GROMA_MOCK") == "1"
+IDLE_EXIT = "--idle-exit" in sys.argv   # used by Groma.vbs: stop when no window has pinged for a while
 IDLE_SECONDS = 75
 last_ping = [time.time()]
 # OCCT is not thread-safe: every geometry call and every agent edit runs under this lock,
@@ -316,14 +321,14 @@ class Host:
 
     def screenshot(self, doc, view, tab=None, sim_view=None, section=None):
         if not any(time.time() - c["seen"] < 10 for c in UI_CLIENTS.values()):
-            raise agent.AgentError("No Strata window is open. Open Strata (the app or http://127.0.0.1:%d) to take screenshots." % PORT)
+            raise agent.AgentError("No Groma window is open. Open Groma (the app or http://127.0.0.1:%d) to take screenshots." % PORT)
         sid = agent.uid("s")
         ev = threading.Event()
         with SHOT_LOCK:
             SHOTS[sid] = {"doc": doc, "view": view, "tab": tab, "simView": sim_view, "section": section, "event": ev, "png": None, "taken": False}
         try:
             if not ev.wait(25):
-                raise agent.AgentError("The Strata window did not answer the screenshot request")
+                raise agent.AgentError("The Groma window did not answer the screenshot request")
             png = SHOTS[sid]["png"]
             if not png:
                 raise agent.AgentError(SHOTS[sid].get("error") or "Screenshot failed")
@@ -339,17 +344,17 @@ BOOT_ID = "%x" % int(time.time() * 1000)   # changes when the engine restarts: o
 
 # ---------------------------------------------------------------- developer engine (testing without touching the user's window)
 def dev_allowed():
-    """Test engines can be started over HTTP only when the Strata folder holds a .strata-dev file (or this is one)."""
-    return bool(os.environ.get("STRATA_DEV")) or os.path.exists(os.path.join(ROOT, ".strata-dev"))
+    """Test engines can be started over HTTP only when the Groma folder holds a .groma-dev file (or this is one)."""
+    return bool(os.environ.get("GROMA_DEV")) or any(os.path.exists(os.path.join(ROOT, n)) for n in (".groma-dev", ".strata-dev"))
 
 
 def spawn_dev_engine(port, replacing=False):
     import subprocess
     if port == PORT and not replacing:
         return {"error": "That is this engine's port"}
-    env = dict(os.environ, STRATA_PORT=str(port), STRATA_ROOT=ROOT, STRATA_RESTARTED="1")
-    if port != PORT or os.environ.get("STRATA_DEV"):
-        env["STRATA_DEV"] = "1"       # test engines; a restarted main engine stays a normal engine
+    env = dict(os.environ, GROMA_PORT=str(port), GROMA_ROOT=ROOT, GROMA_RESTARTED="1")
+    if port != PORT or os.environ.get("GROMA_DEV"):
+        env["GROMA_DEV"] = "1"       # test engines; a restarted main engine stays a normal engine
     name = "engine.log" if port == 8765 else "engine-test.log"
     try:
         log = open(os.path.join(ROOT, name), "a")
@@ -431,8 +436,8 @@ def store_import(name, data):
 
 
 def claude_extension():
-    """A Claude Desktop extension (.mcpb, a zip): double-click it to add Strata's tools to Claude, no config editing.
-    It carries this machine's paths: FreeCAD's python and this Strata folder."""
+    """A Claude Desktop extension (.mcpb, a zip): double-click it to add Groma's tools to Claude, no config editing.
+    It carries this machine's paths: FreeCAD's python and this Groma folder."""
     import io
     import zipfile
     setup = agent_setup()
@@ -443,22 +448,22 @@ def claude_extension():
     ver = ".".join((ver.split(".") + ["0", "0"])[:3])
     manifest = {
         "manifest_version": "0.3",
-        "name": "strata-cad",
-        "display_name": "Strata CAD",
+        "name": "groma-cad",
+        "display_name": "GromaCAD",
         "version": ver,
-        "description": "Model, assemble and simulate in Strata, the local modern CAD-style CAD app on this PC.",
-        "long_description": "Gives Claude Strata's tools: sketches, features, assemblies, versions, strength and flow simulations "
+        "description": "Model, assemble and simulate in Groma, the local modern CAD-style CAD app on this PC.",
+        "long_description": "Gives Claude Groma's tools: sketches, features, assemblies, versions, strength and flow simulations "
                             "and their results, screenshots, and math tools (equation curves, airfoils, propeller design). "
-                            "Strata starts by itself when Claude needs it.",
-        "author": {"name": "Strata"},
+                            "Groma starts by itself when Claude needs it.",
+        "author": {"name": "GromaCAD"},
         "icon": "icon.png",
         "server": {
             "type": "python",
-            "entry_point": "server/strata_mcp.py",
+            "entry_point": "server/groma_mcp.py",
             "mcp_config": {
                 "command": setup["python"],
-                "args": ["${__dirname}/server/strata_mcp.py"],
-                "env": {"STRATA_ROOT": ROOT, "STRATA_PORT": str(PORT)},
+                "args": ["${__dirname}/server/groma_mcp.py"],
+                "env": {"GROMA_ROOT": ROOT, "GROMA_PORT": str(PORT)},
             },
         },
         "tools_generated": True,
@@ -467,8 +472,8 @@ def claude_extension():
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("manifest.json", json.dumps(manifest, indent=2))
-        z.write(os.path.join(ROOT, "mcp", "strata_mcp.py"), "server/strata_mcp.py")
-        icon = os.path.join(UI_DIR, "strata.png")
+        z.write(os.path.join(ROOT, "mcp", "groma_mcp.py"), "server/groma_mcp.py")
+        icon = os.path.join(UI_DIR, "groma.png")
         if os.path.exists(icon):
             z.write(icon, "icon.png")
     return buf.getvalue()
@@ -505,8 +510,8 @@ def ai_client_targets():
 
 
 def ai_clients(install=None):
-    """Which AI apps are on this computer and whether Strata is added to them; with install=<id>, add it
-    (the file is merged, never replaced, and a .strata-backup copy is kept the first time)."""
+    """Which AI apps are on this computer and whether Groma is added to them; with install=<id>, add it
+    (the file is merged, never replaced, and a .groma-backup copy is kept the first time)."""
     setup = agent_setup()
     out = []
     for cid, name, files, key, style in ai_client_targets():
@@ -523,13 +528,14 @@ def ai_clients(install=None):
                 if os.path.exists(f) and os.path.getsize(f) > 0:
                     with open(f, "r", encoding="utf-8") as fh:
                         data = json.load(fh)
-                has = isinstance(data.get(key), dict) and "strata" in data[key]
+                has = isinstance(data.get(key), dict) and ("groma" in data[key] or "strata" in data[key])
                 if install == cid:
-                    if not os.path.exists(f + ".strata-backup") and os.path.exists(f):
-                        shutil.copyfile(f, f + ".strata-backup")
+                    if not os.path.exists(f + ".groma-backup") and os.path.exists(f):
+                        shutil.copyfile(f, f + ".groma-backup")
                     data.setdefault(key, {})
-                    data[key]["strata"] = entry
-                    tmp = f + ".strata-tmp"
+                    data[key]["groma"] = entry
+                    data[key].pop("strata", None)   # the same bridge under its pre-rename name
+                    tmp = f + ".groma-tmp"
                     with open(tmp, "w", encoding="utf-8") as fh:
                         json.dump(data, fh, indent=2)
                     os.replace(tmp, f)
@@ -546,7 +552,7 @@ def agent_setup():
     py = sys.executable
     if os.name == "nt" and py.lower().endswith("pythonw.exe"):
         py = py[:-5] + ".exe"
-    bridge = os.path.join(ROOT, "mcp", "strata_mcp.py")
+    bridge = os.path.join(ROOT, "mcp", "groma_mcp.py")
     url = "http://127.0.0.1:%d/mcp" % PORT
     stdio = {"command": py, "args": [bridge]}
     j = lambda o: json.dumps(o, indent=2)
@@ -555,17 +561,17 @@ def agent_setup():
         "python": py, "bridge": bridge, "url": url, "engine": ENGINE_NAME,
         "clients": [
             {"name": "Claude Desktop", "where": "Settings > Developer > Edit Config (claude_desktop_config.json), then restart Claude",
-             "text": j({"mcpServers": {"strata": stdio}})},
+             "text": j({"mcpServers": {"groma": stdio}})},
             {"name": "Claude Code", "where": "Run in a terminal",
-             "text": "claude mcp add strata --scope user -- %s %s" % (q(py), q(bridge))},
+             "text": "claude mcp add groma --scope user -- %s %s" % (q(py), q(bridge))},
             {"name": "Cursor", "where": "Settings > MCP > Add new MCP server (or ~/.cursor/mcp.json)",
-             "text": j({"mcpServers": {"strata": stdio}})},
+             "text": j({"mcpServers": {"groma": stdio}})},
             {"name": "Gemini CLI", "where": "~/.gemini/settings.json",
-             "text": j({"mcpServers": {"strata": stdio}})},
-            {"name": "Any MCP client (HTTP)", "where": "Streamable HTTP endpoint (Strata must be running)",
+             "text": j({"mcpServers": {"groma": stdio}})},
+            {"name": "Any MCP client (HTTP)", "where": "Streamable HTTP endpoint (Groma must be running)",
              "text": url},
             {"name": "Grok, ChatGPT or any agent with a terminal", "where": "Paste this into the chat",
-             "text": "You can control my CAD app Strata. It runs on this computer at http://127.0.0.1:%d . "
+             "text": "You can control my CAD app Groma. It runs on this computer at http://127.0.0.1:%d . "
                      "Read http://127.0.0.1:%d/llms-full.txt first (curl it), then call tools with "
                      "curl -s http://127.0.0.1:%d/api/agent/call -H \"Content-Type: application/json\" "
                      "-d '{\"tool\": \"get_document\", \"arguments\": {}}'" % (PORT, PORT, PORT)},
@@ -799,7 +805,7 @@ def mcp_handle(msg):
         v = params.get("protocolVersion")
         return ok({"protocolVersion": v if v in MCP_VERSIONS else MCP_VERSIONS[0],
                    "capabilities": {"tools": {"listChanged": True}},
-                   "serverInfo": {"name": "strata-cad", "version": "0.8"},
+                   "serverInfo": {"name": "groma-cad", "version": "0.8"},
                    "instructions": MCP_INSTRUCTIONS})
     if method == "ping":
         return ok({})
@@ -818,7 +824,7 @@ def mcp_handle(msg):
 
 
 MCP_INSTRUCTIONS = (
-    "Strata is a parametric CAD app (modern CAD-style, FreeCAD engine). Units are mm, world is Z-up. "
+    "Groma is a parametric CAD app (modern CAD-style, FreeCAD engine). Units are mm, world is Z-up. "
     "Start with get_document. Build parts the way a person would: create_sketch on a plane or face, then extrude/revolve, "
     "then fillet/chamfer/shell/pattern. Everything you create is a normal editable feature with real sketch dimensions; "
     "change things later with update_feature / update_sketch instead of rebuilding. "
@@ -881,13 +887,13 @@ class Handler(BaseHTTPRequestHandler):
                         return self.send_json(dict(d.get("status") or {}, id=jid, state="done", result=d.get("result")))
                     return self.send_json({"error": "unknown job"}, 404)
                 return self.send_json(j.status(full=True))
-            if u.path == "/api/dev/call" and os.environ.get("STRATA_DEV"):
+            if u.path == "/api/dev/call" and os.environ.get("GROMA_DEV"):
                 fn = getattr(sim, "dev_" + (q.get("fn") or [""])[0], None)
                 try:
                     return self.send_json({"result": fn({k: v[0] for k, v in q.items()})} if fn else {"error": "no such fn"})
                 except Exception as e:
                     return self.send_json({"error": repr(e)})
-            if u.path == "/api/dev/ls" and os.environ.get("STRATA_DEV"):
+            if u.path == "/api/dev/ls" and os.environ.get("GROMA_DEV"):
                 pth = os.path.expandvars((q.get("path") or ["%USERPROFILE%"])[0])
                 try:
                     return self.send_json({"path": pth, "entries": sorted(os.listdir(pth))[:500]})
@@ -903,7 +909,7 @@ class Handler(BaseHTTPRequestHandler):
                 body = claude_extension()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/octet-stream")
-                self.send_header("Content-Disposition", 'attachment; filename="Strata.mcpb"')
+                self.send_header("Content-Disposition", 'attachment; filename="GromaCAD.mcpb"')
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
@@ -1047,7 +1053,7 @@ class Handler(BaseHTTPRequestHandler):
                 info = spawn_dev_engine(PORT, replacing=True)
                 threading.Timer(0.4, lambda: os._exit(0)).start()
                 return self.send_json(info)
-            if u.path == "/api/dev/reload" and os.environ.get("STRATA_DEV"):
+            if u.path == "/api/dev/reload" and os.environ.get("GROMA_DEV"):
                 import importlib
                 importlib.reload(sim)
                 importlib.reload(agent)
@@ -1172,11 +1178,11 @@ def main():
             srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)   # geometry is serialised by ENGINE_LOCK
             break
         except OSError:
-            if attempt == 39 or not (os.environ.get("STRATA_DEV") or os.environ.get("STRATA_RESTARTED")):
+            if attempt == 39 or not (os.environ.get("GROMA_DEV") or os.environ.get("GROMA_RESTARTED")):
                 raise
             time.sleep(0.25)
     srv.daemon_threads = True
-    print("Strata engine (%s %s) on http://127.0.0.1:%d" % (ENGINE_NAME, ENGINE_VERSION, PORT), flush=True)
+    print("Groma engine (%s %s) on http://127.0.0.1:%d" % (ENGINE_NAME, ENGINE_VERSION, PORT), flush=True)
     restore_sim_runs()
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
@@ -1185,7 +1191,7 @@ def main():
             if BUSY[0] > 0 or any(j.state == "running" for j in list(sim.JOBS.values())):
                 last_ping[0] = time.time()      # an agent call or a simulation is still working
             if IDLE_EXIT and time.time() - last_ping[0] > IDLE_SECONDS:
-                print("No Strata window or agent for %ds, stopping." % IDLE_SECONDS, flush=True)
+                print("No Groma window or agent for %ds, stopping." % IDLE_SECONDS, flush=True)
                 break
     except KeyboardInterrupt:
         pass

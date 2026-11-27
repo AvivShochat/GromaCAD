@@ -1,4 +1,4 @@
-"""Agent API smoke test: an AI builds a part over HTTP while a Strata window is open.
+"""Agent API smoke test: an AI builds a part over HTTP while a Groma window is open.
 Checks: live sync into the window (undoable), sketches are real constraint sketches with
 editable dimensions, screenshots via the window, MCP endpoint.
 Start the server first:  python engine/server.py --mock   then:  python tests/agent_smoke.py [outdir]
@@ -14,8 +14,8 @@ import urllib.request
 
 from playwright.sync_api import sync_playwright
 
-URL = os.environ.get("STRATA_URL", "http://127.0.0.1:8765/")
-OUT = sys.argv[1] if len(sys.argv) > 1 else "/tmp/strata_agent"
+URL = os.environ.get("GROMA_URL", "http://127.0.0.1:8765/")
+OUT = sys.argv[1] if len(sys.argv) > 1 else "/tmp/groma_agent"
 os.makedirs(OUT, exist_ok=True)
 DOC = "Agent smoke %d" % int(time.time())
 
@@ -47,10 +47,10 @@ def main():
         pg = b.new_page(viewport={"width": 1400, "height": 860})
         pg.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
         pg.on("pageerror", lambda e: errors.append(str(e)))
-        pg.add_init_script("localStorage.setItem('strata.lastDoc', %s)" % json.dumps(DOC))
+        pg.add_init_script("localStorage.setItem('groma.lastDoc', %s)" % json.dumps(DOC))
         pg.goto(URL)
         pg.wait_for_timeout(1800)
-        assert pg.evaluate("strata.app.docName") == DOC, pg.evaluate("strata.app.docName")
+        assert pg.evaluate("groma.app.docName") == DOC, pg.evaluate("groma.app.docName")
         assert call("list_documents")["open_in_app"] == DOC
 
         r = call("create_sketch", plane="Top", name="Base plate",
@@ -58,20 +58,20 @@ def main():
         assert len(r["regions"]) == 2, r
         call("extrude", sketch="Base plate", regions=[[0, 0]], depth=10)
         pg.wait_for_timeout(2500)
-        feats = pg.evaluate("strata.app.doc.tabs[0].features.map(f => f.name)")
+        feats = pg.evaluate("groma.app.doc.tabs[0].features.map(f => f.name)")
         assert feats == ["Base plate", "Extrude 1"], feats
-        assert pg.evaluate("strata.app.undoStack.length") >= 1
+        assert pg.evaluate("groma.app.undoStack.length") >= 1
         pg.screenshot(path=os.path.join(OUT, "01_after_agent.png"))
 
         # the sketch is a real constraint sketch: dimensions exist and the solver sees it fully defined
-        info = pg.evaluate("""() => { const f = strata.app.doc.tabs[0].features[0];
+        info = pg.evaluate("""() => { const f = groma.app.doc.tabs[0].features[0];
             const dims = f.sketch.cons.filter(k => 'value' in k).map(k => k.type + ':' + k.value);
             return { dims, curves: f.sketch.curves.length }; }""")
         print("dims", info)
         assert "length:80" in info["dims"] and "length:50" in info["dims"] and "diameter:12" in info["dims"], info
 
         # open the sketch for editing, like double-clicking it, and check DOF
-        pg.evaluate("strata.run && strata.run('editFeature', strata.app.doc.tabs[0].features[0].id)")
+        pg.evaluate("groma.run && groma.run('editFeature', groma.app.doc.tabs[0].features[0].id)")
         pg.wait_for_timeout(300)
         if not pg.evaluate("!!document.querySelector('.sketch-dims, .dim-label, .dimlabel')"):
             pg.locator(".feature-row, .row", has_text="Base plate").first.dblclick()
@@ -85,12 +85,12 @@ def main():
         pg.wait_for_timeout(800)
 
         # undo in the window reverts the agent's last step
-        n0 = pg.evaluate("strata.app.doc.tabs[0].features.length")
+        n0 = pg.evaluate("groma.app.doc.tabs[0].features.length")
 
         # parametric edit by the agent
         call("update_feature", feature="Extrude 1", changes={"depth": 22})
         pg.wait_for_timeout(2200)
-        assert pg.evaluate("strata.app.doc.tabs[0].features.find(f => f.name === 'Extrude 1').depth") == 22
+        assert pg.evaluate("groma.app.doc.tabs[0].features.find(f => f.name === 'Extrude 1').depth") == 22
 
         # screenshot through the window (threaded server, UI answers)
         res = {}
@@ -103,7 +103,7 @@ def main():
 
         # MCP
         init = mcp("initialize", {"protocolVersion": "2025-06-18"})
-        assert init["result"]["serverInfo"]["name"] == "strata-cad"
+        assert init["result"]["serverInfo"]["name"] == "groma-cad"
         names = [t["name"] for t in mcp("tools/list")["result"]["tools"]]
         assert "create_sketch" in names and "extrude" in names
         out = mcp("tools/call", {"name": "get_document", "arguments": {}})
@@ -115,7 +115,7 @@ def main():
         pg.mouse.click(700, 450)
         pg.keyboard.press("Control+z")
         pg.wait_for_timeout(1500)
-        d = pg.evaluate("strata.app.doc.tabs[0].features.find(f => f.name === 'Extrude 1').depth")
+        d = pg.evaluate("groma.app.doc.tabs[0].features.find(f => f.name === 'Extrude 1').depth")
         assert d == 10, d
         pg.wait_for_timeout(1500)   # autosave of the undo goes back to disk
         assert call("get_feature", feature="Extrude 1")["depth"] == 10
@@ -124,7 +124,7 @@ def main():
         call("create_document", name=DOC + " B")
         call("create_sketch", plane="Front", entities=[{"type": "polygon", "cx": 0, "cy": 20, "r": 15, "sides": 6}])
         pg.wait_for_timeout(2500)
-        assert pg.evaluate("strata.app.docName") == DOC + " B", pg.evaluate("strata.app.docName")
+        assert pg.evaluate("groma.app.docName") == DOC + " B", pg.evaluate("groma.app.docName")
         pg.screenshot(path=os.path.join(OUT, "04_followed.png"))
         b.close()
     os.remove(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "documents", DOC + " B.json"))

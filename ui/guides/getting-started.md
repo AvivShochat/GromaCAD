@@ -1,6 +1,6 @@
-# Getting around Strata
+# Getting around Groma
 
-A Strata **document** holds everything for one project: the parts, how they fit together and the simulations. It saves itself as you work.
+A Groma **document** holds everything for one project: the parts, how they fit together and the simulations. It saves itself as you work.
 
 ## The window
 
@@ -23,7 +23,7 @@ A Strata **document** holds everything for one project: the parts, how they fit 
 
 ## The feature list
 
-Features run from top to bottom. **Drag** one to change the order (or right-click → Move up / Move down); Strata won't let a feature move above the sketch or part it uses. Drag the blue **rollback bar** to see the model as it was at that point; new features go in at the bar.
+Features run from top to bottom. **Drag** one to change the order (or right-click → Move up / Move down); Groma won't let a feature move above the sketch or part it uses. Drag the blue **rollback bar** to see the model as it was at that point; new features go in at the bar.
 
 ## Undo, versions
 

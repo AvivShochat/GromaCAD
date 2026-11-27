@@ -1,4 +1,4 @@
-"""Mathematical modelling for Strata: a safe expression language, document variables,
+"""Mathematical modelling for Groma: a safe expression language, document variables,
 airfoil sections and propeller design.
 
 Expression language (also implemented in ui/js/mathx.js for feature fields):

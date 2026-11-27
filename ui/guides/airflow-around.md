@@ -1,6 +1,6 @@
 # Airflow around a part
 
-Like a wind tunnel: air blows past the part and Strata shows the drag, lift and the flow around it. The work is done by OpenFOAM.
+Like a wind tunnel: air blows past the part and Groma shows the drag, lift and the flow around it. The work is done by OpenFOAM.
 
 1. Add a **Simulation** tab (**+** → **Create Simulation**) and choose **Flow** at the top.
 2. Keep **Around the part** selected.

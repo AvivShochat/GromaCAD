@@ -320,7 +320,7 @@ class Viewport {
       geo.setAttribute('position', posAttr);
       geo.setAttribute('normal', nrmAttr);
       geo.setIndex(new THREE.BufferAttribute(idxArr.from(p.idx.slice(start * 3, (start + count) * 3)), 1));
-      // colours from the imported file, unless the part was given a colour in Strata
+      // colours from the imported file, unless the part was given a colour in Groma
       const fc = color == null && p.faceColors?.[fi] != null ? new THREE.Color(p.faceColors[fi]) : baseColor;
       const mat = new THREE.MeshPhongMaterial({ color: fc, shininess: 25, specular: 0x1a1a1a,
         side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });

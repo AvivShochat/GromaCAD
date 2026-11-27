@@ -1,6 +1,11 @@
 # Changelog
 
 ## Unreleased
+- **Strata is now Groma (GromaCAD).** The app is called Groma in its window and menus; GromaCAD is the full name
+  for the download, docs and AI connector. Nothing to redo: old Desktop / Start menu shortcuts become Groma, the
+  window keeps its size and last document, old documents open as before, and AI apps connected under the old name
+  (Strata.vbs, mcp/strata_mcp.py, STRATA_* settings) keep working.
+
 - **Section view.** Cut a Part Studio or an assembly open to look inside, like modern CAD's: view cube menu >
   Section view, or right-click a plane or a flat face > Section view. Drag the arrow or type an offset, flip
   to cut away the other side, or pick Top/Front/Right. Cut faces are capped in the part's colour with

@@ -463,7 +463,7 @@ export function renderSimPanel(t, p) {
     };
     body.append(el('div', { class: 'sim-sec' }, el('span', { class: 'step' }, '1'), 'Openings'),
       opening('inlet'), opening('outlet'),
-      el('div', { class: 'sim-note' }, 'Click the end faces of the tube or duct. For a hollow part Strata closes the openings and fills the inside with fluid; if your part is the fluid itself, pick its faces.'),
+      el('div', { class: 'sim-note' }, 'Click the end faces of the tube or duct. For a hollow part Groma closes the openings and fills the inside with fluid; if your part is the fluid itself, pick its faces.'),
       el('div', { class: 'sim-sec' }, el('span', { class: 'step' }, '2'), 'Flow'),
       field('Fluid', select(fl.medium, (catalog?.fluids || []).map((f) => [f.id, f.name]), (v) => F((q) => { q.medium = v; }))),
       field('Set at the inlet', el('div', { class: 'seg mini' },
@@ -545,7 +545,7 @@ export function renderSimPanel(t, p) {
           (fl.time === 'transient') ? field('Max Courant number', num(fl.max_courant ?? 1, (v) => F((q) => { q.max_courant = v; }), { min: 0.1, step: 0.1 }), 'Time-step limit: lower is more stable and slower') : '',
           field('3D flow kept for viewing', select(fl.flow_detail || 'medium', [['low', 'Low (smallest file)'], ['medium', 'Medium'], ['high', 'High (sharpest streamlines)']], (v) => F((q) => { q.flow_detail = v; }))),
           el('details', { class: 'sim-adv sim-expert', open: !!ui.advFoamRaw, ontoggle: (e) => { ui.advFoamRaw = e.target.open; } }, el('summary', {}, 'OpenFOAM files (raw entries)'),
-            el('div', { class: 'sim-note' }, 'Anything typed here is added to the end of that OpenFOAM file before the run, so it overrides what Strata wrote. Example for controlDict: a function object; for fvSchemes: different schemes.'),
+            el('div', { class: 'sim-note' }, 'Anything typed here is added to the end of that OpenFOAM file before the run, so it overrides what Groma wrote. Example for controlDict: a function object; for fvSchemes: different schemes.'),
             ...['controlDict', 'fvSchemes', 'fvSolution', 'snappyHexMeshDict', 'transportProperties'].map((k) => el('div', { class: 'raw-entry' }, el('label', {}, k),
               el('textarea', { rows: 3, spellcheck: 'false', placeholder: k === 'controlDict' ? 'e.g. endTime 2000;' : '',
                 onchange: (e) => F((q) => { q.custom = { ...(q.custom || {}), [k]: e.target.value }; }) }, fl.custom?.[k] || '')))))));
@@ -596,7 +596,7 @@ export function renderSimPanel(t, p) {
         ...(s.parts || []).map((q) => statRow(q.name, `FoS ${fmt(q.minFos, 2)} · ${fmt(q.maxStress, 1)} MPa`)),
         statRow('Mesh', `${(s.nodes || 0).toLocaleString()} nodes · ${(s.elements || 0).toLocaleString()} elements`),
         statRow('Solve time', `${s.time} s`),
-        s.approximate ? el('div', { class: 'sim-warn' }, 'Preview engine: approximate picture only. Run Strata with FreeCAD for a real analysis.') : ''));
+        s.approximate ? el('div', { class: 'sim-warn' }, 'Preview engine: approximate picture only. Run Groma with FreeCAD for a real analysis.') : ''));
     } else if (s.internal) {
       const dp = s.pressure_drop;
       body.append(el('div', { class: 'sim-summary' },

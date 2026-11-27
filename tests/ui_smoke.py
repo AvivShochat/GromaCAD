@@ -8,8 +8,8 @@ import time
 
 from playwright.sync_api import sync_playwright
 
-URL = os.environ.get("STRATA_URL", "http://127.0.0.1:8765/")
-OUT = sys.argv[1] if len(sys.argv) > 1 else "/tmp/strata_shots"
+URL = os.environ.get("GROMA_URL", "http://127.0.0.1:8765/")
+OUT = sys.argv[1] if len(sys.argv) > 1 else "/tmp/groma_shots"
 os.makedirs(OUT, exist_ok=True)
 
 
@@ -70,11 +70,11 @@ def main():
         pg.keyboard.press("Enter")
         pg.wait_for_timeout(200)
         # vertex to vertex: two points, then place
-        pts = pg.evaluate("""() => { const s = window.strata.sketch.active; const P = s.d.f.sketch.points;
+        pts = pg.evaluate("""() => { const s = window.groma.sketch.active; const P = s.d.f.sketch.points;
             const ids = Object.keys(P).filter(k => k !== 'O');
-            return ids.map(k => { const v = window.strata.vp.project(window.strata.vp.sk2w(s.frame, [P[k].x, P[k].y]));
-              const r = window.strata.vp.canvas.getBoundingClientRect(); return [k, v.x + r.left, v.y + r.top]; }); }""")
-        ncons = pg.evaluate("window.strata.sketch.active.d.f.sketch.cons.length")
+            return ids.map(k => { const v = window.groma.vp.project(window.groma.vp.sk2w(s.frame, [P[k].x, P[k].y]));
+              const r = window.groma.vp.canvas.getBoundingClientRect(); return [k, v.x + r.left, v.y + r.top]; }); }""")
+        ncons = pg.evaluate("window.groma.sketch.active.d.f.sketch.cons.length")
         (ka, xa, ya), (kb, xb, yb) = pts[0], pts[2]
         pg.mouse.click(xa, ya); pg.mouse.move(xb, yb); pg.wait_for_timeout(50); pg.mouse.click(xb, yb)
         pg.mouse.move((xa + xb) / 2 + 80, (ya + yb) / 2); pg.wait_for_timeout(120)
@@ -83,7 +83,7 @@ def main():
         pg.wait_for_timeout(200)
         pg.keyboard.press("Enter")
         pg.wait_for_timeout(200)
-        assert pg.evaluate("window.strata.sketch.active.d.f.sketch.cons.length") == ncons + 1, "vertex-to-vertex dimension not added"
+        assert pg.evaluate("window.groma.sketch.active.d.f.sketch.cons.length") == ncons + 1, "vertex-to-vertex dimension not added"
         pg.keyboard.press("Control+z")        # keep the rest of the test on the original sketch
         pg.wait_for_timeout(200)
         pg.keyboard.press("Escape")
@@ -97,7 +97,7 @@ def main():
         pg.keyboard.press("l")
         pg.mouse.move(cx + 60, cy - 60); pg.wait_for_timeout(50)
         pg.mouse.click(cx + 60, cy - 60)
-        ix = pg.evaluate("""() => { const v = window.strata.vp; return null; }""")
+        ix = pg.evaluate("""() => { const v = window.groma.vp; return null; }""")
         pg.mouse.move(cx + 120, cy + 77); pg.wait_for_timeout(120)
         shot("04a_intersection_snap")
         pg.keyboard.press("Escape"); pg.keyboard.press("Escape")
@@ -116,14 +116,14 @@ def main():
         pg.keyboard.press("Shift+E")
         pg.wait_for_timeout(300)
         # click the rectangle region (find via JS: project region center)
-        pt = pg.evaluate("""() => { const v = window.strata.vp; const r = window.strata.app.results;
-            const st = window.strata.app.doc.tabs[0]; const res = r[st.id]; const reg = res.sketches[0].regions[0];
+        pt = pg.evaluate("""() => { const v = window.groma.vp; const r = window.groma.app.results;
+            const st = window.groma.app.doc.tabs[0]; const res = r[st.id]; const reg = res.sketches[0].regions[0];
             const p = v.project(reg.c); const b = v.canvas.getBoundingClientRect(); return [p.x + b.left, p.y + b.top]; }""")
         pg.mouse.click(pt[0], pt[1])
         pg.wait_for_timeout(800)
         shot("07_extrude_dialog")
         # drag the depth arrow (modern CAD-style manipulator)
-        end = pg.evaluate("""() => { const v = window.strata.vp; const m = v.manips[0]; if (!m || !m._end) return null;
+        end = pg.evaluate("""() => { const v = window.groma.vp; const m = v.manips[0]; if (!m || !m._end) return null;
             const p = v.project(m._end); const b = v.canvas.getBoundingClientRect(); return [p.x + b.left, p.y + b.top]; }""")
         if end:
             pg.mouse.move(end[0], end[1])

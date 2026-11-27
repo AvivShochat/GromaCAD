@@ -1,6 +1,6 @@
 # Flow inside a tube or duct
 
-Use this for anything the fluid flows **through**: pipes, hoses, ducts, nozzles, manifolds, cooling channels. You pick where the fluid goes in and out; Strata fills the inside with fluid and works out the pressure drop and the flow.
+Use this for anything the fluid flows **through**: pipes, hoses, ducts, nozzles, manifolds, cooling channels. You pick where the fluid goes in and out; Groma fills the inside with fluid and works out the pressure drop and the flow.
 
 ## 1. Have a part with a passage
 
@@ -19,7 +19,7 @@ If you have modelled the fluid itself as a solid (the shape of the air or water)
 6. **Set at the inlet**: a **Speed** (m/s) or a **Flow rate** (L/min).
 7. Click **Run simulation**.
 
-Strata closes each opening with a lid, takes the space inside as the fluid, meshes it and runs OpenFOAM. It decides by itself whether the flow is smooth (laminar) or turbulent from the Reynolds number.
+Groma closes each opening with a lid, takes the space inside as the fluid, meshes it and runs OpenFOAM. It decides by itself whether the flow is smooth (laminar) or turbulent from the Reynolds number.
 
 ## 3. Read the result
 
