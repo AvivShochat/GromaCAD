@@ -1,12 +1,17 @@
 # Changelog
 
 ## Unreleased
+- **Open-source license and notices.** GromaCAD is now GPL-3.0-or-later (`LICENSE`), with `THIRD_PARTY_NOTICES.md`,
+  `SOURCES.md` and a `licenses/` folder for FreeCAD, Gmsh, CalculiX, OpenFOAM and three.js. Document menu > **About
+  GromaCAD** shows the licenses and trademark notices.
+- **"Part Studio" tabs are now called "Part Design".** Existing documents keep their tab names; new tabs are named
+  Part Design 1, 2, ... The AI tool parameters (`part_studio`) are unchanged.
 - **Strata is now Groma (GromaCAD).** The app is called Groma in its window and menus; GromaCAD is the full name
   for the download, docs and AI connector. Nothing to redo: old Desktop / Start menu shortcuts become Groma, the
   window keeps its size and last document, old documents open as before, and AI apps connected under the old name
   (Strata.vbs, mcp/strata_mcp.py, STRATA_* settings) keep working.
 
-- **Section view.** Cut a Part Studio or an assembly open to look inside, like modern CAD's: view cube menu >
+- **Section view.** Cut a Part Design or an assembly open to look inside: view cube menu >
   Section view, or right-click a plane or a flat face > Section view. Drag the arrow or type an offset, flip
   to cut away the other side, or pick Top/Front/Right. Cut faces are capped in the part's colour with
   outlines, and you can't pick through a cap. View only: nothing is saved in the document, and each tab
@@ -20,8 +25,8 @@
   there, select both parts and fade everything else (click again to see all). If you change the model the
   panel says so and offers "Check again". Esc or the X closes it. Agents still get the same check_design flags.
 
-- **Insert parts dialog is grouped like modern CAD's.** In an assembly, Insert now lists each Part Studio and Library
-  as a collapsible group with its parts under it, and Part Studios that sit in a tab folder are grouped under that
+- **Insert parts dialog is grouped.** In an assembly, Insert now lists each Part Design and Library
+  as a collapsible group with its parts under it, and Part Designs that sit in a tab folder are grouped under that
   folder. Click a header to fold it; what you fold is remembered next time. Part icons now show in the list.
 
 ## v0.26.1 — 2026-11-27
@@ -43,7 +48,7 @@ Fixes found while testing the Library and Check design by hand.
   components (ISO sizes M2–M12). Each item can have parameters (size, length…); pick values when inserting
   into an assembly, or change them later with "Change parameters…". Your own models and imports can be
   library items too, with their variables as parameters.
-- **Check design.** A button in Part Studios and assemblies lists overlapping parts (with volume and depth),
+- **Check design.** A button in Part Designs and assemblies lists overlapping parts (with volume and depth),
   invalid or non-solid shapes, tiny edges, missing fixed parts, floating instances and unsatisfied mates.
   Clicking a flag selects the parts.
 - **For AI agents:** edits and get_assembly now return overlap flags automatically; new tools check_design,
@@ -72,7 +77,7 @@ Fixes found while testing the Library and Check design by hand.
 - Fixed: names sent by AI apps through the MCP bridge on Windows lost their special characters ("·" became "Â·").
 
 ## v0.22 — 2026-11-25
-- **Tab folders** in the bottom bar, to group Part Studios, Assemblies and Simulations.
+- **Tab folders** in the bottom bar, to group Part Designs, Assemblies and Simulations.
   - Right-click a tab → Move to folder → New folder… (or an existing folder). Or drag a tab onto a folder.
   - Click a folder to open or close it. A closed folder shows which of its tabs you're on.
   - Drag tabs to reorder them; drop a tab on the empty bar to take it out of its folder.
@@ -80,7 +85,7 @@ Fixes found while testing the Library and Check design by hand.
 - AI agents can organise tabs into folders too (create_tab folder, edit_tab move_to_folder / rename_folder / delete_folder).
 
 ## v0.21 — 2026-11-25
-- **Import 3D models.** Toolbar → Import (or drag a file onto the window) in a Part Studio.
+- **Import 3D models.** Toolbar → Import (or drag a file onto the window) in a Part Design.
   - STEP, IGES and BREP keep exact faces and edges: sketch on them, fillet, shell, cut.
   - STL, OBJ, 3MF and PLY become solid parts made of triangles. Big meshes are reduced to
     "Max triangles" (60000 by default).
@@ -105,7 +110,7 @@ Fixes found while testing the Library and Check design by hand.
   - Extend grows a line or arc to the next curve.
   - Split cuts a curve at a point or crossing.
   - New ends stay attached to the curve they were cut at.
-- **Sketch regions are split by every curve**, like modern CAD. A line through a circle gives two halves
+- **Sketch regions are split by every curve**. A line through a circle gives two halves
   you can pick separately (Shift+click for several). Construction lines don't split regions.
 - **Connect an AI agent → Add**: one click adds Strata to Claude Desktop, Claude Code, Cursor,
   Windsurf, VS Code, Gemini CLI or LM Studio. Other settings are kept, and a backup is made.
@@ -304,4 +309,4 @@ Fixes found while testing the Library and Check design by hand.
 - Extrude drag arrow.
 
 ## v0.1 — 2026-11-22
-- First build: modern CAD-style interface, sketch, extrude, revolve, fillet, chamfer, assemblies (insert).
+- First build: interface, sketch, extrude, revolve, fillet, chamfer, assemblies (insert).

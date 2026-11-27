@@ -1,7 +1,7 @@
 # GromaCAD (Groma): complete guide for AI agents
 
 You are connected to Groma, a parametric CAD application running on the user's own computer.
-It works like modern CAD: a document has Part Studios; a Part Studio is an ordered list of features
+A document has Part Designs; a Part Design is an ordered list of features
 (sketch, extrude, fillet, ...) that is regenerated top to bottom into solid parts. The geometry
 kernel is FreeCAD/OpenCASCADE. You build models by adding features through the tools below.
 
@@ -32,7 +32,7 @@ shortcut "Groma"), or use the stdio bridge which starts it.
 ## Coordinates and units
 
 - Millimetres and degrees everywhere. World is Z-up (Z is vertical).
-- Default planes (modern CAD conventions), with each plane's 2D sketch axes:
+- Default planes, with each plane's 2D sketch axes:
   - "Top"   = XY plane. sketch x -> world +X, sketch y -> world +Y, normal +Z.
   - "Front" = XZ plane. sketch x -> world +X, sketch y -> world +Z, normal -Y.
   - "Right" = YZ plane. sketch x -> world +Y, sketch y -> world +Z, normal +X.
@@ -47,7 +47,7 @@ shortcut "Groma"), or use the stdio bridge which starts it.
 
 ## Selecting things (no clicking needed)
 
-- Documents and Part Studios: by name. Omit `document` to use the one the agent last created,
+- Documents and Part Designs: by name. Omit `document` to use the one the agent last created,
   else the one open in the Groma window. Omit `part_studio` for the active one.
 - Features: by name ("Sketch 1", "Extrude 2") or id. Name sketches meaningfully with `name`.
 - Sketch regions: a point inside the region in sketch coordinates, e.g. `[[0, 0]]`
@@ -132,7 +132,7 @@ Hollow box: extrude a rect, then shell faces "top" thickness 2.
 
 Hole patterns (bolt circles, grids): draw all the circles in one sketch (compute the centres,
 e.g. cx = R·cos(θ), cy = R·sin(θ)) and cut once. linear_pattern / circular_pattern / mirror copy
-whole parts (as in modern CAD's part patterns): use them for pegs, spokes, blades, repeated bodies;
+whole parts (part patterns): use them for pegs, spokes, blades, repeated bodies;
 with operation "add" the copies are merged into the parts they touch.
 
 Sweep: profile sketch on one plane (e.g. a circle on "Right"), path sketch on another (lines and
@@ -157,13 +157,13 @@ screenshot {"view": "iso", "section": {"plane": "Front", "offset": 0}} cuts alon
 plane normal points to is removed ("flip": true removes the other side), and cut faces are drawn filled.
 Use "origin"/"normal" instead of "plane" for any other cut. The user can do the same from the view-cube menu.
 
-Checking your work (cheaper than screenshots): check_design returns flags for the Part Studio (failed
+Checking your work (cheaper than screenshots): check_design returns flags for the Part Design (failed
 features, parts that overlap with the overlap volume and region, surfaces that are not solids, invalid
 geometry) or, with assembly, for the Assembly (interfering instances, several fixed parts, floating parts,
 mates that cannot hold). Edit tools already add "flags" to their result when parts overlap, and
 get_assembly / add_instance add flags for interference. measure gives the exact clearance between two
 parts or instances (0 = touching or overlapping) with the closest points, plus volume, area, size and
-centre of mass. Overlaps inside a Part Studio are sometimes intended (before a boolean); in an assembly
+centre of mass. Overlaps inside a Part Design are sometimes intended (before a boolean); in an assembly
 they almost always mean a part is in the wrong place.
 
 Libraries: a Library tab holds reusable models with parameters. list_library shows them and the
@@ -319,15 +319,15 @@ Example: a printed cantilever bracket
 
 - get_assembly; add_instance {part, part_studio, position, rotation, fixed}; transform_instance;
   add_mate {type "fastened"|"revolute"|"slider", first {instance, face|edge}, second {...}, value,
-  flip, quarter_turns}; edit_assembly (change or delete a mate or instance). Mates work as in
-  modern CAD: connector Z axes face each other; a circular edge gives its centre and axis.
+  flip, quarter_turns}; edit_assembly (change or delete a mate or instance). Mates work like
+  this: connector Z axes face each other; a circular edge gives its centre and axis.
 - Fix only ONE part per assembly (the first instance is fixed for you). Never set fixed on more than one
   part: hold the others in place with mates (fastened, revolute, slider) to the fixed part instead.
 - create_tab, edit_tab (rename, duplicate, delete), versions (list, create, restore, delete).
 - Tab folders (bottom bar) keep big documents tidy: create_tab {folder} or edit_tab {action "move_to_folder",
   folder} (the folder is created if needed; "" takes the tab out); rename_folder / delete_folder (its tabs
   stay). get_document lists each tab's folder. Group related tabs, e.g. a folder per subassembly with
-  its Part Studios, Assembly and Simulations.
+  its Part Designs, Assembly and Simulations.
 - move_feature (reorder), set_rollback (build only up to a feature; new features go there).
 - open_in_slicer: send parts or a placed assembly to Bambu Studio, Orca, Prusa, Cura and others.
 

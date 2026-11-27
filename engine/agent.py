@@ -5,7 +5,7 @@ result is indistinguishable from hand-made work: sketches are constraint models 
 real dimensions (editable by double-click), features have the same fields, references
 carry the same labels, and each operation is one undoable change in the open window.
 
-Coordinates are millimetres. World is Z-up. Sketch planes (modern CAD conventions):
+Coordinates are millimetres. World is Z-up. Sketch planes:
   Top   = XY plane, sketch x -> world X, sketch y -> world Y, normal +Z
   Front = XZ plane, sketch x -> world X, sketch y -> world Z, normal -Y
   Right = YZ plane, sketch x -> world Y, sketch y -> world Z, normal +X
@@ -28,7 +28,7 @@ def uid(p):
 
 # ======================================================================== documents
 def new_document(name):
-    ps = {"id": uid("T"), "type": "partStudio", "name": "Part Studio 1", "features": [], "rollback": None,
+    ps = {"id": uid("T"), "type": "partStudio", "name": "Part Design 1", "features": [], "rollback": None,
           "partNames": {}, "partColors": {}, "hidden": {}}
     asm = {"id": uid("T"), "type": "assembly", "name": "Assembly 1", "instances": [], "mates": []}
     return {"format": "groma/1", "name": name, "tabs": [ps, asm], "activeTab": ps["id"], "versions": []}
@@ -456,7 +456,7 @@ class Session:
     def pick_studio(self, want):
         studios = [t for t in self.doc["tabs"] if t["type"] == "partStudio"]
         if not studios:
-            raise AgentError("This document has no Part Studio")
+            raise AgentError("This document has no Part Design")
         if not want:
             act = next((t for t in studios if t["id"] == self.doc.get("activeTab")), None)
             return act or studios[0]
@@ -466,7 +466,7 @@ class Session:
         lib = studio_by_id(self.doc, want) or library_item(self.doc, want)
         if lib is not None:
             return lib
-        raise AgentError("Part Studio %r not found. Available: %s" % (want, ", ".join(t["name"] for t in studios)))
+        raise AgentError("Part Design %r not found. Available: %s" % (want, ", ".join(t["name"] for t in studios)))
 
     # -- variables
     def env(self, a=None):
@@ -742,7 +742,7 @@ class Session:
 
 
 # ---------------------------------------------------------------- Library tabs
-# A Library tab holds models ("items"), each a small Part Studio of its own with parameters. An assembly
+# A Library tab holds models ("items"), each a small Part Design of its own with parameters. An assembly
 # instance of a configured item uses the studio id "<item id>@size=M3;length=12".
 def library_items(doc):
     for t in doc.get("tabs", []):
@@ -811,7 +811,7 @@ def configure(features, values):
 
 
 def studio_by_id(doc, sid):
-    """a Part Studio tab, a Library item, or a configured Library item ('<item>@k=v;...')"""
+    """a Part Design tab, a Library item, or a configured Library item ('<item>@k=v;...')"""
     if sid is None:
         return None
     t = next((x for x in doc.get("tabs", []) if x["id"] == sid), None)
@@ -842,7 +842,7 @@ def tool(name, description, props, required=()):
 
 COMMON = {
     "document": {"type": "string", "description": "Document name. Default: the one open in Groma, else the most recent."},
-    "part_studio": {"type": "string", "description": "Part Studio name or id. Default: the active one."},
+    "part_studio": {"type": "string", "description": "Part Design name or id. Default: the active one."},
 }
 OP = {"type": "string", "enum": ["new", "add", "remove", "intersect"],
       "description": "new = separate part, add = merge into touching parts, remove = cut, intersect = keep overlap. Default new (add when sketching on a part face)."}
@@ -858,7 +858,7 @@ def t_list(host, a):
     return {"documents": host.list_documents(), "open_in_app": host.open_in_app(), "default_for_calls": host.active_document()}
 
 
-@tool("create_document", "Create a new empty document (one Part Studio + one Assembly) and make it the default for later calls.",
+@tool("create_document", "Create a new empty document (one Part Design + one Assembly) and make it the default for later calls.",
       {"name": {"type": "string"}}, ["name"])
 def t_create(host, a):
     name = a["name"].strip()
@@ -869,7 +869,7 @@ def t_create(host, a):
     return {"document": name, "created": True}
 
 
-@tool("get_document", "Overview of a Part Studio: features in order (with errors), parts with volume and bounding box, construction planes. Call this first to orient yourself.", {})
+@tool("get_document", "Overview of a Part Design: features in order (with errors), parts with volume and bounding box, construction planes. Call this first to orient yourself.", {})
 def t_get(host, a):
     s = Session(host, a)
     out = s.summary()
@@ -1165,7 +1165,7 @@ def t_bool(host, a):
     return s.add_feature(f)
 
 
-@tool("import_model", "Import a 3D model into a Part Studio as parts: STEP/STP, IGES/IGS, BREP (exact CAD) or STL, OBJ, 3MF, "
+@tool("import_model", "Import a 3D model into a Part Design as parts: STEP/STP, IGES/IGS, BREP (exact CAD) or STL, OBJ, 3MF, "
       "PLY (meshes; each closed piece becomes a solid made of its triangles, simplified above max_triangles). Give the file as "
       "path (a file on this computer), url (downloaded), or data_base64 + filename. units: what one unit in the file means "
       "(mm default; STL from many sites is mm, some are inches). placement: 'file' (keep the file's coordinates), 'center' "
@@ -1309,11 +1309,11 @@ def t_export(host, a):
 @tool("screenshot", "PNG image of the model as shown in the Groma window (the document must be open there). "
       "Pass tab to show another tab first, e.g. a Simulation tab to see its result colours. Pass section to cut the model open.",
       {"view": {"type": "string", "enum": ["current", "iso", "top", "front", "right", "back", "left", "bottom"]},
-       "tab": {"type": "string", "description": "Tab name or id to switch the window to (Part Studio, Assembly or Simulation)."},
+       "tab": {"type": "string", "description": "Tab name or id to switch the window to (Part Design, Assembly or Simulation)."},
        "sim_view": {"type": "object", "description": "For an airflow result: what to show, e.g. {'surface': 'pressure'|'cp'|'shear'|'yplus'|'none', "
                     "'slice': {'on': true, 'axis': 'y', 'pos': 0.5, 'field': 'speed'|'p'|'cp'|'ux'|'uy'|'uz'|'k'|'vorticity'|'q', 'vectors': true}, "
                     "'stream': {'on': true, 'count': 150, 'animate': false}, 'iso': {'on': true, 'field': 'speed', 'level': 0.3}}. For strength results: {'field': 'stress'|'disp'|'fos'}."},
-       "section": {"description": "Section view for this picture only (Part Studio or Assembly; the model is not changed): "
+       "section": {"description": "Section view for this picture only (Part Design or Assembly; the model is not changed): "
                    "{'plane': 'Top'|'Front'|'Right'|<plane feature name>, 'offset': mm along the plane normal, 'flip': false} or "
                    "{'origin': [x,y,z], 'normal': [x,y,z], 'offset': 0, 'flip': false}. The side the normal points to is cut away "
                    "(flip cuts the other side); cut faces are shown filled. 'off' hides a section the user has on in the window. "
@@ -1361,14 +1361,14 @@ def resolve_part_materials(s, t, spec):
     return out
 
 
-@tool("create_simulation", "Add a Simulation tab for a Part Studio. kind 'structural' = static stress analysis with CalculiX "
+@tool("create_simulation", "Add a Simulation tab for a Part Design. kind 'structural' = static stress analysis with CalculiX "
       "(3D-print aware: walls + infill, build direction, layer adhesion); kind 'fluid' = wind tunnel with OpenFOAM.",
       {"kind": {"type": "string", "enum": ["structural", "fluid"]}, "name": {"type": "string"},
        "parts": PARTS, "material": {"type": "string", "description": "PLA, PETG, ABS, ASA, PA, PLA-CF, PETG-CF, PA-CF, TPU, RESIN, AL6061, STEEL, SS304, WOOD. Default PLA."},
        "print": {"type": "object", "description": "3D print settings: {enabled, infill (%), pattern (gyroid|grid|rectilinear|triangles|cubic|honeycomb|lines|lightning), walls, lineWidth, shells (top/bottom layers), layerHeight, buildDir ('z'|'-z'|'x'|'-x'|'y'|'-y' = model axis pointing up on the bed)}. Defaults: enabled, 15% gyroid, 2 walls, 0.42 mm lines, 4 shells, 0.2 mm layers, z."},
        "mesh": {"type": "string", "enum": ["coarse", "medium", "fine"]},
        "fluid": {"type": "object", "description": "For kind 'fluid': {medium: 'air'|'water', speed (m/s), direction: 'x'|'-x'|'y'|'-y'|'z'|'-z' (flow direction), ground: bool, quality: coarse|medium|fine}. Expert, all optional: time 'steady'|'transient' (pimpleFoam; end_time s, max_courant), flow_detail 'low'|'medium'|'high' (3D flow kept for viewing and probes), custom {controlDict|fvSchemes|fvSolution|snappyHexMeshDict|transportProperties: raw OpenFOAM entries appended to that file}; angle_of_attack, yaw (deg); turbulence 'kOmegaSST'|'kEpsilon'|'realizableKE'|'laminar'; intensity (%); iterations; convergence (residual); upstream, downstream, sides (tunnel size in part lengths); surface_level [min, max]; wake (bool); layers (boundary-layer cells); rho (kg/m3), nu (m2/s); ref_area (mm2); rotation {rpm, axis 'x'|'y'|'z', origin [x,y,z] mm, radius mm} for propellers/fans (moving reference frame: results add thrust, torque, power, efficiency)."},
-       "assembly": {"type": "string", "description": "Simulate this Assembly instead of a Part Studio: instances placed by their mates, bonded where they touch (one part can pull on another)."},
+       "assembly": {"type": "string", "description": "Simulate this Assembly instead of a Part Design: instances placed by their mates, bonded where they touch (one part can pull on another)."},
        "part_materials": {"type": "object", "description": "Different material per part (or per instance for assemblies): {'Bolt <1>': 'STEEL', 'Bracket <1>': 'PETG'}. Others use material. 'CUSTOM' uses custom_material."},
        "custom_material": {"type": "object", "description": "{base: 'PLA', name, E (MPa), nu, rho (g/cm3), Sxy (strength, MPa), Sz (layer bond strength, MPa), Ez (stiffness across layers, fraction), printed (bool)}; used where material is 'CUSTOM'."},
        "element_size": {"type": "number", "description": "Mesh element size in mm (default automatic)"}},
@@ -1399,7 +1399,7 @@ def t_create_sim(host, a):
 
 
 def sim_face_refs(host, s, sim_t, part, faces, instance=None):
-    """Load faces in world coordinates: Part Studio faces, or faces of an assembly instance (placed by its mates)."""
+    """Load faces in world coordinates: Part Design faces, or faces of an assembly instance (placed by its mates)."""
     asm = next((x for x in s.doc["tabs"] if x["id"] == sim_t.get("assembly") and x["type"] == "assembly"), None) if sim_t.get("assembly") else None
     if asm is None:
         s.studio = next(t for t in s.doc["tabs"] if t["id"] == sim_t["studio"])
@@ -1635,7 +1635,7 @@ def t_compute(host, a):
     return {"variables": out, "result": mathx.jsonable(last)}
 
 
-@tool("set_variable", "Create or change a document variable (a Variable feature, like modern CAD's #name). Any number field of a feature "
+@tool("set_variable", "Create or change a document variable (a Variable feature, #name). Any number field of a feature "
       "can then be an expression string starting with '=' that uses it, e.g. update_feature changes {'depth': '=L/2'}, and sketch entity "
       "numbers can use it too. Changing the variable later updates every feature that uses it. Units: mm and degrees.",
       {"name": {"type": "string", "description": "Identifier, e.g. 'L' or 'blade_len'"},
@@ -1702,7 +1702,7 @@ def t_designprop(host, a):
 
 
 def atomic(fn):
-    """Composite tools: if any step fails, put the Part Studio back as it was."""
+    """Composite tools: if any step fails, put the Part Design back as it was."""
     def run(host, a):
         s = Session(host, a)
         before = copy.deepcopy(s.studio)
@@ -1903,14 +1903,14 @@ def find_tab(s, sel, typ=None):
     raise AgentError("Tab %r not found. Tabs: %s" % (sel, ", ".join(t["name"] for t in s.doc["tabs"])))
 
 
-@tool("create_tab", "Add a Part Studio, Assembly or Library tab (simulations: create_simulation). folder: put it in this tab folder "
+@tool("create_tab", "Add a Part Design, Assembly or Library tab (simulations: create_simulation). folder: put it in this tab folder "
       "(created if needed).",
       {"type": {"type": "string", "enum": ["part_studio", "assembly", "library"]}, "name": {"type": "string"}, "folder": {"type": "string"}}, ["type"])
 def t_newtab(host, a):
     s = Session(host, a)
     if a["type"] == "part_studio":
         n = sum(1 for t in s.doc["tabs"] if t["type"] == "partStudio") + 1
-        t = {"id": uid("T"), "type": "partStudio", "name": a.get("name") or "Part Studio %d" % n, "features": [], "rollback": None,
+        t = {"id": uid("T"), "type": "partStudio", "name": a.get("name") or "Part Design %d" % n, "features": [], "rollback": None,
              "partNames": {}, "partColors": {}, "hidden": {}}
     elif a["type"] == "library":
         t = {"id": uid("T"), "type": "library", "name": a.get("name") or "Library", "items": []}
@@ -1947,7 +1947,7 @@ def tabs_summary(doc):
     return {"tabs": out, "folders": [f["name"] for f in doc.get("folders") or []]}
 
 
-@tool("edit_tab", "Rename, duplicate (Part Studios) or delete a tab, or organise tabs into folders in the bottom bar: "
+@tool("edit_tab", "Rename, duplicate (Part Designs) or delete a tab, or organise tabs into folders in the bottom bar: "
       "move_to_folder (folder name; created if needed; \"\" takes it out of its folder), rename_folder (tab = the folder's "
       "name, name = new name), delete_folder (tab = the folder's name; its tabs stay, outside any folder).",
       {"tab": {"type": "string"}, "action": {"type": "string", "enum": ["rename", "duplicate", "delete", "move_to_folder", "rename_folder",
@@ -1985,7 +1985,7 @@ def t_edittab(host, a):
         t["name"] = a["name"]
     elif act == "duplicate":
         if t["type"] != "partStudio":
-            raise AgentError("Only Part Studios can be duplicated")
+            raise AgentError("Only Part Designs can be duplicated")
         c = copy.deepcopy(t)
         c["id"] = uid("T")
         c["name"] = a.get("name") or t["name"] + " (copy)"
@@ -2189,13 +2189,13 @@ def quick_asm_flags(host, s, asm):
 
 
 @tool("add_instance", "Insert a part into an assembly, or a Library model (screw, nut, ESP32...) with library_item + parameters. "
-      "Part coordinates are those of its Part Studio. The first instance is fixed. "
+      "Part coordinates are those of its Part Design. The first instance is fixed. "
       "Fix only one part per assembly: never set fixed on a second part; attach the others with mates instead.",
       {"assembly": ASM, "part": PART, "part_studio": {"type": "string", "description": "Studio that holds the part (default: active)"},
        "position": {"type": "array", "items": {"type": "number"}, "description": "[x,y,z] mm (default: placed beside the others)"},
        "rotation": {"type": "array", "items": {"type": "number"}, "description": "[rx,ry,rz] degrees, applied X then Y then Z"},
        "fixed": {"type": "boolean", "description": "Only for the one part that anchors the assembly (the first is fixed already). Never fix more than one part."},
-       "library_item": {"type": "string", "description": "Insert a model from a Library tab instead of a Part Studio part (name or id)"},
+       "library_item": {"type": "string", "description": "Insert a model from a Library tab instead of a Part Design part (name or id)"},
        "parameters": {"type": "object", "description": "With library_item: parameter values, e.g. {\"size\": \"M3\", \"length\": 12}"},
        "name": {"type": "string"}}, [])
 def t_addinst(host, a):
@@ -2280,7 +2280,7 @@ def connector_for(host, s, asm, spec):
     inst = find_inst(asm, spec["instance"])
     st = studio_by_id(s.doc, inst["studio"])
     if st is None:
-        raise AgentError("The instance's Part Studio no longer exists")
+        raise AgentError("The instance's Part Design no longer exists")
     ps = Session(host, {"document": s.doc_name, "part_studio": st["id"]})
     if spec.get("face") is not None:
         f = ps.face_refs(inst["part"], spec["face"])[0]
@@ -2306,7 +2306,7 @@ CONNECTOR = {"type": "object", "description": "{'instance': name, 'face': face s
              "(circular edge = its centre and axis). Selectors as in get_part_geometry."}
 
 
-@tool("add_mate", "Mate two instances, modern CAD style: the connectors' Z axes are made to face each other (flip = same direction). "
+@tool("add_mate", "Mate two instances: the connectors' Z axes are made to face each other (flip = same direction). "
       "fastened = rigid; revolute = free rotation about the connector axis (value = angle, deg); slider = translation along it (value = mm).",
       {"assembly": ASM, "type": {"type": "string", "enum": ["fastened", "revolute", "slider"]}, "first": CONNECTOR, "second": CONNECTOR,
        "value": {"type": "number"}, "flip": {"type": "boolean"}, "quarter_turns": {"type": "integer", "description": "Extra 90-degree turns about the axis"},
@@ -2412,7 +2412,7 @@ def sim_req(s, t):
         return base
     st = next((x for x in s.doc["tabs"] if x["id"] == t["studio"]), None)
     if st is None:
-        raise AgentError("The simulation's Part Studio no longer exists")
+        raise AgentError("The simulation's Part Design no longer exists")
     base["features"] = st["features"][:st["rollback"]] if st.get("rollback") is not None else st["features"]
     base["partNames"] = dict(st.get("partNames") or {})
     return base
@@ -2738,7 +2738,7 @@ def t_listlib(host, a):
 
 @tool("create_library_item", "Add a model to a Library tab. One of: standard (a catalogue kind from list_library, e.g. "
       "'socket_screw', with values for its parameters as defaults); or empty (a blank model you then build with the usual "
-      "Part Studio tools, passing part_studio = the item's name; expose Variables as parameters with "
+      "Part Design tools, passing part_studio = the item's name; expose Variables as parameters with "
       "set_library_parameters). To add a downloaded model, create an empty item and call import_model with part_studio = the item.",
       {"library": LIB, "standard": {"type": "string"}, "values": {"type": "object", "description": "Default parameter values"},
        "empty": {"type": "boolean"}, "name": {"type": "string"}, "category": {"type": "string"}}, [])
@@ -2840,7 +2840,7 @@ def asm_flags(s, asm):
             flags.append({"severity": "info", "code": "floating", "instance": i["name"],
                           "message": "%s is neither fixed nor mated (it stays where it was placed)" % i["name"]})
         if studio_by_id(s.doc, i["studio"]) is None:
-            flags.append({"severity": "error", "code": "missing_source", "instance": i["name"], "message": "%s's Part Studio or Library model was deleted" % i["name"]})
+            flags.append({"severity": "error", "code": "missing_source", "instance": i["name"], "message": "%s's Part Design or Library model was deleted" % i["name"]})
     # mates that disagree with the solved positions (a loop of mates that cannot all hold)
     mats = solve_assembly(asm)
     for m in asm.get("mates", []):
@@ -2856,7 +2856,7 @@ def asm_flags(s, asm):
     return flags
 
 
-@tool("check_design", "Find problems without screenshots: in a Part Studio, failed features, parts that overlap (intersect), "
+@tool("check_design", "Find problems without screenshots: in a Part Design, failed features, parts that overlap (intersect), "
       "surfaces that are not solids, invalid geometry; in an Assembly, instances that interfere (overlap volume and region), "
       "more than one fixed part, floating parts, broken or conflicting mates. Run it after a series of edits.",
       {"part_studio": {"type": "string"}, "assembly": {"type": "string", "description": "Check this assembly instead (empty string = the active or first one)"},
@@ -2880,7 +2880,7 @@ def t_check(host, a):
 
 @tool("measure", "Exact measurements between parts or assembly instances: minimum distance (clearance; 0 = touching or "
       "overlapping) with the closest points, and each one's volume, area, bounding box and centre of mass.",
-      {"a": {"type": "string", "description": "Part name/id (Part Studio) or instance name (with assembly)"},
+      {"a": {"type": "string", "description": "Part name/id (Part Design) or instance name (with assembly)"},
        "b": {"type": "string", "description": "Optional second part/instance"},
        "part_studio": {"type": "string"}, "assembly": {"type": "string"}}, ["a"])
 def t_measure(host, a):

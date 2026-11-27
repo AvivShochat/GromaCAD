@@ -1,4 +1,4 @@
-// Sketch mode: modern CAD-style constraint sketching.
+// Sketch mode: constraint sketching.
 // Geometry lives in feature.sketch = {points, curves, cons} and is solved by solver.js.
 import * as THREE from 'three';
 import { app } from './state.js';
@@ -13,7 +13,7 @@ const PLANE_FRAMES = {
 };
 
 export const SK_COLORS = {
-  under: 0x1f62d6,      // under-defined (blue, like modern CAD)
+  under: 0x1f62d6,      // under-defined (blue)
   defined: 0x1b1f24,    // fully defined (black)
   construction: 0x6f7d8c,
   selected: 0xf08c00,
@@ -472,7 +472,7 @@ function toolClick(raw) {
         sk.curves.push(line);
         if (sn.hv) sk.cons.push({ id: uid('k'), type: sn.hv, l: line.id });
       }
-      // closing the loop on the chain's first point ends the chain (modern CAD behaviour)
+      // closing the loop on the chain's first point ends the chain
       if (id === s.chainStart) { s.pts = []; s.chainStart = null; } else s.pts = [{ id }];
       resolveAndDraw(); s.d.preview();
       if (s.pts.length) snapshot();
@@ -851,7 +851,7 @@ function measure(k) {
   return 0;
 }
 
-// modern CAD-style: the first click picks an item and a live dimension follows the mouse; clicking another
+// The first click picks an item and a live dimension follows the mouse; clicking another
 // point or curve turns it into a dimension between the two; clicking empty space places it.
 function dimCandidate(items, cur) {
   const sk = SK();
@@ -1404,7 +1404,7 @@ function previewNew(s, p0, cur) {
   return out;
 }
 
-// ------------------------------------------------------------ Trim / Extend / Split (modern CAD-style)
+// ------------------------------------------------------------ Trim / Extend / Split
 // Curves are cut at their intersections with every other sketch curve (construction curves included).
 const TAU = 2 * Math.PI;
 const normA = (a) => { a %= TAU; return a < 0 ? a + TAU : a; };

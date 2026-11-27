@@ -1,6 +1,6 @@
-"""Part Studio regeneration on FreeCAD's OpenCASCADE kernel.
+"""Part Design regeneration on FreeCAD's OpenCASCADE kernel.
 
-Input: a Part Studio feature list (JSON, see docs/ARCHITECTURE.md).
+Input: a Part Design feature list (JSON, see docs/ARCHITECTURE.md).
 Output: parts (tessellated), sketch regions, per-feature errors.
 
 Stateless: every call rebuilds from scratch. References are geometric signatures
@@ -22,7 +22,7 @@ except Exception:   # pragma: no cover
 V = App.Vector
 
 PLANES = {
-    # name: (origin, xdir, ydir, normal) — modern CAD conventions, Z-up
+    # name: (origin, xdir, ydir, normal) — Z-up
     "Top": (V(0, 0, 0), V(1, 0, 0), V(0, 1, 0), V(0, 0, 1)),
     "Front": (V(0, 0, 0), V(1, 0, 0), V(0, 0, 1), V(0, -1, 0)),
     "Right": (V(0, 0, 0), V(0, 1, 0), V(0, 0, 1), V(1, 0, 0)),
@@ -620,7 +620,7 @@ def _feature_hash(prev, f):
 
 
 def sketch_regions(frame, loops, lines):
-    """Closed areas of a sketch, like modern CAD: every non-construction curve splits the areas it crosses
+    """Closed areas of a sketch: every non-construction curve splits the areas it crosses
     (a line across a circle gives two halves). The curves cut a big face around the sketch; the pieces that
     don't touch its border are the regions."""
     edges = [e for w in loops for e in w.Edges] + [e for l in lines for e in l.Edges]
@@ -1434,7 +1434,7 @@ class Studio:
             for k, s2 in enumerate(keep[1:], start=1):
                 self.add_part("%s.%d" % (f["id"], len(self.part_order) * 10 + k), s2)
 
-    # -- derived: parts from another document's Part Studio, re-read on every regen
+    # -- derived: parts from another document's Part Design, re-read on every regen
     def f_standard(self, f):
         """a standard part from the catalogue (engine/standards.py) for Library tabs"""
         import standards
@@ -1517,12 +1517,12 @@ class Studio:
     def f_derived(self, f):
         doc, tab, pids = f.get("doc"), f.get("tab"), f.get("parts") or []
         if not doc or not tab or not pids:
-            raise FeatureError("Choose a document, Part Studio and parts")
+            raise FeatureError("Choose a document, Part Design and parts")
         if self.depth > 4:
             raise FeatureError("Derived parts nested too deeply")
         src = load_studio_features(doc, tab)
         if src is None:
-            raise FeatureError("Source document or Part Studio not found")
+            raise FeatureError("Source document or Part Design not found")
         st = Studio(src, depth=self.depth + 1).run()
         for k, pid in enumerate(pids):
             shape = st.parts.get(pid)

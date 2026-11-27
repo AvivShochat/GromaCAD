@@ -1,4 +1,4 @@
-// Keyboard shortcuts — one table, modern CAD-style defaults.
+// Keyboard shortcuts — one table.
 // Edit freely: keys are "shift+e", "ctrl+z", "f", "delete", etc.
 export const KEYMAP = {
   global: {
@@ -37,7 +37,7 @@ export const SHORTCUT_HELP = [
     ['Select', 'Left click'], ['Context menu', 'Right click']]],
   ['Views', [['Zoom to fit', 'F'], ['Normal to sketch / face', 'N'], ['Front / Back / Left / Right', 'Shift+1..4'],
     ['Top / Bottom / Isometric', 'Shift+5..7'], ['Rotate 15°', 'Arrow keys']]],
-  ['Part Studio', [['Sketch', 'Shift+S'], ['Extrude', 'Shift+E'], ['Revolve', 'Shift+W'], ['Fillet', 'Shift+F'],
+  ['Part Design', [['Sketch', 'Shift+S'], ['Extrude', 'Shift+E'], ['Revolve', 'Shift+W'], ['Fillet', 'Shift+F'],
     ['Chamfer', 'Shift+C'], ['Shortcut toolbar', 'S'], ['Show / hide planes', 'Y'], ['Delete', 'Delete']]],
   ['Sketch', [['Line', 'L'], ['Corner rectangle', 'R'], ['Center rectangle', 'Shift+R'], ['Circle', 'C'],
     ['Arc (3-point)', 'A'], ['Dimension', 'D'], ['Construction', 'Q'], ['Use (project part edges)', 'U'], ['Coincident', 'I'], ['Horizontal / Vertical', 'H / V'],

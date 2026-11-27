@@ -22,13 +22,13 @@ export const app = {
 };
 
 export function newDoc(name = 'Untitled document') {
-  const ps = { id: uid('T'), type: 'partStudio', name: 'Part Studio 1', features: [], rollback: null,
+  const ps = { id: uid('T'), type: 'partStudio', name: 'Part Design 1', features: [], rollback: null,
     partNames: {}, partColors: {}, hidden: {} };
   const as = { id: uid('T'), type: 'assembly', name: 'Assembly 1', instances: [], mates: [] };
   return { format: 'groma/1', name, tabs: [ps, as], activeTab: ps.id, versions: [] };
 }
 
-// While a Library model is being edited, it acts as the active Part Studio.
+// While a Library model is being edited, it acts as the active Part Design.
 export const activeTab = () => {
   const t = app.doc.tabs.find((x) => x.id === app.activeTabId) || app.doc.tabs[0];
   if (t.type === 'library' && app.libEdit) {
@@ -39,7 +39,7 @@ export const activeTab = () => {
 };
 export const tabById = (id) => app.doc.tabs.find((t) => t.id === id) || (id ? libStudio(String(id)) : undefined);
 
-// ---- Library tabs: each item is a small Part Studio with parameters. An assembly instance of a configured
+// ---- Library tabs: each item is a small Part Design with parameters. An assembly instance of a configured
 // item uses the studio id "<item id>@size=M3;length=12" (see engine/agent.py studio_by_id).
 export const libItems = () => app.doc.tabs.filter((t) => t.type === 'library').flatMap((t) => t.items || []);
 export const parseConfig = (c) => Object.fromEntries((c || '').split(';').filter((x) => x.includes('='))

@@ -11,7 +11,7 @@ with sync_playwright() as p:
     pg.goto("http://127.0.0.1:8765/"); pg.wait_for_timeout(1200)
     pg.evaluate("""async () => {
       const doc = { format: 'groma/1', name: 'Second', versions: [], tabs: [
-        { id: 'T2', type: 'partStudio', name: 'Part Studio 1', features: [], rollback: null, partNames: {}, partColors: {}, hidden: {} }], activeTab: 'T2' };
+        { id: 'T2', type: 'partStudio', name: 'Part Design 1', features: [], rollback: null, partNames: {}, partColors: {}, hidden: {} }], activeTab: 'T2' };
       await fetch('/api/doc?name=Second', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(doc) });
       localStorage.setItem('groma.lastDoc', 'Second'); }""")
     pg.reload(); pg.wait_for_timeout(1500)

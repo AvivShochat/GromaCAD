@@ -122,7 +122,7 @@ def main():
         pg.mouse.click(pt[0], pt[1])
         pg.wait_for_timeout(800)
         shot("07_extrude_dialog")
-        # drag the depth arrow (modern CAD-style manipulator)
+        # drag the depth arrow (drag manipulator)
         end = pg.evaluate("""() => { const v = window.groma.vp; const m = v.manips[0]; if (!m || !m._end) return null;
             const p = v.project(m._end); const b = v.canvas.getBoundingClientRect(); return [p.x + b.left, p.y + b.top]; }""")
         if end:

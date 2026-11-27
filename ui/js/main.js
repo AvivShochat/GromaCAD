@@ -103,7 +103,7 @@ function updateSelCount() {
   updateMeasure();
 }
 
-// modern CAD shows measurements of the current selection in the bottom-right corner
+// Show measurements of the current selection in the bottom-right corner
 function updateMeasure() {
   const box = document.getElementById('measure');
   const rows = [];
@@ -349,9 +349,9 @@ function switchTab(id) {
 function addTabMenu(e) {
   const r = e.currentTarget.getBoundingClientRect();
   contextMenu(r.left, r.top - 130, [
-    { label: 'Create Part Studio', icon: 'partStudio', action: () => commit((d) => {
+    { label: 'Create Part Design', icon: 'partStudio', action: () => commit((d) => {
       const n = d.tabs.filter((t) => t.type === 'partStudio').length + 1;
-      const t = { id: uid('T'), type: 'partStudio', name: `Part Studio ${n}`, features: [], rollback: null, partNames: {}, partColors: {}, hidden: {} };
+      const t = { id: uid('T'), type: 'partStudio', name: `Part Design ${n}`, features: [], rollback: null, partNames: {}, partColors: {}, hidden: {} };
       d.tabs.push(t); app.activeTabId = t.id;
     }) },
     { label: 'Create Assembly', icon: 'assembly', action: () => commit((d) => {
@@ -525,7 +525,7 @@ function run(action, e) {
       if (helpOpen()) { closeHelp(); return true; }
       if (sketch.active?.tool) { sketchTool(sketch.active.tool); return true; }
       if (sketch.active?.selected.size) { sketch.active.selected.clear(); sketchTool('__redraw'); return true; }
-      if (sketch.active) return true; // like modern CAD, Esc never throws away a sketch; use the red X
+      if (sketch.active) return true; // Esc never throws away a sketch; use the red X
       if (sectionDialog()) { sectionDialog().cancel(); return true; }
       if (d) { d.cancel(); return true; }
       if (app.miniDialog) { app.miniDialog.cancel(); return true; }
@@ -602,11 +602,32 @@ async function docMenu(e) {
     { label: 'Rename document', icon: 'rename', action: () => renameDoc() },
     { label: 'Create version…', icon: 'versions', action: () => createVersion() },
     { label: 'Connect an AI agent…', icon: 'sparkle', action: () => showAgentSetup() },
+    { label: 'About GromaCAD…', icon: 'help', action: () => showAbout() },
     '-',
     { header: 'Recent documents' },
     ...docs.slice(0, 12).map((d) => ({ label: d.name, icon: 'partStudio', disabled: d.name === app.docName,
       action: async () => { scheduleSave.flush(); await loadDoc(d.name); } })),
   ]);
+}
+
+// About + licenses: the app's own license, the open-source programs it uses, and trademark notices
+function showAbout() {
+  const td = (c, cls) => el('td', { class: cls || '', style: { padding: '3px 10px 3px 0', verticalAlign: 'top' } }, c);
+  const row = (name, ver, lic, use) => el('tr', {}, td(el('b', {}, name)), td(ver), td(lic), td(use, 'muted'));
+  const body = el('div', { style: { maxWidth: '620px' } },
+    el('p', {}, el('b', {}, 'GromaCAD'), ' (Groma) is free, open-source parametric CAD software, licensed under the GNU General Public License v3.0 or later. Copyright © 2026 Aviv Shochat and contributors. It comes with no warranty.'),
+    el('div', { class: 'sim-sec' }, 'Open-source software it uses'),
+    el('table', { style: { borderCollapse: 'collapse', fontSize: '12px' } },
+      row('FreeCAD', '1.1.4', 'LGPL-2.1-or-later', 'Geometry engine (with Open CASCADE Technology and the libraries FreeCAD bundles)'),
+      row('Gmsh', '4.15.0', 'GPL-2.0-or-later', 'Meshing for structural simulation, run as a separate program'),
+      row('CalculiX', '2.22', 'GPL-2.0', 'Structural solver, run as a separate program'),
+      row('OpenFOAM', 'v2606', 'GPL-3.0-or-later', 'Fluid solver, run as a separate program'),
+      row('three.js', 'r187', 'MIT', '3D viewport')),
+    el('p', { class: 'muted' }, 'Full license texts are in the licenses folder of your GromaCAD install, with THIRD_PARTY_NOTICES.md and SOURCES.md (where to get the source code of each program).'),
+    el('div', { class: 'sim-sec' }, 'Trademarks'),
+    el('p', { class: 'muted' }, 'GromaCAD is an independent project. It is not affiliated with, endorsed by, or sponsored by PTC Inc., Onshape, Dassault Systèmes, Autodesk or any other CAD vendor. All trademarks belong to their owners.'),
+    el('p', { class: 'muted' }, 'This offering is not approved or endorsed by OpenCFD Limited, producer and distributor of the OpenFOAM software via www.openfoam.com, and owner of the OPENFOAM® and OpenCFD® trade marks.'));
+  modal('About GromaCAD', body);
 }
 
 async function showAgentSetup() {
@@ -937,7 +958,7 @@ function blockBrowserChrome() {
   });
 }
 
-// a model file dropped on the window becomes an Import feature in the open Part Studio
+// a model file dropped on the window becomes an Import feature in the open Part Design
 async function importDropped(file) {
   const t = activeTab();
   if (t?.type === 'library') {
@@ -945,7 +966,7 @@ async function importDropped(file) {
     try { await addImportFile(t, await uploadModel(file)); toast(`Added ${file.name} to the library`); } catch (err) { toast('Could not import: ' + err.message, 5000); }
     return;
   }
-  if (!t || t.type !== 'partStudio') { toast('Open a Part Studio or a Library to import a 3D model'); return; }
+  if (!t || t.type !== 'partStudio') { toast('Open a Part Design or a Library to import a 3D model'); return; }
   const d = activeDialog();
   if (d) { if (d.f.type === 'sketch' && sketch.active) d.ok(); else d.cancel(); }
   toast(`Uploading ${file.name}…`, 6000);

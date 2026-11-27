@@ -1,6 +1,6 @@
 # GromaCAD
 
-> Groma is a free, local, parametric CAD app (modern CAD-style UI, FreeCAD geometry kernel) running on
+> Groma is a free, local, parametric CAD app (FreeCAD geometry kernel) running on
 > the user's computer. AI agents can build and edit real CAD models in it: sketches with constraints
 > and dimensions, extrudes, revolves, fillets, shells, patterns, sweeps, lofts and more. Everything an
 > agent makes is an ordinary editable feature, identical to what a person would make by hand, and it

@@ -356,7 +356,7 @@ def regenerate(features, rollback=None, detail="fine"):
         elif t == "derived":
             src = load_studio_features(f.get("doc"), f.get("tab"))
             if src is None:
-                errors[f["id"]] = "Source document or Part Studio not found"
+                errors[f["id"]] = "Source document or Part Design not found"
                 continue
             res = regenerate(src)
             byid = {p["id"]: p for p in res["parts"]}

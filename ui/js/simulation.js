@@ -1,4 +1,4 @@
-// Simulation tab: structural (CalculiX, 3D-print aware) and fluid (OpenFOAM) studies of a Part Studio.
+// Simulation tab: structural (CalculiX, 3D-print aware) and fluid (OpenFOAM) studies of a Part Design.
 import { openGuide } from './help.js';
 import { app, commit, displayResult, engineFeatures, partName, regenStudio, rollbackIndex, tabById } from './state.js';
 import { solveAssembly } from './assembly.js';
@@ -72,7 +72,7 @@ function signature(t) {
     t.partMaterials, t.customMaterial, t.elementSize]);
 }
 
-// A simulation can study a Part Studio or a whole Assembly (instances placed by their mates).
+// A simulation can study a Part Design or a whole Assembly (instances placed by their mates).
 export const simAssembly = (t) => (t.assembly && tabById(t.assembly)?.type === 'assembly' ? tabById(t.assembly) : null);
 
 function assemblyBodies(t, as) {
@@ -329,9 +329,9 @@ export function renderSimPanel(t, p) {
   if (studios.length > 1 || asms.length) {
     body.append(field('Model', select(as ? 'A:' + as.id : 'S:' + t.studio, [...studios.map((s) => ['S:' + s.id, s.name]), ...asms.map((a) => ['A:' + a.id, `${a.name} (assembly)`])],
       (v) => set((x) => { const [k, id] = v.split(':'); if (k === 'A') { x.assembly = id; } else { x.assembly = null; x.studio = id; } x.parts = null; x.loads = []; x.partMaterials = {}; })),
-      'Simulate a Part Studio, or an Assembly: its parts are placed by their mates and bonded where they touch, so one part can pull on another'));
+      'Simulate a Part Design, or an Assembly: its parts are placed by their mates and bonded where they touch, so one part can pull on another'));
   }
-  // the bodies in the study: parts of the Part Studio, or instances of the Assembly
+  // the bodies in the study: parts of the Part Design, or instances of the Assembly
   const items = as ? as.instances.map((i) => ({ id: i.id, name: i.name })) : (displayResult(t.studio)?.parts || []).map((pt) => ({ id: pt.id, name: partName(st, pt.id) }));
   if (items.length > 1) {
     const box = el('div', { class: 'sim-parts' });
@@ -764,7 +764,7 @@ export async function runSim(t) {
   if (jobs[t.id]?.state === 'running') return;
   const st = tabById(t.studio);
   const as = simAssembly(t);
-  if (!st && !as) { toast('Choose a Part Studio or an Assembly'); return; }
+  if (!st && !as) { toast('Choose a Part Design or an Assembly'); return; }
   const req = { kind: t.kind, parts: t.parts, material: t.material, print: t.print,
     loads: t.loads.filter((L) => !L.suppressed), mesh: t.mesh, fluid: t.fluid, doc: app.docName, tab: t.id,
     partMaterials: t.partMaterials || null, customMaterial: t.customMaterial || null, elementSize: t.elementSize || null };

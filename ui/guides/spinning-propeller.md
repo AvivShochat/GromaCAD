@@ -4,7 +4,7 @@ Groma can keep an aircraft still in the wind and spin only its propeller, about 
 
 ## 1. Model it
 
-Put the airframe and the propeller in the same Part Studio as **separate parts**, where they sit on the real aircraft (a pusher propeller at the back, a tractor at the nose). Leave a small gap between the propeller and the body.
+Put the airframe and the propeller in the same Part Design as **separate parts**, where they sit on the real aircraft (a pusher propeller at the back, a tractor at the nose). Leave a small gap between the propeller and the body.
 
 ## 2. Set up the flow
 

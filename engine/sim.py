@@ -256,7 +256,7 @@ def material_of(mid, custom=None):
 
 def build_bodies(engine, req):
     """Bodies to analyse: [{name, shape, material id}]. From req['bodies'] (assembly instances placed in
-    world space, each with its own material) or from the selected parts of one Part Studio."""
+    world space, each with its own material) or from the selected parts of one Part Design."""
     import FreeCAD
     out = []
     cache = {}

@@ -1,5 +1,5 @@
 // Library tabs: standard parts (screws, nuts, washers, electronics...), imported models and your own
-// models, each with parameters. Each item is a small Part Studio; "Edit model" opens it with the normal tools.
+// models, each with parameters. Each item is a small Part Design; "Edit model" opens it with the normal tools.
 import { app, commit, configId, displayResult, itemDefaults, itemValues, parseConfig, partName, regenStudio, tabById } from './state.js';
 import { icons } from './icons.js';
 import { api, contextMenu, el, ico, modal, prompt, toast, uid } from './util.js';

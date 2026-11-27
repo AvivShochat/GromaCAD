@@ -1,4 +1,4 @@
-// Top feature toolbar — switches between Part Studio, Sketch and Assembly tool sets.
+// Top feature toolbar — switches between Part Design, Sketch and Assembly tool sets.
 import { icons } from './icons.js';
 import { contextMenu, el } from './util.js';
 
@@ -143,7 +143,7 @@ export function renderToolbar(mode, { active = new Set(), run, canUndo, canRedo,
   bar.append(el('label', { class: 'tool-search', html: icons.search }, inp));
 }
 
-// "S" key shortcut toolbar at the cursor (modern CAD-style)
+// "S" key shortcut toolbar at the cursor
 export function showSKey(x, y, mode, run) {
   const items = flat(TOOLSETS[mode]).filter((t) => t !== '|' && t[0] !== 'soon');
   const box = el('div', { class: 'skey' });

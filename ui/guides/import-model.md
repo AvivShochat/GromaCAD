@@ -9,7 +9,7 @@ You can bring in parts made in other programs or downloaded from the web.
 
 ## How to import
 
-1. Open a Part Studio.
+1. Open a Part Design.
 2. Click **Import** in the toolbar (the arrow into a box), then **Choose file…**. Or just drag the file from your folder onto the Groma window.
 3. Set **Units in file**. Most STL files use millimetres. If the part looks 25 times too small, the file is in inches.
 4. Choose where it goes:

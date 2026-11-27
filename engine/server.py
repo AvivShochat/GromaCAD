@@ -110,7 +110,7 @@ def read_doc(name):
 
 
 REGEN_LOCK = threading.Lock()
-REGEN_LATEST = {}     # window + Part Studio -> newest rebuild request number
+REGEN_LATEST = {}     # window + Part Design -> newest rebuild request number
 DOC_LOCK = threading.RLock()   # document files (not the geometry engine: saving never waits for a rebuild)
 
 
@@ -451,7 +451,7 @@ def claude_extension():
         "name": "groma-cad",
         "display_name": "GromaCAD",
         "version": ver,
-        "description": "Model, assemble and simulate in Groma, the local modern CAD-style CAD app on this PC.",
+        "description": "Model, assemble and simulate in Groma, the local parametric CAD app on this PC.",
         "long_description": "Gives Claude Groma's tools: sketches, features, assemblies, versions, strength and flow simulations "
                             "and their results, screenshots, and math tools (equation curves, airfoils, propeller design). "
                             "Groma starts by itself when Claude needs it.",
@@ -766,7 +766,7 @@ def open_in_slicer(req):
     cache = {}
     for it in req.get("items", []):
         key = json.dumps(it.get("features", []), sort_keys=True)
-        with ENGINE_LOCK:   # regenerate each Part Studio once, however many instances use it
+        with ENGINE_LOCK:   # regenerate each Part Design once, however many instances use it
             if key not in cache:
                 cache[key] = engine.Studio(it.get("features", [])).run()
             shape = cache[key].parts.get(it.get("part"))
@@ -824,7 +824,7 @@ def mcp_handle(msg):
 
 
 MCP_INSTRUCTIONS = (
-    "Groma is a parametric CAD app (modern CAD-style, FreeCAD engine). Units are mm, world is Z-up. "
+    "Groma is a parametric CAD app (FreeCAD engine). Units are mm, world is Z-up. "
     "Start with get_document. Build parts the way a person would: create_sketch on a plane or face, then extrude/revolve, "
     "then fillet/chamfer/shell/pattern. Everything you create is a normal editable feature with real sketch dimensions; "
     "change things later with update_feature / update_sketch instead of rebuilding. "
@@ -1028,7 +1028,7 @@ class Handler(BaseHTTPRequestHandler):
                     with REGEN_LOCK:
                         REGEN_LATEST[key] = max(REGEN_LATEST.get(key, -1), seq)
                 with ENGINE_LOCK:
-                    # a newer rebuild of the same Part Studio arrived while this one waited: skip the work
+                    # a newer rebuild of the same Part Design arrived while this one waited: skip the work
                     if key is not None and seq is not None and REGEN_LATEST.get(key, -1) > seq:
                         return self.send_json({"stale": True, "parts": [], "sketches": [], "planes": [], "errors": {}, "engine": ENGINE_NAME})
                     res = engine.regenerate(req.get("features", []), req.get("rollback"), req.get("detail") or "fine")

@@ -1,7 +1,7 @@
 # GromaCAD (Groma): complete guide for AI agents
 
 You are connected to Groma, a parametric CAD application running on the user's own computer.
-It works like modern CAD: a document has Part Studios; a Part Studio is an ordered list of features
+A document has Part Designs; a Part Design is an ordered list of features
 (sketch, extrude, fillet, ...) that is regenerated top to bottom into solid parts. The geometry
 kernel is FreeCAD/OpenCASCADE. You build models by adding features through the tools below.
 
@@ -32,7 +32,7 @@ shortcut "Groma"), or use the stdio bridge which starts it.
 ## Coordinates and units
 
 - Millimetres and degrees everywhere. World is Z-up (Z is vertical).
-- Default planes (modern CAD conventions), with each plane's 2D sketch axes:
+- Default planes, with each plane's 2D sketch axes:
   - "Top"   = XY plane. sketch x -> world +X, sketch y -> world +Y, normal +Z.
   - "Front" = XZ plane. sketch x -> world +X, sketch y -> world +Z, normal -Y.
   - "Right" = YZ plane. sketch x -> world +Y, sketch y -> world +Z, normal +X.
@@ -47,7 +47,7 @@ shortcut "Groma"), or use the stdio bridge which starts it.
 
 ## Selecting things (no clicking needed)
 
-- Documents and Part Studios: by name. Omit `document` to use the one the agent last created,
+- Documents and Part Designs: by name. Omit `document` to use the one the agent last created,
   else the one open in the Groma window. Omit `part_studio` for the active one.
 - Features: by name ("Sketch 1", "Extrude 2") or id. Name sketches meaningfully with `name`.
 - Sketch regions: a point inside the region in sketch coordinates, e.g. `[[0, 0]]`
@@ -108,12 +108,12 @@ List saved Groma documents and which one is open in the app.
 - (no arguments besides document / part_studio)
 
 ### create_document
-Create a new empty document (one Part Studio + one Assembly) and make it the default for later calls.
+Create a new empty document (one Part Design + one Assembly) and make it the default for later calls.
 
 - `name`*: (string)
 
 ### get_document
-Overview of a Part Studio: features in order (with errors), parts with volume and bounding box, construction planes. Call this first to orient yourself.
+Overview of a Part Design: features in order (with errors), parts with volume and bounding box, construction planes. Call this first to orient yourself.
 
 - (no arguments besides document / part_studio)
 
@@ -241,7 +241,7 @@ Combine parts: union, or subtract/intersect tools from targets.
 - `name`: (string)
 
 ### import_model
-Import a 3D model into a Part Studio as parts: STEP/STP, IGES/IGS, BREP (exact CAD) or STL, OBJ, 3MF, PLY (meshes; each closed piece becomes a solid made of its triangles, simplified above max_triangles). Give the file as path (a file on this computer), url (downloaded), or data_base64 + filename. units: what one unit in the file means (mm default; STL from many sites is mm, some are inches). placement: 'file' (keep the file's coordinates), 'center' (centre on the origin) or 'floor' (centred, standing on the Top plane). position [x,y,z] mm and rotation [rx,ry,rz] deg (applied X, Y, Z) move it after that. Imported parts can be used like any other: booleans, fillets on STEP edges, assemblies, simulations. Check the result with get_part_geometry or screenshot.
+Import a 3D model into a Part Design as parts: STEP/STP, IGES/IGS, BREP (exact CAD) or STL, OBJ, 3MF, PLY (meshes; each closed piece becomes a solid made of its triangles, simplified above max_triangles). Give the file as path (a file on this computer), url (downloaded), or data_base64 + filename. units: what one unit in the file means (mm default; STL from many sites is mm, some are inches). placement: 'file' (keep the file's coordinates), 'center' (centre on the origin) or 'floor' (centred, standing on the Top plane). position [x,y,z] mm and rotation [rx,ry,rz] deg (applied X, Y, Z) move it after that. Imported parts can be used like any other: booleans, fillets on STEP edges, assemblies, simulations. Check the result with get_part_geometry or screenshot.
 
 - `path`: (string)
 - `url`: (string)
@@ -309,12 +309,12 @@ Export a part as STEP or STL into the Groma 'exports' folder; returns the file p
 PNG image of the model as shown in the Groma window (the document must be open there). Pass tab to show another tab first, e.g. a Simulation tab to see its result colours. Pass section to cut the model open.
 
 - `view`: (string, one of "current" | "iso" | "top" | "front" | "right" | "back" | "left" | "bottom")
-- `tab`: (string) Tab name or id to switch the window to (Part Studio, Assembly or Simulation).
+- `tab`: (string) Tab name or id to switch the window to (Part Design, Assembly or Simulation).
 - `sim_view`: (object) For an airflow result: what to show, e.g. {'surface': 'pressure'|'cp'|'shear'|'yplus'|'none', 'slice': {'on': true, 'axis': 'y', 'pos': 0.5, 'field': 'speed'|'p'|'cp'|'ux'|'uy'|'uz'|'k'|'vorticity'|'q', 'vectors': true}, 'stream': {'on': true, 'count': 150, 'animate': false}, 'iso': {'on': true, 'field': 'speed', 'level': 0.3}}. For strength results: {'field': 'stress'|'disp'|'fos'}.
-- `section`: Section view for this picture only (Part Studio or Assembly; the model is not changed): {'plane': 'Top'|'Front'|'Right'|<plane feature name>, 'offset': mm along the plane normal, 'flip': false} or {'origin': [x,y,z], 'normal': [x,y,z], 'offset': 0, 'flip': false}. The side the normal points to is cut away (flip cuts the other side); cut faces are shown filled. 'off' hides a section the user has on in the window. Use it to see inside: wall thickness, holes, internal clearances, parts hidden inside an assembly.
+- `section`: Section view for this picture only (Part Design or Assembly; the model is not changed): {'plane': 'Top'|'Front'|'Right'|<plane feature name>, 'offset': mm along the plane normal, 'flip': false} or {'origin': [x,y,z], 'normal': [x,y,z], 'offset': 0, 'flip': false}. The side the normal points to is cut away (flip cuts the other side); cut faces are shown filled. 'off' hides a section the user has on in the window. Use it to see inside: wall thickness, holes, internal clearances, parts hidden inside an assembly.
 
 ### create_simulation
-Add a Simulation tab for a Part Studio. kind 'structural' = static stress analysis with CalculiX (3D-print aware: walls + infill, build direction, layer adhesion); kind 'fluid' = wind tunnel with OpenFOAM.
+Add a Simulation tab for a Part Design. kind 'structural' = static stress analysis with CalculiX (3D-print aware: walls + infill, build direction, layer adhesion); kind 'fluid' = wind tunnel with OpenFOAM.
 
 - `kind`*: (string, one of "structural" | "fluid")
 - `name`: (string)
@@ -323,7 +323,7 @@ Add a Simulation tab for a Part Studio. kind 'structural' = static stress analys
 - `print`: (object) 3D print settings: {enabled, infill (%), pattern (gyroid|grid|rectilinear|triangles|cubic|honeycomb|lines|lightning), walls, lineWidth, shells (top/bottom layers), layerHeight, buildDir ('z'|'-z'|'x'|'-x'|'y'|'-y' = model axis pointing up on the bed)}. Defaults: enabled, 15% gyroid, 2 walls, 0.42 mm lines, 4 shells, 0.2 mm layers, z.
 - `mesh`: (string, one of "coarse" | "medium" | "fine")
 - `fluid`: (object) For kind 'fluid': {medium: 'air'|'water', speed (m/s), direction: 'x'|'-x'|'y'|'-y'|'z'|'-z' (flow direction), ground: bool, quality: coarse|medium|fine}. Expert, all optional: time 'steady'|'transient' (pimpleFoam; end_time s, max_courant), flow_detail 'low'|'medium'|'high' (3D flow kept for viewing and probes), custom {controlDict|fvSchemes|fvSolution|snappyHexMeshDict|transportProperties: raw OpenFOAM entries appended to that file}; angle_of_attack, yaw (deg); turbulence 'kOmegaSST'|'kEpsilon'|'realizableKE'|'laminar'; intensity (%); iterations; convergence (residual); upstream, downstream, sides (tunnel size in part lengths); surface_level [min, max]; wake (bool); layers (boundary-layer cells); rho (kg/m3), nu (m2/s); ref_area (mm2); rotation {rpm, axis 'x'|'y'|'z', origin [x,y,z] mm, radius mm} for propellers/fans (moving reference frame: results add thrust, torque, power, efficiency).
-- `assembly`: (string) Simulate this Assembly instead of a Part Studio: instances placed by their mates, bonded where they touch (one part can pull on another).
+- `assembly`: (string) Simulate this Assembly instead of a Part Design: instances placed by their mates, bonded where they touch (one part can pull on another).
 - `part_materials`: (object) Different material per part (or per instance for assemblies): {'Bolt <1>': 'STEEL', 'Bracket <1>': 'PETG'}. Others use material. 'CUSTOM' uses custom_material.
 - `custom_material`: (object) {base: 'PLA', name, E (MPa), nu, rho (g/cm3), Sxy (strength, MPa), Sz (layer bond strength, MPa), Ez (stiffness across layers, fraction), printed (bool)}; used where material is 'CUSTOM'.
 - `element_size`: (number) Mesh element size in mm (default automatic)
@@ -384,7 +384,7 @@ Run a small calculation (sandboxed Python subset: assignments, def, lambda, for/
 - `program`*: (string) e.g. "R = 120\nchords = [30*(1 - r/R) + 8 for r in linspace(20, R, 6)]\nchords"
 
 ### set_variable
-Create or change a document variable (a Variable feature, like modern CAD's #name). Any number field of a feature can then be an expression string starting with '=' that uses it, e.g. update_feature changes {'depth': '=L/2'}, and sketch entity numbers can use it too. Changing the variable later updates every feature that uses it. Units: mm and degrees.
+Create or change a document variable (a Variable feature, #name). Any number field of a feature can then be an expression string starting with '=' that uses it, e.g. update_feature changes {'depth': '=L/2'}, and sketch entity numbers can use it too. Changing the variable later updates every feature that uses it. Units: mm and degrees.
 
 - `name`*: (string) Identifier, e.g. 'L' or 'blade_len'
 - `value`*: Number or expression over earlier variables, e.g. 40 or '2*L + 5'
@@ -450,14 +450,14 @@ Move the rollback bar: features after it are not built (new features are inserte
 - `end`: (boolean)
 
 ### create_tab
-Add a Part Studio, Assembly or Library tab (simulations: create_simulation). folder: put it in this tab folder (created if needed).
+Add a Part Design, Assembly or Library tab (simulations: create_simulation). folder: put it in this tab folder (created if needed).
 
 - `type`*: (string, one of "part_studio" | "assembly" | "library")
 - `name`: (string)
 - `folder`: (string)
 
 ### edit_tab
-Rename, duplicate (Part Studios) or delete a tab, or organise tabs into folders in the bottom bar: move_to_folder (folder name; created if needed; "" takes it out of its folder), rename_folder (tab = the folder's name, name = new name), delete_folder (tab = the folder's name; its tabs stay, outside any folder).
+Rename, duplicate (Part Designs) or delete a tab, or organise tabs into folders in the bottom bar: move_to_folder (folder name; created if needed; "" takes it out of its folder), rename_folder (tab = the folder's name, name = new name), delete_folder (tab = the folder's name; its tabs stay, outside any folder).
 
 - `tab`*: (string)
 - `action`*: (string, one of "rename" | "duplicate" | "delete" | "move_to_folder" | "rename_folder" | "delete_folder")
@@ -476,14 +476,14 @@ Instances (part, studio, solved world position/rotation, fixed), mates and their
 - `assembly`: (string) Assembly tab name or id. Default: the active one, else the first.
 
 ### add_instance
-Insert a part into an assembly, or a Library model (screw, nut, ESP32...) with library_item + parameters. Part coordinates are those of its Part Studio. The first instance is fixed. Fix only one part per assembly: never set fixed on a second part; attach the others with mates instead.
+Insert a part into an assembly, or a Library model (screw, nut, ESP32...) with library_item + parameters. Part coordinates are those of its Part Design. The first instance is fixed. Fix only one part per assembly: never set fixed on a second part; attach the others with mates instead.
 
 - `assembly`: (string) Assembly tab name or id. Default: the active one, else the first.
 - `part`: Part id, part name, index, or 'last'. Default 'last'.
 - `position`: (array of number) [x,y,z] mm (default: placed beside the others)
 - `rotation`: (array of number) [rx,ry,rz] degrees, applied X then Y then Z
 - `fixed`: (boolean) Only for the one part that anchors the assembly (the first is fixed already). Never fix more than one part.
-- `library_item`: (string) Insert a model from a Library tab instead of a Part Studio part (name or id)
+- `library_item`: (string) Insert a model from a Library tab instead of a Part Design part (name or id)
 - `parameters`: (object) With library_item: parameter values, e.g. {"size": "M3", "length": 12}
 - `name`: (string)
 
@@ -498,7 +498,7 @@ Move/rotate an instance (absolute placement), or fix/unfree it. Mated instances 
 - `name`: (string)
 
 ### add_mate
-Mate two instances, modern CAD style: the connectors' Z axes are made to face each other (flip = same direction). fastened = rigid; revolute = free rotation about the connector axis (value = angle, deg); slider = translation along it (value = mm).
+Mate two instances: the connectors' Z axes are made to face each other (flip = same direction). fastened = rigid; revolute = free rotation about the connector axis (value = angle, deg); slider = translation along it (value = mm).
 
 - `assembly`: (string) Assembly tab name or id. Default: the active one, else the first.
 - `type`*: (string, one of "fastened" | "revolute" | "slider")
@@ -571,7 +571,7 @@ Models in the document's Library tabs (screws, nuts, electronics...) with their 
 - (no arguments besides document / part_studio)
 
 ### create_library_item
-Add a model to a Library tab. One of: standard (a catalogue kind from list_library, e.g. 'socket_screw', with values for its parameters as defaults); or empty (a blank model you then build with the usual Part Studio tools, passing part_studio = the item's name; expose Variables as parameters with set_library_parameters). To add a downloaded model, create an empty item and call import_model with part_studio = the item.
+Add a model to a Library tab. One of: standard (a catalogue kind from list_library, e.g. 'socket_screw', with values for its parameters as defaults); or empty (a blank model you then build with the usual Part Design tools, passing part_studio = the item's name; expose Variables as parameters with set_library_parameters). To add a downloaded model, create an empty item and call import_model with part_studio = the item.
 
 - `library`: (string) Library tab name or id. Default: the first Library tab (created if there is none).
 - `standard`: (string)
@@ -587,7 +587,7 @@ Choose which Variables of a Library model are its parameters (what an assembly i
 - `parameters`*: (array of object)
 
 ### check_design
-Find problems without screenshots: in a Part Studio, failed features, parts that overlap (intersect), surfaces that are not solids, invalid geometry; in an Assembly, instances that interfere (overlap volume and region), more than one fixed part, floating parts, broken or conflicting mates. Run it after a series of edits.
+Find problems without screenshots: in a Part Design, failed features, parts that overlap (intersect), surfaces that are not solids, invalid geometry; in an Assembly, instances that interfere (overlap volume and region), more than one fixed part, floating parts, broken or conflicting mates. Run it after a series of edits.
 
 - `assembly`: (string) Check this assembly instead (empty string = the active or first one)
 - `overlaps`: (boolean) Test for overlaps (default true; slower with many parts)
@@ -595,7 +595,7 @@ Find problems without screenshots: in a Part Studio, failed features, parts that
 ### measure
 Exact measurements between parts or assembly instances: minimum distance (clearance; 0 = touching or overlapping) with the closest points, and each one's volume, area, bounding box and centre of mass.
 
-- `a`*: (string) Part name/id (Part Studio) or instance name (with assembly)
+- `a`*: (string) Part name/id (Part Design) or instance name (with assembly)
 - `b`: (string) Optional second part/instance
 - `assembly`: (string)
 
@@ -639,7 +639,7 @@ Hollow box: extrude a rect, then shell faces "top" thickness 2.
 
 Hole patterns (bolt circles, grids): draw all the circles in one sketch (compute the centres,
 e.g. cx = R·cos(θ), cy = R·sin(θ)) and cut once. linear_pattern / circular_pattern / mirror copy
-whole parts (as in modern CAD's part patterns): use them for pegs, spokes, blades, repeated bodies;
+whole parts (part patterns): use them for pegs, spokes, blades, repeated bodies;
 with operation "add" the copies are merged into the parts they touch.
 
 Sweep: profile sketch on one plane (e.g. a circle on "Right"), path sketch on another (lines and
@@ -664,13 +664,13 @@ screenshot {"view": "iso", "section": {"plane": "Front", "offset": 0}} cuts alon
 plane normal points to is removed ("flip": true removes the other side), and cut faces are drawn filled.
 Use "origin"/"normal" instead of "plane" for any other cut. The user can do the same from the view-cube menu.
 
-Checking your work (cheaper than screenshots): check_design returns flags for the Part Studio (failed
+Checking your work (cheaper than screenshots): check_design returns flags for the Part Design (failed
 features, parts that overlap with the overlap volume and region, surfaces that are not solids, invalid
 geometry) or, with assembly, for the Assembly (interfering instances, several fixed parts, floating parts,
 mates that cannot hold). Edit tools already add "flags" to their result when parts overlap, and
 get_assembly / add_instance add flags for interference. measure gives the exact clearance between two
 parts or instances (0 = touching or overlapping) with the closest points, plus volume, area, size and
-centre of mass. Overlaps inside a Part Studio are sometimes intended (before a boolean); in an assembly
+centre of mass. Overlaps inside a Part Design are sometimes intended (before a boolean); in an assembly
 they almost always mean a part is in the wrong place.
 
 Libraries: a Library tab holds reusable models with parameters. list_library shows them and the
@@ -826,15 +826,15 @@ Example: a printed cantilever bracket
 
 - get_assembly; add_instance {part, part_studio, position, rotation, fixed}; transform_instance;
   add_mate {type "fastened"|"revolute"|"slider", first {instance, face|edge}, second {...}, value,
-  flip, quarter_turns}; edit_assembly (change or delete a mate or instance). Mates work as in
-  modern CAD: connector Z axes face each other; a circular edge gives its centre and axis.
+  flip, quarter_turns}; edit_assembly (change or delete a mate or instance). Mates work like
+  this: connector Z axes face each other; a circular edge gives its centre and axis.
 - Fix only ONE part per assembly (the first instance is fixed for you). Never set fixed on more than one
   part: hold the others in place with mates (fastened, revolute, slider) to the fixed part instead.
 - create_tab, edit_tab (rename, duplicate, delete), versions (list, create, restore, delete).
 - Tab folders (bottom bar) keep big documents tidy: create_tab {folder} or edit_tab {action "move_to_folder",
   folder} (the folder is created if needed; "" takes the tab out); rename_folder / delete_folder (its tabs
   stay). get_document lists each tab's folder. Group related tabs, e.g. a folder per subassembly with
-  its Part Studios, Assembly and Simulations.
+  its Part Designs, Assembly and Simulations.
 - move_feature (reorder), set_rollback (build only up to a feature; new features go there).
 - open_in_slicer: send parts or a placed assembly to Bambu Studio, Orca, Prusa, Cura and others.
 

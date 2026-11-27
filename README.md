@@ -2,7 +2,7 @@
 
 Groma for short: a free, open-source CAD app with built-in stress and airflow analysis.
 
-A free, local CAD app that works like modern CAD, with FreeCAD's geometry engine underneath.
+A free, local, parametric CAD app with FreeCAD's geometry engine underneath.
 
 ## Run it (Windows)
 
@@ -21,7 +21,7 @@ No FreeCAD yet? `scripts\run-preview.bat` runs the interface with a simple stand
 
 ## Using it
 
-It follows modern CAD: Part Studios and Assemblies as tabs at the bottom, the feature list on the
+Part Designs and Assemblies are tabs at the bottom, the feature list on the
 left with a rollback bar, feature dialogs with live preview, and the same mouse controls
 (right-drag rotate, middle-drag pan, scroll zoom). Press **?** in the app for every shortcut.
 
@@ -42,3 +42,19 @@ plain HTTP; what they make is ordinary, editable, fully dimensioned features. Th
 can (assemblies, versions, simulations and their results) and have math tools on top: a calculator,
 equation curves, airfoils and a maximum-efficiency propeller designer. In Groma open the
 document menu > "Connect an AI agent", or see [docs/AGENT_API.md](docs/AGENT_API.md).
+
+## License
+
+GromaCAD is free software under the [GNU General Public License v3.0 or later](LICENSE).
+It uses FreeCAD (LGPL-2.1-or-later), Gmsh and CalculiX (GPL-2.0) and OpenFOAM (GPL-3.0), each
+under its own license: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), the `licenses/`
+folder, and [SOURCES.md](SOURCES.md) for where to get their source code.
+
+## Trademarks
+
+GromaCAD is an independent open-source project. It is not affiliated with, endorsed by, or
+sponsored by PTC Inc., Onshape, Dassault Systèmes, Autodesk or any other CAD vendor. All product
+names and trademarks belong to their owners.
+
+This offering is not approved or endorsed by OpenCFD Limited, producer and distributor of the
+OpenFOAM software via www.openfoam.com, and owner of the OPENFOAM® and OpenCFD® trade marks.

@@ -1,4 +1,4 @@
-// 3D viewport: three.js scene, modern CAD-style mouse navigation, picking, highlighting.
+// 3D viewport: three.js scene, mouse navigation, picking, highlighting.
 import * as THREE from 'three';
 import { app } from './state.js';
 
@@ -15,7 +15,7 @@ export const THEME = {
   construction: 0x7a8794,
 };
 
-// Mouse mapping (modern CAD defaults). Change here if you prefer another scheme.
+// Mouse mapping. Change here if you prefer another scheme.
 export const MOUSE = {
   rotate: { button: 2 },               // right drag
   pan: { button: 1 },                  // middle drag (also Ctrl + right drag)
@@ -542,7 +542,7 @@ class Viewport {
   }
 
   // ------------------------------------------------------------ section view
-  // View-only cut, like modern CAD's Section view: part materials get a clipping plane and every cut part is capped
+  // View-only cut (Section view): part materials get a clipping plane and every cut part is capped
   // with a flat face in its own colour (stencil capping: an odd number of surfaces behind the plane along a
   // view ray means the cut goes through solid). Nothing is stored in the document and the engine is not involved.
   // sec: { o: [x,y,z] point on the plane, n: [x,y,z] normal (world), offset: mm along n, flip } or null.
@@ -698,7 +698,7 @@ class Viewport {
     return (this.camera.top - this.camera.bottom) / this.camera.zoom / this.canvas.clientHeight;
   }
 
-  // Priority like modern CAD: points > edges > faces/regions > planes
+  // Priority: points > edges > faces/regions > planes
   pick(x, y, accept = null) {
     this.raycaster.setFromCamera(this.ndc(x, y), this.camera);
     const wpp = this.worldPerPixel();
@@ -1261,7 +1261,7 @@ function simTexture() {
   return _simTex;
 }
 
-// modern CAD-like rainbow: blue -> cyan -> green -> yellow -> red
+// Rainbow: blue -> cyan -> green -> yellow -> red
 export function simColor(u, out = new THREE.Color()) {
   const stops = [[0, 0.07, 0.24, 0.85], [0.25, 0.0, 0.75, 0.95], [0.5, 0.15, 0.8, 0.25], [0.75, 0.98, 0.85, 0.1], [1, 0.9, 0.12, 0.1]];
   for (let i = 1; i < stops.length; i++) {

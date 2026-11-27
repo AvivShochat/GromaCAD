@@ -3,20 +3,19 @@
 ```
  Browser window (Edge/Chrome --app)              FreeCAD's Python
  ┌──────────────────────────────┐   HTTP/JSON   ┌───────────────────────────┐
- │ ui/  modern CAD-style interface │ ────────────▶ │ engine/server.py          │
+ │ ui/  web interface           │ ────────────▶ │ engine/server.py          │
  │  - document model (tabs,     │  /api/regen   │ engine/regen.py           │
  │    features, sketches)       │ ◀──────────── │  OpenCASCADE via Part     │
  │  - sketch constraint solver  │   meshes,     │  stateless rebuild of a   │
- │  - three.js viewport         │   edges,      │  Part Studio feature list │
+ │  - three.js viewport         │   edges,      │  Part Design feature list │
  │  - undo, autosave, versions  │   regions     └───────────────────────────┘
  └──────────────────────────────┘
 ```
 
 ## Why this split
 
-The goal is modern CAD's interface, not FreeCAD's. FreeCAD's Qt UI can only be restyled so far,
-so the UI is a separate web front end (modern CAD itself is a web app, which makes matching it
-far easier) and FreeCAD is used purely as the geometry kernel and regeneration engine.
+The goal is a modern, streamlined interface, not FreeCAD's. FreeCAD's Qt UI can only be restyled so far,
+so the UI is a separate web front end and FreeCAD is used purely as the geometry kernel and regeneration engine.
 Anything the engine needs that FreeCAD's Python API can't do is where the FreeCAD source fork
 comes in (see ROADMAP).
 

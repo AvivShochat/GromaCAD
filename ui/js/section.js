@@ -1,4 +1,4 @@
-// Section view (modern CAD: View menu > Section view). A view-only cut through a Part Studio or an Assembly:
+// Section view. A view-only cut through a Part Design or an Assembly:
 // pick a plane or a planar face, drag the arrow or type an offset, flip which side is cut away. Nothing is saved
 // in the document and nothing is rebuilt; the cut stays on that tab until "Exit section view".
 // Drawing is in viewport.js (setSection / applySection).
@@ -76,7 +76,7 @@ export function sectionFromSpec(spec, t = activeTab()) {
 }
 
 export function startSection(t = activeTab(), ref = null) {
-  if (!canSection(t)) { toast('Section view works in Part Studios and Assemblies'); return; }
+  if (!canSection(t)) { toast('Section view works in Part Designs and Assemblies'); return; }
   dlg?.close();
   dlg = new SectionDialog(t, ref);
 }

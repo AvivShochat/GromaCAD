@@ -32,7 +32,7 @@ async function sendToSlicer(slicer, items) {
   } catch (e) { toast('Could not open the slicer: ' + e.message); }
 }
 
-// Menu entries for one Part Studio part
+// Menu entries for one Part Design part
 export function slicerMenuForPart(st, pid) {
   return (slicerList || []).map((s) => ({ label: `Open in ${s.name}`, icon: 'print', action: () =>
     sendToSlicer(s, [{ features: engineFeatures(st.features), part: pid, name: partName(st, pid) }]) }));
@@ -66,12 +66,12 @@ function miniDialog(title, iconName, body, onOk, onCancel) {
   return root;
 }
 
-// Insert dialog collapse memory: ids of folder / Part Studio / Library groups the user closed
+// Insert dialog collapse memory: ids of folder / Part Design / Library groups the user closed
 const INS_KEY = 'insertDialog.collapsed';
 const insCollapsed = (() => { try { return new Set(JSON.parse(localStorage.getItem(INS_KEY) || '[]')); } catch { return new Set(); } })();
 const saveInsCollapsed = () => { try { localStorage.setItem(INS_KEY, JSON.stringify([...insCollapsed].slice(-500))); } catch {} };
 
-// A collapsible row group (modern CAD's Insert panel style): caret + icon + name + count, children below
+// A collapsible row group: caret + icon + name + count, children below
 function insGroup(id, iconName, name, count, depth, children) {
   const g = el('div', { class: 'ins-group' + (insCollapsed.has(id) ? ' closed' : '') });
   const head = el('div', { class: 'ins-head', style: { paddingLeft: depth * 14 + 'px' }, title: name },
@@ -94,7 +94,7 @@ export function startInsert(as) {
     return el('label', { class: 'check ins-row', style: { paddingLeft: depth * 14 + 18 + 'px' } }, cb, ico(iconName), label,
       sub ? el('span', { class: 'lib-sub' }, sub) : null);
   };
-  // one group per Part Studio (its parts) or Library tab (its items), at the given depth
+  // one group per Part Design (its parts) or Library tab (its items), at the given depth
   const tabGroup = (t, depth) => {
     if (t.type === 'partStudio') {
       const parts = displayResult(t.id)?.parts || [];
@@ -121,7 +121,7 @@ export function startInsert(as) {
     const inF = tabs.filter((x) => x.folder === f.id);
     body.append(insGroup(f.id, 'folder', f.name, inF.length, 0, inF.map((x) => tabGroup(x, 1))));
   }
-  body.append(el('div', { class: 'fd-note', style: { marginTop: '6px' } }, 'Instances stay linked: edits in the Part Studio update the assembly. Right-click a Library instance → Change parameters… for another size.'));
+  body.append(el('div', { class: 'fd-note', style: { marginTop: '6px' } }, 'Instances stay linked: edits in the Part Design update the assembly. Right-click a Library instance → Change parameters… for another size.'));
   miniDialog('Insert parts', 'insert', body, () => {
     if (!picks.size) return;
     // place new instances to the right of everything already in the assembly

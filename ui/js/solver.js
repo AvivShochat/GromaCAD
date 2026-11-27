@@ -295,7 +295,7 @@ export function solve(sk, opts = {}) {
 
 /**
  * Degrees-of-freedom analysis. Returns a Set of point ids and curve ids (radius) that are
- * fully determined by constraints (modern CAD draws those black, the rest blue).
+ * fully determined by constraints (drawn black, the rest blue).
  */
 export function analyze(sk) {
   const L = layout(sk);

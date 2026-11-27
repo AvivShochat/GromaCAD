@@ -87,7 +87,7 @@ export function initViewCube() {
   canvas.addEventListener('click', (e) => {
     const h = hitAt(e);
     if (!h) return;
-    // snap the hit point: near an edge/corner -> diagonal views (like modern CAD)
+    // snap the hit point: near an edge/corner -> diagonal views
     const p = h.point;
     const d = new THREE.Vector3(...['x', 'y', 'z'].map((k) => (Math.abs(p[k]) > 0.62 ? Math.sign(p[k]) : 0)));
     if (d.lengthSq() === 0) return;

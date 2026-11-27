@@ -16,7 +16,7 @@ export function renderPanel() {
   const t = activeTab();
   const p = panel();
   p.innerHTML = '';
-  if (t.lib) {      // editing a Library model: same tools as a Part Studio, with a way back to the library
+  if (t.lib) {      // editing a Library model: same tools as a Part Design, with a way back to the library
     p.append(el('div', { class: 'lib-banner' }, el('span', {}, ico('library'), ' Editing ', el('b', {}, t.name)),
       el('button', { class: 'btn primary', onclick: () => { activeDialog()?.cancel(); doneEditing(); } }, 'Done')));
   }
@@ -131,7 +131,7 @@ function selectRow(e, item) {
 }
 
 function rollbackBar(st, list) {
-  const bar = el('div', { class: 'rollback', title: 'Rollback bar — drag to roll back the Part Studio' });
+  const bar = el('div', { class: 'rollback', title: 'Rollback bar — drag to roll back the Part Design' });
   bar.addEventListener('pointerdown', (e) => {
     e.preventDefault();
     bar.classList.add('drag');
@@ -305,7 +305,7 @@ function renderAssembly(as, p) {
     row.addEventListener('contextmenu', (e) => { e.preventDefault(); instanceMenu(e, as, inst); });
     list.append(row);
   }
-  if (!as.instances.length) list.append(el('div', { class: 'empty-hint' }, 'Insert parts from a Part Studio: I'));
+  if (!as.instances.length) list.append(el('div', { class: 'empty-hint' }, 'Insert parts from a Part Design: I'));
   p.append(list);
   const mates = as.mates || [];
   const ml = el('div', { class: 'parts-list' });
@@ -359,7 +359,7 @@ export function instanceMenu(e, as, inst) {
         app.activeTabId = lib.id; app.doc.activeTab = lib.id;
         editItem(lib, lib.items.find((i) => i.id === base));
       } }]
-      : [{ label: 'Open in Part Studio', icon: 'partStudio', action: () => { app.activeTabId = inst.studio; app.emit('tab'); } }]),
+      : [{ label: 'Open in Part Design', icon: 'partStudio', action: () => { app.activeTabId = inst.studio; app.emit('tab'); } }]),
     ...(() => {
       const mats = solveAssembly(tabById(as.id)).mats;
       const all = slicerMenuForAssembly(as, mats), one = slicerMenuForAssembly(as, mats, inst.id).filter((m) => m.label.startsWith('Open this'));

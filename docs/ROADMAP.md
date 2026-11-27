@@ -1,10 +1,10 @@
 # Roadmap
 
 ## Done
-- modern CAD-style shell: top bar, feature toolbar, feature list + rollback bar, parts list,
+- App shell: top bar, feature toolbar, feature list + rollback bar, parts list,
   floating feature dialogs with live preview, bottom tabs, view cube, S-key toolbar,
   context menus, versions panel, autosave, undo/redo, keyboard shortcuts.
-- modern CAD mouse mapping, orthographic view, standard views, normal-to, zoom to fit.
+- Mouse mapping (right-drag rotate, middle-drag pan), orthographic view, standard views, normal-to, zoom to fit.
 - Constraint sketcher: line, corner/center rectangle, circle, 3-point arc, construction;
   coincident, horizontal, vertical, parallel, perpendicular, equal, midpoint, concentric,
   tangent, fix; dimensions (length, distance H/V/aligned, point-line, line-line, angle,

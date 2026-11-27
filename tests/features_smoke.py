@@ -10,7 +10,7 @@ with sync_playwright() as p:
     pg.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
     pg.goto("http://127.0.0.1:8765/"); pg.wait_for_timeout(1500)
     shot = lambda n: pg.screenshot(path=os.path.join(OUT, n + ".png"))
-    pg.locator(".tab", has_text="Part Studio 1").click(); pg.wait_for_timeout(500)
+    pg.locator(".tab", has_text="Part Design 1").click(); pg.wait_for_timeout(500)
     # Plane offset from Front
     pg.evaluate("() => window.groma.run('tool.plane')"); pg.wait_for_timeout(300)
     if not pg.locator(".row.indent", has_text="Front").count():

@@ -1,4 +1,4 @@
-// modern CAD-style feature dialogs: float top-left over the graphics area, live preview,
+// Feature dialogs: float top-left over the graphics area, live preview,
 // green check / red X, selection boxes that take picks from the viewport.
 import { app, clearPreview, commit, dropPendingPreviews, engineFeatures, nextName, partName, regenStudio, rollbackIndex } from './state.js';
 import { api, clone, debounce, el, ico, parseLength, toast, uid } from './util.js';
@@ -217,7 +217,7 @@ export class FeatureDialog {
     vp.extraHighlight = new Set(this.fields.flatMap((f) => {
       const v = this.f[f.key];
       const refs = f.single ? (v ? [v] : []) : v || [];
-      // while sketching, don't tint the sketch plane (modern CAD keeps it neutral)
+      // while sketching, don't tint the sketch plane (keep it neutral)
       return refs.filter((r) => !(this.f.type === 'sketch' && this.f.editing)).map((r) => r.key).filter(Boolean);
     }));
     vp.applyHighlight();
@@ -290,7 +290,7 @@ export class FeatureDialog {
     const res = await regenStudio(this.studio, { features: this.previewFeatures(), rollback: this.index + 1, preview: true });
     if (!res || current !== this) return;
     let err = res.errors?.[this.f.id];
-    if (err && /^Select /.test(err)) err = null; // empty required selection: modern CAD just waits for input
+    if (err && /^Select /.test(err)) err = null; // empty required selection: just wait for input
     this.errBox.hidden = !err;
     this.errBox.parentElement.hidden = !err;
     if (err) this.errBox.textContent = err;
@@ -362,7 +362,7 @@ FEATURES.extrude = {
     }
   },
   onChange(d, key, ref) {
-    // modern CAD-like: extruding a face or a sketch on a face defaults to Add
+    // extruding a face or a sketch on a face defaults to Add
     if (key === 'regions' && !d.touched.has('op') && ref) {
       const onFace = ref.kind === 'face' || d.studio.features.find((f) => f.id === ref.sketch)?.plane?.kind === 'face';
       if (onFace && d.f.op === 'new') { d.f.op = 'add'; d.rebuild(); }
@@ -788,12 +788,12 @@ FEATURES.derived = {
     const field = (label, ctrl) => el('div', { class: 'field' }, el('label', {}, label), el('div', { class: 'grow' }, ctrl));
     const docSel = el('select', {}, el('option', { value: '' }, 'Loading documents…'));
     const tabSel = el('select', { disabled: true }, el('option', { value: '' }, '—'));
-    const partsBox = el('div', { class: 'selbox' }, el('div', { class: 'ph' }, 'Choose a Part Studio'));
-    box.append(field('Document', docSel), field('Part Studio', tabSel), el('div', {}, el('div', { class: 'selbox-label' }, 'Parts to derive'), partsBox));
-    box.append(el('div', { class: 'fd-note' }, 'Derived parts stay linked: when the source changes, this Part Studio updates.'));
+    const partsBox = el('div', { class: 'selbox' }, el('div', { class: 'ph' }, 'Choose a Part Design'));
+    box.append(field('Document', docSel), field('Part Design', tabSel), el('div', {}, el('div', { class: 'selbox-label' }, 'Parts to derive'), partsBox));
+    box.append(el('div', { class: 'fd-note' }, 'Derived parts stay linked: when the source changes, this Part Design updates.'));
     const loadParts = async () => {
       partsBox.innerHTML = '';
-      if (!d.f.doc || !d.f.tab) { partsBox.append(el('div', { class: 'ph' }, 'Choose a Part Studio')); return; }
+      if (!d.f.doc || !d.f.tab) { partsBox.append(el('div', { class: 'ph' }, 'Choose a Part Design')); return; }
       partsBox.append(el('div', { class: 'ph' }, 'Rebuilding source…'));
       try {
         const doc = d._docCache?.[d.f.doc] || (await api(`/api/doc?name=${encodeURIComponent(d.f.doc)}`));
@@ -801,7 +801,7 @@ FEATURES.derived = {
         const st = doc.tabs.find((t) => t.id === d.f.tab);
         const res = await api('/api/regen', { features: engineFeatures(st.features), rollback: st.rollback ?? null });
         partsBox.innerHTML = '';
-        if (!res.parts.length) partsBox.append(el('div', { class: 'ph' }, 'That Part Studio has no parts'));
+        if (!res.parts.length) partsBox.append(el('div', { class: 'ph' }, 'That Part Design has no parts'));
         for (const p of res.parts) {
           const name = st.partNames?.[p.id] || p.defaultName;
           const cb = el('input', { type: 'checkbox', checked: d.f.parts.includes(p.id), onchange: (e) => {
