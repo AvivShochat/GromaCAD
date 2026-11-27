@@ -15,6 +15,10 @@
   there, select both parts and fade everything else (click again to see all). If you change the model the
   panel says so and offers "Check again". Esc or the X closes it. Agents still get the same check_design flags.
 
+- **Insert parts dialog is grouped like modern CAD's.** In an assembly, Insert now lists each Part Studio and Library
+  as a collapsible group with its parts under it, and Part Studios that sit in a tab folder are grouped under that
+  folder. Click a header to fold it; what you fold is remembered next time. Part icons now show in the list.
+
 ## v0.26.1 — 2026-11-27
 Fixes found while testing the Library and Check design by hand.
 - **Open in Library** from an assembly instance's menu did nothing until the Library tab had been opened once.

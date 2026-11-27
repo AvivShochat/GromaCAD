@@ -66,30 +66,60 @@ function miniDialog(title, iconName, body, onOk, onCancel) {
   return root;
 }
 
+// Insert dialog collapse memory: ids of folder / Part Studio / Library groups the user closed
+const INS_KEY = 'insertDialog.collapsed';
+const insCollapsed = (() => { try { return new Set(JSON.parse(localStorage.getItem(INS_KEY) || '[]')); } catch { return new Set(); } })();
+const saveInsCollapsed = () => { try { localStorage.setItem(INS_KEY, JSON.stringify([...insCollapsed].slice(-500))); } catch {} };
+
+// A collapsible row group (modern CAD's Insert panel style): caret + icon + name + count, children below
+function insGroup(id, iconName, name, count, depth, children) {
+  const g = el('div', { class: 'ins-group' + (insCollapsed.has(id) ? ' closed' : '') });
+  const head = el('div', { class: 'ins-head', style: { paddingLeft: depth * 14 + 'px' }, title: name },
+    el('span', { class: 'ins-caret', html: icons.caret || '›' }), ico(iconName),
+    el('span', { class: 'ins-name' }, name), el('span', { class: 'ins-count' }, String(count)));
+  head.addEventListener('click', () => {
+    const closed = g.classList.toggle('closed');
+    if (closed) insCollapsed.add(id); else insCollapsed.delete(id);
+    saveInsCollapsed();
+  });
+  g.append(head, el('div', { class: 'ins-kids' }, ...children));
+  return g;
+}
+
 export function startInsert(as) {
   const picks = new Set();
-  const body = el('div', {});
-  for (const st of studios()) {
-    const parts = displayResult(st.id)?.parts || [];
-    body.append(el('div', { class: 'selbox-label', style: { marginTop: '4px', fontWeight: 600 } }, st.name));
-    if (!parts.length) body.append(el('div', { class: 'fd-note' }, 'No parts'));
-    for (const p of parts) {
-      const key = st.id + '|' + p.id;
-      const cb = el('input', { type: 'checkbox', onchange: (e) => (e.target.checked ? picks.add(key) : picks.delete(key)) });
-      body.append(el('label', { class: 'check', style: { height: '24px' } }, cb, ico('part'), partName(st, p.id)));
+  const body = el('div', { class: 'ins-tree' });
+  const row = (key, depth, iconName, label, sub) => {
+    const cb = el('input', { type: 'checkbox', onchange: (e) => (e.target.checked ? picks.add(key) : picks.delete(key)) });
+    return el('label', { class: 'check ins-row', style: { paddingLeft: depth * 14 + 18 + 'px' } }, cb, ico(iconName), label,
+      sub ? el('span', { class: 'lib-sub' }, sub) : null);
+  };
+  // one group per Part Studio (its parts) or Library tab (its items), at the given depth
+  const tabGroup = (t, depth) => {
+    if (t.type === 'partStudio') {
+      const parts = displayResult(t.id)?.parts || [];
+      const kids = parts.length ? parts.map((p) => row(t.id + '|' + p.id, depth, 'part', partName(t, p.id)))
+        : [el('div', { class: 'fd-note', style: { paddingLeft: depth * 14 + 18 + 'px' } }, 'No parts')];
+      return insGroup(t.id, 'partStudio', t.name, parts.length, depth, kids);
     }
-  }
-  for (const lib of app.doc.tabs.filter((x) => x.type === 'library' && (x.items || []).length)) {
-    body.append(el('div', { class: 'selbox-label', style: { marginTop: '8px', fontWeight: 600 } }, lib.name));
-    for (const it of lib.items) {
-      const parts = displayResult(it.id)?.parts || [];
-      for (const p of parts.slice(0, 1)) {
-        const key = it.id + '|' + p.id;
-        const cb = el('input', { type: 'checkbox', onchange: (e) => (e.target.checked ? picks.add(key) : picks.delete(key)) });
-        body.append(el('label', { class: 'check', style: { height: '24px' } }, cb, ico('library'), it.name,
-          el('span', { class: 'lib-sub' }, partName(it, p.id))));
-      }
+    const kids = [];
+    for (const it of t.items) {
+      const p = (displayResult(it.id)?.parts || [])[0];
+      if (p) kids.push(row(it.id + '|' + p.id, depth, 'library', it.name, partName(it, p.id)));
     }
+    return insGroup(t.id, 'library', t.name, kids.length, depth, kids);
+  };
+  // tabs in document order; tabs in a tab-bar folder are grouped under that folder (where the folder first appears)
+  const tabs = app.doc.tabs.filter((t) => t.type === 'partStudio' || (t.type === 'library' && (t.items || []).length));
+  const folders = app.doc.folders || [];
+  const done = new Set();
+  for (const t of tabs) {
+    const f = folders.find((x) => x.id === t.folder);
+    if (!f) { body.append(tabGroup(t, 0)); continue; }
+    if (done.has(f.id)) continue;
+    done.add(f.id);
+    const inF = tabs.filter((x) => x.folder === f.id);
+    body.append(insGroup(f.id, 'folder', f.name, inF.length, 0, inF.map((x) => tabGroup(x, 1))));
   }
   body.append(el('div', { class: 'fd-note', style: { marginTop: '6px' } }, 'Instances stay linked: edits in the Part Studio update the assembly. Right-click a Library instance → Change parameters… for another size.'));
   miniDialog('Insert parts', 'insert', body, () => {

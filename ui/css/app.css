@@ -466,3 +466,17 @@ body.rebuilding #viewport::after { content: ""; position: absolute; left: 0; rig
 .check-ok .sev { color: var(--ok); font-weight: 700; }
 .check-stale { margin: 2px 4px 4px; padding: 5px 8px; border-radius: 2px; background: #fff6dd; color: #7a5b00; font-size: 11.5px; }
 .check-stale a { color: var(--accent, #2f6fd6); cursor: pointer; text-decoration: underline; }
+
+/* Assembly Insert dialog: collapsible folder / Part Studio / Library groups */
+.ins-tree { gap: 0; max-height: 60vh; overflow-y: auto; }
+.ins-head { display: flex; align-items: center; gap: 4px; height: 24px; cursor: pointer; font-weight: 600; user-select: none; border-radius: 3px; }
+.ins-head:hover { background: var(--bg-hover); }
+.ins-tree .ico { width: 16px; height: 16px; flex: none; display: inline-flex; }
+.ins-tree .ico svg { width: 16px; height: 16px; }
+.ins-caret { display: inline-flex; width: 14px; justify-content: center; color: var(--text-dim); transition: transform .12s; }
+.ins-caret svg { width: 10px; height: 10px; }
+.ins-group.closed > .ins-head .ins-caret { transform: rotate(-90deg); }
+.ins-group.closed > .ins-kids { display: none; }
+.ins-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ins-count { margin-left: auto; padding: 0 6px; color: var(--text-faint); font-weight: 400; font-size: 11px; }
+.ins-row { height: 24px; }
