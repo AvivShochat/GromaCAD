@@ -152,6 +152,11 @@ it on the Top plane, "center" puts its middle at the origin; then `position` [x,
 board model can hold hundreds) come in as one part; force it with "one" or "separate". Read the returned
 `note` (e.g. "mesh was reduced", "mesh is not closed").
 
+To see inside a part or assembly, screenshot with a section (view only, nothing changes):
+screenshot {"view": "iso", "section": {"plane": "Front", "offset": 0}} cuts along the Front plane; the side the
+plane normal points to is removed ("flip": true removes the other side), and cut faces are drawn filled.
+Use "origin"/"normal" instead of "plane" for any other cut. The user can do the same from the view-cube menu.
+
 Checking your work (cheaper than screenshots): check_design returns flags for the Part Studio (failed
 features, parts that overlap with the overlap volume and region, surfaces that are not solids, invalid
 geometry) or, with assembly, for the Assembly (interfering instances, several fixed parts, floating parts,

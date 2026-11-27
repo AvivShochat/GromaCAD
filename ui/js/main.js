@@ -15,6 +15,7 @@ import { loadSlicers, startInsert, startTransform } from './actions.js';
 import { clearFlow } from './flowviz.js';
 import { addImportFile, libraryResult, loadStandards, previewId, runLibraryAction } from './library.js';
 import { runCheck } from './checks.js';
+import { exitSection, sectionDialog, sectionFromSpec, sectionOf, startSection, syncSection } from './section.js';
 import { adoptSimJobs, setSimView, loadSimCatalog, newSimTab, refreshSimViewport, simAction, simHover } from './simulation.js';
 import { activeMateDialog, assemblyHandlers, bakePlacements, connectorFromHit, drawConnectors, solveAssembly, startMate } from './assembly.js';
 
@@ -37,6 +38,7 @@ function refreshToolbar() {
 let firstFit = true;
 function refreshViewport() {
   const t = activeTab();
+  syncSection(t, { rebuild: true });
   if (t.type !== 'simulation') { document.getElementById('simLegend')?.remove(); clearFlow(); }
   if (t.type === 'assembly') { vp.setSimResult(null); vp.setSimGlyphs([]); refreshAssembly(t); return; }
   if (vp.handlers === asmHandlers) vp.handlers = null;
@@ -335,6 +337,7 @@ function switchTab(id) {
   if (id === app.activeTabId) return;
   activeDialog()?.cancel();
   app.miniDialog?.cancel?.();
+  sectionDialog()?.ok();
   app.activeTabId = id;
   app.doc.activeTab = id;
   app.libEdit = null;
@@ -370,6 +373,7 @@ function addTabMenu(e) {
 
 // ------------------------------------------------------------ picking & context menus
 function onPick(e, hit) {
+  if (sectionDialog()) { sectionDialog().acceptPick(hit); return; }
   if (app.simDialog) { app.simDialog.acceptPick(hit); return; }
   const md = activeMateDialog();
   if (md) { if (hit) md.acceptPick(hit); return; }
@@ -432,6 +436,7 @@ function onContext(e, hit) {
     contextMenu(e.clientX, e.clientY, [
       { label: 'Insert…', icon: 'insert', kbd: 'I', action: () => startInsert(t) },
       { label: 'Zoom to fit', icon: 'fit', kbd: 'F', action: () => vp.fit() },
+      sectionOf(t.id) ? { label: 'Exit section view', icon: 'xs', action: () => exitSection(t) } : { label: 'Section view', icon: 'section', action: () => startSection(t) },
     ]);
     return;
   }
@@ -457,7 +462,9 @@ function onContext(e, hit) {
   }
   if (ref && (ref.kind === 'plane' || (ref.kind === 'face' && ref.planar))) {
     items.push({ label: 'View normal to', icon: 'normal', kbd: 'N', action: () => vp.normalTo(frameFromRef(ref.kind === 'plane' ? ref.name : ref)) });
+    items.push({ label: 'Section view', icon: 'section', action: () => startSection(t, ref) });
   }
+  if (sectionOf(t.id)) items.push({ label: 'Exit section view', icon: 'xs', action: () => exitSection(t) });
   if (items.length) items.push('-');
   items.push({ label: 'Zoom to fit', icon: 'fit', kbd: 'F', action: () => vp.fit() });
   items.push({ label: 'Show all parts', icon: 'eye', action: () => commit(() => { tabById(t.id).hidden = {}; }, { regen: false }) });
@@ -496,6 +503,7 @@ function run(action, e) {
     startFeature(action.slice(5), t);
     return true;
   }
+  if (action === 'view.section') { if (sectionOf(t.id) && !sectionDialog()) exitSection(t); else startSection(t); return true; }
   if (action.startsWith('view.')) { vp.setView(action.slice(5)); return true; }
   if (action.startsWith('rotate.')) {
     const k = 0.2618 / 0.006;
@@ -518,11 +526,13 @@ function run(action, e) {
       if (sketch.active?.tool) { sketchTool(sketch.active.tool); return true; }
       if (sketch.active?.selected.size) { sketch.active.selected.clear(); sketchTool('__redraw'); return true; }
       if (sketch.active) return true; // like modern CAD, Esc never throws away a sketch; use the red X
+      if (sectionDialog()) { sectionDialog().cancel(); return true; }
       if (d) { d.cancel(); return true; }
       if (app.miniDialog) { app.miniDialog.cancel(); return true; }
       if (app.simDialog) { app.simDialog.cancel(); return true; }
       app.selection = []; app.emit('selection'); return true;
     case 'accept':
+      if (sectionDialog()) { sectionDialog().ok(); return true; }
       if (d) { d.ok(); return true; }
       if (app.miniDialog) { app.miniDialog.ok(); return true; }
       if (app.simDialog) { app.simDialog.ok(); return true; }
@@ -726,6 +736,9 @@ function setupTopbar() {
         .map(([v, l, k]) => ({ label: l, kbd: k, action: () => vp.setView(v) })),
       '-',
       { label: 'Zoom to fit', icon: 'fit', kbd: 'F', action: () => vp.fit() },
+      ...(['partStudio', 'assembly'].includes(activeTab().type) ? ['-',
+        { label: sectionOf(activeTab().id) ? 'Edit section view' : 'Section view', icon: 'section', action: () => startSection(activeTab()) },
+        ...(sectionOf(activeTab().id) ? [{ label: 'Exit section view', icon: 'xs', action: () => exitSection(activeTab()) }] : [])] : []),
     ]);
   });
   const dn = document.getElementById('docName');
@@ -876,9 +889,10 @@ async function answerShot(req) {
     if (req.simView && activeTab().type === 'simulation') { setSimView(req.simView); app.emit('simjob'); await new Promise((r) => setTimeout(r, 400)); }
     const st = activeTab();
     if (st.type === 'partStudio' && !app.results[st.id]) await regenStudio(st);
-    const saved = { q: vp.camera.quaternion.clone(), t: vp.target.clone(), h: vp.viewHeight, z: vp.camera.zoom };
+    const saved = { q: vp.camera.quaternion.clone(), t: vp.target.clone(), h: vp.viewHeight, z: vp.camera.zoom, sec: vp.section };
     if (req.view && req.view !== 'current') { vp.setView(req.view, false); vp.fit(false); }
-    vp.renderer.render(vp.scene, vp.camera);
+    if (req.section) vp.setSection(req.section === 'off' ? null : sectionFromSpec(req.section, st));   // only for this picture
+    try { vp.renderer.render(vp.scene, vp.camera); } finally { if (req.section) vp.setSection(saved.sec); }
     vp.updateLabels?.();
     const c2 = document.createElement('canvas');
     c2.width = vp.canvas.width; c2.height = vp.canvas.height;

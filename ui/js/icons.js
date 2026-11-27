@@ -59,6 +59,7 @@ export const icons = {
   skExtend: wrap(`<path d="M4 18L14 8" /><path d="M14 8l5-5" stroke="${A}" stroke-dasharray="2 2"/><path d="M20 3v8" stroke-width="1.8"/>`),
   skSplit: wrap(`<path d="M3 17L10 10" /><path d="M14 6l7-3" /><circle cx="12" cy="8" r="2" fill="${A}" stroke="none"/>`),
   trim: wrap(`<path d="M4 12h16" stroke="${A}"/><path d="M12 4v16"/><path d="M14 10l6-6" stroke="#d4443b"/>`),
+  section: wrap(`<path d="M4 9l6-4 10 4v8l-6 4-10-4z"/><path d="M14 13v8M4 9l10 4 6-4" /><path d="M10 3v16l4 2V5z" fill="${F}" stroke="${A}"/>`),
   flip: wrap(`<path d="M7 4v16M4 17l3 3 3-3M17 20V4M14 7l3-3 3 3"/>`),
   insert: wrap(`<path d="M4 8l8-4 8 4v8l-8 4-8-4z" fill="${F}"/><path d="M12 8v8M8 12h8" stroke="${A}" stroke-width="1.8"/>`),
   mate: wrap(`<circle cx="12" cy="12" r="7" fill="${F}"/><path d="M12 5v14M5 12h14" stroke="${A}"/>`),

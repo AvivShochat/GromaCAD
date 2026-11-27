@@ -314,13 +314,13 @@ class Host:
         except ValueError as e:
             raise agent.AgentError(str(e))
 
-    def screenshot(self, doc, view, tab=None, sim_view=None):
+    def screenshot(self, doc, view, tab=None, sim_view=None, section=None):
         if not any(time.time() - c["seen"] < 10 for c in UI_CLIENTS.values()):
             raise agent.AgentError("No Strata window is open. Open Strata (the app or http://127.0.0.1:%d) to take screenshots." % PORT)
         sid = agent.uid("s")
         ev = threading.Event()
         with SHOT_LOCK:
-            SHOTS[sid] = {"doc": doc, "view": view, "tab": tab, "simView": sim_view, "event": ev, "png": None, "taken": False}
+            SHOTS[sid] = {"doc": doc, "view": view, "tab": tab, "simView": sim_view, "section": section, "event": ev, "png": None, "taken": False}
         try:
             if not ev.wait(25):
                 raise agent.AgentError("The Strata window did not answer the screenshot request")
@@ -949,7 +949,7 @@ class Handler(BaseHTTPRequestHandler):
             for sid, r in SHOTS.items():
                 if not r["taken"] and (not r["doc"] or r["doc"] == name):
                     r["taken"] = True
-                    shot = {"id": sid, "view": r["view"], "tab": r.get("tab"), "simView": r.get("simView")}
+                    shot = {"id": sid, "view": r["view"], "tab": r.get("tab"), "simView": r.get("simView"), "section": r.get("section")}
                     break
         r = DOC_REV.get(name, {"rev": 0, "writer": None})
         follow = FOLLOW["doc"] if FOLLOW["doc"] and FOLLOW["doc"] != name and time.time() - FOLLOW["t"] < 30 \

@@ -1307,12 +1307,17 @@ def t_export(host, a):
 
 
 @tool("screenshot", "PNG image of the model as shown in the Strata window (the document must be open there). "
-      "Pass tab to show another tab first, e.g. a Simulation tab to see its result colours.",
+      "Pass tab to show another tab first, e.g. a Simulation tab to see its result colours. Pass section to cut the model open.",
       {"view": {"type": "string", "enum": ["current", "iso", "top", "front", "right", "back", "left", "bottom"]},
        "tab": {"type": "string", "description": "Tab name or id to switch the window to (Part Studio, Assembly or Simulation)."},
        "sim_view": {"type": "object", "description": "For an airflow result: what to show, e.g. {'surface': 'pressure'|'cp'|'shear'|'yplus'|'none', "
                     "'slice': {'on': true, 'axis': 'y', 'pos': 0.5, 'field': 'speed'|'p'|'cp'|'ux'|'uy'|'uz'|'k'|'vorticity'|'q', 'vectors': true}, "
-                    "'stream': {'on': true, 'count': 150, 'animate': false}, 'iso': {'on': true, 'field': 'speed', 'level': 0.3}}. For strength results: {'field': 'stress'|'disp'|'fos'}."}})
+                    "'stream': {'on': true, 'count': 150, 'animate': false}, 'iso': {'on': true, 'field': 'speed', 'level': 0.3}}. For strength results: {'field': 'stress'|'disp'|'fos'}."},
+       "section": {"description": "Section view for this picture only (Part Studio or Assembly; the model is not changed): "
+                   "{'plane': 'Top'|'Front'|'Right'|<plane feature name>, 'offset': mm along the plane normal, 'flip': false} or "
+                   "{'origin': [x,y,z], 'normal': [x,y,z], 'offset': 0, 'flip': false}. The side the normal points to is cut away "
+                   "(flip cuts the other side); cut faces are shown filled. 'off' hides a section the user has on in the window. "
+                   "Use it to see inside: wall thickness, holes, internal clearances, parts hidden inside an assembly."}})
 def t_shot(host, a):
     name = a.get("document") or host.active_document()
     tab = None
@@ -1322,7 +1327,10 @@ def t_shot(host, a):
         if t is None:
             raise AgentError("Tab %r not found" % a["tab"])
         tab = t["id"]
-    png = host.screenshot(name, a.get("view", "iso"), tab, a.get("sim_view"))
+    sec = a.get("section")
+    if sec is not None and sec != "off" and not isinstance(sec, dict):
+        raise AgentError("section must be an object like {'plane': 'Front', 'offset': 0} or 'off'")
+    png = host.screenshot(name, a.get("view", "iso"), tab, a.get("sim_view"), sec)
     return {"__image__": png}
 
 

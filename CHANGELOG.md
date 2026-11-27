@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+- **Section view.** Cut a Part Studio or an assembly open to look inside, like modern CAD's: view cube menu >
+  Section view, or right-click a plane or a flat face > Section view. Drag the arrow or type an offset, flip
+  to cut away the other side, or pick Top/Front/Right. Cut faces are capped in the part's colour with
+  outlines, and you can't pick through a cap. View only: nothing is saved in the document, and each tab
+  keeps its own cut until you click Exit on the "Section view" chip.
+- **For AI agents:** screenshot takes `section` ({plane: "Front", offset: 10, flip: true}, a plane
+  feature's name, or {origin, normal}) to render a cut view without changing what the user sees.
+
 ## v0.26.1 — 2026-11-27
 Fixes found while testing the Library and Check design by hand.
 - **Open in Library** from an assembly instance's menu did nothing until the Library tab had been opened once.

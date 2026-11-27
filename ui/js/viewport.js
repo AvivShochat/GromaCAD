@@ -33,8 +33,11 @@ class Viewport {
     this.canvas = document.getElementById('gl');
     this.host = document.getElementById('viewport');
     this.labels = document.getElementById('labels');
-    this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, alpha: true });
+    this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, alpha: true, stencil: true });
     this.renderer.setPixelRatio(window.devicePixelRatio || 1);
+    this.renderer.localClippingEnabled = true;     // section view clips part materials only (not planes, sketches, arrows)
+    this.section = null;
+    this.clipPlane = new THREE.Plane();
     this.scene = new THREE.Scene();
     this.camera = new THREE.OrthographicCamera(-1, 1, 1, -1, -100000, 100000);
     this.camera.up.set(0, 0, 1);
@@ -57,7 +60,8 @@ class Viewport {
     this.manips = [];
     this.sim = new THREE.Group();
     this.simGlyphs = new THREE.Group();
-    this.scene.add(this.datums, this.planes, this.parts, this.sketches, this.asm, this.overlay, this.origin, this.manipGroup, this.sim, this.simGlyphs);
+    this.sectionCaps = new THREE.Group();
+    this.scene.add(this.datums, this.planes, this.parts, this.sketches, this.asm, this.overlay, this.origin, this.manipGroup, this.sim, this.simGlyphs, this.sectionCaps);
     this.buildPlanes();
     this.buildOrigin();
 
@@ -154,7 +158,7 @@ class Viewport {
     }
     this.planes.visible = true;
     this.origin.visible = true;
-    if (!result) { this.rebuildPickables(); this.requestRender(); return; }
+    if (!result) { this.applySection(); this.rebuildPickables(); this.requestRender(); return; }
     for (const p of result.parts || []) {
       if (opts.hidden?.[p.id]) continue;
       this.parts.add(this.buildPart(p, opts.colors?.[p.id], { part: p.id }));
@@ -165,6 +169,7 @@ class Viewport {
       if (!f || !f.visible) continue;
       this.sketches.add(this.buildSketch(sk, f));
     }
+    this.applySection();
     this.rebuildPickables();
     this.applyHighlight();
     this.requestRender();
@@ -335,7 +340,7 @@ class Viewport {
       g.add(l);
     });
     if (matrix) { g.matrixAutoUpdate = false; g.matrix.copy(matrix); }
-    g.userData = { kind: 'partGroup', ...ident };
+    g.userData = { kind: 'partGroup', ...ident, fullGeo: all, capColor: color ?? (p.faceColors?.find((x) => x != null) ?? THEME.part) };
     return g;
   }
 
@@ -393,7 +398,8 @@ class Viewport {
     lines.renderOrder = 2;
     g.add(lines);
     if (matrix) { g.matrixAutoUpdate = false; g.matrix.copy(matrix); }
-    g.userData = { kind: 'partGroup', ...ident, big: { p, posAttr, nrmAttr, Idx, faceCol, byFace, proxies: new Map(), mesh } };
+    g.userData = { kind: 'partGroup', ...ident, fullGeo: geo, capColor: color ?? (p.faceColors?.find((x) => x != null) ?? THEME.part),
+      big: { p, posAttr, nrmAttr, Idx, faceCol, byFace, proxies: new Map(), mesh } };
     return g;
   }
 
@@ -409,7 +415,8 @@ class Viewport {
     geo.setAttribute('normal', B.nrmAttr);
     geo.setIndex(new THREE.BufferAttribute(B.Idx.from(B.p.idx.slice(start * 3, (start + count) * 3)), 1));
     const hex = B.faceCol.get(fi);
-    const m = new THREE.Mesh(geo, new THREE.MeshPhongMaterial({ color: hex, shininess: 25, specular: 0x1a1a1a, side: THREE.DoubleSide }));
+    const m = new THREE.Mesh(geo, new THREE.MeshPhongMaterial({ color: hex, shininess: 25, specular: 0x1a1a1a, side: THREE.DoubleSide,
+      clippingPlanes: this.clipList() }));
     const f = B.p.faces[fi] || {};
     const ident = { part: g.userData.part, ...(g.userData.inst ? { inst: g.userData.inst, studio: g.userData.studio } : {}) };
     m.userData = { kind: 'face', ...ident, faceIndex: fi, c: f.c, n: f.n, planar: f.planar, axis: f.axis, axisPt: f.axisPt,
@@ -428,7 +435,7 @@ class Viewport {
     if (!e) return null;
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(e.p), 3));
-    const l = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: THEME.edge }));
+    const l = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: THEME.edge, clippingPlanes: this.clipList() }));
     const ident = { part: g.userData.part, ...(g.userData.inst ? { inst: g.userData.inst, studio: g.userData.studio } : {}) };
     l.userData = { kind: 'edge', ...ident, edgeIndex: ei, c: e.c, key, baseColor: THEME.edge, proxy: true,
       curve: e.kind, center: e.center, axis: e.axis, r: e.r, a: e.a, b: e.b, len: e.len };
@@ -528,9 +535,149 @@ class Viewport {
       const m = matrices?.get(inst.id) || placementMatrix(inst.placement);
       this.asm.add(this.buildPart(p.data, p.color, { inst: inst.id, part: inst.part, studio: inst.studio }, m));
     }
+    this.applySection();
     this.rebuildPickables();
     this.applyHighlight();
     this.requestRender();
+  }
+
+  // ------------------------------------------------------------ section view
+  // View-only cut, like modern CAD's Section view: part materials get a clipping plane and every cut part is capped
+  // with a flat face in its own colour (stencil capping: an odd number of surfaces behind the plane along a
+  // view ray means the cut goes through solid). Nothing is stored in the document and the engine is not involved.
+  // sec: { o: [x,y,z] point on the plane, n: [x,y,z] normal (world), offset: mm along n, flip } or null.
+  // The side the normal points to is cut away; flip cuts the other side instead.
+  setSection(sec, { apply = true } = {}) {
+    this.section = sec || null;
+    if (sec) {
+      const n = new THREE.Vector3(...sec.n).normalize();
+      const p = new THREE.Vector3(...sec.o).addScaledVector(n, +sec.offset || 0);
+      if (!sec.flip) n.negate();            // three.js keeps the side the plane normal points to
+      this.clipPlane.setFromNormalAndCoplanarPoint(n, p);
+    }
+    if (apply) { this.applySection(); this.requestRender(); }
+  }
+
+  clipList() { return this.section ? [this.clipPlane] : []; }
+
+  // Hits the section cut away can't be picked, nor anything behind a cap (where the plane passes through a solid:
+  // an odd number of that part's faces lies behind the plane along the ray).
+  sectionHits(hits) {
+    const PART = ['face', 'edge', 'bigFaces', 'bigEdges'];
+    const isPart = (h) => PART.includes(h.object.userData.kind);
+    const kept = hits.filter((h) => !isPart(h) || this.clipPlane.distanceToPoint(h.point) >= -1e-6);
+    const tp = this.raycaster.ray.distanceToPlane(this.clipPlane);
+    if (tp == null) return kept;
+    const count = new Map();
+    for (const h of kept) {
+      const u = h.object.userData;
+      if ((u.kind === 'face' || u.kind === 'bigFaces') && h.distance > tp) count.set(u.inst || u.part, (count.get(u.inst || u.part) || 0) + 1);
+    }
+    if (![...count.values()].some((c) => c % 2)) return kept;
+    return kept.filter((h) => !isPart(h) || h.distance <= tp + 1e-6);
+  }
+
+  applySection() {
+    this.clearGroup(this.sectionCaps);
+    const clip = this.clipList();
+    const groups = [...this.parts.children, ...this.asm.children];
+    for (const g of groups) {
+      for (const c of g.children.filter((o) => o.userData.sectionStencil)) { g.remove(c); c.material.dispose(); }
+      g.traverse((o) => {
+        if (!o.material || !(o.isMesh || o.isLine)) return;
+        if ((o.material.clippingPlanes?.length || 0) !== clip.length) o.material.needsUpdate = true;
+        o.material.clippingPlanes = clip;
+      });
+    }
+    if (!this.section) return;
+    this.scene.updateMatrixWorld();
+    // one cap plane through everything shown; each part draws it only where its own stencil marks solid
+    const box = new THREE.Box3();
+    for (const g of groups) box.expandByObject(g);
+    if (box.isEmpty()) return;
+    const size = Math.max(box.getSize(new THREE.Vector3()).length() * 2, 10);
+    this._secCentre = box.getCenter(new THREE.Vector3());
+    const centre = this.clipPlane.projectPoint(this._secCentre, new THREE.Vector3());
+    const capGeo = new THREE.PlaneGeometry(size, size);
+    const capQ = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), this.clipPlane.normal);
+    groups.forEach((g, i) => {
+      const geo = g.userData.fullGeo;
+      if (!geo) return;
+      const order = 100 + i * 2;   // this part's stencil passes, then its cap (which clears the stencil), then the next part
+      // parity: every surface layer along the ray flips the stencil, so it ends non-zero only where the plane cuts
+      // through solid. (Counting front minus back faces would need consistent triangle winding, which imports lack.)
+      const op = THREE.InvertStencilOp;
+      const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, colorWrite: false, depthWrite: false, depthTest: false,
+        clippingPlanes: clip, stencilWrite: true, stencilFunc: THREE.AlwaysStencilFunc, stencilFail: op, stencilZFail: op, stencilZPass: op }));
+      m.userData = { sectionStencil: true };
+      m.renderOrder = order;
+      m.raycast = () => {};
+      g.add(m);
+      const col = new THREE.Color(g.userData.capColor ?? THEME.part).multiplyScalar(0.82);
+      const cap = new THREE.Mesh(capGeo, new THREE.MeshPhongMaterial({ color: col, shininess: 0, specular: 0x000000, side: THREE.DoubleSide,
+        stencilWrite: true, stencilRef: 0, stencilFunc: THREE.NotEqualStencilFunc,
+        stencilFail: THREE.ReplaceStencilOp, stencilZFail: THREE.ReplaceStencilOp, stencilZPass: THREE.ReplaceStencilOp }));
+      cap.position.copy(centre);
+      cap.quaternion.copy(capQ);
+      cap.renderOrder = order + 1;
+      cap.raycast = () => {};
+      this.sectionCaps.add(cap);
+    });
+    this._secSize = size;
+    this.sectionOutline();
+  }
+
+  // the plane moved along its normal (offset drag): move the caps with it, no rebuild
+  updateSectionCaps() {
+    if (!this.section || !this._secCentre) return;
+    const centre = this.clipPlane.projectPoint(this._secCentre, new THREE.Vector3());
+    for (const c of this.sectionCaps.children) if (!c.isLineSegments) c.position.copy(centre);
+    if (this._outlineQueued) return;
+    this._outlineQueued = true;
+    requestAnimationFrame(() => { this._outlineQueued = false; this.sectionOutline(); this.requestRender(); });
+  }
+
+  // Edge lines where the plane cuts each part (triangle / plane crossings), so touching parts stay apart.
+  sectionOutline() {
+    for (const c of this.sectionCaps.children.filter((o) => o.isLineSegments)) {
+      this.sectionCaps.remove(c); c.geometry.dispose(); c.material.dispose();
+    }
+    if (!this.section) return;
+    const pl = this.clipPlane, out = [];
+    const v = new THREE.Vector3();
+    for (const g of [...this.parts.children, ...this.asm.children]) {
+      const geo = g.userData.fullGeo;
+      if (!geo?.index) continue;
+      const P = geo.getAttribute('position'), I = geo.index.array, M = g.matrixWorld, n = P.count;
+      const W = new Float32Array(n * 3), D = new Float32Array(n);
+      for (let i = 0; i < n; i++) {
+        v.fromBufferAttribute(P, i).applyMatrix4(M);
+        W[i * 3] = v.x; W[i * 3 + 1] = v.y; W[i * 3 + 2] = v.z;
+        D[i] = pl.distanceToPoint(v);
+      }
+      const cross = (p, q) => {
+        const t = D[p] / (D[p] - D[q]);
+        for (let k = 0; k < 3; k++) out.push(W[p * 3 + k] + (W[q * 3 + k] - W[p * 3 + k]) * t);
+      };
+      for (let t = 0; t + 2 < I.length; t += 3) {
+        const a = I[t], b = I[t + 1], c = I[t + 2];
+        const sa = D[a] > 0, sb = D[b] > 0, sc = D[c] > 0;
+        if (sa === sb && sb === sc) continue;
+        if (sa !== sb) cross(a, b);
+        if (sb !== sc) cross(b, c);
+        if (sc !== sa) cross(c, a);
+      }
+    }
+    if (!out.length) return;
+    // nudge toward the cut-away side so the lines win the depth test against the cap they lie on
+    const e = pl.normal.clone().multiplyScalar(-Math.max((this._secSize || 100) * 5e-4, 0.05));
+    for (let i = 0; i < out.length; i += 3) { out[i] += e.x; out[i + 1] += e.y; out[i + 2] += e.z; }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(out), 3));
+    const lines = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: THEME.edge }));
+    lines.renderOrder = 99999;
+    lines.raycast = () => {};
+    this.sectionCaps.add(lines);
   }
 
   // ------------------------------------------------------------ picking
@@ -556,7 +703,9 @@ class Viewport {
     this.raycaster.setFromCamera(this.ndc(x, y), this.camera);
     const wpp = this.worldPerPixel();
     this.raycaster.params.Line.threshold = wpp * 5;
-    const hits = this.raycaster.intersectObjects(this.pickables, false).map((h) => this.resolveBigHit(h)).filter(Boolean);
+    let hits = this.raycaster.intersectObjects(this.pickables, false);
+    if (this.section) hits = this.sectionHits(hits);
+    hits = hits.map((h) => this.resolveBigHit(h)).filter(Boolean);
     const ok = (h) => !accept || accept.includes(h.object.userData.kind);
     const front = hits.find((h) => h.object.isMesh && h.object.userData.kind !== 'plane' && h.object.userData.kind !== 'region');
     const frontDist = front ? front.distance : Infinity;

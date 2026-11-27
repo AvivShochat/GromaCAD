@@ -306,11 +306,12 @@ Export a part as STEP or STL into the Strata 'exports' folder; returns the file 
 - `format`*: (string, one of "step" | "stl")
 
 ### screenshot
-PNG image of the model as shown in the Strata window (the document must be open there). Pass tab to show another tab first, e.g. a Simulation tab to see its result colours.
+PNG image of the model as shown in the Strata window (the document must be open there). Pass tab to show another tab first, e.g. a Simulation tab to see its result colours. Pass section to cut the model open.
 
 - `view`: (string, one of "current" | "iso" | "top" | "front" | "right" | "back" | "left" | "bottom")
 - `tab`: (string) Tab name or id to switch the window to (Part Studio, Assembly or Simulation).
 - `sim_view`: (object) For an airflow result: what to show, e.g. {'surface': 'pressure'|'cp'|'shear'|'yplus'|'none', 'slice': {'on': true, 'axis': 'y', 'pos': 0.5, 'field': 'speed'|'p'|'cp'|'ux'|'uy'|'uz'|'k'|'vorticity'|'q', 'vectors': true}, 'stream': {'on': true, 'count': 150, 'animate': false}, 'iso': {'on': true, 'field': 'speed', 'level': 0.3}}. For strength results: {'field': 'stress'|'disp'|'fos'}.
+- `section`: Section view for this picture only (Part Studio or Assembly; the model is not changed): {'plane': 'Top'|'Front'|'Right'|<plane feature name>, 'offset': mm along the plane normal, 'flip': false} or {'origin': [x,y,z], 'normal': [x,y,z], 'offset': 0, 'flip': false}. The side the normal points to is cut away (flip cuts the other side); cut faces are shown filled. 'off' hides a section the user has on in the window. Use it to see inside: wall thickness, holes, internal clearances, parts hidden inside an assembly.
 
 ### create_simulation
 Add a Simulation tab for a Part Studio. kind 'structural' = static stress analysis with CalculiX (3D-print aware: walls + infill, build direction, layer adhesion); kind 'fluid' = wind tunnel with OpenFOAM.
@@ -657,6 +658,11 @@ it on the Top plane, "center" puts its middle at the origin; then `position` [x,
 `rotation` [rx,ry,rz] degrees. `bodies`: up to 12 bodies become separate parts, more (a circuit
 board model can hold hundreds) come in as one part; force it with "one" or "separate". Read the returned
 `note` (e.g. "mesh was reduced", "mesh is not closed").
+
+To see inside a part or assembly, screenshot with a section (view only, nothing changes):
+screenshot {"view": "iso", "section": {"plane": "Front", "offset": 0}} cuts along the Front plane; the side the
+plane normal points to is removed ("flip": true removes the other side), and cut faces are drawn filled.
+Use "origin"/"normal" instead of "plane" for any other cut. The user can do the same from the view-cube menu.
 
 Checking your work (cheaper than screenshots): check_design returns flags for the Part Studio (failed
 features, parts that overlap with the overlap volume and region, surfaces that are not solids, invalid
