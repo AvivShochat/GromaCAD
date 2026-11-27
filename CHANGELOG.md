@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.26.1 — 2026-11-27
+Fixes found while testing the Library and Check design by hand.
+- **Open in Library** from an assembly instance's menu did nothing until the Library tab had been opened once.
+- **Library preview:** picking another size or length now zooms to fit it, and the default planes are hidden
+  behind the previewed part (a small screw used to sit inside big beige planes).
+- **Library panel** shows the model's real values again after Edit model → Done (it kept the old size and
+  offered "Make default").
+- **Instance sizes** in the assembly list read in the panel's order with units ("M8 · 16 mm", was "16 · M8").
+- **Overlap messages** say "1000 mm³" instead of "1e+03 mm³".
+- **For AI agents:** get_assembly lists every parameter of a Library instance (numbers as numbers, not only the
+  ones that differ), list_library shows the item's current values as defaults, and add_instance numbers
+  instances of every size of an item together (<3>, <4>…) like the window does.
+
 ## v0.26 — 2026-11-27
 - **Library tabs.** A new tab type for standard parts: socket/button/countersunk screws, hex bolts, nuts,
   nylock nuts, washers, heat inserts, standoffs, bearings, dowel pins, pin headers, PCBs, LEDs and box

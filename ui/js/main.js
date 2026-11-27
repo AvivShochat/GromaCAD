@@ -13,7 +13,7 @@ import { icons } from './icons.js';
 import { api, clone, contextMenu, el, ico, modal, prompt, toast, uid } from './util.js';
 import { loadSlicers, startInsert, startTransform } from './actions.js';
 import { clearFlow } from './flowviz.js';
-import { addImportFile, libraryResult, loadStandards, runLibraryAction } from './library.js';
+import { addImportFile, libraryResult, loadStandards, previewId, runLibraryAction } from './library.js';
 import { runCheck } from './checks.js';
 import { adoptSimJobs, setSimView, loadSimCatalog, newSimTab, refreshSimViewport, simAction, simHover } from './simulation.js';
 import { activeMateDialog, assemblyHandlers, bakePlacements, connectorFromHit, drawConnectors, solveAssembly, startMate } from './assembly.js';
@@ -45,8 +45,10 @@ function refreshViewport() {
   if (t.type === 'library') {
     const { item, res } = libraryResult(t);
     vp.setStudio(res, { colors: item?.partColors, hidden: {}, sketches: [], datumNames: {} });
-    vp.setPlanesVisible({ Top: true, Front: true, Right: true });
-    if (item && res?.parts?.length && app._libFit !== item.id + res.parts[0].id) { app._libFit = item.id + res.parts[0].id; vp.fit(false); }
+    const shown = !!(item && res?.parts?.length);   // a small screw sits inside the default planes: hide them while a part is shown
+    vp.setPlanesVisible({ Top: !shown, Front: !shown, Right: !shown });
+    const fitKey = shown && (app.results[previewId(item)] ? previewId(item) : item.id);   // refit once another size has been built
+    if (shown && app._libFit !== fitKey) { app._libFit = fitKey; vp.fit(false); }
     return;
   }
   const res = displayResult(t.id);

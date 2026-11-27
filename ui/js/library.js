@@ -75,9 +75,9 @@ export function renderLibrary(t, p) {
         ico(it.features.some((f) => f.type === 'standard') ? 'library' : it.features.some((f) => f.type === 'import') ? 'importModel' : 'partStudio'),
         el('span', { class: 'name' }, it.name),
         el('span', { class: 'lib-sub' }, paramText(it, itemDefaults(it))));
-      row.addEventListener('click', () => { app.libSel[t.id] = it.id; refresh(); });
+      row.addEventListener('click', () => { (app.libSel ||= {})[t.id] = it.id; refresh(); });
       row.addEventListener('dblclick', () => editItem(t, it));
-      row.addEventListener('contextmenu', (e) => { e.preventDefault(); app.libSel[t.id] = it.id; itemMenu(e, t, it); });
+      row.addEventListener('contextmenu', (e) => { e.preventDefault(); (app.libSel ||= {})[t.id] = it.id; itemMenu(e, t, it); });
       list.append(row);
     }
   }
@@ -171,7 +171,7 @@ function addStandard(t, spec) {
   const f = { id: uid('F'), type: 'standard', kind: spec.kind, name: spec.label, ...vals };
   const it = newItem(spec.label, spec.category, [f], spec.params.map((p) => ({ ...p })));
   commit(() => { tabById(t.id).items.push(it); });
-  app.libSel[t.id] = it.id;
+  (app.libSel ||= {})[t.id] = it.id;
   toast(`Added ${spec.label}. Pick a size on the left`);
 }
 
@@ -191,7 +191,7 @@ function addImport(t) {
         position: [0, 0, 0], rotation: [0, 0, 0], maxTriangles: 60000 };
       const it = newItem(stem, 'Imported', [f], []);
       commit(() => { tabById(t.id).items.push(it); });
-      app.libSel[t.id] = it.id;
+      (app.libSel ||= {})[t.id] = it.id;
       toast(`Added ${up.name}. Double-click it to change units or placement`);
     } catch (err) { toast('Could not import: ' + err.message, 5000); }
   });
@@ -204,7 +204,7 @@ export async function addImportFile(t, up) {
     position: [0, 0, 0], rotation: [0, 0, 0], maxTriangles: 60000 };
   const it = newItem(stem, 'Imported', [f], []);
   commit(() => { tabById(t.id).items.push(it); });
-  app.libSel[t.id] = it.id;
+  (app.libSel ||= {})[t.id] = it.id;
 }
 
 async function addEmpty(t) {
@@ -212,19 +212,20 @@ async function addEmpty(t) {
   if (!n) return;
   const it = newItem(n, 'My models', [], []);
   commit(() => { tabById(t.id).items.push(it); }, { regen: false });
-  app.libSel[t.id] = it.id;
+  (app.libSel ||= {})[t.id] = it.id;
   editItem(t, it);
 }
 
 // ------------------------------------------------------------ editing
 export function editItem(t, it) {
-  app.libSel[t.id] = it.id;
+  (app.libSel ||= {})[t.id] = it.id;
   app.libEdit = it.id;
   app.selection = [];
   app.emit('tab');
 }
 
 export function doneEditing() {
+  if (app.libEdit && app.libValues) delete app.libValues[app.libEdit];   // the model's own values may have changed: show them again
   app.libEdit = null;
   app.selection = [];
   app.emit('tab');
@@ -331,6 +332,9 @@ export async function instanceParams(as, inst) {
 export const isLibraryInstance = (inst) => !!tabById(inst.studio.split('@')[0])?.lib;
 export const libraryConfigLabel = (inst) => {
   const at = inst.studio.indexOf('@');
-  return at < 0 ? '' : Object.values(parseConfig(inst.studio.slice(at + 1))).join(' · ');
+  if (at < 0) return '';
+  const it = tabById(inst.studio.slice(0, at));
+  const cfg = parseConfig(inst.studio.slice(at + 1));
+  return it?.params?.length ? paramText(it, { ...itemDefaults(it), ...cfg }) : Object.values(cfg).join(' · ');   // in the panel's order, e.g. "M8 · 16 mm"
 };
 export { displayResult };

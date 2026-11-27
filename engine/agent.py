@@ -767,6 +767,26 @@ def parse_config(cfg):
     return out
 
 
+def library_values(item, sid):
+    """every parameter of a Library instance (the item's own values, then the instance's), numbers as numbers"""
+    feats = item.get("features", [])
+    std = next((f for f in feats if f.get("type") == "standard"), None)
+    var = {f.get("varName"): f.get("expr") for f in feats if f.get("type") == "variable"}
+    vals = {}
+    for q in item.get("params", []):
+        k = q["key"]
+        vals[k] = std[k] if std and k in std else var.get(k, q.get("default"))
+    vals.update(parse_config(sid.partition("@")[2]))
+
+    def num(v):
+        try:
+            x = float(v)
+            return int(x) if x == int(x) else x
+        except (TypeError, ValueError):
+            return v
+    return {k: num(v) for k, v in vals.items()}
+
+
 def config_id(values):
     return ";".join("%s=%s" % (k, values[k]) for k in sorted(values))
 
@@ -2133,7 +2153,7 @@ def t_getasm(host, a):
     for i in asm["instances"]:
         pl = matrix_placement(mats[i["id"]])
         src = studio_by_id(s.doc, i["studio"]) or {}
-        extra = {"library_item": src.get("name"), "parameters": parse_config(i["studio"].partition("@")[2])} if src.get("lib") else {}
+        extra = {"library_item": src.get("name"), "parameters": library_values(studio_by_id(s.doc, i["studio"].partition("@")[0]) or src, i["studio"])} if src.get("lib") else {}
         insts.append(dict({"id": i["id"], "name": i["name"], "part": i["part"], "part_studio": names.get(i["studio"]) if not src.get("lib") else None,
                       "fixed": bool(i.get("fixed")),
                       "position": pl["t"], "rotation_deg": pl["r"]}, **extra))
@@ -2192,7 +2212,8 @@ def t_addinst(host, a):
         s = Session(host, a)
     asm = find_asm(s, a.get("assembly"))
     p = s.find_part(a.get("part"))
-    count = sum(1 for i in asm["instances"] if i["part"] == p["id"] and i["studio"] == s.studio["id"]) + 1
+    base = s.studio["id"].partition("@")[0]   # every size of a Library item counts as the same model, like the UI
+    count = sum(1 for i in asm["instances"] if i["part"] == p["id"] and i["studio"].partition("@")[0] == base) + 1
     pos = a.get("position")
     if pos is None:
         mats = solve_assembly(asm)
@@ -2690,7 +2711,8 @@ def new_item(name, category, features, params):
 
 def item_summary(it):
     return {"name": it["name"], "id": it["id"], "category": it.get("category"),
-            "parameters": [{k: q[k] for k in ("key", "label", "type", "default", "options", "unit") if q.get(k) is not None} for q in it.get("params", [])]}
+            "parameters": [dict({k: q[k] for k in ("key", "label", "type", "options", "unit") if q.get(k) is not None},
+                                default=library_values(it, it["id"]).get(q["key"], q.get("default"))) for q in it.get("params", [])]}
 
 
 @tool("list_library", "Models in the document's Library tabs (screws, nuts, electronics...) with their parameters, and the "

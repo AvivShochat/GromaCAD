@@ -17,6 +17,11 @@ def _r(v, n=3):
     return round(float(v), n)
 
 
+def _vol_text(v):
+    """1000 -> '1000', 299.4 -> '299', 0.0123 -> '0.0123' (never '1e+03')."""
+    return "%.0f" % v if v >= 100 else "%.3g" % v
+
+
 def overlaps(items, budget=TIME_BUDGET):
     """items: [(id, name, shape)] -> [flag] for every pair that shares volume."""
     flags = []
@@ -43,7 +48,7 @@ def overlaps(items, budget=TIME_BUDGET):
             if vol > max(1e-3, 1e-6 * small):
                 cb = com.BoundBox
                 flags.append({"severity": "warning", "code": "overlap",
-                              "message": "%s and %s overlap by %.3g mm³ (%.1f%% of the smaller)" % (na, nb, vol, 100 * vol / small),
+                              "message": "%s and %s overlap by %s mm³ (%.1f%% of the smaller)" % (na, nb, _vol_text(vol), 100 * vol / small),
                               "a": ia, "b": ib, "a_name": na, "b_name": nb, "volume_mm3": _r(vol),
                               "region_min": [_r(cb.XMin), _r(cb.YMin), _r(cb.ZMin)], "region_max": [_r(cb.XMax), _r(cb.YMax), _r(cb.ZMax)],
                               "depth_mm": _r(min(cb.XLength, cb.YLength, cb.ZLength))})
