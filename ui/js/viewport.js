@@ -865,6 +865,7 @@ class Viewport {
   }
 
   fit(animate = true) {
+    if (!this.canvas.clientWidth || !this.canvas.clientHeight) return;   // hidden window: a fit now would set zoom to 0
     const box = new THREE.Box3();
     for (const g of [this.parts, this.sketches, this.asm, this.overlay]) if (g.children.length) box.expandByObject(g);
     if (box.isEmpty()) box.setFromCenterAndSize(new THREE.Vector3(), new THREE.Vector3(PLANE_SIZE, PLANE_SIZE, PLANE_SIZE));

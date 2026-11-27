@@ -2,10 +2,19 @@
 Assembly, broken or suspicious geometry. Every finding is a short flag:
 {"severity": "error"|"warning"|"info", "code": ..., "message": ..., plus the parts/instances involved}.
 Kept compact on purpose: an agent reads these instead of taking screenshots."""
+import json
+import os
+import queue
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
 import time
 
 MAX_PAIRS = 2500          # pairwise overlap tests per check (40-80 parts)
-TIME_BUDGET = 20.0        # seconds for the overlap tests
+TIME_BUDGET = 90.0        # seconds for the overlap tests (they run in parallel worker processes)
+WORKERS = max(1, min(8, (os.cpu_count() or 2) - 2))
 
 
 def _bb_overlap(a, b, tol=1e-6):
@@ -35,43 +44,201 @@ def overlap_mesh(com):
         return None
 
 
+def common_result(sa, sb):
+    """The overlap test for one pair: {"vol", "box": [6] or None, "mesh"}. Runs here or in overlap_worker.py.
+    Both shapes are first cut down to where their bounding boxes meet: any overlap is in there, and a wing loft
+    against a small servo goes from seconds to a few hundredths of a second."""
+    com = None
+    try:
+        import FreeCAD
+        import Part
+        box = sa.BoundBox.intersected(sb.BoundBox)
+        box.enlarge(0.01)
+        cut = Part.makeBox(box.XLength, box.YLength, box.ZLength, FreeCAD.Vector(box.XMin, box.YMin, box.ZMin))
+        ca, cb_ = sa.common(cut), sb.common(cut)
+        if not ca.Solids or not cb_.Solids:
+            return {"vol": 0.0, "box": None, "mesh": None}
+        com = ca.common(cb_)
+    except Exception:
+        com = None
+    if com is None:
+        com = sa.common(sb)
+    vol = com.Volume if com.Solids else 0.0
+    out = {"vol": vol, "box": None, "mesh": None}
+    if vol > 1e-3:
+        cb = com.BoundBox
+        out["box"] = [cb.XMin, cb.YMin, cb.ZMin, cb.XMax, cb.YMax, cb.ZMax]
+        out["mesh"] = overlap_mesh(com)
+    return out
+
+
+# ---- results of earlier checks, per pair of shapes. A shape is known by its size and place, so a re-check after
+# an edit only tests the pairs whose parts changed or moved.
+_PAIR_CACHE = {}
+_PAIR_CACHE_MAX = 20000
+
+
+def _fingerprint(s):
+    bb = s.BoundBox
+    return (round(s.Volume, 4), round(s.Area, 4), len(s.Faces), len(s.Edges),
+            round(bb.XMin, 4), round(bb.YMin, 4), round(bb.ZMin, 4), round(bb.XMax, 4), round(bb.YMax, 4), round(bb.ZMax, 4))
+
+
+def _cost(s):
+    """Rough cost of a shape in a boolean: freeform (loft, sweep, imported) faces are far slower than planes."""
+    try:
+        return sum(1 if f.Surface.TypeId in ("Part::GeomPlane", "Part::GeomCylinder") else 12 for f in s.Faces) or 1
+    except Exception:
+        return len(s.Faces) or 1
+
+
+# ---- worker processes: OpenCASCADE booleans hold the Python lock, so pairs run in separate FreeCAD Pythons.
+class _Worker:
+    def __init__(self):
+        env = dict(os.environ, STRATA_SYSPATH=json.dumps([p for p in sys.path if p]))
+        self.p = subprocess.Popen([sys.executable, "-u", os.path.join(os.path.dirname(os.path.abspath(__file__)), "overlap_worker.py")],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env,
+                                  creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), text=True, encoding="utf-8", bufsize=1)
+
+    def alive(self):
+        return self.p.poll() is None
+
+    def ask(self, job):
+        self.p.stdin.write(json.dumps(job) + "\n")
+        self.p.stdin.flush()
+        while True:
+            line = self.p.stdout.readline()
+            if not line:
+                raise RuntimeError("overlap worker stopped")
+            if line.startswith("@@"):
+                return json.loads(line[2:])
+
+    def kill(self):
+        try:
+            self.p.kill()
+        except Exception:
+            pass
+
+
+_POOL = []
+_POOL_LOCK = threading.Lock()
+
+
+def _run_parallel(shapes, jobs, deadline):
+    """shapes: {key: shape}; jobs: [(job id, key a, key b)] -> {job id: result}. Hands out no jobs after the deadline."""
+    results = {}
+    tmp = tempfile.mkdtemp(prefix="strata-overlap-")
+    try:
+        paths = {}
+        for k, s in shapes.items():
+            paths[k] = os.path.join(tmp, "%d.brep" % len(paths))
+            s.exportBrep(paths[k])
+        q = queue.Queue()
+        for j in jobs:
+            q.put(j)
+        with _POOL_LOCK:
+            _POOL[:] = [w for w in _POOL if w.alive()]
+            while len(_POOL) < min(WORKERS, len(jobs)):
+                _POOL.append(_Worker())
+            workers = _POOL[:min(WORKERS, len(jobs))]
+
+            def run(w):
+                try:
+                    w.ask({"reset": True})
+                    while time.time() < deadline:
+                        try:
+                            jid, ka, kb = q.get_nowait()
+                        except queue.Empty:
+                            break
+                        r = w.ask({"a": paths[ka], "b": paths[kb]})
+                        if "error" not in r:
+                            results[jid] = r
+                    w.ask({"reset": True})     # free the shapes
+                except Exception:
+                    w.kill()
+
+            threads = [threading.Thread(target=run, args=(w,), daemon=True) for w in workers]
+            for t in threads:
+                t.start()
+            for w, t in zip(workers, threads):
+                t.join(max(1.0, deadline - time.time()) + 30)
+                if t.is_alive():          # a pair that never finishes: stop that worker
+                    w.kill()
+                    t.join(5)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return results
+
+
 def overlaps(items, budget=TIME_BUDGET, meshes=None):
     """items: [(id, name, shape)] -> [flag] for every pair that shares volume.
     meshes: optional list; gets {"a", "b", "verts", "idx"} for each overlap (UI only, never in the flags)."""
     flags = []
-    t0 = time.time()
+    deadline = time.time() + budget
     solids = [(i, n, s, s.BoundBox) for i, n, s in items if s is not None and not s.isNull() and s.Solids]
-    pairs = 0
+    pairs = []
     skipped = False
     for x in range(len(solids)):
         for y in range(x + 1, len(solids)):
-            ia, na, sa, ba = solids[x]
-            ib, nb, sb, bb = solids[y]
-            if not _bb_overlap(ba, bb):
-                continue
-            pairs += 1
-            if pairs > MAX_PAIRS or time.time() - t0 > budget:
-                skipped = True
-                break
-            try:
-                com = sa.common(sb)
-                vol = com.Volume if com.Solids else 0.0
-            except Exception:
-                continue
-            small = min(sa.Volume, sb.Volume) or 1.0
-            if vol > max(1e-3, 1e-6 * small):
-                cb = com.BoundBox
-                flags.append({"severity": "warning", "code": "overlap",
-                              "message": "%s and %s overlap by %s mm³ (%.1f%% of the smaller)" % (na, nb, _vol_text(vol), 100 * vol / small),
-                              "a": ia, "b": ib, "a_name": na, "b_name": nb, "volume_mm3": _r(vol),
-                              "region_min": [_r(cb.XMin), _r(cb.YMin), _r(cb.ZMin)], "region_max": [_r(cb.XMax), _r(cb.YMax), _r(cb.ZMax)],
-                              "depth_mm": _r(min(cb.XLength, cb.YLength, cb.ZLength))})
-                if meshes is not None:
-                    m = overlap_mesh(com)
-                    if m:
-                        meshes.append(dict(m, a=ia, b=ib))
+            if _bb_overlap(solids[x][3], solids[y][3]):
+                if len(pairs) >= MAX_PAIRS:
+                    skipped = True
+                    break
+                pairs.append((x, y))
         if skipped:
             break
+    fps, vols = {}, {}
+    for x in {k for p in pairs for k in p}:
+        try:
+            fps[x], vols[x] = _fingerprint(solids[x][2]), solids[x][2].Volume
+        except Exception:
+            fps[x], vols[x] = None, 0.0
+    results, todo = {}, []
+    for x, y in pairs:
+        key = (fps[x], fps[y])
+        if fps[x] is not None and fps[y] is not None and key in _PAIR_CACHE:
+            results[(x, y)] = _PAIR_CACHE[key]
+        else:
+            todo.append((x, y))
+    if len(todo) >= 3 and WORKERS > 1:
+        try:
+            keys = {k for p in todo for k in p}
+            cost = {k: _cost(solids[k][2]) for k in keys}
+            todo.sort(key=lambda p: -cost[p[0]] * cost[p[1]])     # slowest pairs first, so none is left to run alone at the end
+            results.update(_run_parallel({k: solids[k][2] for k in keys}, [((x, y), x, y) for x, y in todo], deadline))
+            todo = [p for p in todo if p not in results]
+        except Exception:
+            pass     # no worker processes: test the pairs here instead
+    for x, y in todo:
+        if time.time() > deadline:
+            break
+        try:
+            results[(x, y)] = common_result(solids[x][2], solids[y][2])
+        except Exception:
+            results[(x, y)] = {"vol": 0.0, "box": None, "mesh": None, "failed": True}
+    if any(p not in results for p in pairs):
+        skipped = True
+    if len(_PAIR_CACHE) > _PAIR_CACHE_MAX:
+        _PAIR_CACHE.clear()
+    for x, y in pairs:
+        r = results.get((x, y))
+        if r is None or r.get("failed"):
+            continue
+        if fps[x] is not None and fps[y] is not None:
+            _PAIR_CACHE[(fps[x], fps[y])] = r
+        ia, na = solids[x][0], solids[x][1]
+        ib, nb = solids[y][0], solids[y][1]
+        vol = r["vol"]
+        small = min(vols[x], vols[y]) or 1.0
+        if vol > max(1e-3, 1e-6 * small) and r.get("box"):
+            b = r["box"]
+            flags.append({"severity": "warning", "code": "overlap",
+                          "message": "%s and %s overlap by %s mm³ (%.1f%% of the smaller)" % (na, nb, _vol_text(vol), 100 * vol / small),
+                          "a": ia, "b": ib, "a_name": na, "b_name": nb, "volume_mm3": _r(vol),
+                          "region_min": [_r(b[0]), _r(b[1]), _r(b[2])], "region_max": [_r(b[3]), _r(b[4]), _r(b[5])],
+                          "depth_mm": _r(min(b[3] - b[0], b[4] - b[1], b[5] - b[2]))})
+            if meshes is not None and r.get("mesh"):
+                meshes.append(dict(r["mesh"], a=ia, b=ib))
     if skipped:
         flags.append({"severity": "info", "code": "overlap_incomplete",
                       "message": "Too many parts to test every pair; overlap check stopped early"})

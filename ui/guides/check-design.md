@@ -14,3 +14,5 @@ The results open in a panel at the right of the model. Every overlap is drawn **
 - Esc or the X closes the panel and removes the red.
 
 Overlaps inside a Part Design are sometimes on purpose, for example just before a Boolean. In an assembly they almost always mean a part is in the wrong place, or a screw has no hole.
+
+The first check of a big assembly can take several seconds while every pair of touching parts is tested. Checking again is quick: only parts you changed are tested again.

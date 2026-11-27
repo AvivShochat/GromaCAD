@@ -24,6 +24,10 @@
   listed by part name with how much they share and how deep; hover one to light it up, click it to zoom
   there, select both parts and fade everything else (click again to see all). If you change the model the
   panel says so and offers "Check again". Esc or the X closes it. Agents still get the same check_design flags.
+- **Faster, complete overlap check.** Check design no longer gives up on big assemblies: each pair of parts is
+  tested only inside the box where they meet, several pairs run at once, and results are reused until a part
+  changes. A 71-part airframe went from 44 s (and only 2 of its 37 overlaps found before the time limit) to about
+  12 s for all 37, and about 2 s to check again. Agents get the same check_design flags, just sooner.
 
 - **Insert parts dialog is grouped.** In an assembly, Insert now lists each Part Design and Library
   as a collapsible group with its parts under it, and Part Designs that sit in a tab folder are grouped under that

@@ -716,12 +716,24 @@ def _mat(shape, m, col_major):
     return shape
 
 
+_CHECK_STUDIOS = {}   # feature list -> rebuilt Studio, so checking again (or checking several instances) skips the rebuild
+
+
+def _check_studio_run(features, rollback=None):
+    key = json.dumps([features, rollback], sort_keys=True)
+    st = _CHECK_STUDIOS.pop(key, None) or engine.Studio(features, rollback).run()
+    _CHECK_STUDIOS[key] = st
+    while len(_CHECK_STUDIOS) > 8:
+        _CHECK_STUDIOS.pop(next(iter(_CHECK_STUDIOS)))
+    return st
+
+
 def check_studio(features, rollback=None, part_names=None, feature_names=None, overlap=True, meshes=None):
     if MOCK:
         return [{"severity": "info", "code": "mock", "message": "Design checks need the FreeCAD engine"}]
     import analysis
     with ENGINE_LOCK:
-        st = engine.Studio(features, rollback).run()
+        st = _check_studio_run(features, rollback)
         flags = analysis.check_studio(st, part_names, overlap, meshes)
     fn = feature_names or {}
     for f in flags:
@@ -741,7 +753,7 @@ def check_bodies(bodies, col_major=True, meshes=None):
         for b in bodies:
             key = json.dumps(b.get("features", []), sort_keys=True)
             if key not in cache:
-                cache[key] = engine.Studio(b.get("features", [])).run()
+                cache[key] = _check_studio_run(b.get("features", []))
             sh = cache[key].parts.get(b.get("part"))
             if sh is None:
                 continue
