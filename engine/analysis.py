@@ -22,8 +22,22 @@ def _vol_text(v):
     return "%.0f" % v if v >= 100 else "%.3g" % v
 
 
-def overlaps(items, budget=TIME_BUDGET):
-    """items: [(id, name, shape)] -> [flag] for every pair that shares volume."""
+def overlap_mesh(com):
+    """The shared volume of two parts as a small triangle mesh, for drawing it red in the viewport."""
+    try:
+        bb = com.BoundBox
+        tol = max(0.005, bb.DiagonalLength / 250.0)
+        pts, tris = com.tessellate(tol)
+        if len(tris) > 60000:
+            pts, tris = com.tessellate(tol * 4)
+        return {"verts": [_r(c, 4) for p in pts for c in (p.x, p.y, p.z)], "idx": [i for t in tris for i in t]}
+    except Exception:
+        return None
+
+
+def overlaps(items, budget=TIME_BUDGET, meshes=None):
+    """items: [(id, name, shape)] -> [flag] for every pair that shares volume.
+    meshes: optional list; gets {"a", "b", "verts", "idx"} for each overlap (UI only, never in the flags)."""
     flags = []
     t0 = time.time()
     solids = [(i, n, s, s.BoundBox) for i, n, s in items if s is not None and not s.isNull() and s.Solids]
@@ -52,6 +66,10 @@ def overlaps(items, budget=TIME_BUDGET):
                               "a": ia, "b": ib, "a_name": na, "b_name": nb, "volume_mm3": _r(vol),
                               "region_min": [_r(cb.XMin), _r(cb.YMin), _r(cb.ZMin)], "region_max": [_r(cb.XMax), _r(cb.YMax), _r(cb.ZMax)],
                               "depth_mm": _r(min(cb.XLength, cb.YLength, cb.ZLength))})
+                if meshes is not None:
+                    m = overlap_mesh(com)
+                    if m:
+                        meshes.append(dict(m, a=ia, b=ib))
         if skipped:
             break
     if skipped:
@@ -88,7 +106,7 @@ def shape_flags(pid, name, sh):
     return out
 
 
-def check_studio(studio, part_names=None, overlap=True):
+def check_studio(studio, part_names=None, overlap=True, meshes=None):
     """studio: a regen.Studio that has run."""
     part_names = part_names or {}
     name = lambda pid: part_names.get(pid) or studio.part_default_names.get(pid, pid)
@@ -105,13 +123,13 @@ def check_studio(studio, part_names=None, overlap=True):
         flags += shape_flags(pid, name(pid), sh)
         items.append((pid, name(pid), sh))
     if overlap:
-        flags += overlaps(items)
+        flags += overlaps(items, meshes=meshes)
     return flags
 
 
-def check_bodies(bodies):
+def check_bodies(bodies, meshes=None):
     """bodies: [(instance id, name, world shape)] -> overlap flags between instances."""
-    return overlaps(bodies)
+    return overlaps(bodies, meshes=meshes)
 
 
 def summary(flags):

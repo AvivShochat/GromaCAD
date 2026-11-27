@@ -710,13 +710,13 @@ def _mat(shape, m, col_major):
     return shape
 
 
-def check_studio(features, rollback=None, part_names=None, feature_names=None, overlap=True):
+def check_studio(features, rollback=None, part_names=None, feature_names=None, overlap=True, meshes=None):
     if MOCK:
         return [{"severity": "info", "code": "mock", "message": "Design checks need the FreeCAD engine"}]
     import analysis
     with ENGINE_LOCK:
         st = engine.Studio(features, rollback).run()
-        flags = analysis.check_studio(st, part_names, overlap)
+        flags = analysis.check_studio(st, part_names, overlap, meshes)
     fn = feature_names or {}
     for f in flags:
         if f.get("feature") in fn:
@@ -725,7 +725,7 @@ def check_studio(features, rollback=None, part_names=None, feature_names=None, o
     return flags
 
 
-def check_bodies(bodies, col_major=True):
+def check_bodies(bodies, col_major=True, meshes=None):
     """bodies: [{id, name, features, part, matrix}] -> overlap flags between them"""
     if MOCK:
         return [{"severity": "info", "code": "mock", "message": "Design checks need the FreeCAD engine"}]
@@ -742,7 +742,7 @@ def check_bodies(bodies, col_major=True):
             if b.get("matrix"):
                 sh = _mat(sh, b["matrix"], col_major)
             items.append((b.get("id"), b.get("name") or b.get("id"), sh))
-        return analysis.check_bodies(items)
+        return analysis.check_bodies(items, meshes)
 
 
 def open_in_slicer(req):
@@ -1003,11 +1003,15 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/check":
                 req = self.read_json()
                 import analysis
+                meshes = [] if req.get("meshes") else None   # the window draws overlap volumes; agents only get flags
                 if req.get("bodies") is not None:
-                    flags = check_bodies(req["bodies"], True)
+                    flags = check_bodies(req["bodies"], True, meshes)
                 else:
-                    flags = check_studio(req.get("features", []), req.get("rollback"), req.get("partNames"), req.get("featureNames"))
-                return self.send_json({"flags": flags, "summary": analysis.summary(flags)})
+                    flags = check_studio(req.get("features", []), req.get("rollback"), req.get("partNames"), req.get("featureNames"), meshes=meshes)
+                out = {"flags": flags, "summary": analysis.summary(flags)}
+                if meshes is not None:
+                    out["overlaps"] = meshes
+                return self.send_json(out)
             if u.path == "/api/standards":
                 import standards
                 return self.send_json({"catalog": standards.catalog()})

@@ -443,9 +443,26 @@ body.rebuilding #viewport::after { content: ""; position: absolute; left: 0; rig
 #sectionChip a:hover { text-decoration: underline; }
 .section-dialog .seg { margin: 6px 0 2px; }
 
-/* Check design */
-.check-list { display: flex; flex-direction: column; gap: 2px; max-height: 60vh; overflow: auto; min-width: 380px; }
-.check-row { display: flex; gap: 8px; align-items: flex-start; padding: 6px 8px; border-radius: 4px; cursor: pointer; font-size: 12.5px; line-height: 1.35; }
+/* Check design: panel at the right of the viewport, under the view cube; overlaps drawn red in the model */
+.check-panel { position: absolute; right: 8px; top: 128px; width: 320px; z-index: 5; display: flex; flex-direction: column; max-height: calc(100% - 140px); }
+.check-panel .fd-head { cursor: default; }
+.check-panel .fd-btn.again { font-size: 16px; color: var(--text-dim); }
+.check-panel .fd-body { padding: 4px 4px 6px; overflow: hidden; min-height: 0; }
+.check-list { display: flex; flex-direction: column; gap: 1px; overflow: auto; min-height: 0; }
+.check-group { display: flex; justify-content: space-between; align-items: baseline; padding: 6px 8px 3px; font-size: 11px; font-weight: 600;
+  color: var(--text-dim); text-transform: uppercase; letter-spacing: .03em; }
+.check-hint { font-weight: 400; text-transform: none; letter-spacing: 0; color: #c0392b; }
+.check-row { display: flex; gap: 8px; align-items: flex-start; padding: 6px 8px; border-radius: 3px; cursor: pointer; font-size: 12.5px; line-height: 1.35; }
 .check-row:hover { background: var(--bg-hover); }
+.check-row.on { background: var(--accent-soft); box-shadow: inset 2px 0 0 #e0362c; }
 .check-row .sev { flex: none; width: 16px; text-align: center; }
 .check-row.error { color: var(--error); }
+.check-row .swatch { flex: none; width: 12px; height: 12px; margin-top: 3px; border-radius: 2px; background: rgba(224, 54, 44, .75); border: 1px solid #a3140c; }
+.check-row .what { min-width: 0; }
+.check-row .pair b { font-weight: 600; }
+.check-row .pair .amp { color: var(--text-dim); }
+.check-row .meta { color: var(--text-dim); font-size: 11.5px; }
+.check-ok { display: flex; gap: 8px; padding: 8px; font-size: 12.5px; color: var(--text-dim); }
+.check-ok .sev { color: var(--ok); font-weight: 700; }
+.check-stale { margin: 2px 4px 4px; padding: 5px 8px; border-radius: 2px; background: #fff6dd; color: #7a5b00; font-size: 11.5px; }
+.check-stale a { color: var(--accent, #2f6fd6); cursor: pointer; text-decoration: underline; }

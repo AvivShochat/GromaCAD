@@ -9,6 +9,12 @@
 - **For AI agents:** screenshot takes `section` ({plane: "Front", offset: 10, flip: true}, a plane
   feature's name, or {origin, normal}) to render a cut view without changing what the user sees.
 
+- **See overlaps in the model.** Check design now opens a panel beside the model instead of a pop-up, and
+  every place where two parts overlap is drawn as a red volume you can see through the parts. Overlaps are
+  listed by part name with how much they share and how deep; hover one to light it up, click it to zoom
+  there, select both parts and fade everything else (click again to see all). If you change the model the
+  panel says so and offers "Check again". Esc or the X closes it. Agents still get the same check_design flags.
+
 ## v0.26.1 — 2026-11-27
 Fixes found while testing the Library and Check design by hand.
 - **Open in Library** from an assembly instance's menu did nothing until the Library tab had been opened once.
