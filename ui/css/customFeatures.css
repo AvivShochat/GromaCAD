@@ -1,0 +1,28 @@
+/* Custom Features tab: Groma Script editor */
+.gs-editor { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--bg); }
+.gs-scroll { flex: 1; display: flex; overflow: auto; font: 13px/20px ui-monospace, "Cascadia Code", Consolas, monospace; }
+.gs-gutter { flex: none; padding: 10px 8px 40px 12px; text-align: right; color: var(--text-faint); background: var(--bg-chrome);
+  border-right: 1px solid var(--border-soft); user-select: none; min-width: 3.5em; position: sticky; left: 0; z-index: 1; }
+.gs-gutter .err { color: var(--error); font-weight: 600; background: var(--error-soft); }
+.gs-code { position: relative; flex: 1; min-width: max-content; }
+.gs-hl, .gs-input { margin: 0; padding: 10px 14px 40px; font: inherit; white-space: pre; tab-size: 4; border: 0; }
+.gs-hl { color: var(--text); pointer-events: none; }
+.gs-input { position: absolute; inset: 0; width: 100%; height: 100%; resize: none; outline: none; overflow: hidden;
+  background: transparent; color: transparent; caret-color: var(--text); }
+.gs-input::selection { background: var(--accent-soft); color: transparent; }
+.gs-editor.readonly .gs-input { caret-color: transparent; }
+.gs-status { flex: none; padding: 6px 14px; font-size: 12px; border-top: 1px solid var(--border-soft); white-space: pre-wrap;
+  max-height: 30%; overflow: auto; color: var(--text-dim); background: var(--bg-chrome); }
+.gs-status.bad { color: var(--error); background: var(--error-soft); }
+.gs-status.good { color: #2e7d4f; }
+.gs-kw { color: #8a3fb8; font-weight: 600; }
+.gs-type { color: #2f6fd6; }
+.gs-str { color: #a8591c; }
+.gs-num { color: #11807a; }
+.gs-unit { color: #11807a; font-style: italic; }
+.gs-com { color: var(--text-faint); font-style: italic; }
+.gs-const { color: #b8326e; }
+.gs-fn { color: #2259b3; }
+.gs-op { color: var(--text-dim); }
+.gs-lock { position: absolute; top: 8px; right: 14px; z-index: 2; display: flex; gap: 8px; align-items: center;
+  font-size: 12px; color: var(--text-dim); background: var(--bg-chrome); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; }

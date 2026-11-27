@@ -1448,6 +1448,30 @@ class Studio:
         if cols and len(cols) == len(shape.Faces):
             set_face_colours(shape, cols)
 
+    def f_custom(self, f):
+        """a custom feature written in Groma Script (engine/featlang.py); the UI sends its code along"""
+        import featlang
+        snap = self.snapshot()
+        try:
+            out = featlang.run_feature(self, f)
+        except featlang.ScriptError as e:
+            self.restore(snap)
+            self._custom_log(f, getattr(e, "ctx", None))
+            raise FeatureError("%s: %s" % (f.get("fn") or "Custom feature", e))
+        except featlang.FeatureFailed as e:
+            self.restore(snap)
+            self._custom_log(f, e.ctx)
+            raise FeatureError(("Line %d: %s" % (e.line, e.msg)) if e.line else e.msg)
+        self._custom_log(f, None, out)
+        if out["warnings"]:
+            self.notes[f["id"]] = "; ".join(out["warnings"])
+
+    def _custom_log(self, f, ctx, out=None):
+        if not hasattr(self, "custom_logs"):
+            self.custom_logs = {}
+        log = out["log"] if out else (ctx.log if ctx else [])
+        self.custom_logs[f["id"]] = list(log)
+
     def f_import(self, f):
         import os
         name = f.get("file")
@@ -1701,7 +1725,7 @@ def regenerate(features, rollback=None, detail="fine"):
     planes = []
     for pid, (o, x, y, n) in st.datums.items():
         planes.append({"id": pid, "frame": {"o": arr(o), "x": arr(x, 6), "y": arr(y, 6), "n": arr(n, 6)}})
-    return {"parts": parts, "sketches": sketches, "planes": planes, "errors": st.errors, "notes": st.notes,
+    return {"parts": parts, "sketches": sketches, "planes": planes, "errors": st.errors, "notes": st.notes, "logs": getattr(st, "custom_logs", {}),
             "timings": st.timings, "reused": st.reused, "detail": detail, "buildTime": round(t1 - t0, 3), "totalTime": round(_time.time() - t0, 3)}
 
 

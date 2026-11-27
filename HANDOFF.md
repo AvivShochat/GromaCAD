@@ -6,14 +6,14 @@ CLAUDE.md is loaded automatically; this file is the longer briefing.
 
 ## >>> Current state 2026-11-27 (read this first) <<<
 
-Last release: v0.25 (commit 2425a77). v0.21–v0.25 added: 3D model import (STEP/IGES/STL/OBJ/BREP,
+Last release: v0.26 (commit 22f6995, engine restarted 2026-11-27). v0.21–v0.25 added: 3D model import (STEP/IGES/STL/OBJ/BREP,
 `import_model` tool incl. `url` downloads, bodies auto/one/separate), tab folders, scrollable tab
 bar, STEP colours (custom STYLED_ITEM parser in regen.step_colours; FreeCAD headless loses them),
 merged drawing for big parts (>400 faces → one mesh + face/edge proxies in ui/js/viewport.js).
 
-### v0.26 — written, synced, NOT committed, main engine NOT restarted
+### v0.26 — committed and live; UI not yet tested by hand
 User asks: (1) "Library" tab type for standard parts (screws, nuts, washers, electronics) with
-parametric options; (2) intersection flags in Part Studios/assemblies + other analysis for LLMs.
+parametric options; (2) intersection flags in Part Designs/assemblies + other analysis for LLMs.
 New files: engine/standards.py (15 kinds, ISO tables M2–M12, `build(f)`), engine/analysis.py
 (overlaps via bbox prefilter + common volume, shape_flags), ui/js/library.js, ui/js/checks.js,
 ui/guides/library.md, ui/guides/check-design.md. Modified: regen.py (f_standard), server.py
@@ -26,13 +26,11 @@ app.css, docs/llms-guide.md, docs/llms-full.txt (61 tools).
 Verified at agent level on a dev engine: all 15 kinds build, 63 size variants insert, overlap
 flags (e.g. 500 mm³) and touching detection work, check_design on assembly ≈36 ms.
 
-### To finish v0.26
-1. UI test with doc `documents/LibTest2.json`: library tab renders, catalogue "+" menu, param
-   panel previews another size, Edit model / Done, Insert dialog lists library items, instance
-   "Change parameters…", Check design button (Part Studio + assembly), FEATURES.standard dialog.
-   Fix bugs found.
-2. Move documents/LibTest.json and LibTest2.json to `_to_delete/`.
-3. CHANGELOG.md v0.26 entry; commit (end message with Co-Authored-By line); restart the engine.
+### Next step
+UI-test v0.26 (create a new test doc, move it to `_to_delete/` afterwards): library tab renders,
+catalogue "+" menu, param panel previews another size, Edit model / Done, Insert dialog lists
+library items, instance "Change parameters…", Check design button (Part Design + assembly),
+FEATURES.standard dialog. Fix bugs, release as v0.26.1 (CHANGELOG + commit + engine restart).
 
 ### Aviv's standing rules
 - Restart the engine every time you change something (engine code changes need a restart).
@@ -46,17 +44,17 @@ flags (e.g. 500 mm³) and touching detection work, check_design on assembly ≈3
 ### Known issue reported by the user
 "Another chat can't import models": Claude Desktop caches an MCP server's tool list at startup,
 so old sessions lack import_model. Fix for the user: fully quit + reopen Claude Desktop. v0.26
-adds list_changed notifications and list_tools/call_tool so this shouldn't recur.
+added list_changed notifications and list_tools/call_tool so this shouldn't recur.
 
 ### Open ideas offered to the user, not yet answered
 GitHub releases + auto-update; OpenMPI multi-core sims; desktop packaging; renaming the app.
 
 ## What Strata is
 
-A free, local CAD app whose interface and workflow copy modern CAD (Part Studios, feature list with
-rollback bar, constraint sketcher, floating feature dialogs, assemblies with mates, modern CAD mouse
-and shortcuts), running on FreeCAD's geometry kernel. Built for Aviv, who knows modern CAD well.
-Goal: an modern CAD user should feel at home immediately. "FreeCAD disguised as modern CAD" is a failure.
+A free, local parametric CAD app (Part Designs, feature list with rollback bar, constraint sketcher,
+floating feature dialogs, assemblies with mates, right-drag rotate / middle-drag pan), running on
+FreeCAD's geometry kernel. Goal: anyone who knows a modern parametric CAD tool feels at home quickly,
+without it feeling like FreeCAD reskinned. All text, icons and artwork are our own.
 
 ## State on 2026-11-23
 
@@ -75,7 +73,7 @@ derived parts. All verified on real FreeCAD 1.1.4.
 
 v0.8 (2026-11-23) added the AI agent API (engine/agent.py, MCP at /mcp, mcp/strata_mcp.py stdio
 bridge, live sync into the window, docs/llms*.txt, docs/AGENT_API.md). Verified on real FreeCAD 1.1.4.
-When adding a Part Studio feature, also add an agent tool for it in engine/agent.py and rerun
+When adding a Part Design feature, also add an agent tool for it in engine/agent.py and rerun
 `python scripts/gen_llms.py`.
 
 v0.12 (2026-11-23): sim.build_bodies (assembly bodies with matrices, per-part materials) + generalFuse pieces labelled per body/wall/core, write_inp_groups/post_groups; fluid_case FLUID_DEFAULTS expert keys and MRF rotor; fluid() retries in WSL on FoamBlocked; viewport.pick tiers include skline/skcurve.
@@ -137,15 +135,15 @@ Files created on the PC itself are fine. If a launcher is blocked: file Properti
 | engine/mock_engine.py | Stand-in engine for UI work without FreeCAD |
 | ui/js/state.js | Document model, undo/redo, regen calls, autosave |
 | ui/js/main.js | Wiring: toolbar actions, picking, context menus, tabs, versions, measure |
-| ui/js/viewport.js | three.js scene, modern CAD mouse navigation, picking, highlight, drag arrows |
-| ui/js/dialogs.js | Feature dialog framework + every Part Studio feature's dialog |
+| ui/js/viewport.js | three.js scene, mouse navigation, picking, highlight, drag arrows |
+| ui/js/dialogs.js | Feature dialog framework + every Part Design feature's dialog |
 | ui/js/sketch.js | Sketch mode: tools, snapping/inference, drag, dimensions, glyphs |
 | ui/js/solver.js | 2D constraint solver + DOF analysis + conversion to engine curves |
 | ui/js/assembly.js | Mate connectors, mates, assembly solve, instance dragging |
 | ui/js/featurePanel.js | Left panel: feature list, rollback bar, parts, instances, mates |
 | ui/js/toolbar.js, shortcuts.js, icons.js, viewcube.js, actions.js, util.js | as named |
 
-## Adding a Part Studio feature (the usual loop)
+## Adding a Part Design feature (the usual loop)
 
 1. engine/regen.py: add `def f_<type>(self, f)`; raise `FeatureError("…")` for user-facing
    problems; use `self.resolve_face/resolve_edges/resolve_parts/resolve_direction/resolve_frame`.
@@ -165,5 +163,5 @@ an entry at the top of the page's versions.json (version, date, url, size, chang
 
 ## Conventions
 
-See CLAUDE.md (units mm, Z-up, modern CAD plane conventions, geometric references, no bundler,
-original icons only — never modern CAD's artwork or name).
+See CLAUDE.md (units mm, Z-up, plane conventions, geometric references, no bundler,
+original icons and text only — never another CAD vendor's artwork, wording or name).
