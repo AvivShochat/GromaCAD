@@ -463,6 +463,9 @@ class Session:
         for t in studios:
             if want in (t["id"], t["name"]):
                 return t
+        lib = studio_by_id(self.doc, want) or library_item(self.doc, want)
+        if lib is not None:
+            return lib
         raise AgentError("Part Studio %r not found. Available: %s" % (want, ", ".join(t["name"] for t in studios)))
 
     # -- variables
@@ -725,7 +728,84 @@ class Session:
         bad = [{"feature": f["name"], "error": errs[f["id"]]} for f in self.studio["features"] if f["id"] in errs]
         if bad:
             out["feature_errors"] = bad
+        # after an edit: flag new overlaps / non-solids right away, so no screenshot or extra call is needed
+        if feature and 1 < len(res["parts"]) <= 25 and hasattr(self.host, "check_studio"):
+            try:
+                pn = {p["id"]: self.part_name(p["id"]) for p in res["parts"]}
+                fl = [f for f in self.host.check_studio(self.studio["features"], self.studio.get("rollback"), pn, None)
+                      if f["code"] in ("overlap", "not_solid", "invalid")]
+                if fl:
+                    out["flags"] = [f["message"] for f in fl]
+            except Exception:
+                pass
         return out
+
+
+# ---------------------------------------------------------------- Library tabs
+# A Library tab holds models ("items"), each a small Part Studio of its own with parameters. An assembly
+# instance of a configured item uses the studio id "<item id>@size=M3;length=12".
+def library_items(doc):
+    for t in doc.get("tabs", []):
+        if t.get("type") == "library":
+            for it in t.get("items", []):
+                yield t, it
+
+
+def library_item(doc, sel):
+    for t, it in library_items(doc):
+        if sel in (it["id"], it.get("name")):
+            return it
+    return None
+
+
+def parse_config(cfg):
+    out = {}
+    for part in (cfg or "").split(";"):
+        if "=" in part:
+            k, v = part.split("=", 1)
+            out[k] = v
+    return out
+
+
+def config_id(values):
+    return ";".join("%s=%s" % (k, values[k]) for k in sorted(values))
+
+
+def configure(features, values):
+    """the item's features with parameter values applied: a Variable named like a parameter takes its value,
+    and so does any feature field with the parameter's name (standard parts)"""
+    out = []
+    for f in features:
+        g = dict(f)
+        if g.get("type") == "variable" and g.get("varName") in values:
+            g["expr"] = str(values[g["varName"]])
+        elif g.get("type") == "standard":
+            for k, v in values.items():
+                if k in g and k not in ("id", "type", "name", "kind"):
+                    try:
+                        g[k] = float(v) if isinstance(g[k], (int, float)) else v
+                    except ValueError:
+                        g[k] = v
+        out.append(g)
+    return out
+
+
+def studio_by_id(doc, sid):
+    """a Part Studio tab, a Library item, or a configured Library item ('<item>@k=v;...')"""
+    if sid is None:
+        return None
+    t = next((x for x in doc.get("tabs", []) if x["id"] == sid), None)
+    if t is not None:
+        return t
+    base, _, cfg = str(sid).partition("@")
+    it = next((i for _, i in library_items(doc) if i["id"] == base), None)
+    if it is None:
+        return None
+    if not cfg:
+        return it
+    v = dict(it)
+    v.update(id=sid, features=configure(it.get("features", []), parse_config(cfg)), virtual=True)
+    return v
 
 
 # ======================================================================== tools
@@ -1795,15 +1875,17 @@ def find_tab(s, sel, typ=None):
     raise AgentError("Tab %r not found. Tabs: %s" % (sel, ", ".join(t["name"] for t in s.doc["tabs"])))
 
 
-@tool("create_tab", "Add a Part Studio or Assembly tab (simulations: create_simulation). folder: put it in this tab folder "
+@tool("create_tab", "Add a Part Studio, Assembly or Library tab (simulations: create_simulation). folder: put it in this tab folder "
       "(created if needed).",
-      {"type": {"type": "string", "enum": ["part_studio", "assembly"]}, "name": {"type": "string"}, "folder": {"type": "string"}}, ["type"])
+      {"type": {"type": "string", "enum": ["part_studio", "assembly", "library"]}, "name": {"type": "string"}, "folder": {"type": "string"}}, ["type"])
 def t_newtab(host, a):
     s = Session(host, a)
     if a["type"] == "part_studio":
         n = sum(1 for t in s.doc["tabs"] if t["type"] == "partStudio") + 1
         t = {"id": uid("T"), "type": "partStudio", "name": a.get("name") or "Part Studio %d" % n, "features": [], "rollback": None,
              "partNames": {}, "partColors": {}, "hidden": {}}
+    elif a["type"] == "library":
+        t = {"id": uid("T"), "type": "library", "name": a.get("name") or "Library", "items": []}
     else:
         n = sum(1 for t in s.doc["tabs"] if t["type"] == "assembly") + 1
         t = {"id": uid("T"), "type": "assembly", "name": a.get("name") or "Assembly %d" % n, "instances": [], "mates": []}
@@ -2040,7 +2122,8 @@ def find_inst(asm, sel):
 ASM = {"type": "string", "description": "Assembly tab name or id. Default: the active one, else the first."}
 
 
-@tool("get_assembly", "Instances (part, studio, solved world position/rotation, fixed), mates and their values.", {"assembly": ASM})
+@tool("get_assembly", "Instances (part, studio, solved world position/rotation, fixed), mates and their values, and flags for "
+      "interfering instances or mate mistakes.", {"assembly": ASM})
 def t_getasm(host, a):
     s = Session(host, a)
     asm = find_asm(s, a.get("assembly"))
@@ -2049,25 +2132,64 @@ def t_getasm(host, a):
     insts = []
     for i in asm["instances"]:
         pl = matrix_placement(mats[i["id"]])
-        insts.append({"id": i["id"], "name": i["name"], "part": i["part"], "part_studio": names.get(i["studio"]), "fixed": bool(i.get("fixed")),
-                      "position": pl["t"], "rotation_deg": pl["r"]})
+        src = studio_by_id(s.doc, i["studio"]) or {}
+        extra = {"library_item": src.get("name"), "parameters": parse_config(i["studio"].partition("@")[2])} if src.get("lib") else {}
+        insts.append(dict({"id": i["id"], "name": i["name"], "part": i["part"], "part_studio": names.get(i["studio"]) if not src.get("lib") else None,
+                      "fixed": bool(i.get("fixed")),
+                      "position": pl["t"], "rotation_deg": pl["r"]}, **extra))
     mates = [{"id": m["id"], "name": m.get("name"), "type": m["type"], "value": m.get("value"), "flip": bool(m.get("flip")),
               "quarter_turns": m.get("rot", 0), "suppressed": bool(m.get("suppressed")),
               "first": {"instance": next((i["name"] for i in asm["instances"] if i["id"] == m["a"]["inst"]), None), "connector": m["a"].get("label")},
               "second": {"instance": next((i["name"] for i in asm["instances"] if i["id"] == m["b"]["inst"]), None), "connector": m["b"].get("label")}}
              for m in asm.get("mates", [])]
-    return {"assembly": asm["name"], "instances": insts, "mates": mates}
+    out = {"assembly": asm["name"], "instances": insts, "mates": mates}
+    fl = quick_asm_flags(host, s, asm)
+    if fl:
+        out["flags"] = fl
+    return out
 
 
-@tool("add_instance", "Insert a part into an assembly. Part coordinates are those of its Part Studio. The first instance is fixed. "
+def quick_asm_flags(host, s, asm):
+    """problems worth telling an agent at once: interference and mate/fix mistakes (not the 'info' ones)"""
+    try:
+        fl = [f for f in asm_flags(s, asm) if f["severity"] != "info"]
+        if 1 < len(asm["instances"]) <= 20 and hasattr(host, "check_bodies"):
+            fl += [f for f in host.check_bodies(asm_bodies(s, asm)) if f["code"] == "overlap"]
+        return [f["message"] for f in fl]
+    except Exception:
+        return []
+
+
+@tool("add_instance", "Insert a part into an assembly, or a Library model (screw, nut, ESP32...) with library_item + parameters. "
+      "Part coordinates are those of its Part Studio. The first instance is fixed. "
       "Fix only one part per assembly: never set fixed on a second part; attach the others with mates instead.",
       {"assembly": ASM, "part": PART, "part_studio": {"type": "string", "description": "Studio that holds the part (default: active)"},
        "position": {"type": "array", "items": {"type": "number"}, "description": "[x,y,z] mm (default: placed beside the others)"},
        "rotation": {"type": "array", "items": {"type": "number"}, "description": "[rx,ry,rz] degrees, applied X then Y then Z"},
        "fixed": {"type": "boolean", "description": "Only for the one part that anchors the assembly (the first is fixed already). Never fix more than one part."},
-       "name": {"type": "string"}}, ["part"])
+       "library_item": {"type": "string", "description": "Insert a model from a Library tab instead of a Part Studio part (name or id)"},
+       "parameters": {"type": "object", "description": "With library_item: parameter values, e.g. {\"size\": \"M3\", \"length\": 12}"},
+       "name": {"type": "string"}}, [])
 def t_addinst(host, a):
-    s = Session(host, a)
+    if a.get("library_item"):
+        s = Session(host, dict(a, part_studio=None))
+        it = library_item(s.doc, a["library_item"])
+        if it is None:
+            names = [i["name"] for _, i in library_items(s.doc)]
+            raise AgentError("Library item %r not found. Items: %s" % (a["library_item"], ", ".join(names) or "none (create_library_item)"))
+        vals = {k: str(v) for k, v in (a.get("parameters") or {}).items()}
+        bad = [k for k in vals if k not in {q["key"] for q in it.get("params", [])}]
+        if bad:
+            raise AgentError("Unknown parameter(s) %s. Parameters of %s: %s" % (", ".join(bad), it["name"], json.dumps(it.get("params", []))))
+        s.studio = studio_by_id(s.doc, it["id"] + ("@" + config_id(vals) if vals else ""))
+        s._res = None
+        res = s.result()
+        if res.get("errors"):
+            raise AgentError("%s with %s fails: %s" % (it["name"], vals, "; ".join(res["errors"].values())))
+        if a.get("part") is None:
+            a = dict(a, part=0)
+    else:
+        s = Session(host, a)
     asm = find_asm(s, a.get("assembly"))
     p = s.find_part(a.get("part"))
     count = sum(1 for i in asm["instances"] if i["part"] == p["id"] and i["studio"] == s.studio["id"]) + 1
@@ -2076,7 +2198,7 @@ def t_addinst(host, a):
         mats = solve_assembly(asm)
         right = -1e18
         for i in asm["instances"]:
-            st = next((t for t in s.doc["tabs"] if t["id"] == i["studio"]), None)
+            st = studio_by_id(s.doc, i["studio"])
             if st is None:
                 continue
             res = host.regen(st["features"], st.get("rollback"))
@@ -2091,7 +2213,11 @@ def t_addinst(host, a):
         inst["fixed"] = True
     asm["instances"].append(inst)
     s.save()
-    return {"assembly": asm["name"], "instance": inst["name"], "id": inst["id"]}
+    out = {"assembly": asm["name"], "instance": inst["name"], "id": inst["id"]}
+    fl = quick_asm_flags(host, s, asm)
+    if fl:
+        out["flags"] = fl
+    return out
 
 
 @tool("transform_instance", "Move/rotate an instance (absolute placement), or fix/unfree it. Mated instances follow their mates instead.",
@@ -2123,7 +2249,7 @@ def connector_for(host, s, asm, spec):
     if not isinstance(spec, dict) or not spec.get("instance"):
         raise AgentError("A mate connector is {'instance': name, 'face': selector} or {'instance': name, 'edge': selector}")
     inst = find_inst(asm, spec["instance"])
-    st = next((t for t in s.doc["tabs"] if t["id"] == inst["studio"]), None)
+    st = studio_by_id(s.doc, inst["studio"])
     if st is None:
         raise AgentError("The instance's Part Studio no longer exists")
     ps = Session(host, {"document": s.doc_name, "part_studio": st["id"]})
@@ -2218,7 +2344,7 @@ def t_slicer(host, a):
         asm = find_asm(s, a.get("assembly"))
         mats = solve_assembly(asm)
         for i in asm["instances"]:
-            st = next((t for t in s.doc["tabs"] if t["id"] == i["studio"]), None)
+            st = studio_by_id(s.doc, i["studio"])
             if st is None:
                 continue
             M = mats[i["id"]]
@@ -2244,7 +2370,7 @@ def sim_req(s, t):
         for i in asm["instances"]:
             if i.get("hidden") or (t.get("parts") and i["id"] not in t["parts"]):
                 continue
-            st = next((x for x in s.doc["tabs"] if x["id"] == i["studio"]), None)
+            st = studio_by_id(s.doc, i["studio"])
             if st is None:
                 continue
             M = mats[i["id"]]
@@ -2539,6 +2665,233 @@ def t_simres(host, a):
 @tool("list_materials", "Materials, infill patterns and fluids the simulator knows (strengths, stiffness, density).", {})
 def t_materials(host, a):
     return host.sim_catalog()
+
+
+# ---------------------------------------------------------------- Library tabs (tools)
+LIB = {"type": "string", "description": "Library tab name or id. Default: the first Library tab (created if there is none)."}
+
+
+def find_library(s, sel, create=True):
+    libs = [t for t in s.doc["tabs"] if t["type"] == "library"]
+    for t in libs:
+        if sel in (None, "", t["id"], t["name"]):
+            return t
+    if sel and not create:
+        raise AgentError("Library %r not found. Libraries: %s" % (sel, ", ".join(t["name"] for t in libs) or "none"))
+    t = {"id": uid("T"), "type": "library", "name": sel or "Library", "items": []}
+    s.doc["tabs"].append(t)
+    return t
+
+
+def new_item(name, category, features, params):
+    return {"id": uid("L"), "type": "partStudio", "lib": True, "name": name, "category": category or "Other",
+            "features": features, "rollback": None, "partNames": {}, "partColors": {}, "hidden": {}, "params": params}
+
+
+def item_summary(it):
+    return {"name": it["name"], "id": it["id"], "category": it.get("category"),
+            "parameters": [{k: q[k] for k in ("key", "label", "type", "default", "options", "unit") if q.get(k) is not None} for q in it.get("params", [])]}
+
+
+@tool("list_library", "Models in the document's Library tabs (screws, nuts, electronics...) with their parameters, and the "
+      "standard parts you can add with create_library_item.", {})
+def t_listlib(host, a):
+    s = Session(host, a)
+    libs = []
+    for t in s.doc["tabs"]:
+        if t["type"] == "library":
+            libs.append({"library": t["name"], "items": [item_summary(i) for i in t.get("items", [])]})
+    cat = [{"kind": c["kind"], "label": c["label"], "category": c["category"],
+            "parameters": {q["key"]: (q.get("options") or q["type"]) for q in c["params"]}} for c in host.standards()]
+    return {"libraries": libs, "standard_parts": cat}
+
+
+@tool("create_library_item", "Add a model to a Library tab. One of: standard (a catalogue kind from list_library, e.g. "
+      "'socket_screw', with values for its parameters as defaults); or empty (a blank model you then build with the usual "
+      "Part Studio tools, passing part_studio = the item's name; expose Variables as parameters with "
+      "set_library_parameters). To add a downloaded model, create an empty item and call import_model with part_studio = the item.",
+      {"library": LIB, "standard": {"type": "string"}, "values": {"type": "object", "description": "Default parameter values"},
+       "empty": {"type": "boolean"}, "name": {"type": "string"}, "category": {"type": "string"}}, [])
+def t_newitem(host, a):
+    s = Session(host, dict(a, part_studio=None))
+    lib = find_library(s, a.get("library"))
+    if a.get("standard"):
+        spec = next((c for c in host.standards() if c["kind"] == a["standard"]), None)
+        if spec is None:
+            raise AgentError("Unknown standard part %r. Kinds: %s" % (a["standard"], ", ".join(c["kind"] for c in host.standards())))
+        vals = {q["key"]: q["default"] for q in spec["params"]}
+        for k, v in (a.get("values") or {}).items():
+            if k not in vals:
+                raise AgentError("%s has no parameter %r. Parameters: %s" % (a["standard"], k, ", ".join(vals)))
+            vals[k] = v
+        params = [dict(q, default=vals[q["key"]]) for q in spec["params"]]
+        feat = dict({"id": uid("F"), "type": "standard", "kind": spec["kind"], "name": spec["label"]}, **vals)
+        it = new_item(a.get("name") or spec["label"], a.get("category") or spec["category"], [feat], params)
+    elif a.get("empty"):
+        it = new_item(a.get("name") or "Model", a.get("category") or "Other", [], [])
+    else:
+        raise AgentError("Give standard (a kind) or empty: true")
+    lib.setdefault("items", []).append(it)
+    s.save()
+    res = host.regen(it["features"], None)
+    if res.get("errors"):
+        lib["items"].remove(it)
+        s.save()
+        raise AgentError("The model failed: %s" % "; ".join(res["errors"].values()))
+    out = item_summary(it)
+    out["library"] = lib["name"]
+    out["parts"] = [{"name": p["defaultName"], "bbox_min": r3(p["bbox"][:3]), "bbox_max": r3(p["bbox"][3:])} for p in res["parts"] if p.get("bbox")]
+    return out
+
+
+@tool("set_library_parameters", "Choose which Variables of a Library model are its parameters (what an assembly instance can "
+      "change). Each: {key: variable name, label, type: 'number' or 'choice', options (for choice), unit}.",
+      {"item": {"type": "string"}, "parameters": {"type": "array", "items": {"type": "object"}}}, ["item", "parameters"])
+def t_libparams(host, a):
+    s = Session(host, dict(a, part_studio=None))
+    it = library_item(s.doc, a["item"])
+    if it is None:
+        raise AgentError("Library item %r not found" % a["item"])
+    vars_ = {f.get("varName"): f for f in it["features"] if f.get("type") == "variable"}
+    std = next((f for f in it["features"] if f.get("type") == "standard"), None)
+    params = []
+    for q in a["parameters"]:
+        k = q.get("key")
+        if k not in vars_ and not (std and k in std):
+            raise AgentError("%r is not a Variable of %s (Variables: %s)" % (k, it["name"], ", ".join(vars_) or "none"))
+        d = {"key": k, "label": q.get("label") or k, "type": q.get("type") or ("choice" if q.get("options") else "number"),
+             "default": q.get("default", vars_[k].get("expr") if k in vars_ else std.get(k))}
+        if q.get("options"):
+            d["options"] = [str(o) for o in q["options"]]
+        if d["type"] == "number":
+            d["unit"] = q.get("unit", "mm")
+        params.append(d)
+    it["params"] = params
+    s.save()
+    return item_summary(it)
+
+
+# ---------------------------------------------------------------- checks
+def asm_bodies(s, asm):
+    mats = solve_assembly(asm)
+    bodies = []
+    for i in asm["instances"]:
+        if i.get("suppressed"):
+            continue
+        st = studio_by_id(s.doc, i["studio"])
+        if st is None:
+            continue
+        bodies.append({"id": i["id"], "name": i["name"], "features": st["features"], "part": i["part"], "matrix": mats[i["id"]]})
+    return bodies
+
+
+def asm_flags(s, asm):
+    """mate/fix problems that need no geometry"""
+    flags = []
+    insts = asm["instances"]
+    fixed = [i for i in insts if i.get("fixed")]
+    if len(fixed) > 1:
+        flags.append({"severity": "warning", "code": "several_fixed", "message": "%d instances are fixed (%s); fix only one and mate the rest"
+                      % (len(fixed), ", ".join(i["name"] for i in fixed))})
+    if insts and not fixed:
+        flags.append({"severity": "info", "code": "none_fixed", "message": "No instance is fixed; %s is used as the anchor" % insts[0]["name"]})
+    mated = set()
+    ids = {i["id"] for i in insts}
+    for m in asm.get("mates", []):
+        if m.get("suppressed"):
+            continue
+        a_, b_ = (m.get("a") or {}).get("inst"), (m.get("b") or {}).get("inst")
+        if a_ not in ids or b_ not in ids:
+            flags.append({"severity": "error", "code": "mate_missing_instance", "message": "Mate %s refers to a deleted instance" % m.get("name", m["id"])})
+            continue
+        mated.update((a_, b_))
+    for i in insts:
+        if not i.get("fixed") and i["id"] not in mated:
+            flags.append({"severity": "info", "code": "floating", "instance": i["name"],
+                          "message": "%s is neither fixed nor mated (it stays where it was placed)" % i["name"]})
+        if studio_by_id(s.doc, i["studio"]) is None:
+            flags.append({"severity": "error", "code": "missing_source", "instance": i["name"], "message": "%s's Part Studio or Library model was deleted" % i["name"]})
+    # mates that disagree with the solved positions (a loop of mates that cannot all hold)
+    mats = solve_assembly(asm)
+    for m in asm.get("mates", []):
+        if m.get("suppressed") or m["a"]["inst"] not in mats or m["b"]["inst"] not in mats:
+            continue
+        T = m_mul(m_mul(connector_matrix(m["a"]), mate_transform(m)), m_inv(connector_matrix(m["b"])))
+        want = m_mul(mats[m["a"]["inst"]], T)
+        got = mats[m["b"]["inst"]]
+        err = max(abs(want[r][c] - got[r][c]) * (1 if c == 3 else 50) for r in range(3) for c in range(4))
+        if err > 0.05:
+            flags.append({"severity": "warning", "code": "mate_not_satisfied", "message": "Mate %s cannot hold together with the other mates (off by about %.2g mm)"
+                          % (m.get("name", m["id"]), err)})
+    return flags
+
+
+@tool("check_design", "Find problems without screenshots: in a Part Studio, failed features, parts that overlap (intersect), "
+      "surfaces that are not solids, invalid geometry; in an Assembly, instances that interfere (overlap volume and region), "
+      "more than one fixed part, floating parts, broken or conflicting mates. Run it after a series of edits.",
+      {"part_studio": {"type": "string"}, "assembly": {"type": "string", "description": "Check this assembly instead (empty string = the active or first one)"},
+       "overlaps": {"type": "boolean", "description": "Test for overlaps (default true; slower with many parts)"}}, [])
+def t_check(host, a):
+    s = Session(host, a)
+    if a.get("assembly") is not None:
+        asm = find_asm(s, a.get("assembly"))
+        flags = asm_flags(s, asm)
+        if a.get("overlaps", True):
+            flags += host.check_bodies(asm_bodies(s, asm))
+        where = {"assembly": asm["name"]}
+    else:
+        names = {f["id"]: f["name"] for f in s.studio["features"]}
+        pn = {p["id"]: s.part_name(p["id"]) for p in s.result()["parts"]}
+        flags = host.check_studio(s.studio["features"], s.studio.get("rollback"), pn, names, a.get("overlaps", True))
+        where = {"part_studio": s.studio["name"]}
+    n = {k: sum(1 for f in flags if f["severity"] == k) for k in ("error", "warning", "info")}
+    return dict(where, ok=not n["error"] and not n["warning"], counts=n, flags=flags)
+
+
+@tool("measure", "Exact measurements between parts or assembly instances: minimum distance (clearance; 0 = touching or "
+      "overlapping) with the closest points, and each one's volume, area, bounding box and centre of mass.",
+      {"a": {"type": "string", "description": "Part name/id (Part Studio) or instance name (with assembly)"},
+       "b": {"type": "string", "description": "Optional second part/instance"},
+       "part_studio": {"type": "string"}, "assembly": {"type": "string"}}, ["a"])
+def t_measure(host, a):
+    s = Session(host, a)
+    if a.get("assembly") is not None:
+        asm = find_asm(s, a.get("assembly"))
+        bodies = {b["name"]: b for b in asm_bodies(s, asm)}
+        bodies.update({b["id"]: b for b in list(bodies.values())})
+        sel = []
+        for k in ("a", "b"):
+            if a.get(k):
+                if a[k] not in bodies:
+                    raise AgentError("Instance %r not found" % a[k])
+                sel.append(bodies[a[k]])
+    else:
+        sel = []
+        for k in ("a", "b"):
+            if a.get(k):
+                p = s.find_part(a[k])
+                sel.append({"id": p["id"], "name": s.part_name(p["id"]), "features": s.studio["features"], "part": p["id"], "matrix": None})
+    return host.measure(sel)
+
+
+# ---------------------------------------------------------------- reaching tools the client has not loaded yet
+@tool("list_tools", "Every Strata tool with a one-line description. Your app may load Strata's tool list only when it starts, "
+      "so tools added in a Strata update can be missing from your list: use call_tool to run them.", {})
+def t_listtools(host, a):
+    return {"tools": [{"name": t["name"], "description": t["description"].split(". ")[0][:160],
+                       "parameters": sorted(k for k in t["inputSchema"]["properties"] if k != "document")} for t in TOOLS]}
+
+
+@tool("call_tool", "Run any Strata tool by name, e.g. one missing from your tool list after a Strata update "
+      "(see list_tools): {name: 'import_model', arguments: {...}}.",
+      {"name": {"type": "string"}, "arguments": {"type": "object"}}, ["name"])
+def t_calltool(host, a):
+    if a["name"] in ("call_tool",):
+        raise AgentError("call_tool cannot call itself")
+    args = dict(a.get("arguments") or {})
+    if a.get("document") and "document" not in args:
+        args["document"] = a["document"]
+    return call(host, a["name"], args)
 
 
 def call(host, name, args):

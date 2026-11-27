@@ -4,6 +4,53 @@ Start a Claude Code session in this folder and say something like:
 "Read HANDOFF.md and CLAUDE.md, then continue with the next roadmap item."
 CLAUDE.md is loaded automatically; this file is the longer briefing.
 
+## >>> Current state 2026-11-27 (read this first) <<<
+
+Last release: v0.25 (commit 2425a77). v0.21–v0.25 added: 3D model import (STEP/IGES/STL/OBJ/BREP,
+`import_model` tool incl. `url` downloads, bodies auto/one/separate), tab folders, scrollable tab
+bar, STEP colours (custom STYLED_ITEM parser in regen.step_colours; FreeCAD headless loses them),
+merged drawing for big parts (>400 faces → one mesh + face/edge proxies in ui/js/viewport.js).
+
+### v0.26 — written, synced, NOT committed, main engine NOT restarted
+User asks: (1) "Library" tab type for standard parts (screws, nuts, washers, electronics) with
+parametric options; (2) intersection flags in Part Studios/assemblies + other analysis for LLMs.
+New files: engine/standards.py (15 kinds, ISO tables M2–M12, `build(f)`), engine/analysis.py
+(overlaps via bbox prefilter + common volume, shape_flags), ui/js/library.js, ui/js/checks.js,
+ui/guides/library.md, ui/guides/check-design.md. Modified: regen.py (f_standard), server.py
+(/api/check, /api/standards, host.check_*/measure), agent.py (library helpers, studio_by_id with
+configured ids "<itemId>@k=v;k=v", tools list_library, create_library_item,
+set_library_parameters, check_design, measure, list_tools, call_tool; add_instance accepts
+library_item+parameters; edits/get_assembly return `flags`), mcp/strata_mcp.py (tools/list_changed
+notifications), state.js, main.js, featurePanel.js, actions.js, dialogs.js, icons.js, toolbar.js,
+app.css, docs/llms-guide.md, docs/llms-full.txt (61 tools).
+Verified at agent level on a dev engine: all 15 kinds build, 63 size variants insert, overlap
+flags (e.g. 500 mm³) and touching detection work, check_design on assembly ≈36 ms.
+
+### To finish v0.26
+1. UI test with doc `documents/LibTest2.json`: library tab renders, catalogue "+" menu, param
+   panel previews another size, Edit model / Done, Insert dialog lists library items, instance
+   "Change parameters…", Check design button (Part Studio + assembly), FEATURES.standard dialog.
+   Fix bugs found.
+2. Move documents/LibTest.json and LibTest2.json to `_to_delete/`.
+3. CHANGELOG.md v0.26 entry; commit (end message with Co-Authored-By line); restart the engine.
+
+### Aviv's standing rules
+- Restart the engine every time you change something (engine code changes need a restart).
+- Test without taking over his PC: use a separate dev engine, not the window he uses.
+  Dev engine: POST http://127.0.0.1:8765/api/dev/spawn?port=8766 (or run server.py with
+  STRATA_DEV=1 --port 8766). On it: POST /api/agent/call {tool, arguments}, POST /api/dev/reload,
+  /api/dev/call?fn=exit. Restart main engine: POST /api/dev/restart on 8765.
+- Move test docs to `_to_delete/` (deleting is not allowed); add a CHANGELOG entry per release.
+- Don't touch the "fixed wing aircraft" document; another chat's scheduled task edits it.
+
+### Known issue reported by the user
+"Another chat can't import models": Claude Desktop caches an MCP server's tool list at startup,
+so old sessions lack import_model. Fix for the user: fully quit + reopen Claude Desktop. v0.26
+adds list_changed notifications and list_tools/call_tool so this shouldn't recur.
+
+### Open ideas offered to the user, not yet answered
+GitHub releases + auto-update; OpenMPI multi-core sims; desktop packaging; renaming the app.
+
 ## What Strata is
 
 A free, local CAD app whose interface and workflow copy modern CAD (Part Studios, feature list with

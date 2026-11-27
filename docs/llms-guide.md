@@ -152,6 +152,28 @@ it on the Top plane, "center" puts its middle at the origin; then `position` [x,
 board model can hold hundreds) come in as one part; force it with "one" or "separate". Read the returned
 `note` (e.g. "mesh was reduced", "mesh is not closed").
 
+Checking your work (cheaper than screenshots): check_design returns flags for the Part Studio (failed
+features, parts that overlap with the overlap volume and region, surfaces that are not solids, invalid
+geometry) or, with assembly, for the Assembly (interfering instances, several fixed parts, floating parts,
+mates that cannot hold). Edit tools already add "flags" to their result when parts overlap, and
+get_assembly / add_instance add flags for interference. measure gives the exact clearance between two
+parts or instances (0 = touching or overlapping) with the closest points, plus volume, area, size and
+centre of mass. Overlaps inside a Part Studio are sometimes intended (before a boolean); in an assembly
+they almost always mean a part is in the wrong place.
+
+Libraries: a Library tab holds reusable models with parameters. list_library shows them and the
+standard catalogue (socket_screw, button_screw, countersunk_screw, hex_bolt, hex_nut, nylock_nut, washer,
+heat_insert, standoff, bearing, dowel_pin, pin_header, pcb, led, box_component; ISO sizes M2-M12, threads
+not modelled). create_library_item {standard: kind, values} adds one; add_instance {library_item, parameters:
+{size: "M3", length: 12}} puts it in an assembly with its own size. Screw convention: the underside of
+the head is at z=0, the shank points down -Z (countersunk: the head top is at z=0). For a downloaded model,
+create_library_item {empty: true, name} then import_model with part_studio = that item. Your own parametric
+model: create_library_item {empty: true}, build it with the normal tools (part_studio = item name) using
+Variables, then set_library_parameters to expose them.
+
+If your tool list lacks a tool this guide mentions (your app loads the list when it starts), use
+list_tools and call_tool {name, arguments}.
+
 Changing a design: update_feature "Extrude 1" {"depth": 12}; update_feature "Fillet 1"
 {"radius": 2}; update_sketch "Plate" with new entities (downstream features follow);
 update_feature X {"suppressed": true}; delete_feature X.

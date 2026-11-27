@@ -195,6 +195,54 @@ class Host:
         with ENGINE_LOCK:
             return engine.regenerate(to_engine(features), rollback)
 
+    def check_studio(self, features, rollback, part_names, feature_names, overlap=True):
+        return check_studio(to_engine(features), rollback, part_names, feature_names, overlap)
+
+    def check_bodies(self, bodies):
+        return check_bodies([dict(b, features=to_engine(b["features"])) for b in bodies], col_major=False)
+
+    def measure(self, sel):
+        if MOCK:
+            raise agent.AgentError("Measuring needs the FreeCAD engine")
+        r = lambda v: round(float(v), 4)
+        shapes, out = [], {"items": []}
+        with ENGINE_LOCK:
+            for b in sel:
+                st = engine.Studio(to_engine(b["features"])).run()
+                sh = st.parts.get(b["part"])
+                if sh is None:
+                    raise agent.AgentError("%s has no geometry" % b["name"])
+                if b.get("matrix"):
+                    sh = _mat(sh, b["matrix"], False)
+                shapes.append(sh)
+                bb = sh.BoundBox
+                d = {"name": b["name"], "volume_mm3": r(sh.Volume), "area_mm2": r(sh.Area),
+                     "bbox_min": [r(bb.XMin), r(bb.YMin), r(bb.ZMin)], "bbox_max": [r(bb.XMax), r(bb.YMax), r(bb.ZMax)],
+                     "size": [r(bb.XLength), r(bb.YLength), r(bb.ZLength)]}
+                try:
+                    c = sh.CenterOfGravity if hasattr(sh, "CenterOfGravity") else sh.CenterOfMass
+                    d["center_of_mass"] = [r(c.x), r(c.y), r(c.z)]
+                except Exception:
+                    pass
+                out["items"].append(d)
+            if len(shapes) == 2:
+                dist, pts, _ = shapes[0].distToShape(shapes[1])
+                out["min_distance_mm"] = r(dist)
+                if pts:
+                    out["closest_points"] = [[r(v) for v in pts[0][0]], [r(v) for v in pts[0][1]]]
+                if dist < 1e-6:
+                    try:
+                        com = shapes[0].common(shapes[1])
+                        out["overlap_volume_mm3"] = r(com.Volume) if com.Solids else 0.0
+                    except Exception:
+                        pass
+                    out["note"] = "Touching" if not out.get("overlap_volume_mm3") else "Overlapping"
+        return out
+
+    def standards(self):
+        import standards
+        return standards.catalog()
+
     def export(self, features, pid, fmt, name):
         if MOCK:
             raise agent.AgentError("Export needs the FreeCAD engine (the server is running with --mock)")
@@ -650,6 +698,53 @@ def find_slicers():
     return out
 
 
+# ---------------------------------------------------------------- design checks (engine/analysis.py)
+def _mat(shape, m, col_major):
+    import FreeCAD
+    if col_major:      # three.js Matrix4.elements
+        M = FreeCAD.Matrix(m[0], m[4], m[8], m[12], m[1], m[5], m[9], m[13], m[2], m[6], m[10], m[14], 0, 0, 0, 1)
+    else:              # [[r0],[r1],[r2],[r3]]
+        M = FreeCAD.Matrix(*[v for r in m[:3] for v in r], 0, 0, 0, 1)
+    shape = shape.copy()
+    shape.transformShape(M, True)
+    return shape
+
+
+def check_studio(features, rollback=None, part_names=None, feature_names=None, overlap=True):
+    if MOCK:
+        return [{"severity": "info", "code": "mock", "message": "Design checks need the FreeCAD engine"}]
+    import analysis
+    with ENGINE_LOCK:
+        st = engine.Studio(features, rollback).run()
+        flags = analysis.check_studio(st, part_names, overlap)
+    fn = feature_names or {}
+    for f in flags:
+        if f.get("feature") in fn:
+            f["message"] = f["message"].replace("Feature %s" % f["feature"], fn[f["feature"]])
+            f["feature_name"] = fn[f["feature"]]
+    return flags
+
+
+def check_bodies(bodies, col_major=True):
+    """bodies: [{id, name, features, part, matrix}] -> overlap flags between them"""
+    if MOCK:
+        return [{"severity": "info", "code": "mock", "message": "Design checks need the FreeCAD engine"}]
+    import analysis
+    cache, items = {}, []
+    with ENGINE_LOCK:
+        for b in bodies:
+            key = json.dumps(b.get("features", []), sort_keys=True)
+            if key not in cache:
+                cache[key] = engine.Studio(b.get("features", [])).run()
+            sh = cache[key].parts.get(b.get("part"))
+            if sh is None:
+                continue
+            if b.get("matrix"):
+                sh = _mat(sh, b["matrix"], col_major)
+            items.append((b.get("id"), b.get("name") or b.get("id"), sh))
+        return analysis.check_bodies(items)
+
+
 def open_in_slicer(req):
     """Export the given parts (with optional assembly placement) as STL and open them in a slicer."""
     if MOCK:
@@ -703,7 +798,7 @@ def mcp_handle(msg):
     if method == "initialize":
         v = params.get("protocolVersion")
         return ok({"protocolVersion": v if v in MCP_VERSIONS else MCP_VERSIONS[0],
-                   "capabilities": {"tools": {"listChanged": False}},
+                   "capabilities": {"tools": {"listChanged": True}},
                    "serverInfo": {"name": "strata-cad", "version": "0.8"},
                    "instructions": MCP_INSTRUCTIONS})
     if method == "ping":
@@ -726,7 +821,12 @@ MCP_INSTRUCTIONS = (
     "Strata is a parametric CAD app (modern CAD-style, FreeCAD engine). Units are mm, world is Z-up. "
     "Start with get_document. Build parts the way a person would: create_sketch on a plane or face, then extrude/revolve, "
     "then fillet/chamfer/shell/pattern. Everything you create is a normal editable feature with real sketch dimensions; "
-    "change things later with update_feature / update_sketch instead of rebuilding. Read /llms-full.txt on the server for the full guide.")
+    "change things later with update_feature / update_sketch instead of rebuilding. "
+    "Check your work with check_design (overlaps, failed features, mate problems) and measure (clearances) instead of screenshots; "
+    "edit results already carry 'flags' when something overlaps. Screws, nuts, washers and electronics come from Library tabs "
+    "(list_library, create_library_item, add_instance library_item + parameters). import_model imports STEP/STL files, "
+    "downloading a url on the user's computer itself. If a tool named in the guide is missing from your list, run it with call_tool. "
+    "Read /llms-full.txt on the server for the full guide.")
 
 MIME = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml",
         ".png": "image/png", ".json": "application/json", ".ico": "image/x-icon"}
@@ -900,6 +1000,17 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/agent/install":
                 cid = (q.get("client") or [""])[0]
                 return self.send_json({"clients": ai_clients(install=cid)})
+            if u.path == "/api/check":
+                req = self.read_json()
+                import analysis
+                if req.get("bodies") is not None:
+                    flags = check_bodies(req["bodies"], True)
+                else:
+                    flags = check_studio(req.get("features", []), req.get("rollback"), req.get("partNames"), req.get("featureNames"))
+                return self.send_json({"flags": flags, "summary": analysis.summary(flags)})
+            if u.path == "/api/standards":
+                import standards
+                return self.send_json({"catalog": standards.catalog()})
             if u.path == "/api/regen":
                 req = self.read_json()
                 key, seq = req.get("key"), req.get("seq")

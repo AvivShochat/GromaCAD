@@ -79,7 +79,19 @@ export function startInsert(as) {
       body.append(el('label', { class: 'check', style: { height: '24px' } }, cb, ico('part'), partName(st, p.id)));
     }
   }
-  body.append(el('div', { class: 'fd-note', style: { marginTop: '6px' } }, 'Instances stay linked: edits in the Part Studio update the assembly.'));
+  for (const lib of app.doc.tabs.filter((x) => x.type === 'library' && (x.items || []).length)) {
+    body.append(el('div', { class: 'selbox-label', style: { marginTop: '8px', fontWeight: 600 } }, lib.name));
+    for (const it of lib.items) {
+      const parts = displayResult(it.id)?.parts || [];
+      for (const p of parts.slice(0, 1)) {
+        const key = it.id + '|' + p.id;
+        const cb = el('input', { type: 'checkbox', onchange: (e) => (e.target.checked ? picks.add(key) : picks.delete(key)) });
+        body.append(el('label', { class: 'check', style: { height: '24px' } }, cb, ico('library'), it.name,
+          el('span', { class: 'lib-sub' }, partName(it, p.id))));
+      }
+    }
+  }
+  body.append(el('div', { class: 'fd-note', style: { marginTop: '6px' } }, 'Instances stay linked: edits in the Part Studio update the assembly. Right-click a Library instance → Change parameters… for another size.'));
   miniDialog('Insert parts', 'insert', body, () => {
     if (!picks.size) return;
     // place new instances to the right of everything already in the assembly

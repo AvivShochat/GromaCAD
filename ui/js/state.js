@@ -28,8 +28,60 @@ export function newDoc(name = 'Untitled document') {
   return { format: 'strata/1', name, tabs: [ps, as], activeTab: ps.id, versions: [] };
 }
 
-export const activeTab = () => app.doc.tabs.find((t) => t.id === app.activeTabId) || app.doc.tabs[0];
-export const tabById = (id) => app.doc.tabs.find((t) => t.id === id);
+// While a Library model is being edited, it acts as the active Part Studio.
+export const activeTab = () => {
+  const t = app.doc.tabs.find((x) => x.id === app.activeTabId) || app.doc.tabs[0];
+  if (t.type === 'library' && app.libEdit) {
+    const it = (t.items || []).find((i) => i.id === app.libEdit);
+    if (it) return it;
+  }
+  return t;
+};
+export const tabById = (id) => app.doc.tabs.find((t) => t.id === id) || (id ? libStudio(String(id)) : undefined);
+
+// ---- Library tabs: each item is a small Part Studio with parameters. An assembly instance of a configured
+// item uses the studio id "<item id>@size=M3;length=12" (see engine/agent.py studio_by_id).
+export const libItems = () => app.doc.tabs.filter((t) => t.type === 'library').flatMap((t) => t.items || []);
+export const parseConfig = (c) => Object.fromEntries((c || '').split(';').filter((x) => x.includes('='))
+  .map((x) => [x.slice(0, x.indexOf('=')), x.slice(x.indexOf('=') + 1)]));
+export const configId = (vals) => Object.keys(vals).sort().map((k) => `${k}=${vals[k]}`).join(';');
+export function configure(features, values) {
+  return features.map((f) => {
+    if (f.type === 'variable' && f.varName in values) return { ...f, expr: String(values[f.varName]) };
+    if (f.type === 'standard') {
+      const g = { ...f };
+      for (const [k, v] of Object.entries(values)) {
+        if (k in g && !['id', 'type', 'name', 'kind'].includes(k)) g[k] = typeof g[k] === 'number' && v !== '' && !Number.isNaN(+v) ? +v : v;
+      }
+      return g;
+    }
+    return f;
+  });
+}
+const _virt = new Map();
+function libStudio(id) {
+  const at = id.indexOf('@');
+  const base = at < 0 ? id : id.slice(0, at);
+  const it = libItems().find((i) => i.id === base);
+  if (!it) return undefined;
+  if (at < 0) return it;
+  const sig = JSON.stringify(it.features);
+  const hit = _virt.get(id);
+  if (hit && hit.sig === sig && hit.item === it) return hit.obj;
+  const obj = { ...it, id, features: configure(it.features, parseConfig(id.slice(at + 1))), virtual: true };
+  _virt.set(id, { sig, item: it, obj });
+  return obj;
+}
+// parameter values of a configured id, filled with the item's defaults
+export function itemDefaults(it) {
+  const std = it.features.find((f) => f.type === 'standard');
+  const vars = Object.fromEntries(it.features.filter((f) => f.type === 'variable').map((f) => [f.varName, f.expr]));
+  return Object.fromEntries((it.params || []).map((p) => [p.key, std && p.key in std ? std[p.key] : p.key in vars ? vars[p.key] : p.default]));
+}
+export function itemValues(it, id) {
+  const v = itemDefaults(it);
+  return id && id.includes('@') ? { ...v, ...parseConfig(id.slice(id.indexOf('@') + 1)) } : v;
+}
 export const studios = () => app.doc.tabs.filter((t) => t.type === 'partStudio');
 
 export function rollbackIndex(st) {
@@ -134,7 +186,10 @@ export async function regenStudio(st, { features, rollback, preview = false } = 
 }
 
 export async function regenAll() {
-  await Promise.all(studios().map((s) => regenStudio(s)));
+  const items = libItems();
+  // configured Library models already shown somewhere are rebuilt too
+  const configured = Object.keys(app.results).filter((k) => k.includes('@')).map((k) => tabById(k)).filter(Boolean);
+  await Promise.all([...studios(), ...items, ...configured].map((s) => regenStudio(s)));
 }
 
 export function dropPendingPreviews() {
@@ -184,7 +239,7 @@ export async function pullExternal() {
   const d = await api(`/api/doc?name=${encodeURIComponent(app.docName)}`);
   const rev = d._rev || 0;
   delete d._rev;
-  for (const t of d.tabs) for (const f of t.features || []) if (f.type === 'sketch') migrate(f);
+  for (const t of d.tabs) for (const f of [...(t.features || []), ...(t.items || []).flatMap((i) => i.features || [])]) if (f.type === 'sketch') migrate(f);
   if (JSON.stringify(d) !== JSON.stringify(app.doc)) {
     app.undoStack.push(JSON.stringify(app.doc));
     if (app.undoStack.length > 200) app.undoStack.shift();
@@ -202,7 +257,7 @@ export async function pullExternal() {
 }
 
 export function setDoc(d, name) {
-  for (const t of d.tabs) for (const f of t.features || []) if (f.type === 'sketch') migrate(f);
+  for (const t of d.tabs) for (const f of [...(t.features || []), ...(t.items || []).flatMap((i) => i.features || [])]) if (f.type === 'sketch') migrate(f);
   app.doc = d;
   app.docName = name;
   app.rev = 0;

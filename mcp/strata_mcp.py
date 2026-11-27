@@ -10,8 +10,10 @@ Environment: STRATA_PORT (default 8765), FREECAD_DIR (if FreeCAD is installed so
 """
 import json
 import os
+import hashlib
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -92,6 +94,31 @@ def forward(msg):
             raise
 
 
+OUT_LOCK = threading.Lock()
+
+
+def send(obj):
+    with OUT_LOCK:
+        sys.stdout.write(json.dumps(obj) + "\n")
+        sys.stdout.flush()
+
+
+def watch_tools():
+    """Tell the app when Strata's tool list changes (after a Strata update), so it can reload it."""
+    last = None
+    while True:
+        time.sleep(30)
+        try:
+            body = urllib.request.urlopen(URL + "/api/agent/tools", timeout=5).read()
+        except Exception:
+            continue
+        h = hashlib.sha1(body).hexdigest()
+        if last is not None and h != last:
+            log("tool list changed; notifying the client")
+            send({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})
+        last = h
+
+
 def main():
     # MCP messages are UTF-8. On Windows Python reads stdin as cp1252 by default, which turned "·" into "Â·"
     for stream in (sys.stdin, sys.stdout):
@@ -101,6 +128,7 @@ def main():
             pass
     if not engine_up():
         start_engine()
+    threading.Thread(target=watch_tools, daemon=True).start()
     for line in sys.stdin:
         line = line.strip()
         if not line:
@@ -117,8 +145,7 @@ def main():
                 continue
             out = {"jsonrpc": "2.0", "id": mid, "error": {"code": -32000, "message": "Strata engine unreachable: %s" % e}}
         if out is not None:
-            sys.stdout.write(json.dumps(out) + "\n")
-            sys.stdout.flush()
+            send(out)
 
 
 if __name__ == "__main__":

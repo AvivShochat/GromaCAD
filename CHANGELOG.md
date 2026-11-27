@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.26 — 2026-11-27
+- **Library tabs.** A new tab type for standard parts: socket/button/countersunk screws, hex bolts, nuts,
+  nylock nuts, washers, heat inserts, standoffs, bearings, dowel pins, pin headers, PCBs, LEDs and box
+  components (ISO sizes M2–M12). Each item can have parameters (size, length…); pick values when inserting
+  into an assembly, or change them later with "Change parameters…". Your own models and imports can be
+  library items too, with their variables as parameters.
+- **Check design.** A button in Part Studios and assemblies lists overlapping parts (with volume and depth),
+  invalid or non-solid shapes, tiny edges, missing fixed parts, floating instances and unsatisfied mates.
+  Clicking a flag selects the parts.
+- **For AI agents:** edits and get_assembly now return overlap flags automatically; new tools check_design,
+  measure, list_library, create_library_item, set_library_parameters, list_tools and call_tool. Strata
+  tells Claude Desktop when its tool list changes.
+
 ## v0.25 — 2026-11-25
 - **STEP imports keep their colours.** Strata reads the colours from the file itself (FreeCAD only keeps them
   with its own window open). Each solid and face gets its colour, e.g. gold pads and a silver shield on an

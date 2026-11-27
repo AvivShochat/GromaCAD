@@ -91,6 +91,8 @@ export const icons = {
   cNormal: wrap(`<circle cx="9" cy="12" r="6"/><path d="M3 12h19" stroke="${A}" stroke-width="1.8"/>`),
   cPierce: wrap(`<path d="M3 15l9-5 9 5-9 5z" fill="${F}"/><path d="M12 3v16" stroke="${A}" stroke-width="1.8"/><circle cx="12" cy="15" r="1.8" fill="${A}" stroke="none"/>`),
   importModel: wrap(`<path d="M12 3v10" stroke="${A}"/><path d="M8 9l4 4 4-4" stroke="${A}"/><path d="M4 14l8 4 8-4"/><path d="M4 14v4l8 4 8-4v-4"/>`),
+  library: wrap(`<rect x="3" y="4" width="4" height="16" fill="${F}"/><rect x="8" y="4" width="4" height="16"/><path d="M14 5.5l3.8-1 3.7 14.5-3.8 1z" stroke="${A}"/>`),
+  inspect: wrap(`<circle cx="10" cy="10" r="6"/><path d="M14.5 14.5L20 20" stroke-width="2"/><path d="M10 7v4" stroke="${A}" stroke-width="1.8"/><circle cx="10" cy="13.2" r=".7" fill="${A}" stroke="${A}"/>`),
   derived: wrap(`<path d="M3 8l5-2.5L13 8v5l-5 2.5L3 13z" /><path d="M11 13.5l5-2.5 5 2.5v5l-5 2.5-5-2.5z" fill="${F}" stroke="${A}"/><path d="M10 9h4l2 2" stroke="${A}"/>`),
   caret: `<svg viewBox="0 0 12 12"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>`,
   search: wrap(`<circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/>`),
@@ -113,5 +115,5 @@ export const featureIcon = (type) => ({
   sketch: icons.sketch, extrude: icons.extrude, revolve: icons.revolve, fillet: icons.fillet,
   chamfer: icons.chamfer, plane: icons.plane, origin: icons.origin, shell: icons.shell, mirror: icons.mirror,
   linearPattern: icons.pattern, circularPattern: icons.circularPattern, boolean: icons.boolean,
-  sweep: icons.sweep, loft: icons.loft, split: icons.split, derived: icons.derived, variable: icons.variable, import: icons.importModel,
+  sweep: icons.sweep, loft: icons.loft, split: icons.split, derived: icons.derived, variable: icons.variable, import: icons.importModel, standard: icons.library,
 }[type] || icons.part);

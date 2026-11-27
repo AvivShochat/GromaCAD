@@ -7,6 +7,7 @@ import { exportPart, slicerMenuForAssembly, slicerMenuForPart, startTransform } 
 import { renderSimPanel } from './simulation.js';
 import { variablesBefore } from './mathx.js';
 import { bakePlacements, MATE_TYPES, solveAssembly, startMate } from './assembly.js';
+import { doneEditing, editItem, instanceParams, isLibraryInstance, libraryConfigLabel, renderLibrary } from './library.js';
 
 const panel = () => document.getElementById('leftPanel');
 const ui = { defaultOpen: false, filter: '' };
@@ -15,7 +16,12 @@ export function renderPanel() {
   const t = activeTab();
   const p = panel();
   p.innerHTML = '';
-  if (t.type === 'partStudio') renderStudio(t, p); else if (t.type === 'simulation') renderSimPanel(t, p); else renderAssembly(t, p);
+  if (t.lib) {      // editing a Library model: same tools as a Part Studio, with a way back to the library
+    p.append(el('div', { class: 'lib-banner' }, el('span', {}, ico('library'), ' Editing ', el('b', {}, t.name)),
+      el('button', { class: 'btn primary', onclick: () => { activeDialog()?.cancel(); doneEditing(); } }, 'Done')));
+  }
+  if (t.type === 'partStudio') renderStudio(t, p); else if (t.type === 'simulation') renderSimPanel(t, p);
+  else if (t.type === 'library') renderLibrary(t, p); else renderAssembly(t, p);
 }
 
 function renderStudio(st, p) {
@@ -291,7 +297,8 @@ function renderAssembly(as, p) {
   for (const inst of as.instances) {
     const key = 'I|' + inst.id;
     const row = el('div', { class: 'row' + (app.selection.some((s) => s.key === key) ? ' selected' : '') },
-      ico('part'), el('span', { class: 'name' }, inst.name), inst.fixed ? el('span', { class: 'ico', title: 'Fixed', html: icons.fix }) : null,
+      ico(isLibraryInstance(inst) ? 'library' : 'part'), el('span', { class: 'name' }, inst.name),
+      libraryConfigLabel(inst) ? el('span', { class: 'lib-sub' }, libraryConfigLabel(inst)) : null, inst.fixed ? el('span', { class: 'ico', title: 'Fixed', html: icons.fix }) : null,
       eye(inst.hidden, () => commit(() => { tabById(as.id).instances.find((x) => x.id === inst.id).hidden = !inst.hidden; }, { regen: false })));
     row.addEventListener('click', (e) => selectRow(e, { kind: 'instance', inst: inst.id, key, label: inst.name }));
     row.addEventListener('dblclick', () => startTransform(as, inst.id));
@@ -343,7 +350,16 @@ export function instanceMenu(e, as, inst) {
       const n = await prompt('Rename instance', inst.name);
       if (n) commit(() => { tabById(as.id).instances.find((x) => x.id === inst.id).name = n; }, { regen: false });
     } },
-    { label: 'Open in Part Studio', icon: 'partStudio', action: () => { app.activeTabId = inst.studio; app.emit('tab'); } },
+    ...(isLibraryInstance(inst) ? [
+      { label: 'Change parameters…', icon: 'variable', action: () => instanceParams(as, inst) },
+      { label: 'Open in Library', icon: 'library', action: () => {
+        const base = inst.studio.split('@')[0];
+        const lib = app.doc.tabs.find((x) => x.type === 'library' && (x.items || []).some((i) => i.id === base));
+        if (!lib) return;
+        app.activeTabId = lib.id; app.doc.activeTab = lib.id;
+        editItem(lib, lib.items.find((i) => i.id === base));
+      } }]
+      : [{ label: 'Open in Part Studio', icon: 'partStudio', action: () => { app.activeTabId = inst.studio; app.emit('tab'); } }]),
     ...(() => {
       const mats = solveAssembly(tabById(as.id)).mats;
       const all = slicerMenuForAssembly(as, mats), one = slicerMenuForAssembly(as, mats, inst.id).filter((m) => m.label.startsWith('Open this'));

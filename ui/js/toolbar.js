@@ -33,6 +33,7 @@ export const TOOLSETS = {
     ['tool.variable', 'variable', 'Variable (#name = value, use as =name in any number field)'],
     ['tool.derived', 'derived', 'Derived (parts from another document)'],
     ['tool.import', 'importModel', 'Import 3D model (STEP, IGES, STL, OBJ, 3MF…). You can also drop a file on the window'],
+    ['check.design', 'inspect', 'Check design: overlapping parts, failed features, bad geometry'],
     ['soon', 'measure', 'Measure'],
   ],
   sketch: [
@@ -75,6 +76,12 @@ export const TOOLSETS = {
     ['asm.slider', 'sliderMate', 'Slider mate'],
     '|',
     ['asm.transform', 'transform', 'Transform', 'T'],
+    ['check.design', 'inspect', 'Check design: interfering parts and mate problems'],
+  ],
+  library: [
+    ['lib.standard', 'library', 'Add a standard part (screws, nuts, washers, bearings, electronics…)'],
+    ['lib.import', 'importModel', 'Import a model into the library (STEP, IGES, STL, OBJ, 3MF…)'],
+    ['lib.new', 'partStudio', 'Model your own part for the library'],
   ],
   simulation: [
     ['sim.fixed', 'simFixed', 'Fixed support'],

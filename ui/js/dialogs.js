@@ -2,6 +2,7 @@
 // green check / red X, selection boxes that take picks from the viewport.
 import { app, clearPreview, commit, dropPendingPreviews, engineFeatures, nextName, partName, regenStudio, rollbackIndex } from './state.js';
 import { api, clone, debounce, el, ico, parseLength, toast, uid } from './util.js';
+import { CATALOG } from './library.js';
 import { icons } from './icons.js';
 import { vp } from './viewport.js';
 import { emptySketch } from './solver.js';
@@ -882,6 +883,20 @@ FEATURES.import = {
     if (/\.(stl|obj|3mf|ply|off|amf)$/i.test(d.f.file || d.f.label || '.stl')) {
       d.number('Max triangles', 'maxTriangles', { unit: '', min: 100 });
       d.note('Meshes become solid parts made of triangles. Fillets and shells work best on STEP files.');
+    }
+  },
+};
+
+FEATURES.standard = {
+  label: 'Standard part', icon: icons.library,
+  defaults: () => ({}),
+  build(d) {
+    const spec = CATALOG.find((c) => c.kind === d.f.kind);
+    if (!spec) { d.note('Standard parts need the FreeCAD engine'); return; }
+    d.note(spec.label + (spec.standard ? ` (${spec.standard})` : '') + '. Threads are not modelled.');
+    for (const p of spec.params) {
+      if (p.type === 'choice') d.select(p.label, p.key, p.options.map((o) => [o, o]));
+      else d.number(p.label, p.key, { unit: p.unit || '', min: p.min ?? 0 });
     }
   },
 };

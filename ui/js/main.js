@@ -13,11 +13,13 @@ import { icons } from './icons.js';
 import { api, clone, contextMenu, el, ico, modal, prompt, toast, uid } from './util.js';
 import { loadSlicers, startInsert, startTransform } from './actions.js';
 import { clearFlow } from './flowviz.js';
+import { addImportFile, libraryResult, loadStandards, runLibraryAction } from './library.js';
+import { runCheck } from './checks.js';
 import { adoptSimJobs, setSimView, loadSimCatalog, newSimTab, refreshSimViewport, simAction, simHover } from './simulation.js';
 import { activeMateDialog, assemblyHandlers, bakePlacements, connectorFromHit, drawConnectors, solveAssembly, startMate } from './assembly.js';
 
 // ------------------------------------------------------------ mode helpers
-const mode = () => (activeTab().type === 'assembly' ? 'assembly' : activeTab().type === 'simulation' ? (activeTab().kind === 'fluid' ? 'simulationFluid' : 'simulation') : sketch.active ? 'sketch' : 'partStudio');
+const mode = () => (activeTab().type === 'library' ? 'library' : activeTab().type === 'assembly' ? 'assembly' : activeTab().type === 'simulation' ? (activeTab().kind === 'fluid' ? 'simulationFluid' : 'simulation') : sketch.active ? 'sketch' : 'partStudio');
 
 function refreshToolbar() {
   const active = new Set();
@@ -40,6 +42,13 @@ function refreshViewport() {
   if (vp.handlers === asmHandlers) vp.handlers = null;
   if (t.type === 'simulation') { refreshSimViewport(t); return; }
   vp.setSimResult(null); vp.setSimGlyphs([]);
+  if (t.type === 'library') {
+    const { item, res } = libraryResult(t);
+    vp.setStudio(res, { colors: item?.partColors, hidden: {}, sketches: [], datumNames: {} });
+    vp.setPlanesVisible({ Top: true, Front: true, Right: true });
+    if (item && res?.parts?.length && app._libFit !== item.id + res.parts[0].id) { app._libFit = item.id + res.parts[0].id; vp.fit(false); }
+    return;
+  }
   const res = displayResult(t.id);
   const d = activeDialog();
   const ents = (f) => (f.sketch ? toEngineEntities(f.sketch) : f.entities || []);
@@ -135,8 +144,8 @@ function updateMeasure() {
 }
 
 // ------------------------------------------------------------ tabs
-const tabIcon = (t) => (t.type === 'assembly' ? icons.assembly : t.type === 'simulation' ? icons.simulation : icons.partStudio);
-const tabIconName = (t) => (t.type === 'assembly' ? 'assembly' : t.type === 'simulation' ? 'simulation' : 'partStudio');
+const tabIcon = (t) => (t.type === 'assembly' ? icons.assembly : t.type === 'simulation' ? icons.simulation : t.type === 'library' ? icons.library : icons.partStudio);
+const tabIconName = (t) => (t.type === 'assembly' ? 'assembly' : t.type === 'simulation' ? 'simulation' : t.type === 'library' ? 'library' : 'partStudio');
 const folders = () => app.doc.folders || [];
 const folderOf = (t) => folders().find((f) => f.id === t.folder) || null;
 
@@ -326,6 +335,7 @@ function switchTab(id) {
   app.miniDialog?.cancel?.();
   app.activeTabId = id;
   app.doc.activeTab = id;
+  app.libEdit = null;
   app.selection = [];
   scheduleSave();
   app.emit('tab');
@@ -333,7 +343,7 @@ function switchTab(id) {
 
 function addTabMenu(e) {
   const r = e.currentTarget.getBoundingClientRect();
-  contextMenu(r.left, r.top - 100, [
+  contextMenu(r.left, r.top - 130, [
     { label: 'Create Part Studio', icon: 'partStudio', action: () => commit((d) => {
       const n = d.tabs.filter((t) => t.type === 'partStudio').length + 1;
       const t = { id: uid('T'), type: 'partStudio', name: `Part Studio ${n}`, features: [], rollback: null, partNames: {}, partColors: {}, hidden: {} };
@@ -342,6 +352,11 @@ function addTabMenu(e) {
     { label: 'Create Assembly', icon: 'assembly', action: () => commit((d) => {
       const n = d.tabs.filter((t) => t.type === 'assembly').length + 1;
       const t = { id: uid('T'), type: 'assembly', name: `Assembly ${n}`, instances: [], mates: [] };
+      d.tabs.push(t); app.activeTabId = t.id;
+    }, { regen: false }) },
+    { label: 'Create Library', icon: 'library', action: () => commit((d) => {
+      const n = d.tabs.filter((t) => t.type === 'library').length;
+      const t = { id: uid('T'), type: 'library', name: n ? `Library ${n + 1}` : 'Library', items: [] };
       d.tabs.push(t); app.activeTabId = t.id;
     }, { regen: false }) },
     { label: 'Create Simulation', icon: 'simulation', action: () => commit((d) => {
@@ -460,6 +475,17 @@ function run(action, e) {
   if (action.startsWith('sim.')) {
     if (t.type !== 'simulation') return false;
     return simAction(action, t);
+  }
+  if (action.startsWith('lib.')) {
+    const lt = app.doc.tabs.find((x) => x.id === app.activeTabId);
+    if (lt?.type !== 'library') return false;
+    return runLibraryAction(action, lt, e);
+  }
+  if (action === 'check.design') {
+    if (t.type !== 'partStudio' && t.type !== 'assembly') return false;
+    if (d) d.cancel();
+    runCheck(t);
+    return true;
   }
   if (action.startsWith('tool.')) {
     if (t.type !== 'partStudio') return false;
@@ -757,8 +783,9 @@ async function boot() {
   });
   app.on('results', (id) => {
     const t = activeTab();
-    if (id === t.id || t.type === 'assembly' || (t.type === 'simulation' && t.studio === id)) { refreshViewport(); renderPanel(); }
+    if (id === t.id || t.type === 'assembly' || t.type === 'library' || (t.type === 'simulation' && t.studio === id)) { refreshViewport(); renderPanel(); }
   });
+  app.on('libchange', () => { renderPanel(); refreshViewport(); refreshToolbar(); });
   app.on('simjob', () => { if (activeTab().type === 'simulation') { renderPanel(); refreshViewport(); refreshToolbar(); } });
   vp.canvas.addEventListener('mousemove', (e) => { if (activeTab().type === 'simulation') simHover(e.clientX, e.clientY); });
   app.on('dialog', () => { renderPanel(); refreshToolbar(); refreshViewport(); });
@@ -794,6 +821,7 @@ async function boot() {
     scheduleSave();
   }
   loadSlicers();
+  loadStandards();
   loadSimCatalog().then(() => { if (activeTab().type === 'simulation') renderPanel(); });
   window.strata = { app, vp, run, sketch }; // handy for debugging in the console
   blockBrowserChrome();
@@ -896,7 +924,12 @@ function blockBrowserChrome() {
 // a model file dropped on the window becomes an Import feature in the open Part Studio
 async function importDropped(file) {
   const t = activeTab();
-  if (!t || t.type !== 'partStudio') { toast('Open a Part Studio to import a 3D model'); return; }
+  if (t?.type === 'library') {
+    toast(`Uploading ${file.name}…`, 6000);
+    try { await addImportFile(t, await uploadModel(file)); toast(`Added ${file.name} to the library`); } catch (err) { toast('Could not import: ' + err.message, 5000); }
+    return;
+  }
+  if (!t || t.type !== 'partStudio') { toast('Open a Part Studio or a Library to import a 3D model'); return; }
   const d = activeDialog();
   if (d) { if (d.f.type === 'sketch' && sketch.active) d.ok(); else d.cancel(); }
   toast(`Uploading ${file.name}…`, 6000);

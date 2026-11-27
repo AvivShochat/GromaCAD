@@ -24,6 +24,18 @@
     "summary": "Bring in STEP, IGES, STL, OBJ or 3MF files from other programs."
   },
   {
+    "id": "library",
+    "group": "Modelling",
+    "title": "Libraries: screws, nuts and electronics",
+    "summary": "Standard parts and reusable models with sizes you can change."
+  },
+  {
+    "id": "check-design",
+    "group": "Modelling",
+    "title": "Check your design",
+    "summary": "Find overlapping parts, failed features and mate problems."
+  },
+  {
     "id": "strength",
     "group": "Simulation",
     "title": "Will it break? Strength simulation",

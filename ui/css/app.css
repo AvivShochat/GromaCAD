@@ -412,3 +412,29 @@ body.rebuilding #viewport::after { content: ""; position: absolute; left: 0; rig
 #tabbar .tabscroll { flex: none; width: 22px; height: 30px; border: 0; background: transparent; color: var(--text-dim); cursor: pointer; font-size: 15px; }
 #tabbar .tabscroll:hover { background: var(--bg-hover); color: var(--text); }
 #tabbar .tabscroll[hidden] { display: none; }
+
+/* Library tabs */
+.lib-banner { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px; background: color-mix(in srgb, var(--accent) 10%, transparent); border-bottom: 1px solid var(--border); font-size: 12px; }
+.lib-banner span { display: inline-flex; align-items: center; gap: 4px; }
+.lib-banner .btn { height: 24px; padding: 0 12px; }
+.lib-sub { margin-left: auto; color: var(--text-faint); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 45%; padding-left: 6px; }
+.lib-filter { margin: 6px 8px; height: 24px; border: 1px solid var(--border); padding: 0 6px; user-select: text; }
+.lib-list { flex: 1; min-height: 80px; }
+.lib-empty { padding: 12px 10px; display: flex; flex-direction: column; gap: 8px; color: var(--text-dim); font-size: 12px; line-height: 1.4; }
+.lib-empty .btn { justify-content: center; }
+.lib-params { border-top: 1px solid var(--border); }
+.lib-params .fd-body { padding: 6px 8px 10px; }
+.lib-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.lib-actions .btn { height: 26px; padding: 0 10px; }
+.lib-actions .btn[disabled] { opacity: .45; pointer-events: none; }
+.lib-ptable { border-collapse: collapse; font-size: 12px; }
+.lib-ptable th { text-align: left; font-weight: 500; color: var(--text-dim); padding: 2px 6px; }
+.lib-ptable td { padding: 3px 6px; }
+.lib-ptable input[type=text] { height: 24px; border: 1px solid var(--border); padding: 0 6px; }
+
+/* Check design */
+.check-list { display: flex; flex-direction: column; gap: 2px; max-height: 60vh; overflow: auto; min-width: 380px; }
+.check-row { display: flex; gap: 8px; align-items: flex-start; padding: 6px 8px; border-radius: 4px; cursor: pointer; font-size: 12.5px; line-height: 1.35; }
+.check-row:hover { background: var(--bg-hover); }
+.check-row .sev { flex: none; width: 16px; text-align: center; }
+.check-row.error { color: var(--error); }
