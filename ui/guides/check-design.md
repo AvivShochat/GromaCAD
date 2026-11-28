@@ -16,3 +16,16 @@ The results open in a panel at the right of the model. Every overlap is drawn **
 Overlaps inside a Part Design are sometimes on purpose, for example just before a Boolean. In an assembly they almost always mean a part is in the wrong place, or a screw has no hole.
 
 The first check of a big assembly can take several seconds while every pair of touching parts is tested. Checking again is quick: only parts you changed are tested again.
+
+## Collisions while parts move
+
+If something can move (joints in a Part Design, revolute or slider mates, or a whole Part Design with joints inserted into an assembly), the check also moves each of them through its range and lists the parts that run into each other on the way, under **Collisions while moving**. The panel opens with the normal results first and shows "Moving each joint through its range…" while this runs.
+
+- Only parts whose position changes are tested, each against everything else. Parts that move together, or stay still together, are not tested again.
+- It also finds collisions between steps: a thin arm that sweeps through a thin post is found even when no step lands on it.
+- Each finding says when it happens (for example "-82° to -69°") and how much the parts overlap at the worst point. Click it to see the mechanism in that pose, with the overlap in red. Click it again to go back. Nothing in your design is changed.
+- A joint or mate with no limits is turned one full turn. A slider with no limits is skipped and says so.
+- Two parts that overlap through the whole motion and are already listed under Overlaps are not listed twice.
+
+To check several joints moving together, open **Animate**, tick the rows and set their start and end values, then click **Check collisions**. The motion runs from start to end once and the Check panel shows what collided.
+

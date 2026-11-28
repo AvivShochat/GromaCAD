@@ -44,10 +44,25 @@ def overlap_mesh(com):
         return None
 
 
-def common_result(sa, sb):
+def _touch(sa, sb):
+    """True when the two shapes touch or overlap (their distance is zero)."""
+    try:
+        return sa.distToShape(sb)[0] < 1e-6
+    except Exception:
+        return True
+
+
+SLIVER = 1e-3        # mm: an overlap thinner than this everywhere is faces that touch
+
+
+def common_result(sa, sb, mesh=True):
     """The overlap test for one pair: {"vol", "box": [6] or None, "mesh"}. Runs here or in overlap_worker.py.
     Both shapes are first cut down to where their bounding boxes meet: any overlap is in there, and a wing loft
-    against a small servo goes from seconds to a few hundredths of a second."""
+    against a small servo goes from seconds to a few hundredths of a second.
+    Cutting can go wrong: a revolved part cut across its seam can come out as a piece that no longer intersects
+    anything (a turntable against a pin on the seam gave 0 instead of 38 mm³). So an empty answer from the cut
+    pieces is only trusted when the two shapes do not touch at all; otherwise each whole shape is intersected with
+    the other's cut piece (one of the two is enough: the bad cut comes from one shape)."""
     com = None
     try:
         import FreeCAD
@@ -56,9 +71,20 @@ def common_result(sa, sb):
         box.enlarge(0.01)
         cut = Part.makeBox(box.XLength, box.YLength, box.ZLength, FreeCAD.Vector(box.XMin, box.YMin, box.ZMin))
         ca, cb_ = sa.common(cut), sb.common(cut)
-        if not ca.Solids or not cb_.Solids:
-            return {"vol": 0.0, "box": None, "mesh": None}
-        com = ca.common(cb_)
+        com = ca.common(cb_) if ca.Solids and cb_.Solids else None
+        if com is None or not com.Solids or com.Volume <= 1e-3:
+            if not _touch(sa, sb):
+                return {"vol": 0.0, "box": None, "mesh": None}
+            com = None
+            for x, y in ((sa, cb_), (ca, sb)):
+                if not x.Solids or not y.Solids:
+                    continue
+                c = x.common(y)
+                if c.Solids and c.Volume > 1e-3:
+                    com = c
+                    break
+            if com is None:
+                return {"vol": 0.0, "box": None, "mesh": None}
     except Exception:
         com = None
     if com is None:
@@ -67,8 +93,12 @@ def common_result(sa, sb):
     out = {"vol": vol, "box": None, "mesh": None}
     if vol > 1e-3:
         cb = com.BoundBox
+        if min(cb.XLength, cb.YLength, cb.ZLength) < SLIVER:
+            # a film between faces that only touch (round-off of the boolean), not a real overlap
+            return {"vol": 0.0, "box": None, "mesh": None}
         out["box"] = [cb.XMin, cb.YMin, cb.ZMin, cb.XMax, cb.YMax, cb.ZMax]
-        out["mesh"] = overlap_mesh(com)
+        if mesh:
+            out["mesh"] = overlap_mesh(com)
     return out
 
 
@@ -168,6 +198,87 @@ def _run_parallel(shapes, jobs, deadline):
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     return results
+
+
+def run_jobs(jobs, deadline, local=None):
+    """jobs: [(job id, request for overlap_worker.py)] -> {job id: answer}, spread over the worker processes.
+    Workers keep the shapes they loaded until reset_workers(), so a check made of many rounds loads each file once.
+    local(request) answers a request in this process; it is used when there are no workers (or only a job or two)."""
+    results = {}
+    if not jobs:
+        return results
+    if local is not None and (WORKERS <= 1 or len(jobs) <= 2):
+        for jid, req in jobs:
+            if time.time() > deadline:
+                break
+            try:
+                results[jid] = local(req)
+            except Exception as e:
+                results[jid] = {"error": str(e)}
+        return results
+    q = queue.Queue()
+    for j in jobs:
+        q.put(j)
+    with _POOL_LOCK:
+        _POOL[:] = [w for w in _POOL if w.alive()]
+        n = min(WORKERS, len(jobs))
+        while len(_POOL) < n:
+            _POOL.append(_Worker())
+        workers = _POOL[:n]
+
+        def run(w):
+            try:
+                while time.time() < deadline:
+                    try:
+                        jid, req = q.get_nowait()
+                    except queue.Empty:
+                        break
+                    results[jid] = w.ask(req)
+            except Exception:
+                w.kill()
+
+        threads = [threading.Thread(target=run, args=(w,), daemon=True) for w in workers]
+        for t in threads:
+            t.start()
+        for w, t in zip(workers, threads):
+            t.join(max(1.0, deadline - time.time()) + 30)
+            if t.is_alive():
+                w.kill()
+                t.join(5)
+    if local is not None:          # a worker that died: finish its jobs here
+        for jid, req in jobs:
+            if jid not in results and time.time() < deadline:
+                try:
+                    results[jid] = local(req)
+                except Exception as e:
+                    results[jid] = {"error": str(e)}
+    return results
+
+
+def reset_workers():
+    with _POOL_LOCK:
+        for w in _POOL:
+            try:
+                if w.alive():
+                    w.ask({"reset": True})
+            except Exception:
+                w.kill()
+
+
+def placed(shape, m):
+    """A shape moved by a rigid 4x4 matrix (rows), sharing its geometry."""
+    import FreeCAD
+    if not m:
+        return shape
+    return shape.transformed(FreeCAD.Matrix(*[float(v) for r in m for v in r]), False)
+
+
+def pose_job(req, load):
+    """A motion-check request {"op": "dist"|"common", "a", "b", "ma", "mb", "mesh"} -> answer. load(key) gives the shape."""
+    sa, sb = placed(load(req["a"]), req.get("ma")), placed(load(req["b"]), req.get("mb"))
+    if req["op"] == "dist":
+        return {"d": sa.distToShape(sb)[0]}
+    return common_result(sa, sb, mesh=bool(req.get("mesh")))
 
 
 def overlaps(items, budget=TIME_BUDGET, meshes=None):

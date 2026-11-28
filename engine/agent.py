@@ -3414,14 +3414,22 @@ def asm_flags(s, asm):
       "surfaces that are not solids, invalid geometry; in an Assembly, instances that interfere (overlap volume and region), "
       "more than one fixed part, floating parts, broken or conflicting mates. Run it after a series of edits.",
       {"part_studio": {"type": "string"}, "assembly": {"type": "string", "description": "Check this assembly instead (empty string = the active or first one)"},
-       "overlaps": {"type": "boolean", "description": "Test for overlaps (default true; slower with many parts)"}}, [])
+       "overlaps": {"type": "boolean", "description": "Test for overlaps (default true; slower with many parts)"},
+       "motion": {"type": "boolean", "description": "Also move every joint and limited revolute/slider mate through its range and report "
+                  "parts that collide on the way (motion_collision flags with the ranges where they hit; default true when "
+                  "something can move). Only moving parts are tested, and the test cannot step over a collision between samples."}}, [])
 def t_check(host, a):
     s = Session(host, a)
     if a.get("assembly") is not None:
         asm = find_asm(s, a.get("assembly"))
         flags = asm_flags(s, asm)
         if a.get("overlaps", True):
-            flags += host.check_bodies(asm_bodies(s, asm))
+            bodies = asm_bodies(s, asm)
+            flags += host.check_bodies(bodies)
+            if want_motion and (any(m.get("type") in ("revolute", "slider") and not m.get("suppressed") for m in asm.get("mates", []))
+                                or any(i.get("whole") for i in asm["instances"])):
+                f, _ = host.check_motion(s.doc, asm=asm, bodies=bodies)
+                flags += _new_motion_flags(flags, f)
         where = {"assembly": asm["name"]}
     else:
         names = {f["id"]: f["name"] for f in s.studio["features"]}
@@ -3487,3 +3495,13 @@ def call(host, name, args):
 
 def tool_list():
     return [{k: v for k, v in t.items() if k != "fn"} for t in TOOLS]
+def _new_motion_flags(flags, motion_flags):
+    """motion findings, less collisions that last the whole motion between parts already listed as overlapping"""
+    static = {frozenset((f.get("a"), f.get("b"))) for f in flags if f.get("code") == "overlap"}
+    return [f for f in motion_flags if not (f.get("whole_range") and frozenset((f.get("a"), f.get("b"))) in static)]
+
+
+    want_motion = a.get("motion", True) and a.get("overlaps", True) and hasattr(host, "check_motion")
+        if want_motion and live_joints(s.studio):
+            f, _ = host.check_motion(s.doc, studio=dict(s.studio, partNames=pn))
+            flags += _new_motion_flags(flags, f)

@@ -451,6 +451,11 @@ body.rebuilding #viewport::after { content: ""; position: absolute; left: 0; rig
 .check-row .pair b { font-weight: 600; }
 .check-row .pair .amp { color: var(--text-dim); }
 .check-row .meta { color: var(--text-dim); font-size: 11.5px; }
+.check-row.check-moving { cursor: default; color: var(--text-dim); }
+.check-row.check-moving:hover { background: none; }
+.check-spin { flex: none; width: 12px; height: 12px; margin-top: 2px; border-radius: 50%; border: 2px solid var(--border, #ccc);
+  border-top-color: #e0362c; animation: groma-spin .8s linear infinite; }
+.check-row.warning .sev { color: #b7791f; }
 .check-ok { display: flex; gap: 8px; padding: 8px; font-size: 12.5px; color: var(--text-dim); }
 .check-ok .sev { color: var(--ok); font-weight: 700; }
 .check-stale { margin: 2px 4px 4px; padding: 5px 8px; border-radius: 2px; background: #fff6dd; color: #7a5b00; font-size: 11.5px; }
@@ -494,6 +499,7 @@ body.rebuilding #viewport::after { content: ""; position: absolute; left: 0; rig
 .anim-range { display: flex; align-items: center; gap: 4px; padding-left: 20px; }
 .anim-num { width: 74px; }
 .anim-bar { display: flex; align-items: center; gap: 8px; margin: 8px 0 4px; }
+.anim-check { width: 100%; margin: 4px 0 2px; justify-content: center; }
 .anim-play { width: 32px; height: 28px; padding: 0; display: flex; align-items: center; justify-content: center; }
 .anim-play svg { width: 18px; height: 18px; }
 

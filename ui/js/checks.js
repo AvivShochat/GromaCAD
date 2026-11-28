@@ -3,32 +3,126 @@
 // For people the result is a panel beside the model: every overlap is drawn as a red volume in the viewport
 // (seen through the parts), and clicking a finding zooms to it, selects the parts and fades everything else.
 // Agents get the same findings as plain flags from the check_design tool; nothing here changes those.
+// When something can move (joints in a Part Design, revolute / slider mates, whole instances with joints), a second
+// pass moves each of them through its range (engine/motion.py) and lists the parts that collide on the way;
+// clicking one of those shows the mechanism in the pose where they overlap most.
 import * as THREE from 'three';
 import { activeTab, app, engineFeatures, partName, rollbackIndex, tabById } from './state.js';
 import { api, el, toast } from './util.js';
 import { icons } from './icons.js';
 import { vp } from './viewport.js';
-import { flatInstances, nodeOf } from './assembly.js';
+import { flatInstances, liveJoints, nodeOf, solveAssembly, studioPoseMats } from './assembly.js';
 
 const SEV = { error: '⛔', warning: '⚠', info: 'ℹ' };
 const RED = 0xe0362c, RED_DARK = 0xa3140c;
+const MOTION_CODES = new Set(['motion_collision', 'motion_unbounded', 'motion_incomplete', 'motion_errors']);
 
-let cur = null;   // { tab, flags, meshes, sig, stale, focus, group, root, list, faded }
+let cur = null;   // { tab, flags, meshes, sig, stale, focus, group, root, list, faded, motion: {state, motions, meshes, seconds} }
 
-export async function runCheck(t) {
+// opts.motions: check this motion instead of each joint on its own (the Animate panel's set-up:
+// [{ label, drivers: [{ key, from, to }] }])
+export async function runCheck(t, opts = {}) {
   if (!t) return;
   toast('Checking…', 30000);
   let flags = [], meshes = [];
   try {
     ({ flags, meshes } = t.type === 'assembly' ? await checkAssembly(t) : await checkStudio(t));
   } catch (e) { toast('Check failed: ' + e.message, 4000); return; }
-  toast(flags.length ? `${flags.length} finding${flags.length > 1 ? 's' : ''}` : 'No problems found', 1500);
+  const moving = canMove(t);
+  toast(flags.length ? `${flags.length} finding${flags.length > 1 ? 's' : ''}` : moving ? 'No problems at rest' : 'No problems found', 1500);
   app.checkFlags = { tab: t.id, flags };
   closeCheck();
   if (activeTab()?.id !== t.id) return;
-  cur = { tab: t.id, flags, meshes, sig: signature(t), stale: false, focus: null, group: null, root: null, faded: [] };
+  const mine = cur = { tab: t.id, flags, meshes, sig: signature(t), stale: false, focus: null, group: null, root: null, faded: [],
+    motion: moving ? { state: 'running', motions: opts.motions || null, meshes: [] } : null };
   drawVolumes();
   renderPanel();
+  if (moving) runMotion(t, mine);
+}
+
+// ------------------------------------------------------------ motion: collisions while joints and mates move
+function canMove(t) {
+  if (t.type === 'assembly') {
+    return (t.mates || []).some((m) => !m.suppressed && (m.type === 'revolute' || m.type === 'slider')) ||
+      t.instances.some((i) => i.whole && !i.suppressed && liveJoints(tabById(i.studio)).length);
+  }
+  return liveJoints(t).length > 0;
+}
+
+function motionRequest(t, motions) {
+  if (t.type === 'assembly') {
+    const bodies = flatInstances(t).filter((i) => !i.suppressed && tabById(i.studio)).map((i) => ({
+      id: i.id, name: i.name, part: i.part, features: engineFeatures(tabById(i.studio).features) }));
+    const studios = [...new Set(t.instances.filter((i) => i.whole).map((i) => i.studio))].filter((sid) => tabById(sid))
+      .map((sid) => { const s = tabById(sid); return { id: sid, features: s.features, joints: s.joints || [] }; });
+    return { bodies, studios, asm: { instances: t.instances, mates: t.mates || [] }, motions, meshes: true };
+  }
+  const res = app.results[t.id];
+  const partNames = Object.fromEntries((res?.parts || []).map((p) => [p.id, partName(t, p.id, res)]));
+  return { features: engineFeatures(t.features), rollback: rollbackIndex(t), partNames,
+    studio: { id: t.id, features: t.features, joints: t.joints || [] }, motions, meshes: true };
+}
+
+async function runMotion(t, mine) {
+  let r;
+  try {
+    r = await api('/api/check/motion', motionRequest(t, mine.motion.motions));
+  } catch (e) {
+    if (cur !== mine) return;
+    mine.motion.state = 'failed';
+    mine.motion.error = e.message;
+    renderList();
+    return;
+  }
+  if (cur !== mine) return;        // closed or checked again meanwhile
+  const nodes = (f) => t.type === 'assembly' ? [...new Set([f.a, f.b].filter(Boolean).map(nodeOf))] : [f.a, f.b].filter(Boolean);
+  // a collision through the whole motion between parts already listed as overlapping says nothing new
+  const still = new Set(mine.flags.filter((f) => f.code === 'overlap').map((f) => [f.a, f.b].sort().join('|')));
+  const fresh = (r.flags || []).filter((f) => !(f.whole_range && still.has([f.a, f.b].sort().join('|'))));
+  mine.flags = [...mine.flags.filter((f) => !MOTION_CODES.has(f.code)), ...fresh.map((f) => ({ ...f, insts: nodes(f) }))];
+  mine.motion.state = 'done';
+  mine.motion.meshes = r.overlaps || [];
+  mine.motion.seconds = (r.stats || []).reduce((s, x) => s + (x.seconds || 0), 0);
+  mine.motion.count = (r.stats || []).length;
+  app.checkFlags = { tab: t.id, flags: mine.flags };
+  const n = mine.flags.filter((f) => f.code === 'motion_collision').length;
+  toast(n ? `${n} collision${n > 1 ? 's' : ''} while moving` : 'No collisions while moving', 1800);
+  if (cur.group) { vp.clearGroup(cur.group); vp.scene.remove(cur.group); }
+  drawVolumes();
+  renderList();
+}
+
+// joint / mate values of a motion finding's worst pose: [[driver key, value]]
+function worstValues(f) {
+  if (f.motion_key === 'anim') {
+    const m = cur?.motion?.motions?.[0];
+    return (m?.drivers || []).map((d) => [d.key, d.from + (d.to - d.from) * f.worst_t]);
+  }
+  return [[f.motion_key, f.worst]];
+}
+
+// display matrices with the mechanism in a finding's worst pose (nothing in the document changes)
+function poseMats(t, f) {
+  const vals = worstValues(f);
+  if (t.type === 'assembly') {
+    const as = { ...t, mates: (t.mates || []).map((m) => ({ ...m })), instances: t.instances.map((i) => ({ ...i, joints: { ...(i.joints || {}) } })) };
+    for (const [key, v] of vals) {
+      const [kind, a, b] = key.split('|');
+      if (kind === 'M') { const m = as.mates.find((x) => x.id === a); if (m) m.value = v; }
+      else { const i = as.instances.find((x) => x.id === a); if (i) i.joints[b] = v; }
+    }
+    return solveAssembly(as).mats;
+  }
+  return studioPoseMats(t, app.results[t.id]?.parts, Object.fromEntries(vals.map(([key, v]) => [key.split('|')[1], v])));
+}
+
+function showPose(f) {
+  const t = tabById(cur?.tab);
+  if (!t) return;
+  const posed = f?.code === 'motion_collision';
+  if (t.type === 'assembly') vp.moveAssembly(posed ? poseMats(t, f) : (app.asmMats || solveAssembly(t).mats));
+  else vp.moveParts(posed ? poseMats(t, f) : studioPoseMats(t, app.results[t.id]?.parts));
+  cur.posed = posed;
 }
 
 async function checkStudio(st) {
@@ -69,6 +163,7 @@ function signature(t) {
 
 export function closeCheck() {
   if (!cur) return;
+  if (cur.posed) showPose(null);
   unfade();
   if (cur.group) { vp.clearGroup(cur.group); vp.scene.remove(cur.group); }
   cur.root?.remove();
@@ -81,7 +176,7 @@ function drawVolumes() {
   const g = new THREE.Group();
   g.name = 'checkOverlaps';
   const clip = vp.clipList ? vp.clipList() : [];
-  for (const m of cur.meshes) {
+  for (const m of [...cur.meshes, ...(cur.motion?.meshes || [])]) {
     if (!m.verts?.length) continue;
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(m.verts), 3));
@@ -96,7 +191,10 @@ function drawVolumes() {
     lines.renderOrder = 21;
     const vol = new THREE.Group();
     vol.add(fill, lines);
-    vol.userData = { flag: cur.flags.find((f) => f.code === 'overlap' && f.a === m.a && f.b === m.b) };
+    // a collision while moving sits where the parts are in its worst pose: drawn only while that pose is shown
+    vol.userData = m.motion_key
+      ? { flag: cur.flags.find((f) => f.code === 'motion_collision' && f.a === m.a && f.b === m.b && f.motion_key === m.motion_key), motion: true }
+      : { flag: cur.flags.find((f) => f.code === 'overlap' && f.a === m.a && f.b === m.b) };
     g.add(vol);
   }
   cur.group = g;
@@ -108,6 +206,10 @@ function paintVolumes(hover = null) {
   if (!cur?.group) return;
   const on = hover || cur.focus;
   for (const vol of cur.group.children) {
+    if (vol.userData.motion) {
+      vol.visible = !!cur.posed && cur.focus === vol.userData.flag;
+      if (!vol.visible) continue;
+    } else vol.visible = !cur.posed;         // the parts are elsewhere while a moving pose is shown
     const active = !on || on === vol.userData.flag;
     const [fill, lines] = vol.children;
     fill.material.opacity = cur.stale ? 0.15 : active ? (on ? 0.8 : 0.62) : 0.14;
@@ -151,8 +253,13 @@ function unfade() {
 function focusFlag(f) {
   const t = tabById(cur.tab);
   if (!t) return;
-  if (cur.focus === f) { cur.focus = null; unfade(); paintVolumes(); renderList(); return; }   // second click: back to all
+  if (cur.focus === f) {                       // second click: back to all (and back to the pose as modelled)
+    cur.focus = null;
+    if (cur.posed) showPose(null);
+    unfade(); paintVolumes(); renderList(); return;
+  }
   cur.focus = f;
+  if (f.code === 'motion_collision' || cur.posed) showPose(f);
   const ids = idsOf(f);
   if (t.type === 'assembly') {
     app.selection = ids.map((id) => ({ kind: 'instance', inst: id, key: 'I|' + id, label: t.instances.find((i) => i.id === id)?.name }));
@@ -162,7 +269,8 @@ function focusFlag(f) {
     app.selection = ids.map((id) => ({ kind: 'part', part: id, key: 'P|' + id, label: partName(t, id) }));
   }
   app.emit('selection');
-  if (ids.length) fade(new Set(ids)); else unfade();
+  // parts of a whole instance are drawn on their own: keep the exact bodies as well as their instances
+  if (ids.length) fade(new Set([...ids, f.a, f.b].filter(Boolean))); else unfade();
   paintVolumes();
   renderList();
   if (ids.length) zoomTo(f, ids);
@@ -234,9 +342,12 @@ function renderList() {
     el('a', { onclick: () => runCheck(tabById(cur.tab)) }, 'Check again')));
   const flags = [...cur.flags].sort((a, b) => ORDER[a.severity] - ORDER[b.severity]);
   const ov = flags.filter((f) => f.code === 'overlap');
-  const rest = flags.filter((f) => f.code !== 'overlap');
+  const mv = flags.filter((f) => f.code === 'motion_collision');
+  const rest = flags.filter((f) => f.code !== 'overlap' && f.code !== 'motion_collision');
+  const m = cur.motion;
   if (!flags.length) box.append(el('div', { class: 'check-ok' }, el('span', { class: 'sev' }, '✓'),
-    el('span', {}, 'No problems found: no overlaps, failed features or broken geometry.')));
+    el('span', {}, m?.state === 'done' ? 'No problems found: no overlaps, failed features or broken geometry, and nothing collides while it moves.'
+      : 'No problems found: no overlaps, failed features or broken geometry.')));
   if (ov.length) {
     box.append(el('div', { class: 'check-group' }, el('span', {}, `Overlaps (${ov.length})`), el('span', { class: 'check-hint' }, 'shown in red')));
     for (const f of ov) {
@@ -251,8 +362,32 @@ function renderList() {
       box.append(row);
     }
   }
+  if (m?.state === 'running') {
+    box.append(el('div', { class: 'check-row check-moving' }, el('span', { class: 'check-spin' }),
+      el('span', {}, m.motions ? 'Running the animation and checking for collisions…' : 'Moving each joint through its range and checking for collisions…')));
+  } else if (m?.state === 'failed') {
+    box.append(el('div', { class: 'check-row warning' }, el('span', { class: 'sev' }, '⚠'),
+      el('span', {}, 'The check through motion failed: ' + (m.error || 'unknown error'))));
+  }
+  if (mv.length) {
+    box.append(el('div', { class: 'check-group' }, el('span', {}, `Collisions while moving (${mv.length})`),
+      el('span', { class: 'check-hint' }, 'click to see the pose')));
+    for (const f of mv) {
+      const where = f.whole_range ? 'through the whole motion'
+        : f.ranges.map(([a, b]) => a === b ? fmtVal(a, f.unit) : `${fmtVal(a, f.unit)} to ${fmtVal(b, f.unit)}`).join(', ');
+      const row = el('div', { class: 'check-row overlap' + (cur.focus === f ? ' on' : ''),
+        title: cur.focus === f ? 'Click again to go back to the pose as modelled' : 'Show the mechanism where these collide most' },
+        el('span', { class: 'swatch' }),
+        el('div', { class: 'what' },
+          el('div', { class: 'pair' }, el('b', {}, f.a_name || name(f.a)), el('span', { class: 'amp' }, ' and '), el('b', {}, f.b_name || name(f.b))),
+          el('div', { class: 'meta' }, `while ${f.motion} moves: ${where}`),
+          el('div', { class: 'meta' }, `up to ${fmtVol(f.volume_mm3)} mm³ at ${fmtVal(f.worst, f.unit)}`)));
+      row.addEventListener('click', () => focusFlag(f));
+      box.append(row);
+    }
+  }
   if (rest.length) {
-    if (ov.length) box.append(el('div', { class: 'check-group' }, el('span', {}, 'Other findings')));
+    if (ov.length || mv.length) box.append(el('div', { class: 'check-group' }, el('span', {}, 'Other findings')));
     for (const f of rest) {
       const can = idsOf(f).length || f.feature;
       const row = el('div', { class: 'check-row ' + f.severity + (cur.focus === f ? ' on' : ''), title: can ? 'Select what this is about' : null },
@@ -264,6 +399,7 @@ function renderList() {
 }
 
 const fmtVol = (v) => v >= 100 ? Math.round(v).toLocaleString('en-US') : String(+(+v).toPrecision(3));
+const fmtVal = (v, unit) => unit === 'deg' ? `${+(+v).toFixed(1)}°` : unit === '%' ? `${+(+v).toFixed(1)}%` : `${+(+v).toFixed(2)} mm`;
 const fmtLen = (v) => v >= 10 ? (+v).toFixed(1) : String(+(+v).toPrecision(2));
 
 // ------------------------------------------------------------ keep it in step with the model

@@ -43,6 +43,9 @@ for line in sys.stdin:
             shapes.clear()
             answer({"ok": True})
             continue
-        answer(analysis.common_result(load(job["a"]), load(job["b"])))
+        if job.get("op"):          # motion check: the two shapes at given poses
+            answer(analysis.pose_job(job, load))
+        else:
+            answer(analysis.common_result(load(job["a"]), load(job["b"])))
     except Exception as e:
         answer({"error": str(e)})

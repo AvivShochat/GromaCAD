@@ -6,6 +6,24 @@ CLAUDE.md is loaded automatically; this file is the longer briefing.
 
 ## >>> Current state 2026-11-27 (read this first) <<<
 
+### Collision check through motion (2026-11-28, committed)
+engine/motion.py (new): every limited joint / revolute-slider mate / whole-instance joint is moved through its range
+(unlimited revolute: one turn; unlimited slider: skipped with a motion_unbounded info flag). Only pairs whose
+relative pose changes are tested, after a swept-box prefilter. Each pair is followed by conservative advancement:
+exact distance at a pose (analysis.pose_job "dist" in the overlap workers), path bound = largest chord of a
+tessellation-hull vertex x arc factor (+ 2 sin(phi/2) x deflection); an interval is safe when d0 + d1 > 1.05 x
+(P_a + P_b), else it is split (k from reach / (d0 + d1)) down to res = max(0.05 mm, 1% of the smaller part). Where
+d = 0 the common volume decides collision vs touching. Flags: motion_collision {a, b, ranges, worst, worst_t,
+volume_mm3, motion_key...}; meshes at the worst pose. Endpoints: POST /api/check/motion (UI), check_design
+motion=true (agents; whole-motion collisions already listed as static overlaps are dropped).
+UI: checks.js second pass after the static check ("Collisions while moving", click poses the mechanism, display
+only); motion.js Animate "Check collisions" (ticked rows as one motion, key "anim", unit %).
+Timing: Pan unit 14 s (body vs Turntable distToShape is 0.43 s and already uses all cores inside OCC, so more
+worker processes don't help; a point-cloud KD-tree bound was tried and dropped: too loose or too slow).
+analysis.common_result: seam fix (empty clipped result + touching -> intersect whole shape with the other's clip)
+and SLIVER = 1e-3 mm films between touching faces are not overlaps. Aircraft Assembly 1: same 37 overlaps, same time.
+Test scripts: a thin 0.4 mm arm turning past a 0.4 mm post at 45 deg (samples at 40/50) is found at 44.1-45.9 deg.
+
 Last release: v0.26 (commit 22f6995, engine restarted 2026-11-27). v0.21–v0.25 added: 3D model import (STEP/IGES/STL/OBJ/BREP,
 `import_model` tool incl. `url` downloads, bodies auto/one/separate), tab folders, scrollable tab
 bar, STEP colours (custom STYLED_ITEM parser in regen.step_colours; FreeCAD headless loses them),

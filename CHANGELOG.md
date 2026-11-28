@@ -1,6 +1,16 @@
 # Changelog
 
 ## Unreleased
+- **Check design finds collisions while parts move.** When something can move (joints in a Part Design, revolute
+  or slider mates, whole Part Designs with joints in an assembly), Check design now also moves each of them
+  through its range and lists the parts that collide on the way, with the range where they collide and the worst
+  overlap. Only parts that move are tested, against everything else. Collisions between steps are found too: the
+  check knows how far any point can travel between two poses and adds poses wherever parts could meet in
+  between. Click a finding to see the mechanism in that pose. Animate has a **Check collisions** button for
+  several joints moving together. For AI agents, check_design does the same (motion: false turns it off).
+- **Fix:** Check design could miss an overlap on the seam of a revolved part (a turntable against a screw in a
+  hole on its seam reported nothing). Faces that only touch no longer show up as a hair-thin overlap.
+
 - **Generative Part.** A new tab (add-tab menu > Create Generative Part) that grows the lightest stiff shape
   for a job. Make a block for the space the part may fill and the bits it must keep (a mounting plate, a bolt
   boss), or bring parts in from another tab; give each part a role (Design space, Keep, Avoid, Off); add Fixed

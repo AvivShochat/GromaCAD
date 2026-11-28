@@ -206,6 +206,11 @@ class Host:
     def check_bodies(self, bodies):
         return check_bodies([dict(b, features=to_engine(b["features"])) for b in bodies], col_major=False)
 
+    def check_motion(self, doc, asm=None, studio=None, bodies=None, budget=None):
+        if studio is not None:
+            return check_motion_studio(to_engine(studio["features"]), studio.get("rollback"), studio, studio.get("partNames"), budget=budget)
+        return check_motion([dict(b, features=to_engine(b["features"])) for b in bodies], doc, asm, budget=budget)
+
     def measure(self, sel):
         if MOCK:
             raise agent.AgentError("Measuring needs the FreeCAD engine")
@@ -435,7 +440,7 @@ def agent_call(name, args):
 
 def _agent_call(name, args):
     try:
-        if name in ("screenshot", "run_simulation", "build_propeller", "run_generative_part"):      # long waits: must not hold the engine lock
+        if name in ("screenshot", "run_simulation", "build_propeller", "run_generative_part", "check_design"):  # long waits: must not hold the engine lock
             return True, agent.call(HOST, name, args)
         with ENGINE_LOCK:
             return True, agent.call(HOST, name, args)
@@ -850,6 +855,67 @@ def check_bodies(bodies, col_major=True, meshes=None):
 
 def open_in_slicer(req):
     """Export the given parts (with optional assembly placement) as STL and open them in a slicer."""
+# ---- collisions through motion (engine/motion.py): joints and limited mates moved through their ranges
+def _pose_job_here(req, load):
+    import analysis
+    with ENGINE_LOCK:
+        return analysis.pose_job(req, load)
+
+
+def _motions(motions, drivers):
+    """the window's Animate set-up [{label, drivers: [{key, from, to}]}] -> motions for motion.check_all"""
+    if not motions:
+        return None
+    byk = {d["key"]: d for d in drivers}
+    out = []
+    for m in motions:
+        ds = [dict(byk[d["key"]], **{k: float(d[k]) for k in ("from", "to") if d.get(k) is not None}) for d in m.get("drivers", []) if d.get("key") in byk]
+        if not ds:
+            continue
+        if len(ds) == 1:
+            d = ds[0]
+            out.append({"key": d["key"], "label": m.get("label") or d["label"], "unit": d["unit"], "from": d["from"], "to": d["to"], "drivers": ds})
+        else:
+            out.append({"key": "anim", "label": m.get("label") or "the animation", "unit": "%", "from": 0.0, "to": 100.0, "drivers": ds})
+    return out
+
+
+def check_motion(bodies, doc, asm, motions=None, meshes=None, budget=None):
+    """bodies: [{id, name, features, part}] (placement comes from the motion); doc: {"tabs": [...]} holding at least the
+    Part Designs of whole instances (with their joints); asm: {instances, mates}. -> (flags, stats)"""
+    if MOCK:
+        return [{"severity": "info", "code": "mock", "message": "Design checks need the FreeCAD engine"}], []
+    import motion
+    cache, items = {}, []
+    with ENGINE_LOCK:
+        for b in bodies:
+            key = json.dumps(b.get("features", []), sort_keys=True)
+            if key not in cache:
+                cache[key] = _check_studio_run(b.get("features", []))
+            sh = cache[key].parts.get(b.get("part"))
+            if sh is not None:
+                items.append((b.get("id"), b.get("name") or b.get("id"), sh))
+    ids = [i[0] for i in items]
+    drivers = motion.asm_drivers(doc, asm)
+    return motion.check_all(items, drivers, lambda ds: motion.asm_pose(doc, asm, ids, ds), _motions(motions, drivers),
+                            budget or motion.BUDGET, _pose_job_here, meshes)
+
+
+def check_motion_studio(features, rollback, studio, part_names=None, motions=None, meshes=None, budget=None):
+    """the parts of one Part Design moved by its joints; studio: {features (as saved), joints}"""
+    if MOCK:
+        return [{"severity": "info", "code": "mock", "message": "Design checks need the FreeCAD engine"}], []
+    import motion
+    with ENGINE_LOCK:
+        st = _check_studio_run(features, rollback)
+        pn = part_names or {}
+        items = [(pid, pn.get(pid) or st.part_default_names.get(pid, pid), st.parts[pid]) for pid in st.part_order if st.parts.get(pid) is not None]
+    ids = [i[0] for i in items]
+    drivers = motion.studio_drivers(studio)
+    return motion.check_all(items, drivers, lambda ds: motion.studio_pose(studio, ids, ds), _motions(motions, drivers),
+                            budget or motion.BUDGET, _pose_job_here, meshes)
+
+
     if MOCK:
         raise ValueError("Opening a slicer needs the FreeCAD engine")
     sl = next((x for x in find_slicers() if x["id"] == req.get("slicer")), None)
@@ -1128,6 +1194,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(out)
             if u.path == "/api/standards":
                 import standards
+            if u.path == "/api/check/motion":
+                req = self.read_json()
+                meshes = [] if req.get("meshes") else None
+                if req.get("bodies") is not None:
+                    flags, stats = check_motion(req["bodies"], {"tabs": req.get("studios") or []}, req.get("asm") or {},
+                                                req.get("motions"), meshes)
+                else:
+                    flags, stats = check_motion_studio(req.get("features", []), req.get("rollback"), req.get("studio") or {},
+                                                       req.get("partNames"), req.get("motions"), meshes)
+                out = {"flags": flags, "stats": stats}
+                if meshes is not None:
+                    out["overlaps"] = meshes
+                return self.send_json(out)
                 return self.send_json({"catalog": standards.catalog()})
             if u.path == "/api/regen":
                 req = self.read_json()

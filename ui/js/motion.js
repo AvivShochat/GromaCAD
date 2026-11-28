@@ -330,6 +330,7 @@ export function startAnimate(as, only) {
   if (only) for (const d of list) d.on = d.key === only;     // play just this joint (the others can be ticked back on)
   if (!list.length) { toast('Nothing to animate: add a revolute or slider mate, or insert a whole Part Design that has joints', 4500); return; }
   app.miniDialog?.cancel?.();
+  import('./checks.js').then((c) => c.closeCheck());     // its red volumes and pose belong to the parts at rest
   const saved = clone({ mates: as.mates || [], joints: as.instances.map((i) => [i.id, i.joints || null]) });
   const st = { t: 0, playing: false, dur: 2, mode: 'bounce', last: 0, phase: 0, raf: 0 };
   const apply = (t) => {
@@ -433,7 +434,18 @@ export function startAnimate(as, only) {
       el('div', { class: 'field' }, el('label', {}, 'Time'), el('div', { class: 'grow' }, durInp)),
       el('div', { class: 'field' }, el('label', {}, 'Repeat'), el('div', { class: 'grow' }, modeSel)),
       el('div', { class: 'anim-bar' }, playBtn, scrub, pct),
+      el('button', { class: 'btn anim-check', title: 'Run this motion from start to end and list every pair of parts that collide on the way',
+        onclick: () => checkCollisions() }, 'Check collisions'),
       el('div', { class: 'fd-note' }, 'Space plays and pauses. Closing puts every part back; ✓ keeps the pose shown.'))));
+  // the ticked rows, run together from their start to their end values (the Check panel then shows the results)
+  const checkCollisions = async () => {
+    const on = list.filter((d) => d.on);
+    if (!on.length) { toast('Tick at least one row to check', 2500); return; }
+    const motions = [{ label: on.length === 1 ? on[0].label : 'the animation', drivers: on.map((d) => ({ key: d.key, from: d.from, to: d.to })) }];
+    close(false);
+    const { runCheck } = await import('./checks.js');
+    runCheck(tabById(as.id), { motions });
+  };
   anim = { close: () => close(false) };
   app.miniDialog = { ok: () => close(true), cancel: () => close(false) };
   app.emit('dialog', anim);
