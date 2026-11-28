@@ -12,6 +12,21 @@
 - **For AI agents:** create_generative_part, set_generative_part, add_generative_load, run_generative_part,
   get_generative_part, export_generative_part.
 
+- **Moving parts and Animate.** A Part Design or Library model can now say how its parts move. Joint (toolbar):
+  pick an axis (a circular edge or round face, or a straight edge for a slider), pick the parts that move, and
+  give a range, for example a servo horn turning -90 to 90 degrees on its output shaft. Joints are listed under
+  **Motion** with a slider to try them; they only move parts on screen, so features keep the modelled pose.
+  In an assembly, Insert offers **Whole Part Design (keeps its motion)**: the parts come in as one instance,
+  you can drag the horn to turn it (it stops at its limits), mate other parts to the horn so they follow, and
+  set or lock each joint from the Instances list. **Animate** (assembly toolbar) plays every joint and every
+  limited revolute/slider mate through its range together: play/pause (Space), scrub, time, back and forth,
+  loop or once; closing puts everything back, the check mark keeps the pose. Revolute and slider mates now take
+  an optional Minimum / Maximum. Every joint also has its own play button (in the Motion list, the Joint dialog
+  and under a whole instance in an assembly) that moves it from start to end and back until you click it again.
+- Deleting an assembly instance from its right-click menu now removes its mates too (they were left behind).
+- **For AI agents:** add_joint, edit_joint, set_joint_value; add_instance whole:true; mate connectors take
+  `part` on whole instances; add_mate / edit_assembly take min / max.
+
 - **Smooth shading on curved parts.** Round bodies like a fuselage, nacelle or fillet no longer look blotchy
   or faceted. The engine now sends the true surface direction at every mesh point instead of the viewer guessing
   it from the triangles (long thin triangles on gently curved faces threw it off by up to 40 degrees), so curved

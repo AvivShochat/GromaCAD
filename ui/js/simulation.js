@@ -1,7 +1,7 @@
 // Simulation tab: structural (CalculiX, 3D-print aware) and fluid (OpenFOAM) studies of a Part Design.
 import { openGuide } from './help.js';
 import { app, commit, displayResult, engineFeatures, partName, regenStudio, rollbackIndex, tabById } from './state.js';
-import { solveAssembly } from './assembly.js';
+import { flatInstances, solveAssembly } from './assembly.js';
 import * as THREE from 'three';
 import { clearFlow, drawFlow, flowAt, FLOW_FIELDS, flowGrid } from './flowviz.js';
 import { refFromHit } from './dialogs.js';
@@ -77,7 +77,7 @@ export const simAssembly = (t) => (t.assembly && tabById(t.assembly)?.type === '
 
 function assemblyBodies(t, as) {
   const { mats } = solveAssembly(as);
-  return as.instances.filter((i) => !i.hidden && (!t.parts || t.parts.includes(i.id))).map((i) => {
+  return flatInstances(as).filter((i) => !i.hidden && (!t.parts || t.parts.includes(i.id) || t.parts.includes(i.owner))).map((i) => {
     const st = tabById(i.studio);
     return { id: i.id, features: engineFeatures(st.features.slice(0, rollbackIndex(st))), part: i.part, name: i.name,
       matrix: mats.get(i.id).elements.slice(), material: t.partMaterials?.[i.id] || t.material };
@@ -109,7 +109,7 @@ export function refreshSimViewport(t) {
     const missing = [...new Set(as.instances.map((i) => i.studio))].filter((sid) => !app.results[sid] && tabById(sid));
     if (missing.length) { missing.forEach((sid) => regenStudio(tabById(sid))); return; }
     const { mats } = solveAssembly(as);
-    vp.setAssembly(as.instances.filter((i) => !t.parts || t.parts.includes(i.id)), (inst) => {
+    vp.setAssembly(flatInstances(as).filter((i) => !t.parts || t.parts.includes(i.id) || t.parts.includes(i.owner)), (inst) => {
       const p = app.results[inst.studio]?.parts?.find((x) => x.id === inst.part);
       return p ? { data: p, color: null } : null;
     }, mats);

@@ -531,6 +531,7 @@ Insert a part into an assembly, or a Library model (screw, nut, ESP32...) with l
 - `rotation`: (array of number) [rx,ry,rz] degrees, applied X then Y then Z
 - `fixed`: (boolean) Only for the one part that anchors the assembly (the first is fixed already). Never fix more than one part.
 - `library_item`: (string) Insert a model from a Library tab instead of a Part Design part (name or id)
+- `whole`: (boolean) Insert every part of the Part Design (or Library item) as ONE instance that keeps its joints (add_joint), so the parts can move in the assembly (set_joint_value, Animate). part is then ignored.
 - `parameters`: (object) With library_item: parameter values, e.g. {"size": "M3", "length": 12}
 - `name`: (string)
 
@@ -549,15 +550,17 @@ Mate two instances: the connectors' Z axes are made to face each other (flip = s
 
 - `assembly`: (string) Assembly tab name or id. Default: the active one, else the first.
 - `type`*: (string, one of "fastened" | "revolute" | "slider")
-- `first`*: (object) {'instance': name, 'face': face selector} or {'instance': name, 'edge': edge selector} (circular edge = its centre and axis). Selectors as in get_part_geometry.
-- `second`*: (object) {'instance': name, 'face': face selector} or {'instance': name, 'edge': edge selector} (circular edge = its centre and axis). Selectors as in get_part_geometry.
+- `first`*: (object) {'instance': name, 'face': face selector} or {'instance': name, 'edge': edge selector} (circular edge = its centre and axis). Selectors as in get_part_geometry. On a whole instance (add_instance whole) also give 'part': the part of it to mate.
+- `second`*: (object) {'instance': name, 'face': face selector} or {'instance': name, 'edge': edge selector} (circular edge = its centre and axis). Selectors as in get_part_geometry. On a whole instance (add_instance whole) also give 'part': the part of it to mate.
 - `value`: (number)
 - `flip`: (boolean)
 - `quarter_turns`: (integer) Extra 90-degree turns about the axis
+- `min`: (number) revolute/slider: lowest value (dragging and Animate stay inside)
+- `max`: (number)
 - `name`: (string)
 
 ### edit_assembly
-Change or delete a mate or instance: changes on a mate {value, flip, quarter_turns, suppressed, type, name}; delete:true removes it (deleting an instance removes its mates).
+Change or delete a mate or instance: changes on a mate {value, flip, quarter_turns, suppressed, type, name, min, max} (min/max null removes the limit); delete:true removes it (deleting an instance removes its mates).
 
 - `assembly`: (string) Assembly tab name or id. Default: the active one, else the first.
 - `mate`: (string)
@@ -572,6 +575,33 @@ Export parts (or a whole assembly, as placed) as STL and open them in an install
 - `parts`: List of parts (ids/names), or 'all'.
 - `assembly`: (string) Assembly tab name or id. Default: the active one, else the first.
 - `whole_assembly`: (boolean) Send every instance of the assembly instead of parts
+
+### add_joint
+Let parts of a Part Design (or Library item) turn or slide: revolute = turn about the axis (deg), slider = move along it (mm). Joints only move parts on screen, the features keep the pose as modelled (value 0). Insert the Part Design into an assembly with add_instance whole:true and the parts keep moving there (set_joint_value, Animate). A joint whose axis part is moved by another joint rides on it.
+
+- `type`*: (string, one of "revolute" | "slider")
+- `axis`*: (object) The joint axis on the part that stays put: {'part': part, 'edge': selector} (circular edge = its centre and axis; straight edge = along it), {'part', 'face'} (a round face = its axis; a flat face = its normal), or {'part', 'origin': [x,y,z], 'z': [dx,dy,dz]}.
+- `moving_parts`*: List of parts (ids/names), or 'all'.
+- `min`: Lowest value (number or '=expression' of variables)
+- `max`: Highest value
+- `value`: Home value shown in the Part Design (default 0)
+- `name`: (string)
+
+### edit_joint
+Change or delete a joint of a Part Design: changes {name, min, max, value, suppressed, type, moving_parts, axis}; delete:true removes it.
+
+- `joint`*: (string)
+- `changes`: (object)
+- `delete`: (boolean)
+
+### set_joint_value
+Pose a joint of a whole instance in an assembly (kept inside the joint's min/max), and/or lock it so dragging and Animate leave it.
+
+- `assembly`: (string) Assembly tab name or id. Default: the active one, else the first.
+- `instance`*: (string)
+- `joint`*: (string)
+- `value`: (number)
+- `locked`: (boolean)
 
 ### get_simulation
 Everything about a simulation: kind, parts, material, 3D-print settings, mesh, fluid settings, loads (with faces), the last run's state and summary, and whether that result is stale (model or settings changed since). Without a name, lists all simulations.
@@ -908,6 +938,21 @@ Example: a lightweight bracket
   its Part Designs, Assembly and Simulations.
 - move_feature (reorder), set_rollback (build only up to a feature; new features go there).
 - open_in_slicer: send parts or a placed assembly to Bambu Studio, Orca, Prusa, Cura and others.
+
+## Part motion (joints)
+
+- A Part Design (or Library item) can say how its parts move: add_joint {type "revolute"|"slider", axis
+  {part, edge|face}, moving_parts, min, max, value}. The axis sits on a part that stays still (a circular edge
+  gives its centre and axis; a round face its axis). Joints only move parts on screen: features keep the
+  modelled pose (value 0). edit_joint changes or deletes one. A joint whose axis part is moved by another
+  joint rides on it (arm on a turret).
+- Servo example: add_joint {type "revolute", axis {part "SG90 body", edge <shaft top circle>},
+  moving_parts ["SG90 horn"], min -90, max 90}.
+- add_instance {part_studio, whole: true} inserts every part as ONE instance that keeps its joints.
+  set_joint_value {instance, joint, value, locked} poses it; get_assembly lists each whole instance's joints.
+  Mate to a part of it with a connector {instance, part, face|edge}: things mated to the horn follow it.
+- Revolute and slider mates take min / max too. In the app, Animate plays every joint and limited mate
+  through its range together.
 
 ## Good habits
 

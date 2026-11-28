@@ -8,6 +8,7 @@ import { activeTab, app, engineFeatures, partName, rollbackIndex, tabById } from
 import { api, el, toast } from './util.js';
 import { icons } from './icons.js';
 import { vp } from './viewport.js';
+import { flatInstances, nodeOf } from './assembly.js';
 
 const SEV = { error: '⛔', warning: '⚠', info: 'ℹ' };
 const RED = 0xe0362c, RED_DARK = 0xa3140c;
@@ -43,25 +44,25 @@ async function checkAssembly(as) {
   const fixed = as.instances.filter((i) => i.fixed);
   if (fixed.length > 1) flags.push({ severity: 'warning', code: 'several_fixed', message: `${fixed.length} instances are fixed (${fixed.map((i) => i.name).join(', ')}). Fix only one and mate the rest.`, insts: fixed.map((i) => i.id) });
   const mated = new Set();
-  for (const m of as.mates || []) if (!m.suppressed) { mated.add(m.a?.inst); mated.add(m.b?.inst); }
+  for (const m of as.mates || []) if (!m.suppressed) { mated.add(nodeOf(m.a?.inst)); mated.add(nodeOf(m.b?.inst)); }
   for (const i of as.instances) {
     if (!i.fixed && !mated.has(i.id)) flags.push({ severity: 'info', code: 'floating', message: `${i.name} is neither fixed nor mated`, insts: [i.id] });
     if (!tabById(i.studio)) flags.push({ severity: 'error', code: 'missing_source', message: `${i.name}: its Part Studio or Library model was deleted`, insts: [i.id] });
   }
-  const bodies = as.instances.filter((i) => !i.suppressed && tabById(i.studio)).map((i) => ({
+  const bodies = flatInstances(as).filter((i) => !i.suppressed && tabById(i.studio)).map((i) => ({
     id: i.id, name: i.name, part: i.part, features: engineFeatures(tabById(i.studio).features),
     matrix: app.asmMats?.get?.(i.id)?.elements ? Array.from(app.asmMats.get(i.id).elements) : null,
   }));
   const r = await api('/api/check', { bodies, meshes: true });
-  for (const f of r.flags || []) flags.push({ ...f, insts: [f.a, f.b].filter(Boolean) });
+  for (const f of r.flags || []) flags.push({ ...f, insts: [...new Set([f.a, f.b].filter(Boolean).map(nodeOf))] });
   return { flags, meshes: r.overlaps || [] };
 }
 
 // What the check depends on, to notice when the model has changed since.
 function signature(t) {
   if (t.type === 'assembly') {
-    const mats = t.instances.map((i) => app.asmMats?.get?.(i.id)?.elements ? Array.from(app.asmMats.get(i.id).elements).map((v) => +v.toFixed(4)) : i.placement);
-    return JSON.stringify([t.instances.map((i) => [i.id, i.part, i.suppressed, tabById(i.studio)?.features]), t.mates, mats]);
+    const mats = flatInstances(t).map((i) => app.asmMats?.get?.(i.id)?.elements ? Array.from(app.asmMats.get(i.id).elements).map((v) => +v.toFixed(4)) : i.placement);
+    return JSON.stringify([t.instances.map((i) => [i.id, i.part, i.suppressed, i.joints, tabById(i.studio)?.features, tabById(i.studio)?.joints]), t.mates, mats]);
   }
   return JSON.stringify([t.features, rollbackIndex(t)]);
 }

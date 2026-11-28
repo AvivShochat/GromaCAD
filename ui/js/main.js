@@ -17,7 +17,8 @@ import { addImportFile, libraryResult, loadStandards, previewId, runLibraryActio
 import { runCheck } from './checks.js';
 import { exitSection, sectionDialog, sectionFromSpec, sectionOf, startSection, syncSection } from './section.js';
 import { adoptSimJobs, setSimView, loadSimCatalog, newSimTab, refreshSimViewport, simAction, simHover } from './simulation.js';
-import { activeMateDialog, assemblyHandlers, bakePlacements, connectorFromHit, drawConnectors, solveAssembly, startMate } from './assembly.js';
+import { activeMateDialog, assemblyHandlers, bakePlacements, connectorFromHit, drawConnectors, flatInstances, nodeOf, solveAssembly, startMate, studioPoseMats } from './assembly.js';
+import { activeJointDialog, animating, startAnimate, startJoint } from './motion.js';
 import { adoptGenJob, genAction, genContextMenu, genHover, genPickRef, newGenTab, refreshGenViewport } from './generative.js';
 
 // ------------------------------------------------------------ mode helpers
@@ -48,7 +49,7 @@ function refreshViewport() {
   vp.setSimResult(null); vp.setSimGlyphs([]);
   if (t.type === 'library') {
     const { item, res } = libraryResult(t);
-    vp.setStudio(res, { colors: item?.partColors, hidden: {}, sketches: [], datumNames: {} });
+    vp.setStudio(res, { colors: item?.partColors, hidden: {}, sketches: [], datumNames: {}, matrices: item && studioPoseMats(item, res?.parts) });
     const shown = !!(item && res?.parts?.length);   // a small screw sits inside the default planes: hide them while a part is shown
     vp.setPlanesVisible({ Top: !shown, Front: !shown, Right: !shown });
     const fitKey = shown && (app.results[previewId(item)] ? previewId(item) : item.id);   // refit once another size has been built
@@ -66,7 +67,9 @@ function refreshViewport() {
   }
   const datumNames = {};
   for (const f of t.features) if (f.type === 'plane') datumNames[f.id] = { name: f.name, hidden: f.visible === false };
-  vp.setStudio(res, { colors: t.partColors, hidden: t.hidden, sketches, datumNames });
+  const jd = activeJointDialog();
+  vp.setStudio(res, { colors: t.partColors, hidden: t.hidden, sketches, datumNames,
+    matrices: studioPoseMats(jd && jd.st.id === t.id ? jd.previewStudio() : t, res?.parts, jd && jd.st.id === t.id ? jd.previewValues() : null) });
   const hp = t.hiddenPlanes || {};
   vp.setPlanesVisible({ Top: !hp.Top, Front: !hp.Front, Right: !hp.Right });
   if (firstFit && res) { firstFit = false; if (res.parts?.length) vp.fit(false); }
@@ -78,7 +81,7 @@ function refreshAssembly(as) {
   missing.forEach((sid) => regenStudio(tabById(sid)));
   const { mats } = solveAssembly(as, app.asmPreviewMate);
   app.asmMats = mats;
-  vp.setAssembly(as.instances, (inst) => {
+  vp.setAssembly(flatInstances(as), (inst) => {
     const st = tabById(inst.studio);
     const p = app.results[inst.studio]?.parts?.find((x) => x.id === inst.part);
     return p ? { data: p, color: st?.partColors?.[inst.part] } : null;
@@ -389,6 +392,8 @@ function onPick(e, hit) {
   if (app.simDialog) { app.simDialog.acceptPick(hit); return; }
   const md = activeMateDialog();
   if (md) { if (hit) md.acceptPick(hit); return; }
+  const jd = activeJointDialog();
+  if (jd) { if (hit) jd.acceptPick(hit); return; }
   const d = activeDialog();
   if (d) { if (hit) d.acceptPick(hit); return; }
   if (app.miniDialog) return;
@@ -397,7 +402,7 @@ function onPick(e, hit) {
   if (hit) {
     if (t.type === 'simulation') item = tabById(t.studio) ? refFromHit(hit, tabById(t.studio)) : null;
     else if (t.type === 'generative') item = genPickRef(hit, t);
-    else if (t.type === 'assembly') item = { kind: 'instance', inst: hit.data.inst, key: 'I|' + hit.data.inst, label: t.instances.find((i) => i.id === hit.data.inst)?.name };
+    else if (t.type === 'assembly') { const id = nodeOf(hit.data.inst); item = { kind: 'instance', inst: id, key: 'I|' + id, label: t.instances.find((i) => i.id === id)?.name }; }
     else item = refFromHit(hit, t);
   }
   const multi = e.shiftKey || e.ctrlKey;
@@ -445,7 +450,7 @@ function onContext(e, hit) {
     return;
   }
   if (t.type === 'assembly') {
-    const inst = hit && t.instances.find((i) => i.id === hit.data.inst);
+    const inst = hit && t.instances.find((i) => i.id === nodeOf(hit.data.inst));
     if (inst) { instanceMenu(e, t, inst); return; }
     contextMenu(e.clientX, e.clientY, [
       { label: 'Insert…', icon: 'insert', kbd: 'I', action: () => startInsert(t) },
@@ -514,6 +519,12 @@ function run(action, e) {
     runCheck(t);
     return true;
   }
+  if (action === 'tool.joint') {
+    if (t.type !== 'partStudio') return false;
+    if (d) d.cancel();
+    startJoint(t);
+    return true;
+  }
   if (action.startsWith('tool.')) {
     if (t.type !== 'partStudio') return false;
     if (d && d.f.type === 'sketch' && sketch.active) d.ok();
@@ -577,7 +588,7 @@ function run(action, e) {
           const a = tabById(t.id);
           bakePlacements(a);
           a.instances = a.instances.filter((i) => !ids.includes(i.id));
-          a.mates = (a.mates || []).filter((mt) => !mids.includes(mt.id) && !ids.includes(mt.a?.inst) && !ids.includes(mt.b?.inst));
+          a.mates = (a.mates || []).filter((mt) => !mids.includes(mt.id) && !ids.includes(nodeOf(mt.a?.inst)) && !ids.includes(nodeOf(mt.b?.inst)));
         }, { regen: false });
       } else {
         const ids = app.selection.filter((s) => s.kind === 'feature').map((s) => s.id);
@@ -587,6 +598,7 @@ function run(action, e) {
       return true;
     }
     case 'asm.insert': if (t.type !== 'assembly') return false; startInsert(t); return true;
+    case 'asm.animate': if (t.type !== 'assembly') return false; startAnimate(t); return true;
     case 'asm.fastened': case 'asm.revolute': case 'asm.slider':
       if (t.type !== 'assembly') return false;
       startMate(t, action.slice(4)); return true;

@@ -355,6 +355,21 @@ Example: a lightweight bracket
 - move_feature (reorder), set_rollback (build only up to a feature; new features go there).
 - open_in_slicer: send parts or a placed assembly to Bambu Studio, Orca, Prusa, Cura and others.
 
+## Part motion (joints)
+
+- A Part Design (or Library item) can say how its parts move: add_joint {type "revolute"|"slider", axis
+  {part, edge|face}, moving_parts, min, max, value}. The axis sits on a part that stays still (a circular edge
+  gives its centre and axis; a round face its axis). Joints only move parts on screen: features keep the
+  modelled pose (value 0). edit_joint changes or deletes one. A joint whose axis part is moved by another
+  joint rides on it (arm on a turret).
+- Servo example: add_joint {type "revolute", axis {part "SG90 body", edge <shaft top circle>},
+  moving_parts ["SG90 horn"], min -90, max 90}.
+- add_instance {part_studio, whole: true} inserts every part as ONE instance that keeps its joints.
+  set_joint_value {instance, joint, value, locked} poses it; get_assembly lists each whole instance's joints.
+  Mate to a part of it with a connector {instance, part, face|edge}: things mated to the horn follow it.
+- Revolute and slider mates take min / max too. In the app, Animate plays every joint and limited mate
+  through its range together.
+
 ## Good habits
 
 - Call get_document first; respect what is already there and continue the user's tree.

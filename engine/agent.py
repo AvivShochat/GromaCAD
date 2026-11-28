@@ -1408,7 +1408,9 @@ def sim_face_refs(host, s, sim_t, part, faces, instance=None):
     if not instance:
         raise AgentError("This simulation studies an assembly: give instance (see get_assembly) and faces")
     inst = find_inst(asm, instance)
-    M = solve_assembly(asm)[inst["id"]]
+    if inst.get("whole"):
+        raise AgentError("%s is a whole Part Design with joints: loads on it are not supported yet; insert its parts one by one to load them" % inst["name"])
+    M = solve_assembly(asm, s.doc)[inst["id"]]
     ps = Session(host, {"document": s.doc_name, "part_studio": inst["studio"]})
     out = []
     for f in ps.face_refs(inst["part"], faces):
@@ -1521,7 +1523,7 @@ def t_set_spin(host, a):
         else:
             if asm is not None:
                 cc = connector_for(host, s, asm, dict(con, instance=a.get("instance")))
-                M = solve_assembly(asm)[find_inst(asm, a["instance"])["id"]]
+                M = solve_assembly(asm, s.doc)[find_inst(asm, a["instance"])["id"]]
                 o = [sum(M[r][k] * cc["o"][k] for k in range(3)) + M[r][3] for r in range(3)]
                 z = [sum(M[r][k] * cc["z"][k] for k in range(3)) for r in range(3)]
                 label = cc["label"].lower()
@@ -2311,22 +2313,159 @@ def connector_matrix(c):
     return [[x[0], y[0], z[0], o[0]], [x[1], y[1], z[1], o[1]], [x[2], y[2], z[2], o[2]], [0, 0, 0, 1]]
 
 
+def clamp_range(v, lo, hi):
+    v = float(v or 0)
+    if lo is not None and v < lo:
+        v = float(lo)
+    if hi is not None and v > hi:
+        v = float(hi)
+    return v
+
+
+def mate_value(m):
+    return clamp_range(m.get("value"), m.get("min"), m.get("max"))
+
+
 def mate_transform(m):
-    ang = math.radians(((m.get("value") or 0) if m.get("type") == "revolute" else 0) + 90 * (m.get("rot") or 0))
+    v = mate_value(m)
+    ang = math.radians((v if m.get("type") == "revolute" else 0) + 90 * (m.get("rot") or 0))
     M = m_rot("z", ang)
     if m.get("type") == "slider":
-        M = m_mul(M, m_trans([0, 0, m.get("value") or 0]))
+        M = m_mul(M, m_trans([0, 0, v]))
     if not m.get("flip"):
         M = m_mul(M, m_rot("x", math.pi))
     return M
 
 
-def solve_assembly(asm):
-    """Python twin of ui/js/assembly.js solveAssembly: instance id -> world matrix."""
+# ---- part motion: joints of a Part Design / Library item (twin of ui/js/assembly.js)
+# joint: {id, name, type: revolute|slider, axis: {o, z, part, label}, parts: [moving part ids], min, max, value, suppressed}
+def node_of(iid):
+    return str(iid or "").split("/")[0]
+
+
+def sub_part(iid):
+    s_ = str(iid or "")
+    return s_.split("/", 1)[1] if "/" in s_ else None
+
+
+def live_joints(st):
+    return [j for j in ((st or {}).get("joints") or []) if not j.get("suppressed") and j.get("axis") and j.get("parts")]
+
+
+def joint_num(v, st, fallback=0.0):
+    if v is None or v == "":
+        return fallback
+    if isinstance(v, (int, float)):
+        return float(v)
+    try:
+        return float(mathx.evaluate(str(v), mathx.variables_of((st or {}).get("features", []))))
+    except Exception:
+        return fallback
+
+
+def joint_limits(j, st):
+    return joint_num(j.get("min"), st, None), joint_num(j.get("max"), st, None)
+
+
+def joint_value(j, st, values=None):
+    v = float(values[j["id"]]) if values and j["id"] in values else joint_num(j.get("value"), st, 0.0)
+    lo, hi = joint_limits(j, st)
+    return clamp_range(v, lo, hi)
+
+
+def joint_matrix(j, v):
+    z = j["axis"]["z"]
+    L = norm(z) or 1.0
+    z = [c / L for c in z]
+    if j["type"] == "slider":
+        return m_trans([z[0] * v, z[1] * v, z[2] * v])
+    o = j["axis"]["o"]
+    a = math.radians(v)
+    c, s_, t = math.cos(a), math.sin(a), 1 - math.cos(a)
+    x, y, w = z
+    R = [[t * x * x + c, t * x * y - s_ * w, t * x * w + s_ * y, 0],
+         [t * x * y + s_ * w, t * y * y + c, t * y * w - s_ * x, 0],
+         [t * x * w - s_ * y, t * y * w + s_ * x, t * w * w + c, 0], [0, 0, 0, 1]]
+    return m_mul(m_trans(o), m_mul(R, m_trans([-o[0], -o[1], -o[2]])))
+
+
+def joint_chain(st, pid):
+    js = live_joints(st)
+    out = []
+
+    def visit(j, d):
+        if any(x is j for x in out) or d > 20:
+            return
+        out.append(j)
+        for q in js:
+            if q is not j and j["axis"].get("part") in q.get("parts", []):
+                visit(q, d + 1)
+
+    for j in js:
+        if pid in j.get("parts", []):
+            visit(j, 0)
+
+    def depth(j, d=0):
+        par = next((q for q in js if q is not j and j["axis"].get("part") in q.get("parts", [])), None)
+        return depth(par, d + 1) if par is not None and d < 20 else d
+
+    return sorted(out, key=depth)
+
+
+def part_local(st, pid, values=None):
+    ch = joint_chain(st, pid)
+    if not ch:
+        return None
+    M = m_trans([0, 0, 0])
+    for j in ch:
+        M = m_mul(M, joint_matrix(j, joint_value(j, st, values)))
+    return M
+
+
+class AsmMats(dict):
+    """instance id -> world matrix; '<instance>/<part>' gives a part of a whole instance, moved by its joints"""
+    doc = None
+    insts = None
+
+    def __missing__(self, key):
+        pid = sub_part(key)
+        if pid is None:
+            raise KeyError(key)
+        inst = self.insts.get(node_of(key))
+        if inst is None:
+            raise KeyError(key)
+        M = dict.__getitem__(self, inst["id"])
+        L = part_local(studio_by_id(self.doc, inst["studio"]), pid, inst.get("joints")) if self.doc is not None else None
+        return m_mul(M, L) if L else M
+
+    def __contains__(self, key):
+        return dict.__contains__(self, key) or (sub_part(key) is not None and node_of(key) in self.insts)
+
+    def get(self, key, d=None):
+        try:
+            return self[key]
+        except KeyError:
+            return d
+
+
+def solve_assembly(asm, doc=None):
+    """Python twin of ui/js/assembly.js solveAssembly: instance id (or '<instance>/<part>') -> world matrix."""
     insts = asm.get("instances", [])
-    ids = {i["id"] for i in insts}
-    mates = [m for m in asm.get("mates", []) if not m.get("suppressed") and (m.get("a") or {}).get("inst") in ids and (m.get("b") or {}).get("inst") in ids]
-    mats = {}
+    byid = {i["id"]: i for i in insts}
+
+    def cm(c):
+        M = connector_matrix(c)
+        pid = sub_part(c["inst"])
+        if pid is None or doc is None:
+            return M
+        inst = byid.get(node_of(c["inst"]))
+        L = inst and part_local(studio_by_id(doc, inst["studio"]), pid, inst.get("joints"))
+        return m_mul(L, M) if L else M
+
+    mates = [m for m in asm.get("mates", []) if not m.get("suppressed") and node_of((m.get("a") or {}).get("inst")) in byid
+             and node_of((m.get("b") or {}).get("inst")) in byid and node_of(m["a"]["inst"]) != node_of(m["b"]["inst"])]
+    mats = AsmMats()
+    mats.doc, mats.insts = doc, byid
     roots = [i for i in insts if i.get("fixed")] or insts[:1]
     for r in roots:
         mats[r["id"]] = placement_matrix(r.get("placement"))
@@ -2334,23 +2473,47 @@ def solve_assembly(asm):
     while progress:
         progress = False
         for m in mates:
-            A, B = mats.get(m["a"]["inst"]), mats.get(m["b"]["inst"])
-            T = m_mul(m_mul(connector_matrix(m["a"]), mate_transform(m)), m_inv(connector_matrix(m["b"])))
-            if A and not B:
-                mats[m["b"]["inst"]] = m_mul(A, T)
-                progress = True
-            elif B and not A:
-                Ti = m_inv_full(T)
-                mats[m["a"]["inst"]] = m_mul(B, Ti)
-                progress = True
+            na, nb = node_of(m["a"]["inst"]), node_of(m["b"]["inst"])
+            A, B = dict.get(mats, na), dict.get(mats, nb)
+            if (A is None) == (B is None):
+                continue
+            T = m_mul(m_mul(cm(m["a"]), mate_transform(m)), m_inv(cm(m["b"])))
+            if A is not None:
+                mats[nb] = m_mul(A, T)
+            else:
+                mats[na] = m_mul(B, m_inv_full(T))
+            progress = True
         if not progress:
-            loose = next((i for i in insts if i["id"] not in mats and any(m["a"]["inst"] == i["id"] or m["b"]["inst"] == i["id"] for m in mates)), None)
+            loose = next((i for i in insts if not dict.__contains__(mats, i["id"]) and any(node_of(m["a"]["inst"]) == i["id"] or node_of(m["b"]["inst"]) == i["id"] for m in mates)), None)
             if loose:
                 mats[loose["id"]] = placement_matrix(loose.get("placement"))
                 progress = True
     for i in insts:
         mats.setdefault(i["id"], placement_matrix(i.get("placement")))
     return mats
+
+
+def studio_parts(host, st):
+    feats = st["features"][:st["rollback"]] if st.get("rollback") is not None else st["features"]
+    return host.regen(feats, None).get("parts", []) if feats else []
+
+
+def flat_instances(host, s, asm):
+    """one entry per body: plain instances as they are, whole instances split into their parts (id '<instance>/<part>')"""
+    out = []
+    for i in asm.get("instances", []):
+        if not i.get("whole"):
+            out.append(i)
+            continue
+        st = studio_by_id(s.doc, i["studio"])
+        if st is None:
+            continue
+        for p in studio_parts(host, st):
+            if (st.get("hidden") or {}).get(p["id"]):
+                continue
+            nm = (st.get("partNames") or {}).get(p["id"]) or p.get("defaultName") or p["id"]
+            out.append(dict(i, id="%s/%s" % (i["id"], p["id"]), part=p["id"], owner=i["id"], name="%s > %s" % (i["name"], nm)))
+    return out
 
 
 def m_inv_full(M):
@@ -2382,25 +2545,47 @@ ASM = {"type": "string", "description": "Assembly tab name or id. Default: the a
 def t_getasm(host, a):
     s = Session(host, a)
     asm = find_asm(s, a.get("assembly"))
-    mats = solve_assembly(asm)
+    mats = solve_assembly(asm, s.doc)
     names = {t["id"]: t["name"] for t in s.doc["tabs"]}
     insts = []
     for i in asm["instances"]:
         pl = matrix_placement(mats[i["id"]])
         src = studio_by_id(s.doc, i["studio"]) or {}
         extra = {"library_item": src.get("name"), "parameters": library_values(studio_by_id(s.doc, i["studio"].partition("@")[0]) or src, i["studio"])} if src.get("lib") else {}
+        if i.get("whole"):
+            extra["whole"] = True
+            extra["joints"] = [joint_summary(j, src, i) for j in live_joints(src)]
         insts.append(dict({"id": i["id"], "name": i["name"], "part": i["part"], "part_studio": names.get(i["studio"]) if not src.get("lib") else None,
                       "fixed": bool(i.get("fixed")),
                       "position": pl["t"], "rotation_deg": pl["r"]}, **extra))
     mates = [{"id": m["id"], "name": m.get("name"), "type": m["type"], "value": m.get("value"), "flip": bool(m.get("flip")),
               "quarter_turns": m.get("rot", 0), "suppressed": bool(m.get("suppressed")),
-              "first": {"instance": next((i["name"] for i in asm["instances"] if i["id"] == m["a"]["inst"]), None), "connector": m["a"].get("label")},
-              "second": {"instance": next((i["name"] for i in asm["instances"] if i["id"] == m["b"]["inst"]), None), "connector": m["b"].get("label")}}
+              "first": conn_summary(s, asm, m["a"]), "second": conn_summary(s, asm, m["b"]),
+              **({"min": m["min"]} if m.get("min") is not None else {}), **({"max": m["max"]} if m.get("max") is not None else {})}
              for m in asm.get("mates", [])]
     out = {"assembly": asm["name"], "instances": insts, "mates": mates}
     fl = quick_asm_flags(host, s, asm)
     if fl:
         out["flags"] = fl
+    return out
+
+
+def joint_summary(j, st, inst=None):
+    lo, hi = joint_limits(j, st)
+    out = {"id": j["id"], "name": j.get("name"), "type": j["type"], "unit": "deg" if j["type"] == "revolute" else "mm",
+           "value": round(joint_value(j, st, (inst or {}).get("joints")), 4), "min": lo, "max": hi}
+    if inst is not None and (inst.get("locked") or {}).get(j["id"]):
+        out["locked"] = True
+    return out
+
+
+def conn_summary(s, asm, c):
+    inst = next((i for i in asm["instances"] if i["id"] == node_of(c.get("inst"))), None)
+    out = {"instance": inst["name"] if inst else None, "connector": c.get("label")}
+    pid = sub_part(c.get("inst"))
+    if pid and inst:
+        st = studio_by_id(s.doc, inst["studio"]) or {}
+        out["part"] = (st.get("partNames") or {}).get(pid) or next((p.get("defaultName") for p in studio_parts(s.host, st) if p["id"] == pid), pid)
     return out
 
 
@@ -2423,6 +2608,8 @@ def quick_asm_flags(host, s, asm):
        "rotation": {"type": "array", "items": {"type": "number"}, "description": "[rx,ry,rz] degrees, applied X then Y then Z"},
        "fixed": {"type": "boolean", "description": "Only for the one part that anchors the assembly (the first is fixed already). Never fix more than one part."},
        "library_item": {"type": "string", "description": "Insert a model from a Library tab instead of a Part Design part (name or id)"},
+       "whole": {"type": "boolean", "description": "Insert every part of the Part Design (or Library item) as ONE instance that keeps its joints "
+                 "(add_joint), so the parts can move in the assembly (set_joint_value, Animate). part is then ignored."},
        "parameters": {"type": "object", "description": "With library_item: parameter values, e.g. {\"size\": \"M3\", \"length\": 12}"},
        "name": {"type": "string"}}, [])
 def t_addinst(host, a):
@@ -2446,23 +2633,14 @@ def t_addinst(host, a):
     else:
         s = Session(host, a)
     asm = find_asm(s, a.get("assembly"))
+    if a.get("whole"):
+        return add_whole_instance(host, s, asm, a)
     p = s.find_part(a.get("part"))
     base = s.studio["id"].partition("@")[0]   # every size of a Library item counts as the same model, like the UI
-    count = sum(1 for i in asm["instances"] if i["part"] == p["id"] and i["studio"].partition("@")[0] == base) + 1
+    count = sum(1 for i in asm["instances"] if i.get("part") == p["id"] and i["studio"].partition("@")[0] == base) + 1
     pos = a.get("position")
     if pos is None:
-        mats = solve_assembly(asm)
-        right = -1e18
-        for i in asm["instances"]:
-            st = studio_by_id(s.doc, i["studio"])
-            if st is None:
-                continue
-            res = host.regen(st["features"], st.get("rollback"))
-            q = next((x for x in res["parts"] if x["id"] == i["part"]), None)
-            if q and q.get("bbox"):
-                right = max(right, q["bbox"][3] + mats[i["id"]][0][3])
-        bb = p.get("bbox") or [0, 0, 0, 0, 0, 0]
-        pos = [right + 10 - bb[0] if right > -1e17 else 0, 0, 0]
+        pos = beside_others(host, s, asm, p.get("bbox") or [0, 0, 0, 0, 0, 0])
     inst = {"id": uid("I"), "studio": s.studio["id"], "part": p["id"], "name": a.get("name") or "%s <%d>" % (s.part_name(p["id"]), count),
             "placement": {"t": [float(v) for v in pos], "r": [float(v) for v in (a.get("rotation") or [0, 0, 0])]}}
     if a.get("fixed") or not asm["instances"]:
@@ -2474,6 +2652,40 @@ def t_addinst(host, a):
     if fl:
         out["flags"] = fl
     return out
+
+
+def beside_others(host, s, asm, bb):
+    mats = solve_assembly(asm, s.doc)
+    right = -1e18
+    for i in asm["instances"]:
+        st = studio_by_id(s.doc, i["studio"])
+        if st is None:
+            continue
+        res = host.regen(st["features"], st.get("rollback"))
+        for q in res["parts"]:
+            if (i.get("whole") or q["id"] == i.get("part")) and q.get("bbox"):
+                right = max(right, q["bbox"][3] + mats[i["id"]][0][3])
+    return [right + 10 - bb[0] if right > -1e17 else 0, 0, 0]
+
+
+def add_whole_instance(host, s, asm, a):
+    st = s.studio
+    parts = s.result()["parts"]
+    if len(parts) < 2 or not live_joints(st):
+        raise AgentError("%s has no joints: add_joint first (a whole instance is for parts that move), or insert single parts" % st["name"])
+    bb = [min(p["bbox"][k] for p in parts if p.get("bbox")) if k < 3 else max(p["bbox"][k] for p in parts if p.get("bbox")) for k in range(6)]
+    pos = a.get("position")
+    if pos is None:
+        pos = beside_others(host, s, asm, bb)
+    count = sum(1 for i in asm["instances"] if i.get("whole") and i["studio"] == st["id"]) + 1
+    inst = {"id": uid("I"), "studio": st["id"], "whole": True, "part": None, "joints": {}, "name": a.get("name") or "%s <%d>" % (st["name"], count),
+            "placement": {"t": [float(v) for v in pos], "r": [float(v) for v in (a.get("rotation") or [0, 0, 0])]}}
+    if a.get("fixed") or not asm["instances"]:
+        inst["fixed"] = True
+    asm["instances"].append(inst)
+    s.save()
+    return {"assembly": asm["name"], "instance": inst["name"], "id": inst["id"], "joints": [joint_summary(j, st, inst) for j in live_joints(st)],
+            "note": "Mate it through one of its parts: connector {'instance': name, 'part': part name, 'face'|'edge': selector}"}
 
 
 @tool("transform_instance", "Move/rotate an instance (absolute placement), or fix/unfree it. Mated instances follow their mates instead.",
@@ -2509,42 +2721,60 @@ def connector_for(host, s, asm, spec):
     if st is None:
         raise AgentError("The instance's Part Design no longer exists")
     ps = Session(host, {"document": s.doc_name, "part_studio": st["id"]})
+    iid, part = inst["id"], inst.get("part")
+    if inst.get("whole"):
+        if spec.get("part") is None:
+            raise AgentError("%s is a whole Part Design: give part (one of %s) with the face or edge"
+                             % (inst["name"], ", ".join(ps.part_name(p["id"]) for p in ps.result()["parts"])))
+        part = ps.find_part(spec["part"])["id"]
+        iid = "%s/%s" % (inst["id"], part)
+    ax = axis_from_spec(ps, part, spec, "mate connector")
+    return dict(ax, inst=iid)
+
+
+def axis_from_spec(ps, part, spec, what):
+    """{face|edge|origin(+z)} on a part -> {o, z, label} in its Part Design's coordinates"""
     if spec.get("face") is not None:
-        f = ps.face_refs(inst["part"], spec["face"])[0]
-        return {"inst": inst["id"], "o": f["c"], "z": f["n"], "label": "Face center" if f.get("planar") else "Face"}
+        f = ps.face_refs(part, spec["face"])[0]
+        F = ps.find_part(part)["faces"][int(f["key"].split("|")[-1])]
+        if what == "joint" and F.get("axis") and F.get("axisPt"):
+            return {"o": F["axisPt"], "z": F["axis"], "label": "Cylinder axis"}
+        return {"o": f["c"], "z": f["n"], "label": "Face center" if f.get("planar") else "Face"}
     if spec.get("edge") is not None:
-        p = ps.find_part(inst["part"])
-        e = ps.edge_refs(inst["part"], spec["edge"])[0]
+        p = ps.find_part(part)
+        e = ps.edge_refs(part, spec["edge"])[0]
         idx = int(e["key"].split("|")[-1])
         E = p["edges"][idx]
         if E.get("kind") == "circle":
-            return {"inst": inst["id"], "o": E["center"], "z": E["axis"], "label": "Circular edge"}
+            return {"o": E["center"], "z": E["axis"], "label": "Circular edge"}
         if E.get("kind") == "line":
             d = sub(E["b"], E["a"])
             L = norm(d) or 1.0
-            return {"inst": inst["id"], "o": [(E["a"][k] + E["b"][k]) / 2 for k in range(3)], "z": [v / L for v in d], "label": "Edge midpoint"}
-        raise AgentError("Mate to a straight or circular edge, or a face")
+            return {"o": [(E["a"][k] + E["b"][k]) / 2 for k in range(3)], "z": [v / L for v in d], "label": "Edge midpoint" if what != "joint" else "Straight edge"}
+        raise AgentError("Use a straight or circular edge, or a face, for the %s" % what)
     if spec.get("origin") is not None:
-        return {"inst": inst["id"], "o": spec["origin"], "z": spec.get("z") or [0, 0, 1], "label": "Point"}
-    raise AgentError("Give face or edge for the mate connector")
+        return {"o": [float(v) for v in spec["origin"]], "z": [float(v) for v in (spec.get("z") or spec.get("axis") or [0, 0, 1])], "label": "Point"}
+    raise AgentError("Give face or edge for the %s" % what)
 
 
 CONNECTOR = {"type": "object", "description": "{'instance': name, 'face': face selector} or {'instance': name, 'edge': edge selector} "
-             "(circular edge = its centre and axis). Selectors as in get_part_geometry."}
+             "(circular edge = its centre and axis). Selectors as in get_part_geometry. On a whole instance (add_instance whole) also give "
+             "'part': the part of it to mate."}
 
 
 @tool("add_mate", "Mate two instances: the connectors' Z axes are made to face each other (flip = same direction). "
       "fastened = rigid; revolute = free rotation about the connector axis (value = angle, deg); slider = translation along it (value = mm).",
       {"assembly": ASM, "type": {"type": "string", "enum": ["fastened", "revolute", "slider"]}, "first": CONNECTOR, "second": CONNECTOR,
        "value": {"type": "number"}, "flip": {"type": "boolean"}, "quarter_turns": {"type": "integer", "description": "Extra 90-degree turns about the axis"},
+       "min": {"type": "number", "description": "revolute/slider: lowest value (dragging and Animate stay inside)"}, "max": {"type": "number"},
        "name": {"type": "string"}}, ["type", "first", "second"])
 def t_mate(host, a):
     s = Session(host, a)
     asm = find_asm(s, a.get("assembly"))
     A = connector_for(host, s, asm, a["first"])
     B = connector_for(host, s, asm, a["second"])
-    if A["inst"] == B["inst"]:
-        raise AgentError("Pick connectors on two different instances")
+    if node_of(A["inst"]) == node_of(B["inst"]):
+        raise AgentError("Pick connectors on two different instances (parts of one whole instance move with its joints instead)")
     n = sum(1 for m in asm.get("mates", []) if m["type"] == a["type"]) + 1
     m = {"id": uid("M"), "type": a["type"], "name": a.get("name") or "%s %d" % (a["type"].capitalize(), n), "a": A, "b": B,
          "value": float(a.get("value", 0) or 0)}
@@ -2552,12 +2782,16 @@ def t_mate(host, a):
         m["flip"] = True
     if a.get("quarter_turns"):
         m["rot"] = int(a["quarter_turns"]) % 4
+    for k in ("min", "max"):
+        if a.get(k) is not None and a["type"] != "fastened":
+            m[k] = float(a[k])
     asm.setdefault("mates", []).append(m)
     s.save()
     return t_getasm(host, {k: a.get(k) for k in ("document", "assembly")})
 
 
-@tool("edit_assembly", "Change or delete a mate or instance: changes on a mate {value, flip, quarter_turns, suppressed, type, name}; "
+@tool("edit_assembly", "Change or delete a mate or instance: changes on a mate {value, flip, quarter_turns, suppressed, type, name, min, max} "
+      "(min/max null removes the limit); "
       "delete:true removes it (deleting an instance removes its mates).",
       {"assembly": ASM, "mate": {"type": "string"}, "instance": {"type": "string"}, "changes": {"type": "object"}, "delete": {"type": "boolean"}})
 def t_editasm(host, a):
@@ -2571,13 +2805,15 @@ def t_editasm(host, a):
             asm["mates"].remove(m)
         for k, v in (a.get("changes") or {}).items():
             key = {"quarter_turns": "rot"}.get(k, k)
-            if key in ("value", "flip", "rot", "suppressed", "type", "name"):
+            if key in ("min", "max") and v is None:
+                m.pop(key, None)
+            elif key in ("value", "flip", "rot", "suppressed", "type", "name", "min", "max"):
                 m[key] = v
     elif a.get("instance"):
         i = find_inst(asm, a["instance"])
         if a.get("delete"):
             asm["instances"].remove(i)
-            asm["mates"] = [m for m in asm.get("mates", []) if i["id"] not in (m["a"]["inst"], m["b"]["inst"])]
+            asm["mates"] = [m for m in asm.get("mates", []) if i["id"] not in (node_of(m["a"]["inst"]), node_of(m["b"]["inst"]))]
         else:
             return t_xform(host, dict(a, **(a.get("changes") or {})))
     else:
@@ -2598,8 +2834,8 @@ def t_slicer(host, a):
     items = []
     if a.get("whole_assembly"):
         asm = find_asm(s, a.get("assembly"))
-        mats = solve_assembly(asm)
-        for i in asm["instances"]:
+        mats = solve_assembly(asm, s.doc)
+        for i in flat_instances(host, s, asm):
             st = studio_by_id(s.doc, i["studio"])
             if st is None:
                 continue
@@ -2613,6 +2849,96 @@ def t_slicer(host, a):
     return host.open_in_slicer({"slicer": a["slicer"], "items": items})
 
 
+# ======================================================================== part motion (joints)
+def find_joint(st, sel):
+    for j in st.get("joints") or []:
+        if sel in (j["id"], j.get("name")):
+            return j
+    raise AgentError("Joint %r not found in %s. Joints: %s" % (sel, st["name"], ", ".join(j.get("name", j["id"]) for j in st.get("joints") or []) or "none (add_joint)"))
+
+
+AXIS = {"type": "object", "description": "The joint axis on the part that stays put: {'part': part, 'edge': selector} (circular edge = its centre and axis; "
+        "straight edge = along it), {'part', 'face'} (a round face = its axis; a flat face = its normal), or {'part', 'origin': [x,y,z], 'z': [dx,dy,dz]}."}
+
+
+@tool("add_joint", "Let parts of a Part Design (or Library item) turn or slide: revolute = turn about the axis (deg), slider = move along it (mm). "
+      "Joints only move parts on screen, the features keep the pose as modelled (value 0). Insert the Part Design into an assembly with "
+      "add_instance whole:true and the parts keep moving there (set_joint_value, Animate). A joint whose axis part is moved by another joint rides on it.",
+      {"part_studio": {"type": "string"}, "type": {"type": "string", "enum": ["revolute", "slider"]}, "axis": AXIS,
+       "moving_parts": PARTS, "min": {"description": "Lowest value (number or '=expression' of variables)"}, "max": {"description": "Highest value"},
+       "value": {"description": "Home value shown in the Part Design (default 0)"}, "name": {"type": "string"}}, ["type", "axis", "moving_parts"])
+def t_addjoint(host, a):
+    s = Session(host, a)
+    st = s.studio
+    parts = s.result()["parts"]
+    if len(parts) < 2:
+        raise AgentError("A joint moves some parts against the others: the Part Design needs at least two parts")
+    ax_part = s.find_part((a["axis"] or {}).get("part"))["id"]
+    ax = axis_from_spec(s, ax_part, a["axis"], "joint")
+    ax["part"] = ax_part
+    moving = [r["part"] for r in s.parts_refs(a["moving_parts"])]
+    if len(set(moving)) >= len(parts):
+        raise AgentError("At least one part has to stay still")
+    n = len(st.get("joints") or []) + 1
+    j = {"id": uid("J"), "type": a["type"], "name": a.get("name") or "%s %d" % (a["type"].capitalize(), n), "axis": ax, "parts": moving,
+         "min": a.get("min", -90 if a["type"] == "revolute" else 0), "max": a.get("max", 90 if a["type"] == "revolute" else 20), "value": a.get("value", 0)}
+    st.setdefault("joints", []).append(j)
+    s.save()
+    return {"part_studio": st["name"], "joint": joint_summary(j, st), "moving": [s.part_name(p) for p in moving], "axis": ax}
+
+
+@tool("edit_joint", "Change or delete a joint of a Part Design: changes {name, min, max, value, suppressed, type, moving_parts, axis}; delete:true removes it.",
+      {"part_studio": {"type": "string"}, "joint": {"type": "string"}, "changes": {"type": "object"}, "delete": {"type": "boolean"}}, ["joint"])
+def t_editjoint(host, a):
+    s = Session(host, a)
+    st = s.studio
+    j = find_joint(st, a["joint"])
+    if a.get("delete"):
+        st["joints"].remove(j)
+        s.save()
+        return {"part_studio": st["name"], "joints": [joint_summary(x, st) for x in st.get("joints") or []]}
+    for k, v in (a.get("changes") or {}).items():
+        if k == "moving_parts":
+            j["parts"] = [r["part"] for r in s.parts_refs(v)]
+        elif k == "axis":
+            pid = s.find_part(v.get("part"))["id"]
+            j["axis"] = dict(axis_from_spec(s, pid, v, "joint"), part=pid)
+        elif k in ("min", "max") and v is None:
+            j.pop(k, None)
+        elif k in ("name", "min", "max", "value", "suppressed", "type"):
+            j[k] = v
+        else:
+            raise AgentError("Unknown change %r" % k)
+    s.save()
+    return {"part_studio": st["name"], "joint": joint_summary(j, st)}
+
+
+@tool("set_joint_value", "Pose a joint of a whole instance in an assembly (kept inside the joint's min/max), and/or lock it so dragging and Animate leave it.",
+      {"assembly": ASM, "instance": {"type": "string"}, "joint": {"type": "string"}, "value": {"type": "number"},
+       "locked": {"type": "boolean"}}, ["instance", "joint"])
+def t_setjoint(host, a):
+    s = Session(host, a)
+    asm = find_asm(s, a.get("assembly"))
+    inst = find_inst(asm, a["instance"])
+    if not inst.get("whole"):
+        raise AgentError("%s is a single part; joints move whole instances (add_instance whole:true)" % inst["name"])
+    st = studio_by_id(s.doc, inst["studio"])
+    j = find_joint(st, a["joint"])
+    if a.get("value") is not None:
+        lo, hi = joint_limits(j, st)
+        inst.setdefault("joints", {})[j["id"]] = clamp_range(a["value"], lo, hi)
+    if a.get("locked") is not None:
+        lk = inst.setdefault("locked", {})
+        if a["locked"]:
+            lk[j["id"]] = True
+        else:
+            lk.pop(j["id"], None)
+    s.save()
+    out = t_getasm(host, {k: a.get(k) for k in ("document", "assembly")})
+    out["joint"] = joint_summary(j, st, inst)
+    return out
+
+
 # ======================================================================== simulation: full access
 def sim_req(s, t):
     base = {"kind": t["kind"], "parts": t.get("parts"), "material": t.get("material"), "print": t.get("print"),
@@ -2621,10 +2947,10 @@ def sim_req(s, t):
             "elementSize": t.get("elementSize") or None}
     asm = next((x for x in s.doc["tabs"] if x["id"] == t.get("assembly") and x["type"] == "assembly"), None) if t.get("assembly") else None
     if asm is not None:
-        mats = solve_assembly(asm)
+        mats = solve_assembly(asm, s.doc)
         bodies = []
-        for i in asm["instances"]:
-            if i.get("hidden") or (t.get("parts") and i["id"] not in t["parts"]):
+        for i in flat_instances(s.host, s, asm):
+            if i.get("hidden") or (t.get("parts") and i["id"] not in t["parts"] and i.get("owner") not in t["parts"]):
                 continue
             st = studio_by_id(s.doc, i["studio"])
             if st is None:
@@ -3030,9 +3356,9 @@ def t_libparams(host, a):
 
 # ---------------------------------------------------------------- checks
 def asm_bodies(s, asm):
-    mats = solve_assembly(asm)
+    mats = solve_assembly(asm, s.doc)
     bodies = []
-    for i in asm["instances"]:
+    for i in flat_instances(s.host, s, asm):
         if i.get("suppressed"):
             continue
         st = studio_by_id(s.doc, i["studio"])
@@ -3057,7 +3383,7 @@ def asm_flags(s, asm):
     for m in asm.get("mates", []):
         if m.get("suppressed"):
             continue
-        a_, b_ = (m.get("a") or {}).get("inst"), (m.get("b") or {}).get("inst")
+        a_, b_ = node_of((m.get("a") or {}).get("inst")), node_of((m.get("b") or {}).get("inst"))
         if a_ not in ids or b_ not in ids:
             flags.append({"severity": "error", "code": "mate_missing_instance", "message": "Mate %s refers to a deleted instance" % m.get("name", m["id"])})
             continue
@@ -3069,10 +3395,11 @@ def asm_flags(s, asm):
         if studio_by_id(s.doc, i["studio"]) is None:
             flags.append({"severity": "error", "code": "missing_source", "instance": i["name"], "message": "%s's Part Design or Library model was deleted" % i["name"]})
     # mates that disagree with the solved positions (a loop of mates that cannot all hold)
-    mats = solve_assembly(asm)
+    mats = solve_assembly(asm, s.doc)
     for m in asm.get("mates", []):
         if m.get("suppressed") or m["a"]["inst"] not in mats or m["b"]["inst"] not in mats:
             continue
+        # connectors on parts of whole instances: compare the parts' matrices (they carry the joint poses)
         T = m_mul(m_mul(connector_matrix(m["a"]), mate_transform(m)), m_inv(connector_matrix(m["b"])))
         want = m_mul(mats[m["a"]["inst"]], T)
         got = mats[m["b"]["inst"]]

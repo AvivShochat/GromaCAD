@@ -33,6 +33,7 @@ export const TOOLSETS = {
     ['tool.variable', 'variable', 'Variable (#name = value, use as =name in any number field)'],
     ['tool.derived', 'derived', 'Derived (parts from another document)'],
     ['tool.import', 'importModel', 'Import 3D model (STEP, IGES, STL, OBJ, 3MF…). You can also drop a file on the window'],
+    ['tool.joint', 'joint', 'Joint: let parts of this Part Design turn or slide (kept when inserted into an assembly)'],
     ['check.design', 'inspect', 'Check design: overlapping parts, failed features, bad geometry'],
     ['soon', 'measure', 'Measure'],
   ],
@@ -76,6 +77,7 @@ export const TOOLSETS = {
     ['asm.slider', 'sliderMate', 'Slider mate'],
     '|',
     ['asm.transform', 'transform', 'Transform', 'T'],
+    ['asm.animate', 'animate', 'Animate: play the joints and mates through their ranges'],
     ['check.design', 'inspect', 'Check design: interfering parts and mate problems'],
   ],
   library: [

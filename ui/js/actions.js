@@ -2,6 +2,7 @@
 import { activeTab, app, commit, displayResult, engineFeatures, partName, studios, tabById } from './state.js';
 import { clone, el, ico, parseLength, toast, uid } from './util.js';
 import { icons } from './icons.js';
+import { flatInstances, liveJoints, nodeOf } from './assembly.js';
 
 export async function exportPart(st, pid, format) {
   try {
@@ -40,7 +41,7 @@ export function slicerMenuForPart(st, pid) {
 
 // Menu entries for a whole assembly (every instance at its solved position) or one instance
 export function slicerMenuForAssembly(as, mats, only) {
-  const items = () => as.instances.filter((i) => !only || i.id === only).map((i) => {
+  const items = () => flatInstances(as).filter((i) => !only || nodeOf(i.id) === only).map((i) => {
     const st = tabById(i.studio);
     return st && { features: engineFeatures(st.features), part: i.part, name: i.name.replace(/[<>]/g, '').trim(),
       matrix: mats.get(i.id)?.elements ? Array.from(mats.get(i.id).elements) : null };
@@ -100,12 +101,15 @@ export function startInsert(as) {
       const parts = displayResult(t.id)?.parts || [];
       const kids = parts.length ? parts.map((p) => row(t.id + '|' + p.id, depth, 'part', partName(t, p.id)))
         : [el('div', { class: 'fd-note', style: { paddingLeft: depth * 14 + 18 + 'px' } }, 'No parts')];
+      // a Part Design with joints can come in as one instance whose parts keep moving
+      if (parts.length > 1 && liveJoints(t).length) kids.unshift(row(t.id + '|*', depth, 'joint', 'Whole Part Design', 'keeps its motion'));
       return insGroup(t.id, 'partStudio', t.name, parts.length, depth, kids);
     }
     const kids = [];
     for (const it of t.items) {
       const p = (displayResult(it.id)?.parts || [])[0];
       if (p) kids.push(row(it.id + '|' + p.id, depth, 'library', it.name, partName(it, p.id)));
+      if ((displayResult(it.id)?.parts || []).length > 1 && liveJoints(it).length) kids.push(row(it.id + '|*', depth, 'joint', it.name, 'whole, keeps its motion'));
     }
     return insGroup(t.id, 'library', t.name, kids.length, depth, kids);
   };
@@ -126,14 +130,18 @@ export function startInsert(as) {
     if (!picks.size) return;
     // place new instances to the right of everything already in the assembly
     const bb = (sid, pid) => {
-      const v = app.results[sid]?.parts?.find((x) => x.id === pid)?.verts || [];
-      let mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
-      for (let i = 0; i < v.length; i += 3) for (let k = 0; k < 3; k++) { mn[k] = Math.min(mn[k], v[i + k]); mx[k] = Math.max(mx[k], v[i + k]); }
-      return v.length ? { mn, mx } : { mn: [0, 0, 0], mx: [0, 0, 0] };
+      const ps = (app.results[sid]?.parts || []).filter((x) => pid === '*' || pid == null || x.id === pid);
+      let mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity], n = 0;
+      for (const pt of ps) {
+        const v = pt.verts || [];
+        n += v.length;
+        for (let i = 0; i < v.length; i += 3) for (let k = 0; k < 3; k++) { mn[k] = Math.min(mn[k], v[i + k]); mx[k] = Math.max(mx[k], v[i + k]); }
+      }
+      return n ? { mn, mx } : { mn: [0, 0, 0], mx: [0, 0, 0] };
     };
     let cursorX = -Infinity;
     for (const inst of as.instances) {
-      const b = bb(inst.studio, inst.part);
+      const b = bb(inst.studio, inst.whole ? '*' : inst.part);
       cursorX = Math.max(cursorX, b.mx[0] + (inst.placement?.t?.[0] || 0));
     }
     commit(() => {
@@ -142,10 +150,12 @@ export function startInsert(as) {
       for (const key of picks) {
         const [sid, pid] = key.split('|');
         const st = tabById(sid);
-        const count = a.instances.filter((i) => i.part === pid && i.studio === sid).length + 1;
+        const whole = pid === '*';
+        const count = a.instances.filter((i) => i.studio === sid && (whole ? i.whole : i.part === pid)).length + 1;
         const b = bb(sid, pid);
         const x = Number.isFinite(cursorX) ? cursorX + 10 - b.mn[0] : 0;
-        a.instances.push({ id: uid('I'), studio: sid, part: pid, name: `${partName(st, pid)} <${count}>`,
+        a.instances.push({ id: uid('I'), studio: sid, ...(whole ? { whole: true, part: null, joints: {} } : { part: pid }),
+          name: `${whole ? st.name : partName(st, pid)} <${count}>`,
           placement: { t: [x, 0, 0], r: [0, 0, 0] }, fixed: a.instances.length === 0 || undefined });
         if (Number.isFinite(cursorX) || true) cursorX = x + b.mx[0];
         k++;

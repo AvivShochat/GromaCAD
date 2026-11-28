@@ -481,6 +481,22 @@ body.rebuilding #viewport::after { content: ""; position: absolute; left: 0; rig
 .ins-count { margin-left: auto; padding: 0 6px; color: var(--text-faint); font-weight: 400; font-size: 11px; }
 .ins-row { height: 24px; }
 
+/* Part motion: joint sliders, whole-instance joints, Animate panel */
+.motion-try { display: flex; align-items: center; gap: 6px; }
+.motion-range { flex: 1; min-width: 60px; accent-color: var(--accent); }
+.motion-range.mini { flex: 0 0 70px; width: 70px; margin-left: 6px; height: 14px; }
+.motion-val { font-size: 11px; color: var(--text-dim); min-width: 46px; text-align: right; font-variant-numeric: tabular-nums; }
+.motion-section .row .lib-sub { max-width: 30%; }
+.joint-row { padding-left: 30px !important; color: var(--text-dim); }
+.anim-dialog { min-width: 300px; }
+.anim-list { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; max-height: 220px; overflow: auto; }
+.anim-row { display: flex; flex-direction: column; gap: 2px; padding: 4px 0; border-bottom: 1px solid var(--border); }
+.anim-range { display: flex; align-items: center; gap: 4px; padding-left: 20px; }
+.anim-num { width: 74px; }
+.anim-bar { display: flex; align-items: center; gap: 8px; margin: 8px 0 4px; }
+.anim-play { width: 32px; height: 28px; padding: 0; display: flex; align-items: center; justify-content: center; }
+.anim-play svg { width: 18px; height: 18px; }
+
 /* Generative Part */
 .gen-roles { display: flex; flex-direction: column; gap: 3px; margin-bottom: 6px; }
 .gen-role { display: flex; align-items: center; gap: 6px; height: 26px; }
@@ -493,3 +509,7 @@ body.rebuilding #viewport::after { content: ""; position: absolute; left: 0; rig
 .gen-slider span { width: 40px; text-align: right; font-variant-numeric: tabular-nums; font-size: 12px; }
 .sim-loads .row .val { color: var(--text-dim, #5e656d); font-size: 12px; }
 .gen-out { margin-top: 8px; }
+.motion-play { width: 22px; height: 22px; padding: 2px; flex: 0 0 auto; color: var(--accent); }
+.motion-play svg { width: 16px; height: 16px; }
+.motion-play.on { background: var(--accent-soft); border-radius: 4px; }
+.motion-section .row .motion-play { margin-left: 4px; }

@@ -169,7 +169,7 @@ class Viewport {
     if (!result) { this.applySection(); this.rebuildPickables(); this.requestRender(); return; }
     for (const p of result.parts || []) {
       if (opts.hidden?.[p.id]) continue;
-      this.parts.add(this.buildPart(p, opts.colors?.[p.id], { part: p.id }));
+      this.parts.add(this.buildPart(p, opts.colors?.[p.id], { part: p.id }, opts.matrices?.get(p.id)));
     }
     const skFeat = new Map((opts.sketches || []).map((s) => [s.id, s]));
     for (const sk of result.sketches || []) {
@@ -541,11 +541,34 @@ class Viewport {
       const p = partLookup(inst);
       if (!p || inst.hidden) continue;
       const m = matrices?.get(inst.id) || placementMatrix(inst.placement);
-      this.asm.add(this.buildPart(p.data, p.color, { inst: inst.id, part: inst.part, studio: inst.studio }, m));
+      this.asm.add(this.buildPart(p.data, p.color, { inst: inst.id, part: inst.part, studio: inst.studio, ...(inst.owner ? { owner: inst.owner } : {}) }, m));
     }
     this.applySection();
     this.rebuildPickables();
     this.applyHighlight();
+    this.requestRender();
+  }
+
+  // Part motion: move what is already drawn, without rebuilding meshes (animation, joint previews).
+  // mats: Map(instance or "<inst>/<part>" id -> Matrix4) for assemblies, Map(part id -> Matrix4) for a Part Design.
+  moveAssembly(mats) {
+    for (const g of this.asm.children) {
+      const M = mats.get(g.userData.inst);
+      if (!M) continue;
+      g.matrixAutoUpdate = false;
+      g.matrix.copy(M);
+      g.matrixWorldNeedsUpdate = true;
+    }
+    this.requestRender();
+  }
+
+  moveParts(mats) {
+    for (const g of this.parts.children) {
+      if (g.userData.kind !== 'partGroup') continue;
+      g.matrixAutoUpdate = false;
+      g.matrix.copy(mats.get(g.userData.part) || new THREE.Matrix4());
+      g.matrixWorldNeedsUpdate = true;
+    }
     this.requestRender();
   }
 
@@ -798,14 +821,14 @@ class Viewport {
     for (const g of [...this.parts.children, ...this.asm.children]) {
       const B = g.userData?.big;
       if (!B) continue;
-      const on = partSel.has(g.userData.inst || g.userData.part);
+      const on = partSel.has(g.userData.inst || g.userData.part) || partSel.has(g.userData.owner);
       const m = B.mesh.material;
       if (m.vertexColors === on) { m.vertexColors = !on; m.needsUpdate = true; }
       m.color.setHex(on ? THEME.select : 0xffffff);
     }
     if (partSel.size) {
       for (const g of [this.parts, this.asm]) g.traverse((o) => {
-        if (o.isMesh && o.userData.kind === 'face' && partSel.has(o.userData.inst || o.userData.part)) o.material.color.setHex(THEME.select);
+        if (o.isMesh && o.userData.kind === 'face' && (partSel.has(o.userData.inst || o.userData.part) || partSel.has(o.userData.owner))) o.material.color.setHex(THEME.select);
       });
     }
     this.requestRender();

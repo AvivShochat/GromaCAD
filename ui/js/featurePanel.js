@@ -7,7 +7,8 @@ import { exportPart, slicerMenuForAssembly, slicerMenuForPart, startTransform } 
 import { renderSimPanel } from './simulation.js';
 import { renderGenPanel } from './generative.js';
 import { variablesBefore } from './mathx.js';
-import { bakePlacements, MATE_TYPES, solveAssembly, startMate } from './assembly.js';
+import { bakePlacements, JOINT_TYPES, jointLimits, jointValue, liveJoints, MATE_TYPES, nodeOf, solveAssembly, startMate } from './assembly.js';
+import { motionSection, startAnimate } from './motion.js';
 import { doneEditing, editItem, instanceParams, isLibraryInstance, libraryConfigLabel, renderLibrary } from './library.js';
 
 const panel = () => document.getElementById('leftPanel');
@@ -113,6 +114,7 @@ function renderStudio(st, p) {
   if (!parts.length) pl.append(el('div', { class: 'empty-hint' }, 'No parts yet'));
   sec.append(pl);
   p.append(sec);
+  if (parts.length > 1 || (st.joints || []).length) p.append(motionSection(st));
 }
 
 function eye(off, toggle) {
@@ -311,6 +313,7 @@ function renderAssembly(as, p) {
     row.addEventListener('dblclick', () => startTransform(as, inst.id));
     row.addEventListener('contextmenu', (e) => { e.preventDefault(); instanceMenu(e, as, inst); });
     list.append(row);
+    if (inst.whole) for (const j of liveJoints(tabById(inst.studio))) list.append(jointRow(as, inst, j));
   }
   if (!as.instances.length) list.append(el('div', { class: 'empty-hint' }, 'Insert parts from a Part Design: I'));
   p.append(list);
@@ -337,6 +340,38 @@ function renderAssembly(as, p) {
   if (!mates.length) ml.append(el('div', { class: 'empty-hint' }, 'Mate parts together: Fastened (J), Revolute, Slider'));
   p.append(el('div', { class: 'parts-section' },
     el('div', { class: 'panel-head' }, el('span', {}, 'Mates', el('span', { class: 'count' }, `(${mates.length})`))), ml));
+}
+
+// a joint of a whole instance: its value here (drag the part in the viewport, or set it), and a lock
+function jointRow(as, inst, j) {
+  const st = tabById(inst.studio);
+  const unit = JOINT_TYPES[j.type]?.unit;
+  const v = jointValue(j, st, inst.joints);
+  const locked = !!inst.locked?.[j.id];
+  const edit = (fn) => commit(() => fn(tabById(as.id).instances.find((x) => x.id === inst.id)), { regen: false });
+  const setValue = async () => {
+    const { min, max } = jointLimits(j, st);
+    const n = await prompt(`${j.name} (${min ?? '−∞'} … ${max ?? '∞'} ${unit === 'deg' ? '°' : 'mm'})`, String(v));
+    const x = parseFloat(n);
+    if (Number.isFinite(x)) edit((i) => { i.joints = { ...(i.joints || {}), [j.id]: Math.min(max ?? Infinity, Math.max(min ?? -Infinity, x)) }; });
+  };
+  const row = el('div', { class: 'row joint-row', title: 'Drag the moving part in the view to turn it, or double-click to type a value' },
+    ico(JOINT_TYPES[j.type]?.icon || 'joint'), el('span', { class: 'name' }, j.name),
+    el('span', { class: 'lib-sub' }, `${+v.toFixed(unit === 'deg' ? 1 : 2)}${unit === 'deg' ? '°' : ' mm'}`),
+    locked ? el('span', { class: 'ico', title: 'Locked', html: icons.fix }) : null,
+    el('button', { class: 'icon-btn motion-play', title: 'Animate: move this joint from start to end and back', html: icons.animate,
+      onclick: (e) => { e.stopPropagation(); startAnimate(as, `J|${inst.id}|${j.id}`); }, ondblclick: (e) => e.stopPropagation() }));
+  row.addEventListener('dblclick', setValue);
+  row.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    contextMenu(e.clientX, e.clientY, [
+      { header: `${j.name} · ${inst.name}` },
+      { label: 'Set value…', icon: 'variable', action: setValue },
+      { label: 'Back to home', icon: 'rollhere', action: () => edit((i) => { if (i.joints) delete i.joints[j.id]; }) },
+      { label: locked ? 'Unlock' : 'Lock', icon: 'fix', action: () => edit((i) => { i.locked = { ...(i.locked || {}) }; if (locked) delete i.locked[j.id]; else i.locked[j.id] = true; }) },
+    ]);
+  });
+  return row;
 }
 
 export function instanceMenu(e, as, inst) {
@@ -373,7 +408,11 @@ export function instanceMenu(e, as, inst) {
       return all.length ? ['-', ...all, ...one] : [];
     })(),
     '-',
-    { label: 'Delete', icon: 'trash', action: () => commit(() => { const a = tabById(as.id); a.instances = a.instances.filter((x) => x.id !== inst.id); }, { regen: false }) },
+    { label: 'Delete', icon: 'trash', action: () => commit(() => {
+      const a = tabById(as.id);
+      a.instances = a.instances.filter((x) => x.id !== inst.id);
+      a.mates = (a.mates || []).filter((m) => nodeOf(m.a?.inst) !== inst.id && nodeOf(m.b?.inst) !== inst.id);   // its mates go with it
+    }, { regen: false }) },
   ]);
 }
 
