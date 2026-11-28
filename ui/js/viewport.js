@@ -26,6 +26,14 @@ const PLANE_SIZE = 60;
 
 const BIG_PART_FACES = 400;   // above this a part is drawn merged (buildBigPart)
 
+// Shading normals for a part mesh: the engine sends the exact surface normal at every point (p.norms), which
+// keeps curved faces smooth even where the mesh has long thin triangles. Without them (mock engine, imported
+// meshes) fall back to averaging the triangles around each point.
+function setPartNormals(geo, p) {
+  if (p.norms && p.norms.length === p.verts.length) geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(p.norms), 3));
+  else geo.computeVertexNormals();
+}
+
 class Viewport {
   constructor() { this.onViewChange = []; }
 
@@ -311,7 +319,7 @@ class Viewport {
     const all = new THREE.BufferGeometry();
     all.setAttribute('position', posAttr);
     all.setIndex(p.idx);
-    all.computeVertexNormals();
+    setPartNormals(all, p);
     const nrmAttr = all.getAttribute('normal');
     const idxArr = p.idx.length > 65535 * 3 || p.verts.length / 3 > 65535 ? Uint32Array : Uint16Array;
     const baseColor = color != null ? new THREE.Color(color) : new THREE.Color(THEME.part);
@@ -354,7 +362,7 @@ class Viewport {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', posAttr);
     geo.setIndex(new THREE.BufferAttribute(Idx.from(p.idx), 1));
-    geo.computeVertexNormals();
+    setPartNormals(geo, p);
     const nrmAttr = geo.getAttribute('normal');
     const base = new THREE.Color(color ?? THEME.part);
     const col = new Float32Array(p.verts.length);

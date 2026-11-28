@@ -1,6 +1,12 @@
 # Changelog
 
 ## Unreleased
+- **Smooth shading on curved parts.** Round bodies like a fuselage, nacelle or fillet no longer look blotchy
+  or faceted. The engine now sends the true surface direction at every mesh point instead of the viewer guessing
+  it from the triangles (long thin triangles on gently curved faces threw it off by up to 40 degrees), so curved
+  faces shade evenly and smooth joins between faces disappear, while sharp edges stay crisp. Meshing a model
+  takes about 20% longer the first time (cached after), and imported mesh files look the same as before.
+
 - **Open-source license and notices.** GromaCAD is now GPL-3.0-or-later (`LICENSE`), with `THIRD_PARTY_NOTICES.md`,
   `SOURCES.md` and a `licenses/` folder for FreeCAD, Gmsh, CalculiX, OpenFOAM and three.js. Document menu > **About
   GromaCAD** shows the licenses and trademark notices.

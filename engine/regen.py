@@ -19,6 +19,11 @@ try:
 except Exception:   # pragma: no cover
     _MeshPart = None
 
+try:
+    import numpy as _np
+except Exception:   # pragma: no cover
+    _np = None
+
 V = App.Vector
 
 PLANES = {
@@ -1592,6 +1597,124 @@ def tessellate_triangles(shape):
             "bbox": [bb.XMin, bb.YMin, bb.ZMin, bb.XMax, bb.YMax, bb.ZMax]}
 
 
+def _exact_normals(face, pts, tol):
+    """The surface normal at each mesh point (None where there is none, like the tip of a revolved nose),
+    read at the mesher's own (u, v) nodes and matched to the points by position."""
+    out = [None] * len(pts)
+    try:
+        uv = face.getUVNodes()
+    except Exception:
+        return out
+    q = max(tol * 0.02, 1e-6)
+    # face.valueAt / normalAt cost ~55 us a call; the bare surface moved by the face's placement ~2 us.
+    # Use the fast form when it reproduces the slow one on a few nodes (it may not on a mirrored copy).
+    slow = lambda u, v: (face.valueAt(u, v), face.normalAt(u, v))
+    ev = slow
+    try:
+        srf, pl = face.Surface, face.Placement
+        rot, sgn = pl.Rotation, (-1.0 if face.Orientation == "Reversed" else 1.0)
+        fast = lambda u, v: (pl.multVec(srf.value(u, v)), rot.multVec(srf.normal(u, v)) * sgn)
+        checks = 0
+        for (u, v) in uv[:: max(1, len(uv) // 4)][:4]:
+            try:
+                (p1, n1), (p2, n2) = fast(u, v), slow(u, v)
+            except Exception:
+                continue
+            if (p1 - p2).Length > q or (n1 - n2).Length > 1e-3:
+                checks = -1
+                break
+            checks += 1
+        if checks > 0:
+            ev = fast
+    except Exception:
+        pass
+    exact = {}
+    for (u, v) in uv:
+        try:
+            p, nn = ev(u, v)
+        except Exception:
+            continue
+        if nn.Length > 0.5:
+            exact[(round(p.x / q), round(p.y / q), round(p.z / q))] = nn
+    if not exact:
+        return out
+    near = [(dx, dy, dz) for dx in (0, -1, 1) for dy in (0, -1, 1) for dz in (0, -1, 1)]
+    for i, p in enumerate(pts):
+        kx, ky, kz = round(p.x / q), round(p.y / q), round(p.z / q)
+        for dx, dy, dz in near:
+            nn = exact.get((kx + dx, ky + dy, kz + dz))
+            if nn is not None:
+                out[i] = nn
+                break
+    return out
+
+
+def _orient_and_normals(face, pts, tris, tol, n0, planar):
+    """Wind the face's triangles outward and give every mesh point a shading normal.
+
+    The viewer used to average the triangle normals around each point. That goes wrong on long thin
+    triangles, which the mesher makes on gently curved faces like a fuselage: neighbouring points got
+    normals up to 40 deg apart and the shading came out blotchy. The surface's own normal is exact, and
+    it also agrees across a smooth (tangent) boundary between two faces, so a lofted body shades as one
+    surface while sharp edges stay sharp (each face keeps its own points).
+
+    Winding is decided against those exact normals, triangle by triangle in a vote. (Comparing the first
+    triangle with the normal at the middle of the face flipped revolved faces, where the two can sit on
+    opposite sides of the axis.)"""
+    n = len(pts)
+    if planar:
+        a, b, c = pts[tris[0][0]], pts[tris[0][1]], pts[tris[0][2]]
+        if (b - a).cross(c - a).dot(n0) < 0:
+            tris = [(t[0], t[2], t[1]) for t in tris]
+        return [(round(n0.x, 3), round(n0.y, 3), round(n0.z, 3))] * n, tris
+    ex = _exact_normals(face, pts, tol)
+    if _np is not None:
+        P = _np.array([(p.x, p.y, p.z) for p in pts])
+        T = _np.array(tris, dtype=_np.int64)
+        W = _np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]])
+        acc = _np.zeros_like(P)   # area-weighted triangle normals summed at each point, as the mesher wound them
+        for k in range(3):
+            _np.add.at(acc, T[:, k], W)
+        have = _np.array([e is not None for e in ex])
+        E = _np.array([(e.x, e.y, e.z) if e is not None else (0.0, 0.0, 0.0) for e in ex])
+        # the vote: how far the triangles agree with the surface normals, over the whole face
+        vote = float((acc * E).sum()) if have.any() else 0.0
+        if vote == 0.0:
+            vote = float(W[0].dot((n0.x, n0.y, n0.z)))
+        if vote < 0:
+            tris = [(t[0], t[2], t[1]) for t in tris]
+            acc = -acc
+        L = _np.linalg.norm(acc, axis=1)
+        avg = _np.where(L[:, None] > 1e-30, acc / _np.maximum(L, 1e-30)[:, None], (n0.x, n0.y, n0.z))
+        # an exact normal that points against the triangles around it is a bad match: average instead
+        use = have & ((acc * E).sum(1) >= 0)
+        return _np.where(use[:, None], E, avg).round(3).tolist(), tris
+    acc = [[0.0, 0.0, 0.0] for _ in range(n)]
+    for t in tris:
+        a, b, c = pts[t[0]], pts[t[1]], pts[t[2]]
+        w = (b - a).cross(c - a)
+        for i in t:
+            s = acc[i]
+            s[0] += w.x; s[1] += w.y; s[2] += w.z
+    vote = sum(s[0] * e.x + s[1] * e.y + s[2] * e.z for s, e in zip(acc, ex) if e is not None)
+    if vote == 0.0:
+        a, b, c = pts[tris[0][0]], pts[tris[0][1]], pts[tris[0][2]]
+        vote = (b - a).cross(c - a).dot(n0)
+    if vote < 0:
+        tris = [(t[0], t[2], t[1]) for t in tris]
+        acc = [[-s[0], -s[1], -s[2]] for s in acc]
+    out = []
+    for i in range(n):
+        s, e = acc[i], ex[i]
+        if e is not None and s[0] * e.x + s[1] * e.y + s[2] * e.z >= 0:
+            out.append((round(e.x, 3), round(e.y, 3), round(e.z, 3)))
+            continue
+        L = (s[0] * s[0] + s[1] * s[1] + s[2] * s[2]) ** 0.5
+        q = (s[0] / L, s[1] / L, s[2] / L) if L > 1e-30 else (n0.x, n0.y, n0.z)
+        out.append((round(q[0], 3), round(q[1], 3), round(q[2], 3)))
+    return out, tris
+
+
 def tessellate_part(shape, level="fine"):
     if len(shape.Faces) > 3000:
         tri = sum(1 for f in shape.Faces[:200] if len(f.Vertexes) == 3)
@@ -1600,7 +1723,7 @@ def tessellate_part(shape, level="fine"):
     diag = max(shape.BoundBox.DiagonalLength, 1.0)
     k, ang = MESH_LEVELS.get(level, MESH_LEVELS["fine"])
     tol = max(0.01, diag * 0.0015) * k
-    verts, idx, groups, faces = [], [], [], []
+    verts, norms, idx, groups, faces = [], [], [], [], []
     for fi, face in enumerate(shape.Faces):
         pts = tris = None
         if _MeshPart is not None:
@@ -1621,19 +1744,17 @@ def tessellate_part(shape, level="fine"):
             continue
         base = len(verts) // 3
         n = face_normal(face)
-        # orient triangles to the face normal
-        a, b, c = pts[tris[0][0]], pts[tris[0][1]], pts[tris[0][2]]
-        flip = (b - a).cross(c - a).dot(n) < 0
+        planar = is_planar(face)
+        nrm, tris = _orient_and_normals(face, pts, tris, tol, n, planar)
         for p in pts:
             verts.extend((round(p.x, 4), round(p.y, 4), round(p.z, 4)))
+        for q in nrm:
+            norms.extend(q)
         start = len(idx) // 3
         for t in tris:
-            if flip:
-                idx.extend((base + t[0], base + t[2], base + t[1]))
-            else:
-                idx.extend((base + t[0], base + t[1], base + t[2]))
+            idx.extend((base + t[0], base + t[1], base + t[2]))
         groups.append([start, len(tris), fi])
-        frec = {"c": arr(face_center(face)), "n": arr(n, 5), "planar": is_planar(face), "area": round(face.Area, 4)}
+        frec = {"c": arr(face_center(face)), "n": arr(n, 5), "planar": planar, "area": round(face.Area, 4)}
         try:      # round faces carry their axis (a mate connector on a cylinder or cone sits on it)
             srf = face.Surface
             if srf.TypeId in ("Part::GeomCylinder", "Part::GeomCone"):
@@ -1664,7 +1785,7 @@ def tessellate_part(shape, level="fine"):
             pass
         edges.append(info)
     bb = shape.BoundBox
-    return {"verts": verts, "idx": idx, "groups": groups, "faces": faces, "edges": edges,
+    return {"verts": verts, "norms": norms, "idx": idx, "groups": groups, "faces": faces, "edges": edges,
             "volume": round(shape.Volume, 4),
             "bbox": [bb.XMin, bb.YMin, bb.ZMin, bb.XMax, bb.YMax, bb.ZMax]}
 
