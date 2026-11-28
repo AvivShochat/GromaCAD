@@ -1051,20 +1051,62 @@ def t_revolve(host, a):
     return s.add_feature(f)
 
 
-@tool("fillet", "Round edges of a part.", {"part": PART, "edges": EDGES, "radius": {"type": "number"}, "name": {"type": "string"}}, ["edges", "radius"])
+SIZE_OR_MAX = {"description": "Size in mm, or 'max' for the largest size that still builds on these edges (found by bisection on the kernel)."}
+
+
+def _edge_max(host, s, feats, index):
+    if not hasattr(host, "max_edge_size"):
+        raise AgentError("Finding the largest size needs the FreeCAD engine")
+    r = host.max_edge_size(feats, index)
+    if r.get("error"):
+        raise AgentError(r["error"])
+    return r
+
+
+def _add_edge_feature(host, s, f, key, value):
+    """Add a fillet/chamfer; value 'max' picks the largest size that builds."""
+    if isinstance(value, str) and value.strip().lower() == "max":
+        f[key] = 1.0
+        rb = s.studio.get("rollback")
+        feats = list(s.studio["features"])
+        idx = rb if rb is not None and rb < len(feats) else len(feats)
+        feats.insert(idx, f)
+        r = _edge_max(host, s, feats, idx)
+        f[key] = r["max"]
+        out = s.add_feature(f)
+        out["max_size"] = {"value": r["max"], "fails_at": r.get("limit"), "complete": r.get("complete")}
+        return out
+    f[key] = float(value)
+    return s.add_feature(f)
+
+
+@tool("fillet", "Round edges of a part.", {"part": PART, "edges": EDGES, "radius": SIZE_OR_MAX, "name": {"type": "string"}}, ["edges", "radius"])
 def t_fillet(host, a):
     s = Session(host, a)
     f = {"id": uid("F"), "type": "fillet", "name": a.get("name") or next_name(s.studio, "Fillet"), "edges": s.edge_refs(a.get("part"), a["edges"]),
-         "radius": float(a["radius"]), "tangentPropagation": True}
-    return s.add_feature(f)
+         "tangentPropagation": True}
+    return _add_edge_feature(host, s, f, "radius", a["radius"])
 
 
-@tool("chamfer", "Bevel edges of a part.", {"part": PART, "edges": EDGES, "distance": {"type": "number"}, "name": {"type": "string"}}, ["edges", "distance"])
+@tool("chamfer", "Bevel edges of a part.", {"part": PART, "edges": EDGES, "distance": SIZE_OR_MAX, "name": {"type": "string"}}, ["edges", "distance"])
 def t_chamfer(host, a):
     s = Session(host, a)
     f = {"id": uid("F"), "type": "chamfer", "name": a.get("name") or next_name(s.studio, "Chamfer"), "edges": s.edge_refs(a.get("part"), a["edges"]),
-         "distance": float(a["distance"]), "chamferType": "equal"}
-    return s.add_feature(f)
+         "chamferType": "equal"}
+    return _add_edge_feature(host, s, f, "distance", a["distance"])
+
+
+@tool("max_edge_size", "Largest radius (fillet) or distance (chamfer) that still builds for an existing fillet or chamfer feature. "
+      "Read-only; set it with update_feature.", {"feature": {"type": "string", "description": "Fillet or chamfer feature id or name"}}, ["feature"])
+def t_max_edge_size(host, a):
+    s = Session(host, a)
+    f = s.find_feature(a["feature"])
+    if f.get("type") not in ("fillet", "chamfer"):
+        raise AgentError("%s is not a fillet or chamfer" % f.get("name"))
+    r = _edge_max(host, s, s.studio["features"], s.studio["features"].index(f))
+    key = "radius" if f["type"] == "fillet" else "distance"
+    return {"feature": f["name"], "current": f.get(key), "max": r["max"], "fails_at": r.get("limit"),
+            "complete": r.get("complete"), "seconds": r.get("seconds")}
 
 
 @tool("shell", "Hollow a part, removing the selected faces.", {"part": PART, "faces": FACES, "thickness": {"type": "number"},

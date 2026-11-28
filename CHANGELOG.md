@@ -6,6 +6,14 @@
   8-sided outline around a smooth hole. Straight edges are unchanged; a document's display data grows a few
   percent.
 
+- **Biggest fillet that builds.** Fillet and Chamfer dialogs find the largest radius (or distance) that still
+  builds on the selected edges, a moment after you pick them: the dialog shows it under the size, the drag arrow
+  stops there (a green ring marks the stop and the arrow turns green when it sits on it), and the new **Max**
+  button next to the size sets it. Type something bigger and the error tells you the largest that works. The
+  search runs the same fillet the rebuild does, on the real geometry, halving the gap between a size that builds
+  and one that fails until they are within 0.005 mm, then rounds down to the 0.01 mm below. For AI agents:
+  fillet/chamfer take radius / distance "max", and max_edge_size reports the limit for an existing one.
+
 - **Check design finds collisions while parts move.** When something can move (joints in a Part Design, revolute
   or slider mates, whole Part Designs with joints in an assembly), Check design now also moves each of them
   through its range and lists the parts that collide on the way, with the range where they collide and the worst

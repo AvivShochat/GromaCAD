@@ -200,6 +200,13 @@ class Host:
         with ENGINE_LOCK:
             return engine.regenerate(to_engine(features), rollback)
 
+    def max_edge_size(self, features, index, budget=20.0):
+        fn = getattr(engine, "max_edge_size", None)
+        if fn is None:
+            raise agent.AgentError("Finding the largest size needs the FreeCAD engine")
+        with ENGINE_LOCK:
+            return fn(to_engine(features), index, budget)
+
     def check_studio(self, features, rollback, part_names, feature_names, overlap=True):
         return check_studio(to_engine(features), rollback, part_names, feature_names, overlap)
 
@@ -1220,6 +1227,15 @@ class Handler(BaseHTTPRequestHandler):
                         return self.send_json({"stale": True, "parts": [], "sketches": [], "planes": [], "errors": {}, "engine": ENGINE_NAME})
                     res = engine.regenerate(req.get("features", []), req.get("rollback"), req.get("detail") or "fine")
                 res["engine"] = ENGINE_NAME
+                return self.send_json(res)
+            if u.path == "/api/edge/max":
+                # largest fillet radius / chamfer distance that builds: {features, index, budget?}
+                req = self.read_json()
+                fn = getattr(engine, "max_edge_size", None)
+                if fn is None:
+                    return self.send_json({"error": "Finding the largest size needs the FreeCAD engine"})
+                with ENGINE_LOCK:
+                    res = fn(req.get("features", []), req.get("index", 0), min(float(req.get("budget") or 8), 60))
                 return self.send_json(res)
             if u.path == "/api/doc":
                 doc = self.read_json()

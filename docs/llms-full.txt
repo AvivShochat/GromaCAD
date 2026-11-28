@@ -168,7 +168,7 @@ Round edges of a part.
 
 - `part`: Part id, part name, index, or 'last'. Default 'last'.
 - `edges`*: Edge selector: 'all' | 'vertical' | 'horizontal' | 'circular' | a face name ('top','bottom','front','back','left','right') meaning that face's edges | [x,y,z] nearest edge midpoint | {'index': n} | a list of these.
-- `radius`*: (number)
+- `radius`*: Size in mm, or 'max' for the largest size that still builds on these edges (found by bisection on the kernel).
 - `name`: (string)
 
 ### chamfer
@@ -176,8 +176,13 @@ Bevel edges of a part.
 
 - `part`: Part id, part name, index, or 'last'. Default 'last'.
 - `edges`*: Edge selector: 'all' | 'vertical' | 'horizontal' | 'circular' | a face name ('top','bottom','front','back','left','right') meaning that face's edges | [x,y,z] nearest edge midpoint | {'index': n} | a list of these.
-- `distance`*: (number)
+- `distance`*: Size in mm, or 'max' for the largest size that still builds on these edges (found by bisection on the kernel).
 - `name`: (string)
+
+### max_edge_size
+Largest radius (fillet) or distance (chamfer) that still builds for an existing fillet or chamfer feature. Read-only; set it with update_feature.
+
+- `feature`*: (string) Fillet or chamfer feature id or name
 
 ### shell
 Hollow a part, removing the selected faces.

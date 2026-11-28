@@ -519,3 +519,10 @@ body.rebuilding #viewport::after { content: ""; position: absolute; left: 0; rig
 .motion-play svg { width: 16px; height: 16px; }
 .motion-play.on { background: var(--accent-soft); border-radius: 4px; }
 .motion-section .row .motion-play { margin-left: 4px; }
+
+/* Fillet / chamfer: "Max" button next to the size, and the largest-size note */
+.fd-max { flex: none; height: 26px; margin-left: 4px; padding: 0 8px; border: 1px solid var(--border); border-radius: 2px; background: var(--bg); cursor: pointer; font-size: 11px; }
+.fd-max:hover { border-color: var(--accent); }
+.fd-max:disabled { opacity: .5; cursor: progress; }
+.fd-maxnote { margin-top: -2px; }
+.fd-maxnote.err { color: var(--error); }

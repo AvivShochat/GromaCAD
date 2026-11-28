@@ -291,6 +291,7 @@ export class FeatureDialog {
     if (!res || current !== this) return;
     let err = res.errors?.[this.f.id];
     if (err && /^Select /.test(err)) err = null; // empty required selection: just wait for input
+    if (err && this.spec.errorHint) { const h = this.spec.errorHint(this); if (h) err = err.replace(/\.?\s*$/, '') + h; }
     this.errBox.hidden = !err;
     this.errBox.parentElement.hidden = !err;
     if (err) this.errBox.textContent = err;
@@ -459,10 +460,13 @@ FEATURES.fillet = {
   build(d) {
     d.seg('filletType', [['edge', 'Edge fillet'], ['face', 'Face fillet'], ['full', 'Full round']], { disabled: ['face', 'full'], cls: 'tabs' });
     d.selField('Edges or faces to fillet', 'edges', ['edge', 'face']);
-    d.number('Radius', 'radius');
+    edgeSizeField(d, 'Radius', 'radius');
     d.checkbox('Tangent propagation', 'tangentPropagation');
   },
   manipulators: edgeManips('radius'),
+  onOpen: (d) => edgeMaxSoon(d, 'radius'),
+  onChange: (d, key) => { if (key === 'edges') edgeMaxSoon(d, 'radius'); },
+  errorHint: (d) => edgeMaxHint(d, 'radius'),
 };
 
 FEATURES.chamfer = {
@@ -471,9 +475,12 @@ FEATURES.chamfer = {
   build(d) {
     d.select('Chamfer type', 'chamferType', [['equal', 'Equal distance']]);
     d.selField('Edges or faces to chamfer', 'edges', ['edge', 'face']);
-    d.number('Distance', 'distance');
+    edgeSizeField(d, 'Distance', 'distance');
   },
   manipulators: edgeManips('distance'),
+  onOpen: (d) => edgeMaxSoon(d, 'distance'),
+  onChange: (d, key) => { if (key === 'edges') edgeMaxSoon(d, 'distance'); },
+  errorHint: (d) => edgeMaxHint(d, 'distance'),
 };
 
 const partField = (d, label = 'Parts') => d.selField(label, 'parts', ['part', 'face', 'edge'], { asPart: true, placeholder: 'Select parts…' });
@@ -545,14 +552,18 @@ function refFrame(ref, res) {
 }
 
 // One arrow that drags a length field. dir is the direction the value grows in.
-function linearManip(d, key, o, dir, { flipKey, scale = 1, min = 0.01 } = {}) {
+// max: optional () => largest value (unscaled) or null; the arrow stops there and shows a stop mark.
+function linearManip(d, key, o, dir, { flipKey, scale = 1, min = 0.01, max = null } = {}) {
   const sign = flipKey && d.f[flipKey] ? -1 : 1;
   const m = {
     o, d: dir.map((x) => x * sign), value: (d.num(key) || 0) * scale,
+    get max() { const x = max?.(); return x == null ? null : x * scale; },
     onChange(v) {
       if (v < 0 && flipKey) { d.f[flipKey] = !d.f[flipKey]; d.rebuild(); m.d = m.d.map((x) => -x); v = -v; }
       v = Math.max(v, min * scale);
       v = Math.round(v * 100) / 100;
+      const mx = m.max;
+      if (mx != null && v > mx) v = mx;   // stop at the largest size that builds
       m.value = v;
       d.setLive(key, v / scale);
       vp.layoutManips(); vp.requestRender();
@@ -640,8 +651,81 @@ function edgeManips(key) {
   return (d, res) => {
     const first = (d.f.edges || []).find((r) => r.kind === 'edge');
     const a = edgeArrow(first, d.baseResult || res);
-    return a ? [linearManip(d, key, a.o, a.d)] : [];
+    // the arrow stops at the largest size that builds (once the engine has found it)
+    return a ? [linearManip(d, key, a.o, a.d, { max: () => edgeMaxNow(d) })] : [];
   };
+}
+
+// ---- Largest fillet radius / chamfer distance that builds (engine bisection, /api/edge/max)
+// d.edgeMax = { sig, state: 'busy'|'ok'|'error', value, limit, error }
+const edgeSig = (d) => JSON.stringify((d.f.edges || []).map((r) => r.key || r.c));
+const edgeMaxNow = (d) => (d.edgeMax?.state === 'ok' && d.edgeMax.sig === edgeSig(d) ? d.edgeMax.value : null);
+
+function edgeMaxRequest(d, key) {
+  const sig = edgeSig(d);
+  if (!(d.f.edges || []).length) { d.edgeMax = null; edgeMaxPaint(d); return Promise.resolve(null); }
+  if (d.edgeMax?.sig === sig && d.edgeMax.promise) return d.edgeMax.promise;
+  const job = { sig, state: 'busy' };
+  d.edgeMax = job;
+  edgeMaxPaint(d);
+  job.promise = api('/api/edge/max', { features: engineFeatures(d.previewFeatures()), index: d.index, budget: 8 })
+    .then((r) => {
+      if (r?.error) Object.assign(job, { state: 'error', error: r.error });
+      else Object.assign(job, { state: 'ok', value: r.max, limit: r.limit, complete: r.complete });
+    })
+    .catch((e) => Object.assign(job, { state: 'error', error: e.message }))
+    .then(() => {
+      if (d.edgeMax !== job || activeDialog() !== d) return job;
+      edgeMaxPaint(d);
+      // a size already past the limit: say so in the error box
+      if (job.state === 'ok' && d.lastResult?.errors?.[d.f.id]) d.runPreview();
+      vp.layoutManips(); vp.requestRender();
+      return job;
+    });
+  return job.promise;
+}
+
+function edgeMaxSoon(d, key) {
+  clearTimeout(d._edgeMaxT);
+  d._edgeMaxT = setTimeout(() => { if (activeDialog() === d) edgeMaxRequest(d, key); }, 400);
+}
+
+function edgeMaxPaint(d) {
+  const n = d._edgeMaxNote;
+  if (!n) return;
+  const m = d.edgeMax?.sig === edgeSig(d) ? d.edgeMax : null;
+  const unit = d.f.type === 'fillet' ? 'radius' : 'distance';
+  n.hidden = !m;
+  n.classList.toggle('err', m?.state === 'error');
+  if (!m) return;
+  if (m.state === 'busy') n.textContent = `Finding the largest ${unit}…`;
+  else if (m.state === 'error') n.textContent = m.error;
+  else n.textContent = `Largest ${unit} that builds: ${+m.value.toFixed(3)} mm${m.complete === false ? ' (search stopped early)' : ''}`;
+}
+
+function edgeMaxHint(d, key) {
+  const mx = edgeMaxNow(d);
+  return mx != null && d.num(key) > mx ? `. The largest that builds is ${+mx.toFixed(3)} mm (Max).` : '';
+}
+
+// Number field + "Max" button that sets the largest size that builds.
+function edgeSizeField(d, label, key) {
+  const inp = d.number(label, key);
+  const btn = el('button', { class: 'fd-max', title: `Set the largest ${label.toLowerCase()} that still builds`,
+    onclick: async () => {
+      btn.disabled = true;
+      try {
+        const job = await edgeMaxRequest(d, key);
+        if (activeDialog() !== d) return;
+        if (job?.state === 'ok') d.setLive(key, job.value);
+        else if (job?.state === 'error') toast(job.error);
+        else toast('Select edges first');
+      } finally { btn.disabled = false; }
+    } }, 'Max');
+  inp.parentElement.append(btn);
+  d._edgeMaxNote = el('div', { class: 'fd-note fd-maxnote', hidden: true });
+  d.body.append(d._edgeMaxNote);
+  edgeMaxPaint(d);
 }
 
 FEATURES.shell = {

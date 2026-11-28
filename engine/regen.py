@@ -1053,32 +1053,98 @@ class Studio:
         if size <= 0:
             raise FeatureError("Size must be greater than zero")
         for pid, edges in self.resolve_edges(refs).items():
-            shape = self.parts[pid]
-            try:
-                res = shape.makeFillet(size, edges) if kind == "fillet" else shape.makeChamfer(size, edges)
-            except Exception:
-                res = None
-            if res is None or not res.isValid() or not res.Solids:
-                # Retry edge by edge: often succeeds where the batch fails
-                res = shape
-                failed = 0
-                for e in edges:
-                    try:
-                        cand = res.makeFillet(size, [self._match_edge(res, e)]) if kind == "fillet" \
-                            else res.makeChamfer(size, [self._match_edge(res, e)])
-                        if cand.isValid() and cand.Solids:
-                            res = cand
-                        else:
-                            failed += 1
-                    except Exception:
-                        failed += 1
-                if failed == len(edges):
-                    raise FeatureError("%s failed: radius may be too large for the selected edges"
-                                       % kind.capitalize())
-                if failed:
-                    self.errors[f["id"]] = "%d of %d edges could not be %sed" % (
-                        failed, len(edges), "fillet" if kind == "fillet" else "chamfer")
+            res, failed = self._edge_try(self.parts[pid], edges, size, kind)
+            if failed == len(edges):
+                raise FeatureError("%s failed: radius may be too large for the selected edges"
+                                   % kind.capitalize())
+            if failed:
+                self.errors[f["id"]] = "%d of %d edges could not be %sed" % (
+                    failed, len(edges), "fillet" if kind == "fillet" else "chamfer")
             self.set_part_result(pid, res)
+
+    @classmethod
+    def _edge_try(cls, shape, edges, size, kind):
+        """Fillet/chamfer edges of one shape -> (result, number of edges that failed)."""
+        try:
+            res = shape.makeFillet(size, edges) if kind == "fillet" else shape.makeChamfer(size, edges)
+        except Exception:
+            res = None
+        if res is not None and res.isValid() and res.Solids:
+            return res, 0
+        # Retry edge by edge: often succeeds where the batch fails
+        res = shape
+        failed = 0
+        for e in edges:
+            try:
+                cand = res.makeFillet(size, [cls._match_edge(res, e)]) if kind == "fillet" \
+                    else res.makeChamfer(size, [cls._match_edge(res, e)])
+                if cand.isValid() and cand.Solids:
+                    res = cand
+                else:
+                    failed += 1
+            except Exception:
+                failed += 1
+        return res, failed
+
+    def max_edge_size(self, f, budget=20.0, tol=0.005):
+        """Largest fillet radius / chamfer distance for which every selected edge of feature f builds.
+        Run on a studio rolled back to just before f. Bisection on the real kernel with the same edge
+        operation the feature uses, so "builds" means exactly what a rebuild would do."""
+        kind = "fillet" if f.get("type") == "fillet" else "chamfer"
+        refs = f.get("edges") or []
+        if not refs:
+            raise FeatureError("Select edges or faces to %s" % kind)
+        groups = [(self.parts[pid], edges) for pid, edges in self.resolve_edges(refs).items()]
+        t0 = _time.time()
+        memo = {}
+
+        def ok(r):
+            r = round(r, 6)
+            if r not in memo:
+                good = True
+                for shape, edges in groups:
+                    res, failed = self._edge_try(shape, edges, r, kind)
+                    if failed or len(res.Solids) != max(len(shape.Solids), 1):
+                        good = False
+                        break
+                memo[r] = good
+            return memo[r]
+
+        diag = max(s.BoundBox.DiagonalLength for s, _ in groups)
+        out = lambda: _time.time() - t0 > budget
+        r0 = float(f.get("radius" if kind == "fillet" else "distance") or 1.0)
+        r0 = min(max(r0, 1e-3), diag)
+        lo, hi = 0.0, None
+        if ok(r0):
+            lo = r = r0
+            while r < diag and not out():      # grow until it breaks (or the part is used up)
+                r = min(r * 2, diag)
+                if not ok(r):
+                    hi = r
+                    break
+                lo = r
+        else:
+            hi = r = r0
+            while r > 1e-3 and not out():      # shrink until it builds
+                r /= 4
+                if ok(r):
+                    lo = r
+                    break
+                hi = r
+        if lo <= 0:
+            raise FeatureError("No %s size builds on these edges" % kind)
+        while hi is not None and hi - lo > max(tol, lo * 1e-4) and not out():
+            mid = (lo + hi) / 2
+            if ok(mid):
+                lo = mid
+            else:
+                hi = mid
+        # report a tidy number just under the limit, and make sure that number builds too
+        best = math.floor(lo * 100) / 100 if lo >= 0.02 else lo
+        if best != lo and not ok(best):
+            best = lo
+        return {"max": round(best, 4), "limit": None if hi is None else round(hi, 4), "tries": len(memo),
+                "seconds": round(_time.time() - t0, 3), "complete": not out(), "kind": kind}
 
     @staticmethod
     def _match_edge(shape, edge):
@@ -1908,6 +1974,24 @@ def cached_mesh(shape, level="fine"):
     while len(_MESH) > _MESH_MAX:
         _MESH.popitem(last=False)
     return d
+
+
+def max_edge_size(features, index, budget=20.0):
+    """Largest radius (fillet) or distance (chamfer) that still builds for features[index].
+    -> {max, limit, tries, seconds, complete, kind} or {error}."""
+    index = int(index)
+    st = Studio(features, index).run()
+    if not 0 <= index < len(st.features):
+        return {"error": "No such feature"}
+    f = st.features[index]
+    if f.get("type") not in ("fillet", "chamfer"):
+        return {"error": "Only fillets and chamfers have a largest size"}
+    try:
+        return st.max_edge_size(f, float(budget))
+    except FeatureError as e:
+        return {"error": str(e)}
+    except Exception as e:
+        return {"error": "Search failed: %s" % e}
 
 
 def regenerate(features, rollback=None, detail="fine"):

@@ -1039,9 +1039,13 @@ class Viewport {
       const shaft = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x2f6fd6, depthTest: false, transparent: true }));
       const cone = new THREE.Mesh(new THREE.ConeGeometry(1, 3.2, 20), mat);
       const ball = new THREE.Mesh(new THREE.SphereGeometry(0.9, 12, 8), mat);
-      shaft.renderOrder = cone.renderOrder = ball.renderOrder = 20;
-      g.add(shaft, cone, ball);
-      m.obj = { g, shaft, cone, ball, mat };
+      // stop mark: where the value can go no further (e.g. the largest fillet that builds)
+      const stop = new THREE.Mesh(new THREE.RingGeometry(0.55, 1, 24),
+        new THREE.MeshBasicMaterial({ color: 0x2b8a3e, depthTest: false, transparent: true, side: THREE.DoubleSide }));
+      stop.visible = false;
+      shaft.renderOrder = cone.renderOrder = ball.renderOrder = stop.renderOrder = 20;
+      g.add(shaft, cone, ball, stop);
+      m.obj = { g, shaft, cone, ball, mat, stop };
       this.manipGroup.add(g);
     }
     this.layoutManips();
@@ -1063,7 +1067,16 @@ class Viewport {
       m.obj.cone.scale.setScalar(s * 4);
       m.obj.ball.position.copy(tip);
       m.obj.ball.scale.setScalar(s * 3);
-      m.obj.mat.color.setHex(m.hot ? 0xf08c00 : 0x2f6fd6);
+      const mx = m.max;
+      const atMax = mx != null && Math.abs(m.value - mx) < 1e-6, overMax = mx != null && m.value > mx + 1e-6;
+      m.obj.stop.visible = mx != null;
+      if (mx != null) {
+        m.obj.stop.position.copy(o.clone().addScaledVector(d, mx));
+        m.obj.stop.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), d);
+        m.obj.stop.scale.setScalar(s * 6);
+      }
+      // green: sitting on the stop; red: past it (typed in); orange: under the mouse
+      m.obj.mat.color.setHex(atMax ? 0x2b8a3e : overMax ? 0xc92a2a : m.hot ? 0xf08c00 : 0x2f6fd6);
       m._end = end;
     }
   }
