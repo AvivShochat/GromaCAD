@@ -278,6 +278,50 @@ class Host:
         st.pop("series", None)
         return st
 
+    def run_generative(self, doc, tab_id, req, wait):
+        req["doc"], req["tab"] = doc, tab_id
+        try:
+            job = start_gen(req)
+        except RuntimeError as e:
+            raise agent.AgentError(str(e))
+        if not wait:
+            return job.status()
+        while job.state == "running":
+            time.sleep(0.5)
+        st = job.status(full=True)
+        res = st.pop("result", None)
+        if res:
+            st["summary"] = res.get("summary")
+        st.pop("series", None)
+        return st
+
+    def gen_file(self, mesh, name, fmt, action, slicer=None):
+        """A Generative Part result as STL/3MF: written to the exports folder, stored as an import, or opened in a slicer."""
+        gen = gen_mod()
+        V, T = gen.mesh_arrays(mesh)
+        name = re.sub(r"[^\w\- ]", "_", name or "Generative part").strip() or "Generative part"
+        fmt = "3mf" if fmt == "3mf" else "stl"
+        data = gen.threemf_bytes(V, T, name) if fmt == "3mf" else gen.stl_bytes(V, T)
+        if action == "store":     # a body for a Part Design: lighter, so it becomes a solid in seconds
+            with ENGINE_LOCK:
+                V, T = gen.reduced(V, T)
+            return store_import(name + ".stl", gen.stl_bytes(V, T))
+        folder = EXPORT_DIR
+        if action == "slicer":
+            sl = next((x for x in find_slicers() if x["id"] == slicer), None)
+            if sl is None:
+                raise agent.AgentError("Slicer %r not found. Installed: %s" % (slicer, ", ".join(x["id"] for x in find_slicers()) or "none"))
+            folder = os.path.join(EXPORT_DIR, "slicer", time.strftime("%Y%m%d-%H%M%S"))
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, name + "." + fmt)
+        with open(path, "wb") as fh:
+            fh.write(data)
+        if action == "slicer":
+            import subprocess
+            subprocess.Popen([sl["exe"], path], cwd=folder, close_fds=True)
+            return {"ok": True, "slicer": sl["name"], "file": path}
+        return path
+
     def sim_last(self, doc, tab_id, full=False):
         """Status (+ result when full) of the latest run for a simulation tab, live or from disk."""
         jid = SIM_RUNS.get((doc, tab_id))
@@ -391,7 +435,7 @@ def agent_call(name, args):
 
 def _agent_call(name, args):
     try:
-        if name in ("screenshot", "run_simulation", "build_propeller"):      # long waits: must not hold the engine lock
+        if name in ("screenshot", "run_simulation", "build_propeller", "run_generative_part"):      # long waits: must not hold the engine lock
             return True, agent.call(HOST, name, args)
         with ENGINE_LOCK:
             return True, agent.call(HOST, name, args)
@@ -680,6 +724,47 @@ def start_sim(req):
     return job
 
 
+def gen_mod():
+    """engine/generative.py, imported on first use (it needs numpy + scipy)."""
+    try:
+        import generative
+    except ImportError as e:
+        raise RuntimeError("Generative Part needs numpy and scipy in the engine's Python (%s)" % e)
+    generative.FIELD_DIR = os.path.join(SIM_DIR, "fields")
+    return generative
+
+
+def start_gen(req):
+    """A Generative Part study: topology optimisation + smooth surface (+ strength check), stored like a simulation."""
+    req["_lock"] = ENGINE_LOCK
+    req["features"] = to_engine(req.get("features") or [])
+    doc, tab = req.pop("doc", None), req.pop("tab", None)
+    req["_docKey"] = re.sub(r"[^\w\-]", "_", doc or "doc")
+    req["_tabKey"] = re.sub(r"[^\w\-]", "_", tab or "tab")
+    gen = gen_mod()
+
+    def run_and_store(job, eng, r):
+        res = gen.run(job, eng, r)
+        res["sig"] = r.get("sig")
+        res["checkLevel"] = res["summary"].get("level")
+        if doc and tab:
+            try:
+                os.makedirs(SIM_DIR, exist_ok=True)
+                st = job.status()
+                st.update(state="done", stage="Done", progress=1.0)
+                st.pop("series", None)
+                with open(sim_file(doc, tab), "w", encoding="utf-8") as fh:
+                    json.dump({"doc": doc, "tab": tab, "job": job.id, "time": time.time(), "status": st, "result": res}, fh)
+            except Exception:
+                traceback.print_exc()
+        return res
+    job = sim.start("generative", run_and_store, engine, req)
+    job.preview = None
+    if doc and tab:
+        SIM_RUNS[(doc, tab)] = job.id
+    return job
+
+
 # ---------------------------------------------------------------- slicers
 SLICERS = [
     ("bambu", "Bambu Studio", [r"%ProgramFiles%\Bambu Studio\bambu-studio.exe"]),
@@ -899,6 +984,17 @@ class Handler(BaseHTTPRequestHandler):
                         return self.send_json(dict(d.get("status") or {}, id=jid, state="done", result=d.get("result")))
                     return self.send_json({"error": "unknown job"}, 404)
                 return self.send_json(j.status(full=True))
+            if u.path == "/api/gen/result":
+                d = load_sim_result((q.get("doc") or [""])[0], (q.get("tab") or [""])[0]) or {}
+                res = d.get("result")
+                return self.send_json({"result": res if (res or {}).get("kind") == "generative" else None})
+            if u.path == "/api/gen/preview":
+                j = sim.JOBS.get((q.get("id") or [""])[0])
+                if not j:
+                    return self.send_json({"error": "unknown job"}, 404)
+                rev = j.live.get("preview", 0)
+                have = int((q.get("have") or ["0"])[0] or 0)
+                return self.send_json({"rev": rev, "mesh": getattr(j, "preview", None) if rev != have else None})
             if u.path == "/api/dev/call" and os.environ.get("GROMA_DEV"):
                 fn = getattr(sim, "dev_" + (q.get("fn") or [""])[0], None)
                 try:
@@ -1069,6 +1165,11 @@ class Handler(BaseHTTPRequestHandler):
                 import importlib
                 importlib.reload(sim)
                 importlib.reload(agent)
+                if not MOCK and "generative" in sys.modules:
+                    import topopt
+                    import generative
+                    importlib.reload(topopt)
+                    importlib.reload(generative)
                 if not MOCK:
                     import mathx
                     importlib.reload(mathx)
@@ -1078,6 +1179,32 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/sim/run":
                 req = self.read_json()
                 return self.send_json(start_sim(req).status())
+            if u.path == "/api/gen/run":
+                if MOCK:
+                    return self.send_json({"error": "Generative Part needs the FreeCAD engine"}, 400)
+                try:
+                    return self.send_json(start_gen(self.read_json()).status())
+                except RuntimeError as e:
+                    return self.send_json({"error": str(e)}, 400)
+            if u.path == "/api/gen/surface":
+                req = self.read_json()
+                req["_lock"] = ENGINE_LOCK
+                req["features"] = to_engine(req.get("features") or [])
+                try:
+                    out = gen_mod().resurface(engine, req)
+                    d = load_sim_result(req.get("doc") or "", req.get("tab") or "") if req.get("doc") else None
+                    if d and (d.get("result") or {}).get("kind") == "generative":     # the stored result follows the slider
+                        r = d["result"]
+                        r["mesh"] = out["mesh"]
+                        r["summary"].update(level=out["level"], volume=out["volume"], mass=out["mass"], triangles=out["triangles"])
+                        with open(sim_file(req["doc"], req["tab"]), "w", encoding="utf-8") as fh:
+                            json.dump(d, fh)
+                    return self.send_json(out)
+                except Exception as e:
+                    traceback.print_exc()
+                    return self.send_json({"error": str(e)}, 400)
+            if u.path == "/api/gen/file":
+                return self.gen_file(self.read_json())
             if u.path == "/api/sim/open_folder":
                 jid = (q.get("job") or [""])[0]
                 j = sim.JOBS.get(jid)
@@ -1150,6 +1277,40 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             return
         return self.send_json(out)
+
+    def gen_file(self, req):
+        """The Generative Part result as a file: download it, keep it as an import for a Part Design, or open a slicer."""
+        gen = gen_mod()
+        try:
+            V, T = gen.mesh_arrays(req.get("mesh") or {})
+        except RuntimeError as e:
+            return self.send_json({"error": str(e)}, 400)
+        name = re.sub(r"[^\w\- ]", "_", req.get("name") or "Generative part").strip() or "Generative part"
+        fmt = "3mf" if req.get("format") == "3mf" else "stl"
+        data = gen.threemf_bytes(V, T, name) if fmt == "3mf" else gen.stl_bytes(V, T)
+        action = req.get("action") or "download"
+        if action == "store":     # a body for a Part Design: lighter, so it becomes a solid in seconds
+            with ENGINE_LOCK:
+                V, T = gen.reduced(V, T)
+            return self.send_json(store_import(name + ".stl", gen.stl_bytes(V, T)))
+        if action == "slicer":
+            sl = next((x for x in find_slicers() if x["id"] == req.get("slicer")), None)
+            if sl is None:
+                return self.send_json({"error": "Slicer not found"}, 400)
+            import subprocess
+            folder = os.path.join(EXPORT_DIR, "slicer", time.strftime("%Y%m%d-%H%M%S"))
+            os.makedirs(folder, exist_ok=True)
+            path = os.path.join(folder, name + "." + fmt)
+            with open(path, "wb") as fh:
+                fh.write(data)
+            subprocess.Popen([sl["exe"], path], cwd=folder, close_fds=True)
+            return self.send_json({"ok": True, "slicer": sl["name"], "file": path})
+        self.send_response(200)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Disposition", 'attachment; filename="%s.%s"' % (name, fmt))
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
 
     def export(self, req):
         if MOCK:

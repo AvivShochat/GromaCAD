@@ -1,6 +1,17 @@
 # Changelog
 
 ## Unreleased
+- **Generative Part.** A new tab (add-tab menu > Create Generative Part) that grows the lightest stiff shape
+  for a job. Make a block for the space the part may fill and the bits it must keep (a mounting plate, a bolt
+  boss), or bring parts in from another tab; give each part a role (Design space, Keep, Avoid, Off); add Fixed
+  supports and Force, Pressure or Gravity loads as in Simulation; pick the material and how much of the space
+  to fill (or a target mass), and Generate. The shape grows live in the window and comes out as a smooth body;
+  Keep parts stay exact and their bolt holes stay open. Then see its stress and safety factor (a CalculiX check
+  of the smooth shape), slide the threshold for a thicker or thinner version without solving again, export
+  STL or 3MF, open it in your slicer, or add it to a Part Design to insert into an Assembly.
+- **For AI agents:** create_generative_part, set_generative_part, add_generative_load, run_generative_part,
+  get_generative_part, export_generative_part.
+
 - **Smooth shading on curved parts.** Round bodies like a fuselage, nacelle or fillet no longer look blotchy
   or faceted. The engine now sends the true surface direction at every mesh point instead of the viewer guessing
   it from the triangles (long thin triangles on gently curved faces threw it off by up to 40 degrees), so curved

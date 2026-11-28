@@ -42,6 +42,12 @@
     "summary": "Fix faces, add forces, read the safety factor."
   },
   {
+    "id": "generative",
+    "group": "Simulation",
+    "title": "Let Groma design the part (Generative Part)",
+    "summary": "Mark what to keep and how it is loaded; get the lightest stiff shape, ready to print."
+  },
+  {
     "id": "airflow-around",
     "group": "Simulation",
     "title": "Airflow around a part",

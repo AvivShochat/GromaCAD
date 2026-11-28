@@ -5,6 +5,7 @@ import { featureIcon, icons } from './icons.js';
 import { contextMenu, el, ico, prompt, toast } from './util.js';
 import { exportPart, slicerMenuForAssembly, slicerMenuForPart, startTransform } from './actions.js';
 import { renderSimPanel } from './simulation.js';
+import { renderGenPanel } from './generative.js';
 import { variablesBefore } from './mathx.js';
 import { bakePlacements, MATE_TYPES, solveAssembly, startMate } from './assembly.js';
 import { doneEditing, editItem, instanceParams, isLibraryInstance, libraryConfigLabel, renderLibrary } from './library.js';
@@ -20,7 +21,13 @@ export function renderPanel() {
     p.append(el('div', { class: 'lib-banner' }, el('span', {}, ico('library'), ' Editing ', el('b', {}, t.name)),
       el('button', { class: 'btn primary', onclick: () => { activeDialog()?.cancel(); doneEditing(); } }, 'Done')));
   }
+  const gen = t.genOf && tabById(t.genOf);
+  if (gen) {        // the parts of a Generative Part: a Part Design of its own, with a way back
+    p.append(el('div', { class: 'lib-banner' }, el('span', {}, ico('generative'), ' Parts of ', el('b', {}, gen.name)),
+      el('button', { class: 'btn primary', onclick: () => app.switchTab(gen.id) }, 'Done')));
+  }
   if (t.type === 'partStudio') renderStudio(t, p); else if (t.type === 'simulation') renderSimPanel(t, p);
+  else if (t.type === 'generative') renderGenPanel(t, p);
   else if (t.type === 'library') renderLibrary(t, p); else renderAssembly(t, p);
 }
 

@@ -27,6 +27,9 @@ export const KEYMAP = {
   simulation: {
     'ctrl+enter': 'sim.run', 'delete': 'delete',
   },
+  generative: {
+    'ctrl+enter': 'gen.run',
+  },
   assembly: {
     'i': 'asm.insert', 't': 'asm.transform', 'j': 'asm.fastened', 'delete': 'delete', 'backspace': 'delete',
   },

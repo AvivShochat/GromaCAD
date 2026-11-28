@@ -315,6 +315,30 @@ Example: a printed cantilever bracket
 3. add_simulation_load {"type": "force", "faces": "right", "value": 50, "direction": "-z"}
 4. run_simulation -> {"summary": {"minFos": 1.4, "fosMode": "layer adhesion", ...}}
 
+## Generative Part (topology optimisation)
+
+A Generative Part tab grows the lightest stiff shape that holds the loads, inside a design space, and
+returns a smooth printable body (not editable as features). Each one has its own Part Design for its parts.
+- create_generative_part {name, from_part_design, parts}: the result names parts_tab. Build the design
+  space (a block the part may fill) and the bits it must keep (mounting plates, bolt bosses) there with the
+  usual tools (part_studio = parts_tab), or link parts from another Part Design with from_part_design.
+- set_generative_part {roles: {part: design|keep|avoid|off}, changes: {material, fill_percent or
+  target_mass_g, min_thickness_mm, resolution coarse|medium|fine, keep_holes_open, level}}. Keep parts stay
+  exactly as modelled and their holes stay open; avoid parts stay empty (room for a shaft or a cable).
+- add_generative_load: fixed / force / pressure / gravity on faces of the tab's parts (usually the keep parts).
+- run_generative_part: coarse takes about a minute. Returns mass, fill, and a CalculiX check of the
+  smooth result (minFos, maxStress, maxDisp). get_generative_part shows the setup and the last run.
+- export_generative_part {to: file (STL/3MF in exports) | part_design (a body in a Part Design, about
+  10k triangles, to insert into an Assembly) | slicer}.
+
+Example: a lightweight bracket
+1. create_generative_part {"name": "Bracket"} -> parts_tab "Bracket (parts)"
+2. In "Bracket (parts)": a 120x30x50 block (design space), a wall plate and a bolt boss that overlap it.
+3. set_generative_part {"roles": {"Part 2": "keep", "Part 3": "keep"}, "changes": {"fill_percent": 25, "resolution": "coarse"}}
+4. add_generative_load {"type": "fixed", "part": "Part 2", "faces": "left"}
+5. add_generative_load {"type": "force", "part": "Part 3", "faces": [108, 0, 10], "value": 300, "direction": "-z"}
+6. run_generative_part -> {"summary": {"mass": 68.0, "minFos": 1.16, ...}}; then export_generative_part {"to": "part_design"}
+
 ## Assemblies, tabs, versions, order
 
 - get_assembly; add_instance {part, part_studio, position, rotation, fixed}; transform_instance;

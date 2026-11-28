@@ -33,6 +33,7 @@ export const icons = {
   simForce: wrap(`<rect x="4" y="15" width="16" height="5" fill="${F}"/><path d="M12 3v10M9 10l3 3 3-3" stroke="#e07a1f" stroke-width="1.8"/>`),
   simPressure: wrap(`<rect x="4" y="15" width="16" height="5" fill="${F}"/><path d="M7 5v7M12 5v7M17 5v7M5.5 10.5L7 12l1.5-1.5M10.5 10.5L12 12l1.5-1.5M15.5 10.5L17 12l1.5-1.5" stroke="#c8463c"/>`),
   simGravity: wrap(`<circle cx="12" cy="8" r="4" fill="${F}"/><path d="M12 13v8M9 18l3 3 3-3" stroke="#7c5cd6" stroke-width="1.8"/>`),
+  generative: wrap(`<path d="M4 20c3-1 4-4 5-8M9 12c1-3 4-5 6-8M9 12c3 0 6 2 7 6M15 4h4M16 18l3 2" stroke="${A}" stroke-width="1.8"/><circle cx="4" cy="20" r="1.6" fill="${F}"/><circle cx="9" cy="12" r="1.6" fill="${F}"/>`),
   simRun: wrap(`<path d="M7 4l13 8-13 8z" fill="#3c9a5f" stroke="#2c7a49"/>`),
   print: wrap(`<path d="M5 4h14v4H5z"/><path d="M12 8v5" stroke="${A}"/><path d="M9 13h6l-3 3z" stroke="${A}"/><path d="M4 20h16"/>`),
   sparkle: wrap(`<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 16l.7 1.8 1.8.7-1.8.7L19 21l-.7-1.8-1.8-.7 1.8-.7z" stroke="${A}"/>`),

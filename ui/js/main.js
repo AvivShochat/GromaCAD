@@ -18,9 +18,10 @@ import { runCheck } from './checks.js';
 import { exitSection, sectionDialog, sectionFromSpec, sectionOf, startSection, syncSection } from './section.js';
 import { adoptSimJobs, setSimView, loadSimCatalog, newSimTab, refreshSimViewport, simAction, simHover } from './simulation.js';
 import { activeMateDialog, assemblyHandlers, bakePlacements, connectorFromHit, drawConnectors, solveAssembly, startMate } from './assembly.js';
+import { adoptGenJob, genAction, genContextMenu, genHover, genPickRef, newGenTab, refreshGenViewport } from './generative.js';
 
 // ------------------------------------------------------------ mode helpers
-const mode = () => (activeTab().type === 'library' ? 'library' : activeTab().type === 'assembly' ? 'assembly' : activeTab().type === 'simulation' ? (activeTab().kind === 'fluid' ? 'simulationFluid' : 'simulation') : sketch.active ? 'sketch' : 'partStudio');
+const mode = () => (activeTab().type === 'generative' ? 'generative' : activeTab().type === 'library' ? 'library' : activeTab().type === 'assembly' ? 'assembly' : activeTab().type === 'simulation' ? (activeTab().kind === 'fluid' ? 'simulationFluid' : 'simulation') : sketch.active ? 'sketch' : 'partStudio');
 
 function refreshToolbar() {
   const active = new Set();
@@ -39,10 +40,11 @@ let firstFit = true;
 function refreshViewport() {
   const t = activeTab();
   syncSection(t, { rebuild: true });
-  if (t.type !== 'simulation') { document.getElementById('simLegend')?.remove(); clearFlow(); }
+  if (t.type !== 'simulation' && t.type !== 'generative') { document.getElementById('simLegend')?.remove(); clearFlow(); }
   if (t.type === 'assembly') { vp.setSimResult(null); vp.setSimGlyphs([]); refreshAssembly(t); return; }
   if (vp.handlers === asmHandlers) vp.handlers = null;
   if (t.type === 'simulation') { refreshSimViewport(t); return; }
+  if (t.type === 'generative') { clearFlow(); refreshGenViewport(t); return; }
   vp.setSimResult(null); vp.setSimGlyphs([]);
   if (t.type === 'library') {
     const { item, res } = libraryResult(t);
@@ -148,10 +150,14 @@ function updateMeasure() {
 }
 
 // ------------------------------------------------------------ tabs
-const tabIcon = (t) => (t.type === 'assembly' ? icons.assembly : t.type === 'simulation' ? icons.simulation : t.type === 'library' ? icons.library : icons.partStudio);
-const tabIconName = (t) => (t.type === 'assembly' ? 'assembly' : t.type === 'simulation' ? 'simulation' : t.type === 'library' ? 'library' : 'partStudio');
+const tabIcon = (t) => (t.type === 'generative' ? icons.generative : t.type === 'assembly' ? icons.assembly : t.type === 'simulation' ? icons.simulation : t.type === 'library' ? icons.library : icons.partStudio);
+const tabIconName = (t) => (t.type === 'generative' ? 'generative' : t.type === 'assembly' ? 'assembly' : t.type === 'simulation' ? 'simulation' : t.type === 'library' ? 'library' : 'partStudio');
 const folders = () => app.doc.folders || [];
 const folderOf = (t) => folders().find((f) => f.id === t.folder) || null;
+// a Generative Part keeps its parts in a Part Design of its own, which has no chip in the tab bar
+const ownedTab = (t) => !!(t.genOf && app.doc.tabs.some((x) => x.id === t.genOf));
+const shownTabs = () => app.doc.tabs.filter((t) => !ownedTab(t));
+const isActiveChip = (t) => t.id === app.activeTabId || (t.type === 'generative' && app.doc.tabs.find((x) => x.id === app.activeTabId)?.genOf === t.id);
 
 // tabs can be dragged onto a folder (moves it in), onto a tab (moves it there, into that tab's folder)
 // or onto empty bar space (moves it to the end, out of any folder)
@@ -182,7 +188,7 @@ function moveTab(id, { before = null, folder }) {
 }
 
 function tabChip(t, inFolder) {
-  const tab = el('div', { class: 'tab' + (t.id === app.activeTabId ? ' active' : '') + (inFolder ? ' infolder' : ''), draggable: 'true' },
+  const tab = el('div', { class: 'tab' + (isActiveChip(t) ? ' active' : '') + (inFolder ? ' infolder' : ''), draggable: 'true' },
     el('span', { html: tabIcon(t), style: { display: 'inline-flex' } }), t.name);
   tab.addEventListener('click', () => switchTab(t.id));
   tab.addEventListener('dblclick', () => renameTab(t));
@@ -209,8 +215,8 @@ function tabMenu(e, t) {
     ...folders().filter((f) => f.id !== t.folder).map((f) => ({ label: f.name, icon: 'folder', action: () => moveTab(t.id, { before: lastInFolder(f.id, t.id), folder: f.id }) })),
     cur ? { label: `Take out of "${cur.name}"`, icon: 'folder', action: () => commit(() => { delete tabById(t.id).folder; }, { regen: false }) } : null,
     '-',
-    { label: 'Delete', icon: 'trash', disabled: app.doc.tabs.length < 2, action: () => commit((d) => {
-      d.tabs = d.tabs.filter((x) => x.id !== t.id);
+    { label: 'Delete', icon: 'trash', disabled: shownTabs().length < 2, action: () => commit((d) => {
+      d.tabs = d.tabs.filter((x) => x.id !== t.id && !(t.type === 'generative' && x.genOf === t.id));
       if (app.activeTabId === t.id) app.activeTabId = d.tabs[0].id;
     }) },
   ]);
@@ -230,8 +236,8 @@ function nextFolderName() {
 }
 
 function folderChip(f, tabs) {
-  const hasActive = tabs.some((t) => t.id === app.activeTabId);
-  const active = tabs.find((t) => t.id === app.activeTabId);
+  const hasActive = tabs.some(isActiveChip);
+  const active = tabs.find(isActiveChip);
   const chip = el('div', { class: 'tab folder' + (f.open ? ' open' : '') + (hasActive && !f.open ? ' active' : ''), title: `${f.name} (${tabs.length} tab${tabs.length === 1 ? '' : 's'})` },
     el('span', { class: 'caret', html: icons.chevron || '›' }),
     el('span', { html: icons.folder, style: { display: 'inline-flex' } }),
@@ -272,12 +278,12 @@ function renderTabs() {
   host.innerHTML = '';
   const fs = folders();
   const done = new Set();
-  for (const t of app.doc.tabs) {
+  for (const t of shownTabs()) {
     const f = folderOf(t);
     if (!f) { host.append(tabChip(t, false)); continue; }
     if (done.has(f.id)) continue;
     done.add(f.id);
-    const inside = app.doc.tabs.filter((x) => x.folder === f.id);
+    const inside = shownTabs().filter((x) => x.folder === f.id);
     const group = el('div', { class: 'tabgroup' + (f.open ? ' open' : '') }, folderChip(f, inside));
     if (f.open) inside.forEach((x) => group.append(tabChip(x, true)));
     host.append(group);
@@ -335,6 +341,8 @@ async function renameTab(t) {
 
 function switchTab(id) {
   if (id === app.activeTabId) return;
+  const cur = tabById(app.activeTabId);
+  if (cur?.genOf && id === cur.genOf && activeDialog()) activeDialog().ok();   // back from editing a Generative Part's parts: keep the edit
   activeDialog()?.cancel();
   app.miniDialog?.cancel?.();
   sectionDialog()?.ok();
@@ -348,7 +356,7 @@ function switchTab(id) {
 
 function addTabMenu(e) {
   const r = e.currentTarget.getBoundingClientRect();
-  contextMenu(r.left, r.top - 130, [
+  contextMenu(r.left, r.top - 160, [
     { label: 'Create Part Design', icon: 'partStudio', action: () => commit((d) => {
       const n = d.tabs.filter((t) => t.type === 'partStudio').length + 1;
       const t = { id: uid('T'), type: 'partStudio', name: `Part Design ${n}`, features: [], rollback: null, partNames: {}, partColors: {}, hidden: {} };
@@ -368,6 +376,10 @@ function addTabMenu(e) {
       const t = newSimTab(d);
       d.tabs.push(t); app.activeTabId = t.id;
     }, { regen: false }) },
+    { label: 'Create Generative Part', icon: 'generative', action: () => commit((d) => {
+      const [g, st] = newGenTab(d);
+      d.tabs.push(g, st); app.activeTabId = g.id;
+    }) },
   ]);
 }
 
@@ -384,6 +396,7 @@ function onPick(e, hit) {
   let item = null;
   if (hit) {
     if (t.type === 'simulation') item = tabById(t.studio) ? refFromHit(hit, tabById(t.studio)) : null;
+    else if (t.type === 'generative') item = genPickRef(hit, t);
     else if (t.type === 'assembly') item = { kind: 'instance', inst: hit.data.inst, key: 'I|' + hit.data.inst, label: t.instances.find((i) => i.id === hit.data.inst)?.name };
     else item = refFromHit(hit, t);
   }
@@ -416,6 +429,7 @@ function onContext(e, hit) {
     ]);
     return;
   }
+  if (t.type === 'generative') { genContextMenu(e, hit, t); return; }
   if (t.type === 'simulation') {
     const ref = hit && tabById(t.studio) ? refFromHit(hit, tabById(t.studio)) : null;
     const faces = ref?.kind === 'face' ? (app.selection.some((s) => s.key === ref.key) ? app.selection : [ref]) : app.selection;
@@ -484,6 +498,10 @@ function run(action, e) {
   if (action.startsWith('sim.')) {
     if (t.type !== 'simulation') return false;
     return simAction(action, t);
+  }
+  if (action.startsWith('gen.')) {
+    if (t.type !== 'generative') return false;
+    return genAction(action, t);
   }
   if (action.startsWith('lib.')) {
     const lt = app.doc.tabs.find((x) => x.id === app.activeTabId);
@@ -584,7 +602,7 @@ function run(action, e) {
 
 function contexts() {
   const m = mode();
-  return m === 'sketch' ? ['sketch', 'global'] : m === 'assembly' ? ['assembly', 'global'] : m.startsWith('simulation') ? ['simulation', 'global'] : ['partStudio', 'global'];
+  return m === 'sketch' ? ['sketch', 'global'] : m === 'assembly' ? ['assembly', 'global'] : m.startsWith('simulation') ? ['simulation', 'global'] : m === 'generative' ? ['generative', 'global'] : ['partStudio', 'global'];
 }
 
 // ------------------------------------------------------------ top bar
@@ -737,11 +755,11 @@ function setupTopbar() {
   setupTabScroll();
   document.getElementById('tabListBtn').addEventListener('click', (e) => {
     const r = e.currentTarget.getBoundingClientRect();
-    const loose = app.doc.tabs.filter((t) => !folderOf(t));
+    const loose = shownTabs().filter((t) => !folderOf(t));
     const item = (t, pad) => ({ label: (pad ? '\u2003' : '') + t.name, icon: tabIconName(t), action: () => switchTab(t.id) });
     const items = [...loose.map((t) => item(t, false))];
     for (const f of folders()) {
-      items.push('-', { header: f.name }, ...app.doc.tabs.filter((t) => t.folder === f.id).map((t) => item(t, true)));
+      items.push('-', { header: f.name }, ...shownTabs().filter((t) => t.folder === f.id).map((t) => item(t, true)));
     }
     items.push('-', { label: 'New folder…', icon: 'folder', action: async () => {
       const n = await prompt('New folder', nextFolderName());
@@ -819,11 +837,11 @@ async function boot() {
   });
   app.on('results', (id) => {
     const t = activeTab();
-    if (id === t.id || t.type === 'assembly' || t.type === 'library' || (t.type === 'simulation' && t.studio === id)) { refreshViewport(); renderPanel(); }
+    if (id === t.id || t.type === 'assembly' || t.type === 'library' || ((t.type === 'simulation' || t.type === 'generative') && t.studio === id)) { refreshViewport(); renderPanel(); }
   });
   app.on('libchange', () => { renderPanel(); refreshViewport(); refreshToolbar(); });
-  app.on('simjob', () => { if (activeTab().type === 'simulation') { renderPanel(); refreshViewport(); refreshToolbar(); } });
-  vp.canvas.addEventListener('mousemove', (e) => { if (activeTab().type === 'simulation') simHover(e.clientX, e.clientY); });
+  app.on('simjob', () => { if (activeTab().type === 'simulation' || activeTab().type === 'generative') { renderPanel(); refreshViewport(); refreshToolbar(); } });
+  vp.canvas.addEventListener('mousemove', (e) => { if (activeTab().type === 'simulation') simHover(e.clientX, e.clientY); else if (activeTab().type === 'generative') genHover(e.clientX, e.clientY); });
   app.on('dialog', () => { renderPanel(); refreshToolbar(); refreshViewport(); });
   app.on('engine', setEnginePill);
   app.on('save', (s) => { document.getElementById('saveState').textContent = s === 'saving' ? 'Saving…' : s === 'saved' ? 'All changes saved' : 'Save failed'; });
@@ -859,6 +877,7 @@ async function boot() {
   loadSlicers();
   loadStandards();
   loadSimCatalog().then(() => { if (activeTab().type === 'simulation') renderPanel(); });
+  app.switchTab = switchTab;
   window.groma = { app, vp, run, sketch }; // handy for debugging in the console
   blockBrowserChrome();
   // Live sync with AI agents (also the heartbeat: the engine stops itself when nothing talks to it)
@@ -893,7 +912,10 @@ async function pollEngine() {
         return;
       }
     }
-    if (r.sims) adoptSimJobs(r.sims);
+    if (r.sims) {
+      adoptSimJobs(r.sims);
+      for (const [tid, jid] of Object.entries(r.sims)) if (tabById(tid)?.type === 'generative') adoptGenJob(tid, jid);
+    }
     if (r.shot) await answerShot(r.shot);
   } catch { /* engine restarting */ }
   polling = false;

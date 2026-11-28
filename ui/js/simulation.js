@@ -225,7 +225,7 @@ function deformScale(res) {
   return ui.scale == null ? auto : ui.scale === 1 ? 1 : auto * ui.scale;
 }
 
-function glyphs(t) {
+export function glyphs(t) {
   const res = displayResult(t.studio);
   const center = () => {
     const bb = (res?.parts || []).reduce((a, p) => (p.bbox ? [Math.min(a[0], p.bbox[0]), Math.min(a[1], p.bbox[1]), Math.min(a[2], p.bbox[2]),
@@ -811,7 +811,7 @@ async function poll(tabId) {
 const adopted = new Set();
 export function adoptSimJobs(map) {
   for (const [tabId, jobId] of Object.entries(map || {})) {
-    if (adopted.has(jobId) || jobs[tabId]?.id === jobId || !tabById(tabId)) continue;
+    if (adopted.has(jobId) || jobs[tabId]?.id === jobId || tabById(tabId)?.type !== 'simulation') continue;
     adopted.add(jobId);
     jobs[tabId] = { id: jobId, state: 'running', progress: 0, stage: 'Starting', elapsed: 0, log: [], live: {}, sig: signature(tabById(tabId)) };
     app.emit('simjob');
@@ -890,7 +890,7 @@ export function openLoadDialog(t, type, index = -1) {
   };
   app.selection = [];
   app.emit('selection');
-  refreshSimViewport(t);
+  if (t.type === 'generative') app.emit('simjob'); else refreshSimViewport(t);
   highlight();
 }
 

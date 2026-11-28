@@ -480,3 +480,16 @@ body.rebuilding #viewport::after { content: ""; position: absolute; left: 0; rig
 .ins-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ins-count { margin-left: auto; padding: 0 6px; color: var(--text-faint); font-weight: 400; font-size: 11px; }
 .ins-row { height: 24px; }
+
+/* Generative Part */
+.gen-roles { display: flex; flex-direction: column; gap: 3px; margin-bottom: 6px; }
+.gen-role { display: flex; align-items: center; gap: 6px; height: 26px; }
+.gen-role .swatch { width: 12px; height: 12px; border-radius: 3px; flex: none; border: 1px solid rgba(0, 0, 0, .15); }
+.gen-role .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.gen-role select { width: 118px; flex: none; }
+.gen-slider { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; }
+.gen-slider input[type=range] { flex: 1; min-width: 0; border: 0; padding: 0; }
+.gen-slider span { flex: none; }
+.gen-slider span { width: 40px; text-align: right; font-variant-numeric: tabular-nums; font-size: 12px; }
+.sim-loads .row .val { color: var(--text-dim, #5e656d); font-size: 12px; }
+.gen-out { margin-top: 8px; }

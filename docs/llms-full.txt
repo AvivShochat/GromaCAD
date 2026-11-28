@@ -378,6 +378,53 @@ Run a simulation and return the results summary (structural: lowest safety facto
 - `simulation`: (string) Simulation tab name or id. Default: the last one.
 - `wait`: (boolean) Wait for the result (default true).
 
+### create_generative_part
+Add a Generative Part tab: Groma grows the lightest stiff shape inside a design space (topology optimisation) and returns a smooth, printable body. The tab has its own Part Design (parts_tab in the result): build the design space and the bits to keep there with the usual tools (part_studio = parts_tab), or bring parts in from another Part Design with from_part_design (+ parts). Then set_generative_part (roles, goal), add_generative_load, run_generative_part.
+
+- `name`: (string)
+- `from_part_design`: (string) Link parts from this Part Design (they follow its changes).
+- `parts`: List of parts (ids/names), or 'all'.
+
+### set_generative_part
+Set up a Generative Part. roles = {part: 'design' (material may grow there) | 'keep' (stays exactly, e.g. mounting plates, bolt bosses) | 'avoid' (stays empty, e.g. room for a shaft) | 'off' (ignored)}; parts default to 'design'. changes: material (PLA, PETG, ... see list_materials), fill_percent (share of the design space, 5-80) or target_mass_g, min_thickness_mm (0 = automatic), resolution ('coarse' ~1 min, 'medium', 'fine'), keep_holes_open (bool), level (surface threshold 0.2-0.8), loads ([] clears the loads).
+
+- `generative_part`: (string) Generative Part tab name or id. Default: the last one.
+- `roles`: (object)
+- `changes`: (object)
+
+### add_generative_load
+Add a support or load to a Generative Part (faces of its own parts, usually the Keep parts): type fixed (held in place), force (N, total, shared over the faces), pressure (MPa), gravity (in g). It needs one fixed support and one load at least. Change or delete loads with set_generative_part changes {'loads': [...]}.
+
+- `generative_part`: (string) Generative Part tab name or id. Default: the last one.
+- `type`*: (string, one of "fixed" | "force" | "pressure" | "gravity")
+- `part`: Part id, part name, index, or 'last'. Default 'last'.
+- `faces`: Face selector: 'top'|'bottom'|'front'|'back'|'left'|'right' (outermost planar face facing that way) | 'largest' | [x,y,z] nearest face centre | {'index': n} | a list of these.
+- `value`: (number)
+- `direction`: (string) force: 'normal' (push, default) | '-normal' (pull) | 'x'|'-x'|'y'|'-y'|'z'|'-z'. gravity: default '-z'.
+- `name`: (string)
+
+### run_generative_part
+Generate the shape of a Generative Part and return its summary: mass (g), volume, fill, and the strength check of the smooth result (lowest safety factor minFos, maxStress MPa, maxDisp mm). Coarse takes about a minute, medium a few, fine longer. The open Groma window shows it growing. Follow a run started with wait=false with get_generative_part.
+
+- `generative_part`: (string) Generative Part tab name or id. Default: the last one.
+- `wait`: (boolean) Wait for the result (default true).
+- `check_strength`: (boolean) Check the result with CalculiX (default true).
+
+### get_generative_part
+A Generative Part's setup (parts with roles, goal, loads) and its last run (state, progress, summary). With several Generative Parts and no name, lists them.
+
+- `generative_part`: (string) Generative Part tab name or id. Default: the last one.
+
+### export_generative_part
+Use the result of a Generative Part: to 'file' (STL or 3MF in the exports folder), 'part_design' (an imported body in a Part Design, a new one unless part_design is given; insert it into an Assembly from there), or 'slicer' (open it in an installed slicer; slicer ids as in open_in_slicer).
+
+- `generative_part`: (string) Generative Part tab name or id. Default: the last one.
+- `to`*: (string, one of "file" | "part_design" | "slicer")
+- `format`: (string, one of "stl" | "3mf")
+- `part_design`: (string)
+- `slicer`: (string)
+- `name`: (string)
+
 ### compute
 Run a small calculation (sandboxed Python subset: assignments, def, lambda, for/if/while, lists, comprehensions, and math functions sin cos tan (radians), sind cosd tand asind acosd atand atan2d (degrees), sqrt exp log log10 pow hypot abs min max round floor ceil sum mean linspace range interp(x, xs, ys) trapz cumsum polyval solve(f, lo, hi), constants pi e g0). The document's variables are available by name. Returns every variable assigned plus the value of the last expression. Use it instead of doing arithmetic yourself.
 
@@ -821,6 +868,30 @@ Example: a printed cantilever bracket
 2. add_simulation_load {"type": "fixed", "faces": "left"}
 3. add_simulation_load {"type": "force", "faces": "right", "value": 50, "direction": "-z"}
 4. run_simulation -> {"summary": {"minFos": 1.4, "fosMode": "layer adhesion", ...}}
+
+## Generative Part (topology optimisation)
+
+A Generative Part tab grows the lightest stiff shape that holds the loads, inside a design space, and
+returns a smooth printable body (not editable as features). Each one has its own Part Design for its parts.
+- create_generative_part {name, from_part_design, parts}: the result names parts_tab. Build the design
+  space (a block the part may fill) and the bits it must keep (mounting plates, bolt bosses) there with the
+  usual tools (part_studio = parts_tab), or link parts from another Part Design with from_part_design.
+- set_generative_part {roles: {part: design|keep|avoid|off}, changes: {material, fill_percent or
+  target_mass_g, min_thickness_mm, resolution coarse|medium|fine, keep_holes_open, level}}. Keep parts stay
+  exactly as modelled and their holes stay open; avoid parts stay empty (room for a shaft or a cable).
+- add_generative_load: fixed / force / pressure / gravity on faces of the tab's parts (usually the keep parts).
+- run_generative_part: coarse takes about a minute. Returns mass, fill, and a CalculiX check of the
+  smooth result (minFos, maxStress, maxDisp). get_generative_part shows the setup and the last run.
+- export_generative_part {to: file (STL/3MF in exports) | part_design (a body in a Part Design, about
+  10k triangles, to insert into an Assembly) | slicer}.
+
+Example: a lightweight bracket
+1. create_generative_part {"name": "Bracket"} -> parts_tab "Bracket (parts)"
+2. In "Bracket (parts)": a 120x30x50 block (design space), a wall plate and a bolt boss that overlap it.
+3. set_generative_part {"roles": {"Part 2": "keep", "Part 3": "keep"}, "changes": {"fill_percent": 25, "resolution": "coarse"}}
+4. add_generative_load {"type": "fixed", "part": "Part 2", "faces": "left"}
+5. add_generative_load {"type": "force", "part": "Part 3", "faces": [108, 0, 10], "value": 300, "direction": "-z"}
+6. run_generative_part -> {"summary": {"mass": 68.0, "minFos": 1.16, ...}}; then export_generative_part {"to": "part_design"}
 
 ## Assemblies, tabs, versions, order
 
