@@ -1,6 +1,11 @@
 # Changelog
 
 ## Unreleased
+- **Smooth outlines on round edges.** Hole rims, arcs and other curved edges are drawn with about 64 segments per
+  full circle instead of a polygon sized to the whole part, so a small hole on a big part no longer shows an
+  8-sided outline around a smooth hole. Straight edges are unchanged; a document's display data grows a few
+  percent.
+
 - **Check design finds collisions while parts move.** When something can move (joints in a Part Design, revolute
   or slider mates, whole Part Designs with joints in an assembly), Check design now also moves each of them
   through its range and lists the parts that collide on the way, with the range where they collide and the worst

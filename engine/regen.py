@@ -1565,6 +1565,7 @@ class Studio:
 # ---------------------------------------------------------------- output
 
 MESH_LEVELS = {"coarse": (2.0, 0.8), "fine": (1.0, 0.4)}   # (size factor, angle limit in radians)
+EDGE_ANGLE = {"coarse": 0.2, "fine": 0.1}    # radians: largest turn between two segments of a drawn edge
 
 
 def tessellate_triangles(shape):
@@ -1853,11 +1854,17 @@ def tessellate_part(shape, level="fine"):
             pass
         faces.append(frec)
     edges = []
+    # outlines: a chord-height limit alone left a small hole as an 8-sided polygon at the part's tolerance, so
+    # also limit the turn between segments (about 64 per full circle when fine); a straight edge stays 2 points
+    edge_ang = EDGE_ANGLE.get(level, EDGE_ANGLE["fine"])
     for e in shape.Edges:
         try:
-            pts = e.discretize(Deflection=tol)
+            pts = e.discretize(Angular=edge_ang, Curvature=tol, Minimum=2)
         except Exception:
-            continue
+            try:
+                pts = e.discretize(Deflection=tol)
+            except Exception:
+                continue
         flat = []
         for p in pts:
             flat.extend((round(p.x, 4), round(p.y, 4), round(p.z, 4)))
