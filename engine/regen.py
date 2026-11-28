@@ -1564,7 +1564,7 @@ class Studio:
 
 # ---------------------------------------------------------------- output
 
-MESH_LEVELS = {"coarse": (4.0, 0.8), "fine": (1.0, 0.4)}   # (size factor, angle limit in radians)
+MESH_LEVELS = {"coarse": (2.0, 0.8), "fine": (1.0, 0.4)}   # (size factor, angle limit in radians)
 
 
 def tessellate_triangles(shape):
@@ -1715,6 +1715,80 @@ def _orient_and_normals(face, pts, tris, tol, n0, planar):
     return out, tris
 
 
+HOLLOW_PULL_MAX = 0.4   # mm: the most a mesh point is moved by _pull_back_hollows
+
+
+def _pull_back_hollows(pts, tris, nrm, limit):
+    """Keep a hollow (concave) curved face from being drawn in front of where it really is.
+
+    Flat triangles cut the corners of a curved face. On an outward bulge that puts the drawn surface just
+    inside the part, which nobody notices. In a hollow, like the inside wall of a fuselage, it puts the drawn
+    surface out in the air by up to the mesh tolerance, so a part fitted 0.3 mm inside (a servo tray) showed
+    through the skin although the two never touch. Each point of a hollow region is moved into the part by
+    how far the triangle edges around it cut across the hollow (for an arc: sag = chord x angle / 8), at
+    most `limit`. Returns how far each point should move; points on the face's border move too (a sleeve
+    0.15 mm inside a fuselage crossed it right at the wall's end), and tessellate_part moves the matching
+    points of the neighbouring faces by the same amount so the faces still meet."""
+    if _np is None or len(pts) < 4:
+        return None
+    P = _np.array([(p.x, p.y, p.z) for p in pts])
+    N = _np.array(nrm, dtype=float)
+    T = _np.array(tris, dtype=_np.int64)
+    off = _np.zeros(len(P))
+    for a, b in ((0, 1), (1, 2), (2, 0)):
+        i, j = T[:, a], T[:, b]
+        d = ((N[j] - N[i]) * (P[j] - P[i])).sum(1)     # < 0 where the normals close in: a hollow
+        sag = _np.where(d < 0, -d / 8.0, 0.0)
+        _np.maximum.at(off, i, sag)
+        _np.maximum.at(off, j, sag)
+    if not off.any():
+        return None
+    return -N * _np.minimum(off, limit)[:, None]
+
+
+MESH_MIN_ANGLE = 0.1    # radians: the finest angle limit tessellate_part re-meshes a face with
+
+
+def _chord_sag(pts, tris, nrm):
+    """How far the worst triangle edge of a curved face cuts across the real surface (bulge or hollow),
+    estimated from the surface normals at its ends: sag = chord x angle / 8 for an arc."""
+    if _np is None or len(pts) < 3:
+        return 0.0
+    P = _np.array([(p.x, p.y, p.z) for p in pts])
+    N = _np.array(nrm, dtype=float)
+    T = _np.array(tris, dtype=_np.int64)
+    worst = 0.0
+    for a, b in ((0, 1), (1, 2), (2, 0)):
+        i, j = T[:, a], T[:, b]
+        d = _np.abs(((N[j] - N[i]) * (P[j] - P[i])).sum(1))
+        worst = max(worst, float(d.max()) / 8.0)
+    return worst
+
+
+def _move_points(faces_pts, moves):
+    """Apply the _pull_back_hollows moves. A point shared by several faces (a face border) gets the largest
+    move any of them asks for, also in faces that asked for none (the flat end of a tube), so no crack opens."""
+    if not any(m is not None for m in moves):
+        return faces_pts
+    key = lambda p: (round(p.x, 3), round(p.y, 3), round(p.z, 3))
+    best = {}
+    for pts, mv in zip(faces_pts, moves):
+        if mv is None:
+            continue
+        for p, d in zip(pts, mv):
+            k = key(p)
+            if k not in best or d.dot(d) > best[k].dot(best[k]):
+                best[k] = d
+    out = []
+    for pts in faces_pts:
+        q = []
+        for p in pts:
+            d = best.get(key(p))
+            q.append(p if d is None else V(p.x + float(d[0]), p.y + float(d[1]), p.z + float(d[2])))
+        out.append(q)
+    return out
+
+
 def tessellate_part(shape, level="fine"):
     if len(shape.Faces) > 3000:
         tri = sum(1 for f in shape.Faces[:200] if len(f.Vertexes) == 3)
@@ -1724,28 +1798,43 @@ def tessellate_part(shape, level="fine"):
     k, ang = MESH_LEVELS.get(level, MESH_LEVELS["fine"])
     tol = max(0.01, diag * 0.0015) * k
     verts, norms, idx, groups, faces = [], [], [], [], []
+    meshed = []        # per face: index, face, normal, planar, points, point normals, triangles, hollow moves
     for fi, face in enumerate(shape.Faces):
-        pts = tris = None
-        if _MeshPart is not None:
-            # linear AND angular deflection: plain face.tessellate() only bounds the chord error and
-            # over-refines high-degree B-spline faces (a swept tube gave 200k triangles in 6 s)
-            try:
-                m = _MeshPart.meshFromShape(Shape=face, LinearDeflection=tol, AngularDeflection=ang, Relative=False)
-                pts, tris = m.Topology
-                pts = [V(p[0], p[1], p[2]) for p in pts]
-            except Exception:
-                pts = tris = None
-        if not tris:
-            try:
-                pts, tris = face.tessellate(tol)
-            except Exception:
-                continue
-        if not tris:
-            continue
-        base = len(verts) // 3
         n = face_normal(face)
         planar = is_planar(face)
-        nrm, tris = _orient_and_normals(face, pts, tris, tol, n, planar)
+        a = ang
+        while True:
+            pts = tris = None
+            if _MeshPart is not None:
+                # linear AND angular deflection: plain face.tessellate() only bounds the chord error and
+                # over-refines high-degree B-spline faces (a swept tube gave 200k triangles in 6 s)
+                try:
+                    m = _MeshPart.meshFromShape(Shape=face, LinearDeflection=tol, AngularDeflection=a, Relative=False)
+                    pts, tris = m.Topology
+                    pts = [V(p[0], p[1], p[2]) for p in pts]
+                except Exception:
+                    pts = tris = None
+            if not tris:
+                try:
+                    pts, tris = face.tessellate(tol)
+                except Exception:
+                    pts = tris = None
+            if not tris:
+                break
+            nrm, tris = _orient_and_normals(face, pts, tris, tol, n, planar)
+            # the mesher does not always keep to LinearDeflection: on a fuselage skin (a revolved B-spline) its
+            # triangles left the real surface by 1.5 mm at a 0.38 mm tolerance, so a servo tray and a sleeve
+            # fitted 0.15-0.3 mm inside showed through. Re-mesh such a face with a finer angle limit.
+            if planar or a <= MESH_MIN_ANGLE or _chord_sag(pts, tris, nrm) <= 1.5 * tol:
+                break
+            a = max(a / 2.0, MESH_MIN_ANGLE)
+        if not tris:
+            continue
+        mv = None if planar else _pull_back_hollows(pts, tris, nrm, min(tol, HOLLOW_PULL_MAX))
+        meshed.append((fi, face, n, planar, pts, nrm, tris, mv))
+    moved = _move_points([m[4] for m in meshed], [m[7] for m in meshed])
+    for (fi, face, n, planar, _, nrm, tris, _), pts in zip(meshed, moved):
+        base = len(verts) // 3
         for p in pts:
             verts.extend((round(p.x, 4), round(p.y, 4), round(p.z, 4)))
         for q in nrm:

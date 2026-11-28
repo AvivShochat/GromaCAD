@@ -60,6 +60,12 @@
   tested only inside the box where they meet, several pairs run at once, and results are reused until a part
   changes. A 71-part airframe went from 44 s (and only 2 of its 37 overlaps found before the time limit) to about
   12 s for all 37, and about 2 s to check again. Agents get the same check_design flags, just sooner.
+- **Parts no longer show through a fuselage they sit in.** Curved faces are drawn with flat triangles, and on
+  some surfaces (a revolved fuselage skin) the mesher strayed up to 1.5 mm from the real surface although its
+  tolerance was 0.38 mm. Parts fitted just inside, like a servo tray 0.3 mm or a wing bay sleeve 0.15 mm from the
+  skin, poked through on screen although nothing overlaps. Such faces are now meshed again more finely, the inside
+  of hollow curved faces is drawn on or just behind its real position (wall ends included, without cracks), and the
+  quick first draw shown while loading and right after an edit is twice as fine. Drawing takes about 0.2 s longer.
 
 - **Insert parts dialog is grouped.** In an assembly, Insert now lists each Part Design and Library
   as a collapsible group with its parts under it, and Part Designs that sit in a tab folder are grouped under that
