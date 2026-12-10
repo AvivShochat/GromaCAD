@@ -30,3 +30,5 @@ Everything below is under **More settings → Expert** in a Flow simulation. Beg
 ## On Windows
 
 Groma uses the Windows OpenFOAM build if it works, otherwise OpenFOAM in WSL (Windows Subsystem for Linux). Smart App Control can block parts of the Windows build; Groma notices and switches to WSL by itself.
+
+No OpenFOAM yet? The Flow settings show **Set up OpenFOAM**. One click installs it in WSL from openfoam.com (about 400 MB, 5 to 15 minutes). On a PC without WSL it installs WSL with Ubuntu first: Windows asks for permission, and the first time it may ask you to restart Windows and press the button again.

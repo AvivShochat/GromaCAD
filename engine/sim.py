@@ -1027,6 +1027,8 @@ def _find_openfoam():
     """Where OpenFOAM is: {'kind': 'native', 'root', 'bin', 'version'} for the ESI Windows build,
     or {'kind': 'wsl', 'bashrc'} for an install inside WSL. None if not found."""
     import glob
+    if os.environ.get("GROMA_OPENFOAM_HIDE") == "1":       # tests: behave as if OpenFOAM weren't installed
+        return None
     if os.environ.get("GROMA_OPENFOAM"):
         root = os.environ["GROMA_OPENFOAM"]
         bins = glob.glob(os.path.join(root, "platforms", "*", "bin", "simpleFoam*"))
@@ -1047,17 +1049,200 @@ def _find_openfoam():
 
 
 def find_wsl_openfoam():
+    """OpenFOAM inside WSL: first in the distribution Groma's setup installed it into, then in the default one."""
     if os.name == "nt" and shutil.which("wsl"):
-        try:
-            r = subprocess.run(["wsl", "-e", "bash", "-lc", "ls -d /usr/lib/openfoam/openfoam*/etc/bashrc /opt/openfoam*/etc/bashrc "
-                                "$HOME/OpenFOAM/OpenFOAM-*/etc/bashrc 2>/dev/null | sort -r | head -1"],
-                               capture_output=True, timeout=25, creationflags=0x08000000)
-            line = r.stdout.decode("utf-8", "ignore").strip()
-            if line.endswith("bashrc"):
-                return {"kind": "wsl", "bashrc": line, "version": line.split("/")[-3]}
-        except Exception:
-            pass
+        remembered = foam_distro()
+        for distro in ([remembered] if remembered else []) + [None]:
+            try:
+                r = subprocess.run(wsl_cmd(distro) + ["-e", "bash", "-lc", "ls -d /usr/lib/openfoam/openfoam*/etc/bashrc /opt/openfoam*/etc/bashrc "
+                                   "$HOME/OpenFOAM/OpenFOAM-*/etc/bashrc 2>/dev/null | sort -V -r | head -1"],
+                                   capture_output=True, timeout=25, creationflags=0x08000000)
+                line = r.stdout.decode("utf-8", "ignore").replace("\x00", "").strip()
+                if line.endswith("bashrc"):
+                    out = {"kind": "wsl", "bashrc": line, "version": line.split("/")[-3]}
+                    if distro:
+                        out["distro"] = distro
+                    return out
+            except Exception:
+                pass
     return None
+
+
+def wsl_cmd(distro=None, root=False):
+    return ["wsl"] + (["-d", distro] if distro else []) + (["-u", "root"] if root else [])
+
+
+# --------------------------------------------------------------------------- OpenFOAM setup (Simulation window button)
+# One click installs OpenFOAM in WSL: WSL + Ubuntu first if the PC has no Linux distribution (Windows asks
+# for permission, and the first time it may need a restart), then OpenFOAM from the openfoam.com apt repository.
+SETUP = {"job": None}
+
+
+def _foam_pref():
+    base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+    return os.path.join(base, "GromaCAD", "openfoam-wsl-distro.txt")
+
+
+def foam_distro():
+    try:
+        with open(_foam_pref(), encoding="utf-8") as fh:
+            return fh.read().strip() or None
+    except OSError:
+        return None
+
+
+def _remember_distro(name):
+    try:
+        os.makedirs(os.path.dirname(_foam_pref()), exist_ok=True)
+        with open(_foam_pref(), "w", encoding="utf-8") as fh:
+            fh.write(name or "")
+    except OSError:
+        pass
+
+
+def _wsl_text(args, timeout=30):
+    r = subprocess.run(["wsl"] + args, capture_output=True, timeout=timeout, creationflags=0x08000000,
+                       env=dict(os.environ, WSL_UTF8="1"))
+    out = (r.stdout + r.stderr)
+    txt = out.decode("utf-16-le", "ignore") if out[1:2] == b"\x00" else out.decode("utf-8", "ignore")
+    return r.returncode, txt.replace("\x00", "")
+
+
+def wsl_info():
+    """{'wsl': bool, 'distros': [{'name', 'default', 'version'}]}; wsl False when WSL isn't usable on this PC."""
+    if os.name != "nt" or not shutil.which("wsl"):
+        return {"wsl": False, "distros": []}
+    try:
+        code, txt = _wsl_text(["-l", "-v"])
+    except Exception:
+        return {"wsl": False, "distros": []}
+    distros = []
+    for line in txt.splitlines():
+        parts = line.replace("*", " * ").split()
+        if not parts or parts[0] == "NAME" or "nested virtualization" in line:
+            continue
+        default = parts[0] == "*"
+        parts = parts[1:] if default else parts
+        if len(parts) >= 3 and parts[-1].isdigit():
+            distros.append({"name": " ".join(parts[:-2]), "default": default, "version": int(parts[-1])})
+    return {"wsl": code == 0 or bool(distros), "distros": [d for d in distros if not d["name"].lower().startswith("docker-desktop")]}
+
+
+def _debian_like(distro):
+    try:
+        code, txt = _wsl_text(["-d", distro, "-u", "root", "-e", "cat", "/etc/os-release"], timeout=60)
+    except Exception:
+        return False
+    return code == 0 and bool(re.search(r"^(ID|ID_LIKE)=.*\b(ubuntu|debian)\b", txt, re.M))
+
+
+def _setup_target(info):
+    """The WSL distribution to put OpenFOAM in: the default one if it is Ubuntu/Debian, else one named Ubuntu."""
+    ds = info["distros"]
+    for d in sorted(ds, key=lambda d: (not d["default"], not d["name"].lower().startswith("ubuntu"))):
+        if (d["default"] or d["name"].lower().startswith("ubuntu")) and _debian_like(d["name"]):
+            return d["name"]
+    return None
+
+
+def openfoam_status():
+    """What the Simulation window shows next to the fluid settings."""
+    inst = find_openfoam()
+    j = SETUP["job"]
+    st = {"found": bool(inst), "kind": inst and inst["kind"], "version": inst and inst.get("version"),
+          "distro": inst and inst.get("distro"), "blocked": sorted(set(BLOCKED.values())),
+          "setup": j.status() if j is not None else None, "platform": os.name}
+    if not inst and os.name == "nt":
+        info = wsl_info()
+        st["wsl"] = info
+        ubuntu = [d["name"] for d in info["distros"] if d["default"] or d["name"].lower().startswith("ubuntu")]
+        st["plan"] = "openfoam" if ubuntu else "wsl"
+    elif not inst:
+        st["plan"] = "manual"
+    return st
+
+
+FOAM_INSTALL = r"""
+set -e
+export DEBIAN_FRONTEND=noninteractive
+APT="apt-get -y -o DPkg::Lock::Timeout=600 -o Dpkg::Use-Pty=0"
+if ! command -v curl >/dev/null 2>&1; then echo "Getting curl"; $APT update; $APT install curl ca-certificates; fi
+if ! grep -rqs dl.openfoam.com /etc/apt/sources.list /etc/apt/sources.list.d/; then
+  echo "Adding the openfoam.com package repository"
+  curl -fsSL https://dl.openfoam.com/add-debian-repo.sh | bash
+fi
+echo "Reading the package lists"
+$APT update
+PKG=$(apt-cache search --names-only '^openfoam[0-9]+$' | awk '{print $1}' | sort -V | tail -1)
+if [ -z "$PKG" ]; then echo "GROMA: no OpenFOAM package for this Linux version"; exit 3; fi
+echo "GROMA-PKG $PKG"
+$APT %s install "$PKG"
+"""
+
+
+def setup_openfoam():
+    j = SETUP["job"]
+    if j is not None and j.state == "running":
+        return j
+    SETUP["job"] = start("openfoam-setup", _setup_openfoam)
+    return SETUP["job"]
+
+
+def _setup_openfoam(job):
+    if os.name != "nt":
+        raise RuntimeError("Install OpenFOAM from openfoam.com with your package manager, then run again.")
+    job.step("Checking Windows Subsystem for Linux", 0.02)
+    info = wsl_info()
+    target = _setup_target(info)
+    if not target:
+        job.step("Installing WSL and Ubuntu. Windows asks for permission; downloading about 500 MB", 0.05)
+        ps = ("$p = Start-Process wsl.exe -ArgumentList '--install','-d','Ubuntu','--no-launch' -Verb RunAs -Wait -PassThru; "
+              "exit $p.ExitCode")
+        r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps],
+                           capture_output=True, creationflags=0x08000000)
+        err = (r.stdout + r.stderr).decode("utf-8", "ignore")
+        if r.returncode != 0 and ("canceled by the user" in err or "cancelled by the user" in err or "operation was canceled" in err.lower()):
+            raise RuntimeError("Windows didn't get permission to install WSL. Press Set up OpenFOAM again and choose Yes.")
+        job.say("wsl --install finished (exit %s)" % r.returncode)
+        info = wsl_info()
+        if not any(d["name"].lower().startswith("ubuntu") for d in info["distros"]) and shutil.which("ubuntu.exe"):
+            job.step("Registering Ubuntu", 0.2)
+            subprocess.run(["ubuntu.exe", "install", "--root"], capture_output=True, timeout=900, creationflags=0x08000000)
+            info = wsl_info()
+        target = _setup_target(info)
+        if not target:
+            job.live.update(restart=True)
+            return {"restart": True, "message": "WSL is installed. Restart Windows to finish it, then press Set up OpenFOAM again."}
+    job.live.update(distro=target)
+    job.step("Installing OpenFOAM in %s (about 400 MB; 5 to 15 minutes)" % target, 0.25)
+    simulate = os.environ.get("GROMA_OPENFOAM_SETUP_SIMULATE") == "1"      # tests: apt only pretends to install
+    seen = {"n": 0}
+
+    def on_line(line):
+        if line.startswith("GROMA-PKG "):
+            job.live.update(package=line.split()[1])
+            job.step("Installing %s" % line.split()[1], 0.35)
+        elif line.startswith(("Get:", "Unpacking", "Setting up", "Inst ", "Conf ")):
+            seen["n"] += 1
+            job.progress = max(job.progress, min(0.95, 0.35 + 0.6 * (1 - math.exp(-seen["n"] / 120.0))))
+        job.say(line[:300])
+    try:
+        job.run_proc(wsl_cmd(target, root=True) + ["-e", "bash", "-c", FOAM_INSTALL % ("-s" if simulate else "")],
+                     tempfile.gettempdir(), on_line)
+    except RuntimeError as e:
+        why = str(e).split("):", 1)[-1].strip()
+        if "no OpenFOAM package" in why:
+            raise RuntimeError("openfoam.com has no OpenFOAM package for the Linux version in %s yet." % target)
+        raise RuntimeError("Installing OpenFOAM in %s failed: %s" % (target, why))
+    job.step("Checking the installation", 0.97)
+    _remember_distro(target)
+    _FOAM_CACHE.update(t=0, v=None)
+    inst = find_openfoam()
+    if simulate:
+        return {"ok": True, "simulated": True, "distro": target, "version": inst and inst.get("version")}
+    if not inst:
+        raise RuntimeError("OpenFOAM was installed but Groma can't find it in %s. See the log for details." % target)
+    return {"ok": True, "distro": target, "version": inst.get("version"), "kind": inst["kind"]}
 
 
 _NATIVE_OK = {}
@@ -1161,7 +1346,7 @@ class Foam:
                 raise
         # WM_MPLIB=dummy: serial runs need no MPI installed
         cmd = "source %s WM_MPLIB=dummy >/dev/null 2>&1; cd '%s' && %s %s" % (self.inst["bashrc"], wsl_path(self.case), app, " ".join(args))
-        return self.job.run_proc(["wsl", "-e", "bash", "-lc", cmd], self.case, on_line)
+        return self.job.run_proc(wsl_cmd(self.inst.get("distro")) + ["-e", "bash", "-lc", cmd], self.case, on_line)
 
 
 def glob(p):

@@ -1,6 +1,12 @@
 # Changelog
 
 ## Unreleased
+- **Set up OpenFOAM in one click.** When OpenFOAM is missing, the Flow settings of a Simulation tab show a
+  **Set up OpenFOAM** button instead of only a warning. It installs OpenFOAM from openfoam.com inside WSL (about
+  400 MB, 5 to 15 minutes) and shows its progress; you can keep working meanwhile. On a PC without WSL it first
+  installs WSL with Ubuntu (Windows asks for permission, and may need one restart). Groma then remembers which
+  WSL distribution holds OpenFOAM and runs it there, also when it isn't the default one.
+
 - **Faster rebuilds after editing a feature in the middle of the list.** Features after the edited one that don't
   use anything it changed are no longer rebuilt: each feature remembers which parts, sketches and planes it read
   (and, for Add / Remove with "merge with all", which parts its tool touched), and is taken as it was when those

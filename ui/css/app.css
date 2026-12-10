@@ -253,6 +253,12 @@ input, select { font: inherit; color: var(--text); }
 .sim-parts { flex: 1; display: flex; flex-direction: column; }
 .sim-note { color: var(--text-dim, #6b7178); font-size: 11px; margin: 2px 0 4px; line-height: 1.4; }
 .sim-warn { background: #fff4e5; border: 1px solid #f0c27a; color: #7a4b00; padding: 6px 8px; border-radius: 3px; font-size: 11px; margin: 6px 0; line-height: 1.4; }
+.foam-setup > * + * { margin-top: 6px; }
+.foam-setup .btn { width: 100%; }
+.foam-setup .sim-progress { background: #fff; color: var(--text, #1f2328); }
+.foam-setup .sim-progress .btn { margin-top: 0; }
+.foam-setup .foam-line { margin-top: 6px; color: var(--text-dim, #6b7178); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: ui-monospace, Consolas, monospace; font-size: 10px; }
+.foam-setup .foam-err { color: #b3261e; }
 .sim-loads .row { display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 4px; border-radius: 2px; cursor: default; }
 .sim-loads .row:hover { background: var(--hover, #eef3fb); }
 .sim-loads .row.suppressed { opacity: .45; text-decoration: line-through; }

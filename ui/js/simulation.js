@@ -490,7 +490,7 @@ export function renderSimPanel(t, p) {
           field('Time', select(fl.time || 'steady', [['steady', 'Steady (settled flow)'], ['transient', 'Over time (start-up, pulsing)']], (v) => F((q) => { q.time = v; }))),
           (fl.time === 'transient') ? field('Flow time (s)', num(fl.end_time || '', (v) => F((q) => { q.end_time = v > 0 ? v : null; }), { min: 0 }), 'Blank = long enough for the fluid to pass through about 5 times') : '',
           field('3D flow kept for viewing', select(fl.flow_detail || 'medium', [['low', 'Low (smallest file)'], ['medium', 'Medium'], ['high', 'High (sharpest streamlines)']], (v) => F((q) => { q.flow_detail = v; }))))));
-    if (!catalog?.tools?.openfoam) body.append(el('div', { class: 'sim-warn' }, catalog?.tools?.openfoamNote || 'OpenFOAM was not found on this computer, so flow inside uses a rough straight-pipe estimate.'));
+    if (!catalog?.tools?.openfoam || foam.job) body.append(openfoamCard('flow inside uses a rough straight-pipe estimate'));
   } else if (t.kind === 'fluid') {
     const fl = t.fluid;
     const F = (fn) => set((x) => fn(x.fluid));
@@ -549,7 +549,7 @@ export function renderSimPanel(t, p) {
             ...['controlDict', 'fvSchemes', 'fvSolution', 'snappyHexMeshDict', 'transportProperties'].map((k) => el('div', { class: 'raw-entry' }, el('label', {}, k),
               el('textarea', { rows: 3, spellcheck: 'false', placeholder: k === 'controlDict' ? 'e.g. endTime 2000;' : '',
                 onchange: (e) => F((q) => { q.custom = { ...(q.custom || {}), [k]: e.target.value }; }) }, fl.custom?.[k] || '')))))));
-    if (!catalog?.tools?.openfoam) body.append(el('div', { class: 'sim-warn' }, catalog?.tools?.openfoamNote || 'OpenFOAM was not found on this computer, so airflow uses a rough preview.'));
+    if (!catalog?.tools?.openfoam || foam.job) body.append(openfoamCard('airflow uses a rough preview'));
   }
 
   // run + progress + results
@@ -822,6 +822,96 @@ export function adoptSimJobs(map) {
 async function cancelRun(t) {
   const j = jobs[t.id];
   if (j) await api(`/api/sim/cancel?id=${j.id}`, {}).catch(() => {});
+}
+
+// ------------------------------------------------------------ OpenFOAM setup (one click, in WSL)
+// The fluid settings show this card while OpenFOAM is missing: it says what setup will do, runs it as a
+// background job on the engine and follows its progress. The card updates in place while it runs.
+const foam = { status: null, loading: false, job: null, timer: 0, el: null };
+
+async function loadFoamStatus() {
+  if (foam.loading) return;
+  foam.loading = true;
+  try {
+    foam.status = await api('/api/sim/openfoam');
+    const j = foam.status.setup;
+    if (j && j.state === 'running' && !foam.job) { foam.job = j; pollFoamSetup(); }
+  } catch (e) { foam.status = { error: e.message }; }
+  foam.loading = false;
+  fillFoamCard();
+}
+
+async function startFoamSetup() {
+  try {
+    foam.job = await api('/api/sim/openfoam/setup', {});
+    fillFoamCard();
+    pollFoamSetup();
+  } catch (e) { toast(e.message); }
+}
+
+async function pollFoamSetup() {
+  clearTimeout(foam.timer);
+  if (!foam.job || foam.job.state !== 'running') return;
+  try {
+    foam.job = await api(`/api/sim/job?id=${foam.job.id}`);
+  } catch (e) {
+    if (/unknown job/.test(e.message)) { foam.job = null; foam.status = null; app.emit('simjob'); return; }
+  }
+  if (foam.job.state === 'done' && foam.job.result?.ok && !foam.job.result.simulated) {
+    toast(`OpenFOAM ${foam.job.result.version || ''} is ready`);
+    await loadSimCatalog();
+    foam.status = null;
+    app.emit('simjob');
+  }
+  fillFoamCard();
+  if (foam.job?.state === 'running') foam.timer = setTimeout(pollFoamSetup, 1000);
+}
+
+function openfoamCard(fallback) {
+  foam.el = el('div', { class: 'sim-warn foam-setup' });
+  foam.el.dataset.fallback = fallback;
+  if (!foam.status && !foam.job) loadFoamStatus();
+  fillFoamCard();
+  return foam.el;
+}
+
+function fillFoamCard() {
+  const box = foam.el;
+  if (!box) return;
+  const st = foam.status, j = foam.job;
+  const res = j?.state === 'done' ? j.result || {} : null;
+  const kids = [];
+  const setupBtn = (label) => el('button', { class: 'btn primary', onclick: startFoamSetup }, label);
+  if (j && j.state === 'running') {
+    const pct = Math.round((j.progress || 0) * 100);
+    kids.push(el('b', {}, 'Setting up OpenFOAM'),
+      el('div', { class: 'sim-progress' },
+        el('div', { class: 'sim-stage' }, el('span', {}, j.stage), el('b', {}, pct + '%')),
+        el('div', { class: 'bar' }, el('div', { class: 'fill', style: { width: pct + '%' } })),
+        el('div', { class: 'foam-line' }, (j.log || []).slice(-1)[0]?.replace(/^\s*[\d.]+s\s+/, '') || '')),
+      el('div', {}, 'You can keep working while this runs. Closing Groma stops it.'),
+      el('button', { class: 'btn', onclick: () => api(`/api/sim/cancel?id=${j.id}`, {}).catch(() => {}) }, 'Cancel'));
+  } else if (res?.restart) {
+    kids.push(el('b', {}, 'Restart Windows to finish'), el('div', {}, res.message), setupBtn('Set up OpenFOAM'));
+  } else if (res?.ok) {
+    kids.push(el('b', {}, res.simulated ? 'Setup test finished (nothing was installed)' : `OpenFOAM ${res.version || ''} is ready`),
+      el('div', {}, `Installed in WSL (${res.distro}). Run the simulation again for real results.`));
+  } else {
+    const plan = st?.plan;
+    kids.push(el('div', {}, `OpenFOAM, the free flow solver Groma uses, was not found on this computer, so ${box.dataset.fallback}.`));
+    if (j && (j.state === 'error' || j.state === 'cancelled')) kids.push(el('div', { class: 'foam-err' }, j.state === 'cancelled' ? 'Setup was cancelled.' : j.error));
+    if (!st) kids.push(el('div', { class: 'sim-note' }, 'Checking this computer…'));
+    else if (st.error) kids.push(el('div', { class: 'foam-err' }, st.error));
+    else if (plan === 'manual') kids.push(el('div', {}, 'Install OpenFOAM from openfoam.com with your package manager, then restart Groma.'));
+    else {
+      const what = plan === 'wsl'
+        ? 'Setup installs Windows Subsystem for Linux with Ubuntu, then OpenFOAM inside it (about 1 GB to download). Windows asks for permission, and the first time it may need a restart.'
+        : `Setup installs OpenFOAM inside WSL (${(st.wsl?.distros || []).find((d) => d.default)?.name || 'Ubuntu'}): about 400 MB to download, 5 to 15 minutes.`;
+      kids.push(el('div', {}, what), setupBtn(j ? 'Try again' : 'Set up OpenFOAM'));
+      if (st.blocked?.length) kids.push(el('div', { class: 'sim-note' }, `The Windows build of OpenFOAM can't be used here: ${st.blocked[0]}.`));
+    }
+  }
+  box.replaceChildren(...kids);
 }
 
 // ------------------------------------------------------------ load dialog

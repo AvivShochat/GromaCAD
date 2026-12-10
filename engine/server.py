@@ -1048,6 +1048,8 @@ class Handler(BaseHTTPRequestHandler):
                 c = sim.catalog()
                 c["tools"] = sim_tools()
                 return self.send_json(c)
+            if u.path == "/api/sim/openfoam":
+                return self.send_json(sim.openfoam_status())
             if u.path == "/api/sim/job":
                 jid = (q.get("id") or [""])[0]
                 j = sim.JOBS.get(jid)
@@ -1313,6 +1315,8 @@ class Handler(BaseHTTPRequestHandler):
                 if os.name == "nt":
                     os.startfile(case)
                 return self.send_json({"ok": True, "folder": case})
+            if u.path == "/api/sim/openfoam/setup":
+                return self.send_json(sim.setup_openfoam().status())
             if u.path == "/api/sim/cancel":
                 j = sim.JOBS.get((q.get("id") or [""])[0])
                 if j:
