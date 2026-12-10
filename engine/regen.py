@@ -7,6 +7,8 @@ Stateless: every call rebuilds from scratch. References are geometric signatures
 matched to the nearest entity, so editing an upstream sketch flows downstream.
 """
 import math
+import os
+import re
 import traceback
 
 import FreeCAD as App
@@ -616,6 +618,148 @@ def face_colours(shape):
     hit = _FACE_COLOURS.get(id(shape))
     return hit[1] if hit is not None and hit[0] is shape else None
 _MESH_MAX = 400
+_FEAT = collections.OrderedDict()   # feature hash -> [(reads, delta, added part ids, counter step)], newest first
+_FEAT_MAX = 600
+FEATURE_CACHE = os.environ.get("GROMA_FEATURE_CACHE", "1") != "0"   # 0: rebuild everything after an edit (to compare)
+_MISSING = object()
+_ALL = object()
+
+
+def _same_value(a, b):
+    """Equal plane frames (tuples of vectors) count as the same input even when rebuilt."""
+    if isinstance(a, tuple) and isinstance(b, tuple) and len(a) == len(b) and a and all(isinstance(x, App.Vector) for x in a + b):
+        return all(x.isEqual(y, 1e-12) for x, y in zip(a, b))
+    return False
+
+
+class _Reads:
+    """What one feature looked at while it was built: (container, key) -> the value it had before the feature ran
+    (or _MISSING), ("order", None) -> the part order, ("touch", pid) -> (shape, tool, touched)."""
+    def __init__(self, st, before, order):
+        self.st, self.before, self.order, self.reads, self.bad = st, before, order, {}, False
+
+    def read(self, name, key):
+        k = (name, key)
+        if k not in self.reads:
+            self.reads[k] = self.before[name].get(key, _MISSING)
+
+    def read_all(self, name):
+        if name == "order":
+            self.reads[("order", None)] = tuple(self.order)
+        else:
+            self.reads[(name, _ALL)] = dict(self.before[name])
+
+    def touch(self, pid, shape, tool, t):
+        self.reads.setdefault(("touch", pid), (self.before["parts"].get(pid, shape), tool, t))
+
+
+class _TDict(dict):
+    """A Studio state dict that tells the feature being built (st._rec) which entries it reads."""
+    __slots__ = ("_st", "_nm")
+
+    def __init__(self, st, name, data):
+        dict.__init__(self, data)
+        self._st, self._nm = st, name
+
+    def _r(self, k):
+        rec = self._st._rec
+        if rec is not None:
+            rec.read(self._nm, k)
+
+    def _a(self):
+        rec = self._st._rec
+        if rec is not None:
+            rec.read_all(self._nm)
+
+    def __getitem__(self, k):
+        self._r(k)
+        return dict.__getitem__(self, k)
+
+    def get(self, k, d=None):
+        self._r(k)
+        return dict.get(self, k, d)
+
+    def __contains__(self, k):
+        self._r(k)
+        return dict.__contains__(self, k)
+
+    def pop(self, k, *d):
+        self._r(k)
+        return dict.pop(self, k, *d)
+
+    def setdefault(self, k, d=None):
+        self._r(k)
+        return dict.setdefault(self, k, d)
+
+    def __iter__(self):
+        self._a()
+        return dict.__iter__(self)
+
+    def __len__(self):
+        self._a()
+        return dict.__len__(self)
+
+    def keys(self):
+        self._a()
+        return dict.keys(self)
+
+    def values(self):
+        self._a()
+        return dict.values(self)
+
+    def items(self):
+        self._a()
+        return dict.items(self)
+
+    def copy(self):
+        self._a()
+        return dict.copy(self)
+
+
+class _TList(list):
+    """The part order; reading it in any way counts as depending on the whole order."""
+    __slots__ = ("_st", "_nm")
+
+    def __init__(self, st, name, data):
+        list.__init__(self, data)
+        self._st, self._nm = st, name
+
+    def _a(self):
+        rec = self._st._rec
+        if rec is not None:
+            rec.read_all("order")
+
+    def __iter__(self):
+        self._a()
+        return list.__iter__(self)
+
+    def __len__(self):
+        self._a()
+        return list.__len__(self)
+
+    def __getitem__(self, i):
+        self._a()
+        return list.__getitem__(self, i)
+
+    def __contains__(self, x):
+        self._a()
+        return list.__contains__(self, x)
+
+    def __reversed__(self):
+        self._a()
+        return list.__reversed__(self)
+
+    def index(self, *a):
+        self._a()
+        return list.index(self, *a)
+
+    def count(self, x):
+        self._a()
+        return list.count(self, x)
+
+    def copy(self):
+        self._a()
+        return list.copy(self)
 
 
 def _feature_hash(prev, f):
@@ -687,30 +831,37 @@ class Studio:
         self.datums = {}       # featureId -> frame (construction planes)
         self.errors = {}
         self.notes = {}       # warnings that do not stop a feature (shown as a tooltip)
+        self.custom_logs = {}
         self.timings = {}      # featureId -> seconds this rebuild spent on it (0 when it came from the cache)
         self.reused = 0        # how many leading features came from the cache
+        self.skipped = 0       # later features whose inputs did not change, taken from the feature cache
+        self._rec = None       # _Reads of the feature being built (records what it looks at)
+        self.restore(self.snapshot())
 
     def snapshot(self):
-        return (dict(self.parts), list(self.part_order), self.part_counter, dict(self.part_default_names),
-                dict(self.sketches), dict(self.datums), dict(self.errors))
+        return (dict.copy(self.parts), list.copy(self.part_order), self.part_counter, dict.copy(self.part_default_names),
+                dict.copy(self.sketches), dict.copy(self.datums), dict.copy(self.errors), dict.copy(self.notes),
+                dict.copy(self.custom_logs))
 
     def restore(self, snap):
-        (parts, order, counter, names, sketches, datums, errors) = snap
-        self.parts, self.part_order, self.part_counter = dict(parts), list(order), counter
-        self.part_default_names, self.sketches, self.datums, self.errors = dict(names), dict(sketches), dict(datums), dict(errors)
+        (parts, order, counter, names, sketches, datums, errors, notes, logs) = snap
+        self.parts, self.part_order, self.part_counter = _TDict(self, "parts", parts), _TList(self, "order", order), counter
+        self.part_default_names = _TDict(self, "names", names)
+        self.sketches, self.datums = _TDict(self, "sketches", sketches), _TDict(self, "datums", datums)
+        self.errors, self.notes, self.custom_logs = dict(errors), dict(notes), dict(logs)
 
     # -- part bookkeeping
     def add_part(self, pid, shape):
         if pid not in self.parts:
-            self.part_order.append(pid)
+            list.append(self.part_order, pid)
             self.part_counter += 1
             self.part_default_names[pid] = "Part %d" % self.part_counter
         self.parts[pid] = shape
 
     def remove_part(self, pid):
         self.parts.pop(pid, None)
-        if pid in self.part_order:
-            self.part_order.remove(pid)
+        if list.__contains__(self.part_order, pid):
+            list.remove(self.part_order, pid)
 
     def set_part_result(self, pid, shape):
         solids = solids_of(shape)
@@ -744,8 +895,12 @@ class Studio:
         for i in range(start, n):
             f = self.features[i]
             t0 = _time.time()
-            self.run_one(f)
-            self.timings[f["id"]] = round(_time.time() - t0, 3)
+            if not self._from_feature_cache(f):
+                self._run_recorded(f)
+                self.timings[f["id"]] = round(_time.time() - t0, 3)
+            else:
+                self.timings[f["id"]] = 0
+                self.skipped += 1
             if keys[i]:
                 _PREFIX[keys[i]] = self.snapshot()
                 while len(_PREFIX) > _PREFIX_MAX:
@@ -810,6 +965,139 @@ class Studio:
             d.normalize()
             return a, d
         raise FeatureError("Select a straight or circular edge")
+
+    def touching(self, tool):
+        """Parts the tool touches. Recorded as 'touches or not' per part, so a part that changed somewhere else
+        in the model doesn't make this feature rebuild unless it now touches the tool (or stops touching it)."""
+        rec, self._rec = self._rec, None
+        try:
+            out = []
+            for pid in self.part_order:
+                sh = self.parts[pid]
+                t = touches(tool, sh)
+                if rec is not None:
+                    rec.touch(pid, sh, tool, t)
+                if t:
+                    out.append(pid)
+        finally:
+            self._rec = rec
+        if rec is not None:
+            rec.read_all("order")
+        return out
+
+    # -- per-feature cache: a feature whose inputs are the same objects as last time is not rebuilt
+    def _state(self):
+        return {"parts": dict.copy(self.parts), "names": dict.copy(self.part_default_names),
+                "sketches": dict.copy(self.sketches), "datums": dict.copy(self.datums), "errors": dict(self.errors),
+                "notes": dict(self.notes), "logs": dict(self.custom_logs)}
+
+    def _feature_key(self, f):
+        if not FEATURE_CACHE or f.get("type") in ("derived", "variable", "configuration") or f.get("suppressed"):
+            return None
+        return _feature_hash("feature%d" % self.depth, f)
+
+    def _run_recorded(self, f):
+        key = self._feature_key(f)
+        if key is None:
+            self.run_one(f)
+            return
+        before, order0, c0 = self._state(), list.copy(self.part_order), self.part_counter
+        rec = _Reads(self, before, order0)
+        self._rec = rec
+        try:
+            self.run_one(f)
+        finally:
+            self._rec = None
+        if rec.bad:
+            return
+        after = self._state()
+        delta = {}
+        for name, b in before.items():
+            a = after[name]
+            sets = {k: v for k, v in a.items() if b.get(k, _MISSING) is not v}
+            dels = [k for k in b if k not in a]
+            if sets or dels:
+                delta[name] = (sets, dels)
+        order1 = list.copy(self.part_order)
+        kept, olds = set(after["parts"]), set(order0)
+        if [p for p in order0 if p in kept] + [p for p in order1 if p not in olds] != order1:
+            return    # parts moved around in the order: not something a replay reproduces
+        dc = self.part_counter - c0
+        if "names" in delta:   # automatic names ("Part 7") are numbered again when the feature is replayed
+            sets = {}
+            for k, v in delta["names"][0].items():
+                m = re.match(r"Part (\d+)$", v) if isinstance(v, str) else None
+                sets[k] = ("auto", int(m.group(1)) - c0) if m and 0 < int(m.group(1)) - c0 <= dc else ("fixed", v)
+            delta["names"] = (sets, delta["names"][1])
+        lst = _FEAT.setdefault(key, [])
+        lst.insert(0, (rec.reads, delta, [p for p in order1 if p not in olds], dc))
+        del lst[3:]
+        _FEAT.move_to_end(key)
+        while len(_FEAT) > _FEAT_MAX:
+            _FEAT.popitem(last=False)
+
+    def _from_feature_cache(self, f):
+        key = self._feature_key(f)
+        lst = _FEAT.get(key) if key else None
+        if not lst:
+            return False
+        for entry in lst:
+            if self._reads_hold(entry[0]):
+                self._replay(entry)
+                _FEAT.move_to_end(key)
+                return True
+        return False
+
+    def _reads_hold(self, reads):
+        cont = {"parts": self.parts, "names": self.part_default_names, "sketches": self.sketches, "datums": self.datums}
+        touch = []
+        for (name, k), v in reads.items():
+            if name == "order":
+                if tuple(list.__iter__(self.part_order)) != v:
+                    return False
+            elif name == "touch":
+                cur = dict.get(self.parts, k, _MISSING)
+                if cur is _MISSING:
+                    return False
+                if cur is not v[0]:
+                    touch.append((cur, v[1], v[2]))
+            elif k is _ALL:
+                d = cont[name]
+                if dict.__len__(d) != len(v) or any(dict.get(d, kk, _MISSING) is not vv and not _same_value(dict.get(d, kk, _MISSING), vv) for kk, vv in v.items()):
+                    return False
+            else:
+                cur = dict.get(cont[name], k, _MISSING)
+                if cur is not v and not _same_value(cur, v):
+                    return False
+        # parts that changed elsewhere: does the feature's tool still touch them (or still not)? Cheap box test first.
+        for cur, tool, t in touch:
+            bb = tool.BoundBox
+            bb.enlarge(1e-3)
+            if not bb.intersect(cur.BoundBox):
+                if t:
+                    return False
+                continue
+            if touches(tool, cur) != t:
+                return False
+        return True
+
+    def _replay(self, entry):
+        reads, delta, added, dc = entry
+        cont = {"parts": self.parts, "names": self.part_default_names, "sketches": self.sketches, "datums": self.datums,
+                "errors": self.errors, "notes": self.notes, "logs": self.custom_logs}
+        c0 = self.part_counter
+        for name, (sets, dels) in delta.items():
+            d = cont[name]
+            for k in dels:
+                dict.pop(d, k, None)
+            for k, v in sets.items():
+                if name == "names":
+                    v = "Part %d" % (c0 + v[1]) if v[0] == "auto" else v[1]
+                dict.__setitem__(d, k, v)
+        kept = self.parts
+        order = [p for p in list.__iter__(self.part_order) if dict.__contains__(kept, p)] + list(added)
+        list.__init__(self.part_order, order)
+        self.part_counter = c0 + dc
 
     def resolve_parts(self, refs):
         ids = []
@@ -1011,7 +1299,7 @@ class Studio:
                 self.add_part("%s.%d" % (f["id"], k), s)
             return
         if f.get("mergeAll", True) or not f.get("targets"):
-            targets = [pid for pid in self.part_order if touches(tool, self.parts[pid])]
+            targets = self.touching(tool)
         else:
             ids = [t if isinstance(t, str) else t.get("part") for t in f["targets"]]
             targets = [pid for pid in dict.fromkeys(ids) if pid in self.parts]
@@ -2027,7 +2315,7 @@ def regenerate(features, rollback=None, detail="fine"):
     for pid, (o, x, y, n) in st.datums.items():
         planes.append({"id": pid, "frame": {"o": arr(o), "x": arr(x, 6), "y": arr(y, 6), "n": arr(n, 6)}})
     return {"parts": parts, "sketches": sketches, "planes": planes, "errors": st.errors, "notes": st.notes, "logs": getattr(st, "custom_logs", {}),
-            "timings": st.timings, "reused": st.reused, "detail": detail, "buildTime": round(t1 - t0, 3), "totalTime": round(_time.time() - t0, 3)}
+            "timings": st.timings, "reused": st.reused, "skipped": st.skipped, "detail": detail, "buildTime": round(t1 - t0, 3), "totalTime": round(_time.time() - t0, 3)}
 
 
 def build_part_shape(features, part_id):

@@ -143,13 +143,20 @@ export function engineFeatures(features) {
 
 let seq = 0;
 const latest = {};
+const requested = {};   // studio id -> the features + rollback its last rebuild was asked for
 
-export async function regenStudio(st, { features, rollback, preview = false } = {}) {
+// unchanged: when the Part Design is exactly what was last sent, keep its result instead of rebuilding
+// (an edit in one tab used to rebuild and redraw every tab). Parts derived from other documents are always re-read.
+export async function regenStudio(st, { features, rollback, preview = false, unchanged = false } = {}) {
+  const body = { features: engineFeatures(features || st.features), rollback: rollback ?? rollbackIndex(st) };
+  const sig = preview ? null : JSON.stringify(body);
+  if (unchanged && sig === requested[st.id] && app.results[st.id] && !body.features.some((f) => f.type === 'derived')) return app.results[st.id];
   const my = ++seq;
   const lk = st.id + (preview ? ':p' : '');
   latest[lk] = my;
-  const key = `${app.clientId}|${st.id}${preview ? ':p' : ''}`;
-  const body = { features: engineFeatures(features || st.features), rollback: rollback ?? rollbackIndex(st), key, seq: my };
+  if (!preview) requested[st.id] = sig;
+  body.key = `${app.clientId}|${st.id}${preview ? ':p' : ''}`;
+  body.seq = my;
   const apply = (res) => {
     if (res.timings) Object.assign(app.featureTimes ||= {}, Object.fromEntries(Object.entries(res.timings).filter(([, v]) => v > 0)));
     if (preview) { app.preview = { studioId: st.id, result: res }; }
@@ -169,6 +176,7 @@ export async function regenStudio(st, { features, rollback, preview = false } = 
     apply(res);
     setEngineState(res.engine === 'mock' ? 'mock' : 'freecad');
   } catch (e) {
+    if (!preview && requested[st.id] === sig) delete requested[st.id];
     setEngineState('down', e.message);
     return null;
   } finally {
@@ -189,7 +197,7 @@ export async function regenAll() {
   const items = libItems();
   // configured Library models already shown somewhere are rebuilt too
   const configured = Object.keys(app.results).filter((k) => k.includes('@')).map((k) => tabById(k)).filter(Boolean);
-  await Promise.all([...studios(), ...items, ...configured].map((s) => regenStudio(s)));
+  await Promise.all([...studios(), ...items, ...configured].map((s) => regenStudio(s, { unchanged: true })));
 }
 
 export function dropPendingPreviews() {

@@ -1,6 +1,15 @@
 # Changelog
 
 ## Unreleased
+- **Faster rebuilds after editing a feature in the middle of the list.** Features after the edited one that don't
+  use anything it changed are no longer rebuilt: each feature remembers which parts, sketches and planes it read
+  (and, for Add / Remove with "merge with all", which parts its tool touched), and is taken as it was when those
+  are unchanged. Editing the battery tray in a 123-feature aircraft model now rebuilds 3 features instead of 38
+  (2.9 s to 0.5 s until the model updates). Only the Part Design you edited is rebuilt and sent again; the other
+  tabs keep their result (an edit used to rebuild and redraw every tab, 14 requests and 9 MB per change, now 2
+  and 4 MB). Warnings on features before the edit no longer disappear after a rebuild.
+  Set GROMA_FEATURE_CACHE=0 before starting the engine to rebuild everything after the edited feature (for comparison).
+
 - **Smooth outlines on round edges.** Hole rims, arcs and other curved edges are drawn with about 64 segments per
   full circle instead of a polygon sized to the whole part, so a small hole on a big part no longer shows an
   8-sided outline around a smooth hole. Straight edges are unchanged; a document's display data grows a few
