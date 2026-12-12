@@ -1,6 +1,17 @@
 # Changelog
 
 ## Unreleased
+- **Project files (.groma): save anywhere, send to another computer.** A document can be saved as one `.groma`
+  file anywhere on disk (Document menu › **Save as project file…**, Ctrl+Shift+S) and opened from anywhere
+  (**Open project file…**, Ctrl+O), with the system's own file dialog on Windows, Linux and macOS. The file holds
+  the whole document (Part Designs, assemblies, configurations, variables, custom features, Library, versions), the
+  model files it imports, documents its Derived parts use, stored simulation results and a thumbnail; no paths of
+  this computer. An opened or saved project file stays linked: every change is written back to it a moment later
+  (the top bar says where), and if the file was changed elsewhere meanwhile your version is saved beside it as a
+  "(conflict …)" copy instead of overwriting. **Send a copy** / **Import a copy** do the same without linking.
+  Recent project files are listed in the Document menu. Files from a newer GromaCAD are refused (or opened with a
+  warning when they stay readable). Format: docs/PROJECT_FORMAT.md.
+
 - **Runs on Linux.** The engine starts and works on Linux (tested on Ubuntu 24.04, GNOME on X11, with FreeCAD 1.1.4):
   sketches, extrude, revolve, fillet, chamfer, shell, patterns, mirror, boolean, loft, sweep, design checks,
   STL / STEP export and import, and strength simulations. Everything that differs between Windows, Linux and macOS

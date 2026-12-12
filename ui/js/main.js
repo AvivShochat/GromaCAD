@@ -1,6 +1,6 @@
 // Groma — app bootstrap and wiring.
 import { activeTab, app, commit, displayResult, loadDoc, newDoc, pullExternal, partName, redo, regenAll, regenStudio,
-  scheduleSave, setDoc, setMigrator, studios, tabById, undo } from './state.js';
+  scheduleSave, setDoc, setLink, setMigrator, studios, tabById, undo } from './state.js';
 import { activeDialog, editFeature, FeatureDialog, refFromHit, startFeature, uploadModel } from './dialogs.js';
 import { deleteFeatures, instanceMenu, partMenu, renderPanel } from './featurePanel.js';
 import { enterSketch, exitSketch, frameFromRef, migrateSketch, setDatumLookup, sketch, sketchState, sketchTool, toEngineEntities } from './sketch.js';
@@ -573,7 +573,9 @@ function run(action, e) {
       return true;
     }
     case 'help': if (helpOpen()) closeHelp(); else openHelp(); return true;
-    case 'save': scheduleSave.flush(); toast('Saved'); return true;
+    case 'save': scheduleSave.flush(); toast(app.link ? `Saved to ${fileName(app.link.path)}` : 'Saved'); return true;
+    case 'project.saveAs': saveProject(true); return true;
+    case 'project.open': openProject(true); return true;
     case 'toggle.planes': {
       const hp = t.hiddenPlanes || {};
       const allHidden = hp.Top && hp.Front && hp.Right;
@@ -625,8 +627,8 @@ function contexts() {
 // ------------------------------------------------------------ top bar
 async function docMenu(e) {
   const r = e.currentTarget.getBoundingClientRect();
-  let docs = [];
-  try { docs = await api('/api/docs'); } catch { /* offline */ }
+  let docs = [], recent = [];
+  try { [docs, recent] = await Promise.all([api('/api/docs'), api('/api/project/recent')]); } catch { /* offline */ }
   docs.sort((a, b) => b.modified - a.modified);
   contextMenu(r.left, r.bottom + 2, [
     { label: 'New document', icon: 'plus', action: async () => {
@@ -639,11 +641,116 @@ async function docMenu(e) {
     { label: 'Connect an AI agent…', icon: 'sparkle', action: () => showAgentSetup() },
     { label: 'About GromaCAD…', icon: 'help', action: () => showAbout() },
     '-',
+    { header: app.link ? `Project file: ${fileName(app.link.path)}` : 'Project files (.groma)' },
+    { label: app.link ? 'Save as another project file…' : 'Save as project file…', icon: 'export', kbd: 'Ctrl+Shift+S', action: () => saveProject(true) },
+    { label: 'Open project file…', icon: 'folder', kbd: 'Ctrl+O', action: () => openProject(true) },
+    { label: 'Send a copy (export .groma)…', icon: 'export', action: () => saveProject(false) },
+    { label: 'Import a copy of a project file…', icon: 'importModel', action: () => openProject(false) },
+    ...(app.link ? [
+      { label: 'Where is it saved?', icon: 'help', action: () => showLink() },
+      { label: 'Stop saving to the project file', icon: 'xs', action: () => unlinkProject() }] : []),
+    ...recentProjects(recent, docs),
+    '-',
     { header: 'Recent documents' },
-    ...docs.slice(0, 12).map((d) => ({ label: d.name, icon: 'partStudio', disabled: d.name === app.docName,
-      action: async () => { scheduleSave.flush(); await loadDoc(d.name); } })),
+    ...docs.slice(0, 12).map((d) => ({ label: d.path ? `${d.name}  ·  ${fileName(d.path)}` : d.name,
+      icon: d.path ? 'folder' : 'partStudio', disabled: d.name === app.docName,
+      action: async () => { await scheduleSave.flush(); await loadDoc(d.name); } })),
   ]);
 }
+
+// ------------------------------------------------------------ project files (.groma)
+// A document can be saved as a .groma file anywhere on disk (linked: every later save goes to that file too),
+// or exported as a copy to send to another computer. The engine shows the system's own file dialog.
+const fileName = (p) => (p || '').split(/[\\/]/).pop();
+
+function recentProjects(recent, docs) {
+  const linked = new Set(docs.filter((d) => d.path).map((d) => d.path));
+  const rows = recent.filter((r) => r.exists && !linked.has(r.path)).slice(0, 6);
+  if (!rows.length) return [];
+  return [{ header: 'Recent project files' }, ...rows.map((r) => ({ label: fileName(r.path), icon: 'folder',
+    action: () => openProject(true, r.path) }))];
+}
+
+function thumbnail() {
+  try {
+    vp.renderer.render(vp.scene, vp.camera);
+    const w = 320, h = Math.max(1, Math.round(w * vp.canvas.height / vp.canvas.width));
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    const g = c.getContext('2d');
+    g.fillStyle = '#ffffff'; g.fillRect(0, 0, w, h);
+    g.drawImage(vp.canvas, 0, 0, w, h);
+    return c.toDataURL('image/png');
+  } catch { return null; }
+}
+
+// The engine couldn't show a dialog (no display tool on this computer): ask for the path as text.
+async function projectCall(path, body, what) {
+  for (;;) {
+    let r;
+    try { r = await api(path, body); } catch (e) {
+      if (!/no_dialog/.test(e.message)) { toast(e.message, 5000); return null; }
+      const p = await prompt(`${what}: full path of the .groma file`, body.initial || '');
+      if (!p) return null;
+      body = { ...body, path: p };
+      continue;
+    }
+    return r.cancelled ? null : r;
+  }
+}
+
+async function saveProject(link) {
+  await scheduleSave.flush();
+  const r = await projectCall('/api/project/save', { name: app.docName, link, thumbnail: thumbnail() },
+    link ? 'Save as project file' : 'Send a copy');
+  if (!r) return;
+  if (link) app.link = { path: r.path, exists: true, pending: false, error: null };
+  app.emit('link', app.link);
+  const miss = r.missing?.length ? ` (${r.missing.length} referenced file${r.missing.length > 1 ? 's were' : ' was'} missing and left out)` : '';
+  toast(link ? `Saved to ${r.path}. Changes now save there too${miss}` : `Copy saved to ${r.path}${miss}`, 5000);
+}
+
+async function openProject(link, path) {
+  await scheduleSave.flush();
+  const r = await projectCall('/api/project/open', path ? { path, link } : { link }, link ? 'Open project file' : 'Import a copy');
+  if (!r) return;
+  await loadDoc(r.name);
+  localStorage.setItem('groma.lastDoc', r.name);
+  vp.setView('iso', false); vp.fit(false);
+  if (r.warnings?.length) {
+    modal(`Opened “${r.name}”`, el('div', {}, el('p', {}, link ? `Changes save back to ${r.path}.` : 'This is a copy in your documents; the file is not changed.'),
+      el('ul', {}, r.warnings.map((w) => el('li', {}, w)))));
+  } else toast(link ? `Opened ${fileName(r.path)}. Changes save back to it` : `Imported a copy of ${fileName(r.path)}`, 4000);
+}
+
+function showLink() {
+  const l = app.link;
+  if (!l) return;
+  modal('Project file', el('div', {},
+    el('p', {}, 'This document is saved to:'), el('pre', { style: { whiteSpace: 'pre-wrap', userSelect: 'text' } }, l.path),
+    el('p', { class: 'muted' }, 'Every change is written to this file a moment after it is made. Send the file to another computer and open it there with Open project file.'),
+    l.exists ? '' : el('p', { class: 'sim-warn' }, 'The file is not there any more; the next change writes it again.'),
+    l.error ? el('p', { class: 'sim-warn' }, l.error) : ''));
+}
+
+async function unlinkProject() {
+  await scheduleSave.flush();
+  try { await api(`/api/project/unlink?name=${encodeURIComponent(app.docName)}`, {}); } catch (e) { toast(e.message); return; }
+  const p = app.link?.path;
+  app.link = null;
+  app.emit('link', null);
+  toast(`No longer saving to ${fileName(p)}. The file keeps its last version`, 4000);
+}
+
+function paintSaveState(s) {
+  const st = document.getElementById('saveState');
+  if (s) st.dataset.s = s;
+  s = st.dataset.s;
+  const l = app.link;
+  st.title = l ? l.path : 'Saved in GromaCAD’s documents folder';
+  st.textContent = s === 'saving' ? 'Saving…' : s === 'error' ? 'Save failed' : l?.error ? 'Project file not saved' : l ? `Saved to ${fileName(l.path)}` : 'All changes saved';
+}
+let lastLinkError = null;
 
 // About + licenses: the app's own license, the open-source programs it uses, and trademark notices
 function showAbout() {
@@ -861,7 +968,12 @@ async function boot() {
   vp.canvas.addEventListener('mousemove', (e) => { if (activeTab().type === 'simulation') simHover(e.clientX, e.clientY); else if (activeTab().type === 'generative') genHover(e.clientX, e.clientY); });
   app.on('dialog', () => { renderPanel(); refreshToolbar(); refreshViewport(); });
   app.on('engine', setEnginePill);
-  app.on('save', (s) => { document.getElementById('saveState').textContent = s === 'saving' ? 'Saving…' : s === 'saved' ? 'All changes saved' : 'Save failed'; });
+  app.on('save', paintSaveState);
+  app.on('link', (l) => {
+    paintSaveState();
+    if (l?.error && l.error !== lastLinkError) toast(l.error, 6000);
+    lastLinkError = l?.error || null;
+  });
   app.on('sketch:plane', (d) => enterSketch(d));
   app.on('sketch:exit', () => exitSketch());
   app.on('sketch:enter', refreshToolbar);
@@ -921,6 +1033,7 @@ async function pollEngine() {
       polling = false;
       return;
     }
+    if ('link' in r) setLink(r.link);
     if (r.rev > app.rev && r.writer !== app.clientId && !app.isEditing()) await pullExternal();
     if (r.boot) {   // the engine restarted with new code: reload the window too (once nothing is being edited)
       app.engineBoot ||= r.boot;

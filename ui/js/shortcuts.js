@@ -9,7 +9,7 @@ export const KEYMAP = {
     'arrowleft': 'rotate.left', 'arrowright': 'rotate.right', 'arrowup': 'rotate.up', 'arrowdown': 'rotate.down',
     'escape': 'escape', 'enter': 'accept',
     's': 'skey', '?': 'help', 'shift+?': 'help',
-    'ctrl+s': 'save',
+    'ctrl+s': 'save', 'ctrl+shift+s': 'project.saveAs', 'ctrl+o': 'project.open',
   },
   partStudio: {
     'shift+s': 'tool.sketch', 'shift+e': 'tool.extrude', 'shift+w': 'tool.revolve',
@@ -48,7 +48,7 @@ export const SHORTCUT_HELP = [
     ['Dimension between two items', 'D, then Shift+click, click'], ['Edit a dimension', 'Double-click it'], ['Finish tool', 'Esc'], ['Accept sketch', 'Enter']]],
   ['Assembly', [['Insert', 'I'], ['Fastened mate', 'J'], ['Transform', 'T'], ['Move a part', 'Left drag it'],
     ['Rotate / slide a mated part', 'Left drag it']]],
-  ['Document', [['Undo / Redo', 'Ctrl+Z / Ctrl+Y'], ['Save now', 'Ctrl+S']]],
+  ['Document', [['Undo / Redo', 'Ctrl+Z / Ctrl+Y'], ['Save now', 'Ctrl+S'], ['Save as project file', 'Ctrl+Shift+S'], ['Open project file', 'Ctrl+O']]],
 ];
 
 export function keyName(e) {

@@ -6,6 +6,10 @@ Serves the UI and a small JSON API on http://127.0.0.1:8765
   GET  /api/docs                    -> list of saved documents
   GET  /api/doc?name=X              -> document JSON
   POST /api/doc?name=X  (body=doc)  -> save
+  POST /api/project/save {name, path?, link?, results?, thumbnail?} -> write a .groma project file (path: dialog)
+  POST /api/project/open {path?, link?}  -> open a .groma file (linked: saves go back to it; else a copy)
+  POST /api/project/unlink?name=X  -> stop saving a document to its project file
+  GET  /api/project/recent          -> project files opened or saved lately
   POST /api/export   {"features": [...], "part": id, "format": "step"|"stl"} -> file
   GET  /api/status                  -> {"engine": "freecad"|"mock", "version": ...}
   GET  /api/update/status           -> {"current", "latest", "available", "pending_restart", ...}
@@ -143,6 +147,7 @@ def _write_doc(name, doc, writer):
     r = DOC_REV.setdefault(name, {"rev": 0, "writer": None})
     r["rev"] += 1
     r["writer"] = writer
+    note_saved(name, writer)
     return r["rev"]
 
 
@@ -150,7 +155,7 @@ def list_docs():
     os.makedirs(DOC_DIR, exist_ok=True)
     out = []
     for fn in os.listdir(DOC_DIR):
-        if fn.endswith(".json"):
+        if fn.endswith(".json") and not fn.startswith("_"):     # _links.json is the app's, not a document
             out.append((os.path.getmtime(os.path.join(DOC_DIR, fn)), fn[:-5]))
     return [n for _, n in sorted(out, reverse=True)]
 
@@ -452,6 +457,7 @@ def update_apply():
                       "--wait-port", str(PORT), "--restart"], cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT,
                      stdin=subprocess.DEVNULL, close_fds=True, **hostos.detached())
     UPDATE["applying"] = True
+    flush_links(all_now=True)
     threading.Timer(0.5, lambda: os._exit(0)).start()
     return {"ok": True}
 
@@ -545,6 +551,350 @@ def store_import(name, data):
         with open(path, "wb") as fh:
             fh.write(data)
     return {"file": fn, "name": os.path.basename(name), "size": len(data)}
+
+
+# ---------------------------------------------------------------- project files (.groma), linked documents
+# A document can live in a .groma file anywhere on disk. The app keeps working on its copy in documents/ (so
+# agents, simulations and Derived parts, which all find documents by name, are unchanged) and, when the copy is
+# "linked", writes every save back to the project file shortly after (atomic replace). documents/_links.json
+# maps document name -> {path, mtime, sha1}; config_dir()/recent-projects.json lists project files opened lately.
+import projectfile  # noqa: E402
+
+LINK_LOCK = threading.RLock()
+LINK_PENDING = {}     # document name -> time of the save to write back
+LINK_ERRORS = {}      # document name -> last write-back problem
+
+
+def _links_path():
+    return os.path.join(DOC_DIR, "_links.json")
+
+
+def read_links():
+    try:
+        with open(_links_path(), "r", encoding="utf-8") as fh:
+            d = json.load(fh)
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def write_links(d):
+    os.makedirs(DOC_DIR, exist_ok=True)
+    projectfile.write_atomic(_links_path(), json.dumps(d, indent=1).encode("utf-8"))
+
+
+def _recent_path():
+    return os.path.join(hostos.config_dir(), "recent-projects.json")
+
+
+def read_recent():
+    try:
+        with open(_recent_path(), "r", encoding="utf-8") as fh:
+            d = json.load(fh)
+        return d if isinstance(d, list) else []
+    except Exception:
+        return []
+
+
+def add_recent(path, name):
+    path = os.path.abspath(path)
+    lst = [r for r in read_recent() if os.path.normcase(r.get("path", "")) != os.path.normcase(path)]
+    lst.insert(0, {"path": path, "name": name, "opened": time.time()})
+    try:
+        projectfile.write_atomic(_recent_path(), json.dumps(lst[:20], indent=1).encode("utf-8"))
+    except OSError:
+        pass
+
+
+def app_version():
+    try:
+        return "v" + re.search(r"## v([\d.]+)", open(os.path.join(ROOT, "CHANGELOG.md"), encoding="utf-8").read()).group(1)
+    except Exception:
+        return ""
+
+
+def _thumb_path(name):
+    return os.path.join(DOC_DIR, "_thumbs", name + ".png")
+
+
+def _file_sig(path):
+    import hashlib
+    with open(path, "rb") as fh:
+        return os.path.getmtime(path), hashlib.sha1(fh.read()).hexdigest()
+
+
+def pack_document(name, include_results=True, thumbnail=None, created=None):
+    doc = read_doc(name)
+    if doc is None:
+        raise ValueError("No document called “%s”" % name)
+    if thumbnail is None and os.path.exists(_thumb_path(name)):
+        with open(_thumb_path(name), "rb") as fh:
+            thumbnail = fh.read()
+    data, manifest = projectfile.pack(
+        doc, name, os.path.join(DOC_DIR, "_files"), read_doc=read_doc, sim_file=sim_file,
+        field_dir=os.path.join(SIM_DIR, "fields"), thumbnail=thumbnail, include_results=include_results,
+        app_version=app_version(), created=created)
+    if not doc.get("id"):          # remember the id the file was given, so the next save keeps it
+        doc["id"] = manifest["doc_id"]
+        write_doc(name, doc, "project")
+    return data, manifest
+
+
+def save_project(name, path, link=True, include_results=True, thumbnail_png=None):
+    """Write document `name` to the project file `path`. link=True: later saves go to that file too."""
+    path = os.path.abspath(os.path.expanduser(path))
+    if not path.lower().endswith(projectfile.EXT):
+        path += projectfile.EXT
+    if thumbnail_png:
+        os.makedirs(os.path.dirname(_thumb_path(name)), exist_ok=True)
+        with open(_thumb_path(name), "wb") as fh:
+            fh.write(thumbnail_png)
+    old = projectfile.peek(path) if os.path.exists(path) else None
+    created = old.get("created") if old and old.get("doc_id") == (read_doc(name) or {}).get("id") else None
+    with LINK_LOCK:
+        data, manifest = pack_document(name, include_results, created=created)
+        projectfile.write_atomic(path, data)
+        links = read_links()
+        if link:
+            # one document per file: another document linked to the same file lets go of it
+            for k in [k for k, v in links.items() if k != name and os.path.normcase(v.get("path", "")) == os.path.normcase(path)]:
+                links.pop(k)
+            mt, sha = _file_sig(path)
+            links[name] = {"path": path, "mtime": mt, "sha1": sha, "include_results": bool(include_results)}
+            LINK_PENDING.pop(name, None)
+            LINK_ERRORS.pop(name, None)
+        write_links(links)
+    add_recent(path, name)
+    return {"ok": True, "path": path, "linked": bool(link), "size": len(data), "missing": manifest["missing"]}
+
+
+def _unique_name(base):
+    base = re.sub(r"[^\w\- ]", " ", base or "Untitled document").strip()[:70] or "Untitled document"
+    base = re.sub(r"\s+", " ", base)
+    if read_doc(base) is None:
+        return base
+    for k in range(2, 1000):
+        n = "%s %d" % (base, k)
+        if read_doc(n) is None:
+            return n
+    raise ValueError("Too many documents called “%s”" % base)
+
+
+def install_project(proj, name):
+    """Put an opened project's document, files, referenced documents and results into the app's folders as `name`."""
+    warnings = list(proj["warnings"])
+    fdir = os.path.join(DOC_DIR, "_files")
+    os.makedirs(fdir, exist_ok=True)
+    for fn, data in proj["assets"].items():         # imported files are named by content: same name, same file
+        p = os.path.join(fdir, os.path.basename(fn))
+        if not os.path.exists(p):
+            projectfile.write_atomic(p, data)
+    doc = proj["doc"]
+    renamed = {}
+    for rname, rdoc in proj["refs"].items():        # documents Derived parts read
+        if not SAFE_NAME.match(rname):
+            continue
+        have = read_doc(rname)
+        if have is not None and json.dumps(have.get("tabs"), sort_keys=True) == json.dumps(rdoc.get("tabs"), sort_keys=True):
+            continue                                 # the same document is already here
+        new = rname if have is None and rname != name else _unique_name(rname)
+        rdoc["name"] = new
+        write_doc(new, rdoc, "project")
+        if new != rname:
+            renamed[rname] = new
+            warnings.append("Added the document “%s” (the sender's “%s”, which Derived parts in this project use; "
+                            "you already have a different document with that name)" % (new, rname))
+        else:
+            warnings.append("Added the document “%s”, which Derived parts in this project use" % new)
+    if renamed:                                      # point Derived parts at the copies just added
+        for f in projectfile._all_features(doc):
+            if f.get("type") == "derived" and f.get("doc") in renamed:
+                f["doc"] = renamed[f["doc"]]
+    doc["name"] = name
+    tabs = {t.get("id") for t in doc.get("tabs") or []}
+    fields = os.path.join(SIM_DIR, "fields")
+    for tab, data in proj["results"].items():
+        if tab not in tabs:
+            continue
+        try:
+            r = json.loads(data.decode("utf-8"))
+        except ValueError:
+            continue
+        r["doc"] = name
+        res = r.get("result") or {}
+        old = os.path.basename(res.get("field") or "")
+        if old and old in proj["fields"]:
+            new = "%s__%s.npz" % (projectfile.safe_key(name), projectfile.safe_key(tab))
+            os.makedirs(fields, exist_ok=True)
+            projectfile.write_atomic(os.path.join(fields, new), proj["fields"][old])
+            res["field"] = new
+        os.makedirs(SIM_DIR, exist_ok=True)
+        projectfile.write_atomic(sim_file(name, tab), json.dumps(r).encode("utf-8"))
+        if r.get("job"):
+            SIM_RUNS[(name, tab)] = r["job"]
+    if proj.get("thumbnail"):
+        os.makedirs(os.path.dirname(_thumb_path(name)), exist_ok=True)
+        projectfile.write_atomic(_thumb_path(name), proj["thumbnail"])
+    with DOC_LOCK:
+        write_doc(name, doc, "project")
+    return warnings
+
+
+def open_project(path, link=True):
+    """Open a .groma file. link=True: the document stays tied to the file (saves go back to it); False: a copy
+    is imported into the app's documents."""
+    path = os.path.abspath(os.path.expanduser(path))
+    if not os.path.isfile(path):
+        raise ValueError("File not found: %s" % path)
+    with open(path, "rb") as fh:
+        raw = fh.read()
+    proj = projectfile.read(raw)
+    with LINK_LOCK:
+        links = read_links()
+        same = next((k for k, v in links.items() if os.path.normcase(v.get("path", "")) == os.path.normcase(path)), None)
+        if link and same and read_doc(same) is not None:
+            name = same       # opening a file that is already open as a linked document: refresh that one
+        else:
+            name = _unique_name(proj["manifest"].get("name") or proj["doc"].get("name")
+                                or os.path.splitext(os.path.basename(path))[0])
+        warnings = install_project(proj, name)
+        if link:
+            import hashlib
+            links[name] = {"path": path, "mtime": os.path.getmtime(path), "sha1": hashlib.sha1(raw).hexdigest(),
+                           "include_results": True}
+            LINK_PENDING.pop(name, None)
+            LINK_ERRORS.pop(name, None)
+            write_links(links)
+    add_recent(path, name)
+    return {"ok": True, "name": name, "path": path, "linked": bool(link), "warnings": warnings,
+            "app_version": proj["manifest"].get("app_version")}
+
+
+def refresh_linked(name):
+    """The project file of a linked document changed on disk since we last wrote or read it (another computer,
+    a sync folder): take the file's version. Nothing happens while a write-back of ours is pending."""
+    with LINK_LOCK:
+        ln = read_links().get(name)
+        if not ln or name in LINK_PENDING:
+            return False
+        p = ln.get("path")
+        try:
+            mt = os.path.getmtime(p)
+        except OSError:
+            return False
+        if abs(mt - (ln.get("mtime") or 0)) < 1e-6:
+            return False
+        if _file_sig(p)[1] == ln.get("sha1"):
+            ln["mtime"] = mt
+            links = read_links()
+            links[name] = ln
+            write_links(links)
+            return False
+        try:
+            open_project(p, link=True)
+        except Exception as e:
+            LINK_ERRORS[name] = "Couldn't read the project file again: %s" % e
+            return False
+        return True
+
+
+def flush_link(name):
+    with LINK_LOCK:
+        LINK_PENDING.pop(name, None)
+        links = read_links()
+        ln = links.get(name)
+        if not ln:
+            return
+        p = ln["path"]
+        try:
+            if os.path.exists(p) and abs(os.path.getmtime(p) - (ln.get("mtime") or 0)) > 1e-6 and _file_sig(p)[1] != ln.get("sha1"):
+                # someone else changed the file since we last saw it: keep theirs, put ours beside it
+                stem = os.path.splitext(p)[0]
+                p2 = "%s (conflict %s)%s" % (stem, time.strftime("%Y-%m-%d %H%M%S"), projectfile.EXT)
+                data, _ = pack_document(name, ln.get("include_results", True))
+                projectfile.write_atomic(p2, data)
+                LINK_ERRORS[name] = ("The project file was changed elsewhere, so your changes were saved to %s. "
+                                     "Your document is now linked to that file." % p2)
+                p = p2
+            else:
+                data, _ = pack_document(name, ln.get("include_results", True))
+                projectfile.write_atomic(p, data)
+                LINK_ERRORS.pop(name, None)
+            mt, sha = _file_sig(p)
+            links = read_links()
+            links[name] = dict(ln, path=p, mtime=mt, sha1=sha)
+            write_links(links)
+        except Exception as e:
+            LINK_ERRORS[name] = "Couldn't save to the project file %s: %s" % (p, e)
+
+
+def flush_links(all_now=False):
+    for name, t in list(LINK_PENDING.items()):
+        if all_now or time.time() - t > 1.5:
+            flush_link(name)
+
+
+def link_loop():
+    while True:
+        time.sleep(0.5)
+        try:
+            flush_links()
+        except Exception:
+            traceback.print_exc()
+
+
+def note_saved(name, writer):
+    """After a save of the working copy: queue the write-back if the document is linked."""
+    if writer != "project" and name in read_links():
+        LINK_PENDING[name] = time.time()
+
+
+def link_info(name):
+    ln = read_links().get(name)
+    if not ln:
+        return None
+    return {"path": ln.get("path"), "exists": os.path.exists(ln.get("path") or ""), "pending": name in LINK_PENDING,
+            "error": LINK_ERRORS.get(name)}
+
+
+def unlink(name):
+    with LINK_LOCK:
+        if name in LINK_PENDING:
+            flush_link(name)
+        links = read_links()
+        links.pop(name, None)
+        write_links(links)
+
+
+def rename_link(old, new):
+    with LINK_LOCK:
+        links = read_links()
+        if old in links:
+            links[new] = links.pop(old)
+            write_links(links)
+            LINK_PENDING[new] = time.time()     # the name inside the file changes too
+        LINK_PENDING.pop(old, None)
+        if os.path.exists(_thumb_path(old)):
+            os.replace(_thumb_path(old), _thumb_path(new))
+
+
+def recent_projects():
+    links = read_links()
+    by_path = {os.path.normcase(v.get("path", "")): k for k, v in links.items()}
+    out = []
+    for r in read_recent():
+        p = r.get("path") or ""
+        out.append({"path": p, "name": r.get("name"), "opened": r.get("opened"), "exists": os.path.exists(p),
+                    "linked_as": by_path.get(os.path.normcase(p))})
+    return out
+
+
+def dialog_path(kind, name=None, initial=None):
+    """A path from the OS's own file dialog (None when cancelled)."""
+    import filedialog
+    if kind == "open":
+        return filedialog.open_file(initial=initial)
+    return filedialog.save_file(initial=initial, name=(name or "Untitled document") + projectfile.EXT)
 
 
 def claude_extension():
@@ -1167,17 +1517,35 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/docs":
                 os.makedirs(DOC_DIR, exist_ok=True)
                 docs = []
+                links = read_links()
                 for fn in sorted(os.listdir(DOC_DIR)):
-                    if fn.endswith(".json"):
+                    if fn.endswith(".json") and not fn.startswith("_"):
                         p = os.path.join(DOC_DIR, fn)
-                        docs.append({"name": fn[:-5], "modified": os.path.getmtime(p)})
+                        d = {"name": fn[:-5], "modified": os.path.getmtime(p)}
+                        if fn[:-5] in links:
+                            d["path"] = links[fn[:-5]].get("path")
+                        docs.append(d)
                 return self.send_json(docs)
+            if u.path == "/api/project/recent":
+                return self.send_json(recent_projects())
+            if u.path == "/api/project/thumbnail":
+                png = projectfile.read_thumbnail((q.get("path") or [""])[0])
+                if not png:
+                    return self.send_json({"error": "no thumbnail"}, 404)
+                self.send_response(200)
+                self.send_header("Content-Type", "image/png")
+                self.send_header("Content-Length", str(len(png)))
+                self.end_headers()
+                self.wfile.write(png)
+                return
             if u.path == "/api/doc":
                 name = (q.get("name") or ["Untitled"])[0]
+                refresh_linked(name)       # its project file changed elsewhere (a sync folder, another computer)
                 d = read_doc(name)
                 if d is None:
                     return self.send_json({"error": "not found"}, 404)
                 d["_rev"] = DOC_REV.get(name, {}).get("rev", 0)
+                d["_link"] = link_info(name)
                 return self.send_json(d)
             return self.serve_static(u.path)
         except Exception as e:
@@ -1202,7 +1570,8 @@ class Handler(BaseHTTPRequestHandler):
         follow = FOLLOW["doc"] if FOLLOW["doc"] and FOLLOW["doc"] != name and time.time() - FOLLOW["t"] < 30 \
             and os.path.exists(doc_file(FOLLOW["doc"])) else None
         sims = {tab: jid for (doc, tab), jid in SIM_RUNS.items() if doc == name}
-        return self.send_json({"rev": r["rev"], "writer": r["writer"], "shot": shot, "open": follow, "sims": sims, "boot": BOOT_ID})
+        return self.send_json({"rev": r["rev"], "writer": r["writer"], "shot": shot, "open": follow, "sims": sims, "boot": BOOT_ID,
+                              "link": link_info(name) if name else None})
 
     def serve_file(self, full, ctype):
         if not os.path.isfile(full):
@@ -1312,11 +1681,40 @@ class Handler(BaseHTTPRequestHandler):
                     if base is not None and cur and cur["writer"] != client and int(base[0]) < cur["rev"]:
                         return self.send_json({"error": "conflict", "rev": cur["rev"]}, 409)
                     doc.pop("_rev", None)
+                    doc.pop("_link", None)
                     rev = write_doc(name, doc, client)
-                return self.send_json({"ok": True, "rev": rev})
+                return self.send_json({"ok": True, "rev": rev, "link": link_info(name)})
+            if u.path in ("/api/project/save", "/api/project/open"):
+                req = self.read_json()
+                saving = u.path.endswith("save")
+                path = req.get("path")
+                if not path:
+                    import filedialog
+                    try:
+                        start = req.get("initial") or (read_links().get(req.get("name") or "") or {}).get("path")
+                        if not start and read_recent():
+                            start = os.path.dirname(read_recent()[0]["path"])
+                        path = dialog_path("save" if saving else "open", req.get("name"), start)
+                    except filedialog.DialogUnavailable as e:
+                        return self.send_json({"error": "no_dialog", "message": str(e)}, 400)
+                    if not path:
+                        return self.send_json({"cancelled": True})
+                try:
+                    if saving:
+                        png = req.get("thumbnail") or ""
+                        png = base64.b64decode(png.split(",", 1)[-1]) if png else None
+                        return self.send_json(save_project(req.get("name") or "", path, link=req.get("link", True) is not False,
+                                                           include_results=req.get("results", True) is not False, thumbnail_png=png))
+                    return self.send_json(open_project(path, link=req.get("link", True) is not False))
+                except projectfile.ProjectError as e:
+                    return self.send_json({"error": str(e)}, 400)
+            if u.path == "/api/project/unlink":
+                unlink((q.get("name") or [""])[0])
+                return self.send_json({"ok": True})
             if u.path == "/api/dev/spawn" and dev_allowed():
                 return self.send_json(spawn_dev_engine(int((q.get("port") or ["8766"])[0])))
             if u.path == "/api/dev/restart" and dev_allowed():
+                flush_links(all_now=True)
                 info = spawn_dev_engine(PORT, replacing=True)
                 threading.Timer(0.4, lambda: os._exit(0)).start()
                 return self.send_json(info)
@@ -1414,6 +1812,7 @@ class Handler(BaseHTTPRequestHandler):
                 if os.path.exists(src):
                     os.replace(src, dst)
                     DOC_REV[q.get("to", [""])[0]] = DOC_REV.pop(q.get("from", [""])[0], {"rev": 0, "writer": None})
+                    rename_link(q.get("from", [""])[0], q.get("to", [""])[0])
                 return self.send_json({"ok": True})
             if u.path == "/api/export":
                 return self.export(self.read_json())
@@ -1518,6 +1917,7 @@ def main():
     print("Groma engine (%s %s) on http://127.0.0.1:%d" % (ENGINE_NAME, ENGINE_VERSION, PORT), flush=True)
     restore_sim_runs()
     threading.Thread(target=srv.serve_forever, daemon=True).start()
+    threading.Thread(target=link_loop, daemon=True).start()
     if PORT == 8765 and not os.environ.get("GROMA_DEV"):
         threading.Thread(target=update_loop, daemon=True).start()
     try:
@@ -1530,6 +1930,7 @@ def main():
                 break
     except KeyboardInterrupt:
         pass
+    flush_links(all_now=True)       # linked project files get the last save before the engine stops
     srv.shutdown()
     srv.server_close()
 

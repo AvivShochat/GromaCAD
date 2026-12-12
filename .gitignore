@@ -9,3 +9,5 @@ sim-results/
 .strata-dev
 engine-*.log
 documents/_files/
+documents/_thumbs/
+*.groma

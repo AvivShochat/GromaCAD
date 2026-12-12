@@ -16,6 +16,7 @@ export const app = {
   redoStack: [],
   clientId: uid('w'),    // identifies this window to the engine (live sync with AI agents)
   rev: 0,                // server revision of the open document we last saw
+  link: null,            // {path, exists, pending, error}: the .groma project file this document saves to
   isEditing: () => false, // set by main.js: true while a dialog or sketch is open
   _ls: {},
   on(evt, fn) { (this._ls[evt] ||= []).push(fn); },
@@ -303,6 +304,7 @@ export const scheduleSave = debounce(async () => {
   try {
     const r = await api(`/api/doc?name=${encodeURIComponent(app.docName)}&client=${app.clientId}&base=${app.rev}`, app.doc);
     if (r.rev) app.rev = r.rev;
+    setLink(r.link);
     localStorage.setItem('groma.lastDoc', app.docName);
     app.emit('save', 'saved');
   } catch (e) {
@@ -314,9 +316,18 @@ export const scheduleSave = debounce(async () => {
 export async function loadDoc(name) {
   const d = await api(`/api/doc?name=${encodeURIComponent(name)}`);
   const rev = d._rev || 0;
-  delete d._rev;
+  const link = d._link;
+  delete d._rev; delete d._link;
   setDoc(d, name);
   app.rev = rev;
+  setLink(link);
+}
+
+// The project file this document is linked to changed state (newly linked, unlinked, a write-back problem).
+export function setLink(link) {
+  const was = JSON.stringify(app.link);
+  app.link = link || null;
+  if (JSON.stringify(app.link) !== was) app.emit('link', app.link);
 }
 
 // An AI agent (or another window) changed the open document: take its version as one undoable step,
@@ -324,7 +335,8 @@ export async function loadDoc(name) {
 export async function pullExternal() {
   const d = await api(`/api/doc?name=${encodeURIComponent(app.docName)}`);
   const rev = d._rev || 0;
-  delete d._rev;
+  setLink(d._link);
+  delete d._rev; delete d._link;
   for (const t of d.tabs) for (const f of [...(t.features || []), ...(t.items || []).flatMap((i) => i.features || [])]) if (f.type === 'sketch') migrate(f);
   if (JSON.stringify(d) !== JSON.stringify(app.doc)) {
     app.undoStack.push(JSON.stringify(app.doc));
