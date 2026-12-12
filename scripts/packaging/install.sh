@@ -94,13 +94,20 @@ if [ "$os" = linux ]; then
 Type=Application
 Name=GromaCAD
 Comment=Parametric CAD with simulation and an AI interface
-Exec="$DEST/scripts/gromacad"
+Exec="$DEST/scripts/gromacad" %f
 Icon=$DEST/ui/groma.png
 Terminal=false
 Categories=Graphics;Engineering;3DGraphics;
+MimeType=application/vnd.gromacad.project+zip;
 StartupWMClass=GromaCAD
 EOF
   command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$apps" >/dev/null 2>&1 || true
+  # double-clicking a .groma file opens GromaCAD: mime type, file icon, default app (engine/fileassoc.py)
+  for py in "$DEST/freecad/bin/python3" "$DEST/freecad/bin/python" python3; do
+    if [ -x "$py" ] || command -v "$py" >/dev/null 2>&1; then
+      GROMA_ROOT="$DEST" "$py" "$DEST/engine/fileassoc.py" ensure --root "$DEST" >/dev/null 2>&1 && break
+    fi
+  done
 fi
 # MAC: the macOS thread adds the GromaCAD.app wrapper in ~/Applications here
 

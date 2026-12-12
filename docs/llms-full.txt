@@ -108,9 +108,41 @@ List saved Groma documents and which one is open in the app.
 - (no arguments besides document / part_studio)
 
 ### create_document
-Create a new empty document (one Part Design + one Assembly) and make it the default for later calls.
+Create a new empty document (one Part Design + one Assembly) and make it the default for later calls. Names can't start with _ (kept for the app's own files).
 
 - `name`*: (string)
+
+### project_file_status
+Where a document is saved: its linked .groma project file (if any, with any write-back problem), which tabs have stored simulation results, and recently used project files.
+
+- (no arguments besides document / part_studio)
+
+### save_project_file
+Save a document as a .groma project file (one file with the document, its imported model files and the documents its Derived parts use) that can be kept anywhere and opened on another computer. link=true (default): the document stays tied to the file and every later change is written to it. link=false: write a copy to send to someone (the document is not tied to it). Simulation results are left out unless include_results=true (only when the user asks for them). path: only a full path the user gave you in the conversation. Leave it out and GromaCAD shows the user the system's file dialog to choose the file (the call waits for them; cancelled: {cancelled: true}). Never make up a path or pick one yourself. An existing file is replaced only with overwrite=true, when the user said so.
+
+- `path`: (string)
+- `link`: (boolean)
+- `include_results`: (boolean)
+- `overwrite`: (boolean)
+
+### open_project_file
+Open a .groma project file. link=true (default): changes are written back to the file. link=false: import a copy into GromaCAD's documents and leave the file alone. A file from a newer GromaCAD is always opened as a copy. Becomes the default document for later calls and the app window shows it. path: only a full path the user gave you in the conversation. Leave it out and GromaCAD shows the user the system's file dialog to choose the file (the call waits for them; cancelled: {cancelled: true}). Never make up a path or pick one yourself.
+
+- `path`: (string)
+- `link`: (boolean)
+
+### export_simulation_results
+Save a document's stored simulation / generative results as a standalone .gromaresults file, to send next to a project file (project files leave results out by default). tabs: simulation tab names or ids (default all with results). path: only a full path the user gave you in the conversation. Leave it out and GromaCAD shows the user the system's file dialog to choose the file (the call waits for them; cancelled: {cancelled: true}). Never make up a path or pick one yourself. An existing file is replaced only with overwrite=true, when the user said so.
+
+- `path`: (string)
+- `tabs`: (array of string)
+- `overwrite`: (boolean)
+
+### import_simulation_results
+Load a .gromaresults file into the document it was exported from (matched by document id; results go to the simulation tabs with the same id). force=true loads them into a different document whose tabs match (only when the user confirms). path: only a full path the user gave you in the conversation. Leave it out and GromaCAD shows the user the system's file dialog to choose the file (the call waits for them; cancelled: {cancelled: true}). Never make up a path or pick one yourself.
+
+- `path`: (string)
+- `force`: (boolean)
 
 ### get_document
 Overview of a Part Design: features in order (with errors), parts with volume and bounding box, construction planes. Call this first to orient yourself.

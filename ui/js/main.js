@@ -632,8 +632,9 @@ async function docMenu(e) {
   docs.sort((a, b) => b.modified - a.modified);
   contextMenu(r.left, r.bottom + 2, [
     { label: 'New document', icon: 'plus', action: async () => {
-      const n = await prompt('New document name', 'Untitled document');
+      const n = await askDocName('New document name', 'Untitled document');
       if (!n) return;
+      if (docs.some((d) => d.name === n)) { toast(`A document called “${n}” already exists`, 4000); return; }
       setDoc(newDoc(n), n); scheduleSave.flush();
     } },
     { label: 'Rename document', icon: 'rename', action: () => renameDoc() },
@@ -646,6 +647,8 @@ async function docMenu(e) {
     { label: 'Open project file…', icon: 'folder', kbd: 'Ctrl+O', action: () => openProject(true) },
     { label: 'Send a copy (export .groma)…', icon: 'export', action: () => saveProject(false) },
     { label: 'Import a copy of a project file…', icon: 'importModel', action: () => openProject(false) },
+    { label: 'Export simulation results…', icon: 'export', action: () => exportResults() },
+    { label: 'Import simulation results…', icon: 'importModel', action: () => importResults() },
     ...(app.link ? [
       { label: 'Where is it saved?', icon: 'help', action: () => showLink() },
       { label: 'Stop saving to the project file', icon: 'xs', action: () => unlinkProject() }] : []),
@@ -699,9 +702,27 @@ async function projectCall(path, body, what) {
   }
 }
 
+// Simulation results stay out of project files unless the user ticks the box (they can be large, and can be sent
+// on their own with Export simulation results). Only asked when the document has stored results.
+async function askIncludeResults(link) {
+  let have = [];
+  try { have = await api(`/api/project/results?name=${encodeURIComponent(app.docName)}`); } catch { /* none */ }
+  if (!have.length) return false;
+  const cb = el('input', { type: 'checkbox' });
+  const mb = (have.reduce((a, r) => a + r.size, 0) / 1048576).toFixed(1);
+  const r = await modal(link ? 'Save as project file' : 'Send a copy', el('div', {},
+    el('label', { style: { display: 'flex', gap: '8px', alignItems: 'center' } }, cb, 'Include simulation results'),
+    el('p', { class: 'muted' }, `${have.map((t) => t.name).join(', ')} (${mb} MB). Left out, the recipient can run the `
+      + 'simulations again, or you can send the results separately with Export simulation results.')),
+  [{ label: 'Cancel', value: null }, { label: 'Choose file…', primary: true, value: 'ok' }]);
+  return r === 'ok' ? cb.checked : null;
+}
+
 async function saveProject(link) {
   await scheduleSave.flush();
-  const r = await projectCall('/api/project/save', { name: app.docName, link, thumbnail: thumbnail() },
+  const results = await askIncludeResults(link);
+  if (results === null) return;
+  const r = await projectCall('/api/project/save', { name: app.docName, link, results, thumbnail: thumbnail() },
     link ? 'Save as project file' : 'Send a copy');
   if (!r) return;
   if (link) app.link = { path: r.path, exists: true, pending: false, error: null };
@@ -723,6 +744,34 @@ async function openProject(link, path) {
   } else toast(link ? `Opened ${fileName(r.path)}. Changes save back to it` : `Imported a copy of ${fileName(r.path)}`, 4000);
 }
 
+async function exportResults() {
+  await scheduleSave.flush();
+  let have = [];
+  try { have = await api(`/api/project/results?name=${encodeURIComponent(app.docName)}`); } catch { /* none */ }
+  if (!have.length) { toast('This document has no simulation results yet. Run a simulation first', 4000); return; }
+  const r = await projectCall('/api/project/results/export', { name: app.docName }, 'Export simulation results');
+  if (r) toast(`Saved the results of ${r.tabs.map((t) => t.name).join(', ')} to ${r.path}`, 5000);
+}
+
+async function importResults(force = false, path = null) {
+  await scheduleSave.flush();
+  const body = { name: app.docName, force };
+  if (path) body.path = path;
+  const r = await projectCall('/api/project/results/import', body, 'Import simulation results');
+  if (!r) return;
+  if (r.mismatch) {
+    const go = await modal('Import simulation results', el('p', {}, `${r.message} Import them into the simulation tabs of `
+      + `“${app.docName}” that have the same ids anyway?`), [{ label: 'Cancel', value: null }, { label: 'Import', primary: true, value: 'ok' }]);
+    if (go === 'ok') await importResults(true, r.path || path);
+    return;
+  }
+  await loadDoc(app.docName);
+  refreshAll();
+  const msg = `Imported results for ${r.tabs.join(', ')}`;
+  if (r.warnings?.length) modal('Simulation results imported', el('div', {}, el('p', {}, msg), el('ul', {}, r.warnings.map((w) => el('li', {}, w)))));
+  else toast(msg, 4000);
+}
+
 function showLink() {
   const l = app.link;
   if (!l) return;
@@ -730,6 +779,7 @@ function showLink() {
     el('p', {}, 'This document is saved to:'), el('pre', { style: { whiteSpace: 'pre-wrap', userSelect: 'text' } }, l.path),
     el('p', { class: 'muted' }, 'Every change is written to this file a moment after it is made. Send the file to another computer and open it there with Open project file.'),
     l.exists ? '' : el('p', { class: 'sim-warn' }, 'The file is not there any more; the next change writes it again.'),
+    l.notice ? el('p', { class: 'sim-warn' }, l.notice.message) : '',
     l.error ? el('p', { class: 'sim-warn' }, l.error) : ''));
 }
 
@@ -746,9 +796,11 @@ function paintSaveState(s) {
   const st = document.getElementById('saveState');
   if (s) st.dataset.s = s;
   s = st.dataset.s;
-  const l = app.link;
-  st.title = l ? l.path : 'Saved in GromaCAD’s documents folder';
-  st.textContent = s === 'saving' ? 'Saving…' : s === 'error' ? 'Save failed' : l?.error ? 'Project file not saved' : l ? `Saved to ${fileName(l.path)}` : 'All changes saved';
+  const l = app.link?.path ? app.link : null;
+  // after a conflict the changes went to a copy beside the original: say so, and name that file
+  st.title = l ? (l.notice ? `${l.notice.message}\n\n${l.path}` : l.path) : 'Saved in GromaCAD’s documents folder';
+  st.textContent = s === 'saving' ? 'Saving…' : s === 'error' ? 'Save failed' : l?.error ? 'Project file not saved'
+    : l?.notice ? `Saved to conflict copy ${fileName(l.path)}` : l ? `Saved to ${fileName(l.path)}` : 'All changes saved';
 }
 let lastLinkError = null;
 
@@ -817,8 +869,27 @@ async function showAgentSetup() {
   modal('Connect an AI agent', body);
 }
 
+// Document names: letters, digits, spaces, - and _ ; not starting with _ (the app keeps those for its own files
+// in the documents folder). Asks again with the reason until the name works or the user cancels.
+function docNameProblem(n) {
+  if (n.startsWith('_')) return `A document name can't start with “_” (GromaCAD keeps those names for its own files).`;
+  if (!/^[\w\- ]{1,80}$/.test(n)) return 'A document name can only have letters, digits, spaces, - and _ (up to 80 characters).';
+  return null;
+}
+
+async function askDocName(title, value) {
+  for (;;) {
+    const n = await prompt(title, value);
+    if (!n) return null;
+    const why = docNameProblem(n);
+    if (!why) return n;
+    await modal('Choose another name', el('p', {}, why));
+    value = n.replace(/^[_\s]+/, '') || 'Untitled document';
+  }
+}
+
 async function renameDoc() {
-  const n = await prompt('Rename document', app.docName);
+  const n = await askDocName('Rename document', app.docName);
   if (!n || n === app.docName) return;
   const old = app.docName;
   try { await api(`/api/rename?from=${encodeURIComponent(old)}&to=${encodeURIComponent(n)}`, {}); } catch (err) { toast(err.message); return; }
@@ -970,9 +1041,14 @@ async function boot() {
   app.on('engine', setEnginePill);
   app.on('save', paintSaveState);
   app.on('link', (l) => {
+    if (l?.unlinked) {             // the project file became a newer format: the document stopped saving to it
+      app.link = null;
+      modal('No longer saving to the project file', el('p', {}, l.unlinked));
+    }
     paintSaveState();
-    if (l?.error && l.error !== lastLinkError) toast(l.error, 6000);
-    lastLinkError = l?.error || null;
+    const msg = l?.error || l?.notice?.message || null;
+    if (msg && msg !== lastLinkError) toast(msg, 8000);
+    lastLinkError = msg;
   });
   app.on('sketch:plane', (d) => enterSketch(d));
   app.on('sketch:exit', () => exitSketch());
@@ -1034,6 +1110,11 @@ async function pollEngine() {
       return;
     }
     if ('link' in r) setLink(r.link);
+    if (r.open_project) {          // a .groma file was double-clicked on the desktop
+      polling = false;
+      await openProject(true, r.open_project);
+      return;
+    }
     if (r.rev > app.rev && r.writer !== app.clientId && !app.isEditing()) await pullExternal();
     if (r.boot) {   // the engine restarted with new code: reload the window too (once nothing is being edited)
       app.engineBoot ||= r.boot;

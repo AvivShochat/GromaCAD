@@ -1,6 +1,7 @@
 ' Groma launcher (double-click, or use the Desktop / Start menu shortcut it creates).
 ' Starts the FreeCAD-powered engine invisibly if it isn't running, then opens Groma in its own window.
 ' The engine stops by itself about a minute after the last Groma window closes.
+' With a file's path (double-clicking a .groma file) the file opens in the running window, or in the window it opens.
 Option Explicit
 
 Dim sh, fso, root, url, fc, i
@@ -63,13 +64,53 @@ Sub MakeShortcut(folder)
   lnk.Save
 End Sub
 
-' Shortcuts (refreshed every launch so they follow the folder if it moves)
+Sub RegisterFileType()
+  ' Double-clicking a .groma project file runs this launcher with its path (per user: HKCU, no admin rights)
+  Dim k, cmd, cur
+  On Error Resume Next      ' a registry problem must never stop the app from starting
+  k = "HKCU\Software\Classes\"
+  cmd = Q(sh.ExpandEnvironmentStrings("%WINDIR%") & "\System32\wscript.exe") & " " & Q(WScript.ScriptFullName) & " ""%1"""
+  cur = ""
+  cur = sh.RegRead(k & "GromaCAD.Project\shell\open\command\")   ' fails (cur stays empty) the first time
+  If cur = cmd Then Exit Sub
+  sh.RegWrite k & ".groma\", "GromaCAD.Project", "REG_SZ"
+  sh.RegWrite k & ".groma\Content Type", "application/vnd.gromacad.project+zip", "REG_SZ"
+  sh.RegWrite k & ".groma\OpenWithProgids\GromaCAD.Project", "", "REG_SZ"
+  sh.RegWrite k & "GromaCAD.Project\", "GromaCAD project", "REG_SZ"
+  sh.RegWrite k & "GromaCAD.Project\DefaultIcon\", root & "\ui\groma.ico,0", "REG_SZ"
+  sh.RegWrite k & "GromaCAD.Project\shell\open\command\", cmd, "REG_SZ"
+End Sub
+
+Function JsonStr(s)
+  JsonStr = """" & Replace(Replace(s, "\", "\\"), """", "\""") & """"
+End Function
+
+' Hand a project file to the engine. Returns True when a window is open to take it.
+Function HandOver(path)
+  Dim h
+  HandOver = False
+  On Error Resume Next
+  Set h = CreateObject("MSXML2.ServerXMLHTTP.6.0")
+  h.setTimeouts 2000, 2000, 5000, 5000
+  h.open "POST", url & "api/project/launch", False
+  h.setRequestHeader "Content-Type", "application/json; charset=utf-8"
+  h.send "{""path"": " & JsonStr(path) & "}"
+  If Err.Number = 0 Then HandOver = (InStr(h.responseText, """window_open"":true") > 0)
+  On Error GoTo 0
+End Function
+
+' Shortcuts and the .groma file type (refreshed every launch so they follow the folder if it moves)
 On Error Resume Next
 RenameOldShortcut sh.SpecialFolders("Desktop")
 RenameOldShortcut sh.SpecialFolders("Programs")
 MakeShortcut sh.SpecialFolders("Desktop")
 MakeShortcut sh.SpecialFolders("Programs")
+RegisterFileType
 On Error GoTo 0
+
+Dim openPath
+openPath = ""
+If WScript.Arguments.Count > 0 Then openPath = fso.GetAbsolutePathName(WScript.Arguments(0))
 
 If Not EngineUp() Then
   ' Packaged installs update themselves from the release page before the engine starts. scripts\update.ps1
@@ -93,6 +134,16 @@ If Not EngineUp() Then
   If Not EngineUp() Then
     MsgBox "The Groma engine didn't start." & vbCrLf & "Details are in " & root & "\engine.log", vbExclamation, "Groma"
     WScript.Quit 1
+  End If
+End If
+
+If openPath <> "" Then
+  If HandOver(openPath) Then
+    ' a window is open and will open the file: bring it to the front (its title is Groma)
+    On Error Resume Next
+    sh.AppActivate "Groma"
+    On Error GoTo 0
+    WScript.Quit 0
   End If
 End If
 

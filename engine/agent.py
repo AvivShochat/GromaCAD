@@ -1024,15 +1024,104 @@ def t_list(host, a):
     return {"documents": host.list_documents(), "open_in_app": host.open_in_app(), "default_for_calls": host.active_document()}
 
 
-@tool("create_document", "Create a new empty document (one Part Design + one Assembly) and make it the default for later calls.",
+@tool("create_document", "Create a new empty document (one Part Design + one Assembly) and make it the default for later calls. "
+      "Names can't start with _ (kept for the app's own files).",
       {"name": {"type": "string"}}, ["name"])
 def t_create(host, a):
     name = a["name"].strip()
+    if name.startswith("_"):
+        raise AgentError("A document name can't start with _ (GromaCAD keeps those names for its own files)")
     if name in host.list_documents():
         raise AgentError("A document named %r already exists" % name)
     host.save_document(name, new_document(name))
     host.set_default_document(name)
     return {"document": name, "created": True}
+
+
+# ---------------------------------------------------------------- project files (.groma) and results files
+_PATH_RULE = ("path: only a full path the user gave you in the conversation. Leave it out and GromaCAD shows the "
+              "user the system's file dialog to choose the file (the call waits for them; cancelled: {cancelled: true}). "
+              "Never make up a path or pick one yourself.")
+
+
+def _doc_name(host, a):
+    name = a.get("document") or host.active_document()
+    if not name or name not in host.list_documents():
+        raise AgentError("No document %r" % name)
+    return name
+
+
+@tool("project_file_status", "Where a document is saved: its linked .groma project file (if any, with any write-back problem), "
+      "which tabs have stored simulation results, and recently used project files.", {})
+def t_project_status(host, a):
+    return host.project_status(_doc_name(host, a))
+
+
+@tool("save_project_file", "Save a document as a .groma project file (one file with the document, its imported model files and the "
+      "documents its Derived parts use) that can be kept anywhere and opened on another computer. link=true (default): the "
+      "document stays tied to the file and every later change is written to it. link=false: write a copy to send to someone "
+      "(the document is not tied to it). Simulation results are left out unless include_results=true (only when the user asks "
+      "for them). " + _PATH_RULE + " An existing file is replaced only with overwrite=true, when the user said so.",
+      {"path": {"type": "string"}, "link": {"type": "boolean"}, "include_results": {"type": "boolean"},
+       "overwrite": {"type": "boolean"}})
+def t_save_project(host, a):
+    name = _doc_name(host, a)
+    cur = (host.project_status(name).get("project_file") or {}).get("path")
+    import os
+    same = bool(a.get("path") and cur and os.path.normcase(os.path.abspath(os.path.expanduser(a["path"]))) == os.path.normcase(cur))
+    p = host.project_path(a.get("path"), "save", name, overwrite=bool(a.get("overwrite")) or same)
+    if not p:
+        return {"cancelled": True}
+    r = host.project_save(name, p, a.get("link", True) is not False, bool(a.get("include_results")))
+    r["document"] = name
+    return r
+
+
+@tool("open_project_file", "Open a .groma project file. link=true (default): changes are written back to the file. link=false: "
+      "import a copy into GromaCAD's documents and leave the file alone. A file from a newer GromaCAD is always opened as a "
+      "copy. Becomes the default document for later calls and the app window shows it. " + _PATH_RULE,
+      {"path": {"type": "string"}, "link": {"type": "boolean"}})
+def t_open_project(host, a):
+    p = host.project_path(a.get("path"), "open")
+    if not p:
+        return {"cancelled": True}
+    return host.project_open(p, a.get("link", True) is not False)
+
+
+@tool("export_simulation_results", "Save a document's stored simulation / generative results as a standalone .gromaresults file, to "
+      "send next to a project file (project files leave results out by default). tabs: simulation tab names or ids (default "
+      "all with results). " + _PATH_RULE + " An existing file is replaced only with overwrite=true, when the user said so.",
+      {"path": {"type": "string"}, "tabs": {"type": "array", "items": {"type": "string"}}, "overwrite": {"type": "boolean"}})
+def t_export_results(host, a):
+    name = _doc_name(host, a)
+    have = host.project_status(name)["stored_results"]
+    if not have:
+        raise AgentError("%r has no stored simulation results. Run a simulation first." % name)
+    tabs = None
+    if a.get("tabs"):
+        tabs = [r["tab"] for r in have if r["tab"] in a["tabs"] or r["name"] in a["tabs"]]
+        if not tabs:
+            raise AgentError("None of those tabs have results. With results: %s" % ", ".join(r["name"] for r in have))
+    p = host.project_path(a.get("path"), "save", name, results=True, overwrite=bool(a.get("overwrite")))
+    if not p:
+        return {"cancelled": True}
+    r = host.results_export(name, p, tabs)
+    r["document"] = name
+    return r
+
+
+@tool("import_simulation_results", "Load a .gromaresults file into the document it was exported from (matched by document id; "
+      "results go to the simulation tabs with the same id). force=true loads them into a different document whose tabs match "
+      "(only when the user confirms). " + _PATH_RULE,
+      {"path": {"type": "string"}, "force": {"type": "boolean"}})
+def t_import_results(host, a):
+    name = _doc_name(host, a)
+    p = host.project_path(a.get("path"), "open", name, results=True)
+    if not p:
+        return {"cancelled": True}
+    r = host.results_import(name, p, bool(a.get("force")))
+    r["document"] = name
+    return r
 
 
 @tool("get_document", "Overview of a Part Design: features in order (with errors), parts with volume and bounding box, construction planes. Call this first to orient yourself.", {})

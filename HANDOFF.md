@@ -162,7 +162,7 @@ Files created on the PC itself are fine. If a launcher is blocked: file Properti
 | engine/server.py | HTTP server, document save/load, export, idle exit |
 | engine/regen.py | Feature list → OpenCASCADE shapes → tessellation. One `f_<type>` per feature |
 | engine/mock_engine.py | Stand-in engine for UI work without FreeCAD |
-| engine/projectfile.py, filedialog.py | .groma project files (docs/PROJECT_FORMAT.md), native Open/Save dialogs; linking in server.py |
+| engine/projectfile.py, filedialog.py, fileassoc.py | .groma project files + .gromaresults (docs/PROJECT_FORMAT.md), native Open/Save dialogs, double-click file association; linking in server.py |
 | ui/js/state.js | Document model, undo/redo, regen calls, autosave |
 | ui/js/main.js | Wiring: toolbar actions, picking, context menus, tabs, versions, measure |
 | ui/js/viewport.js | three.js scene, mouse navigation, picking, highlight, drag arrows |

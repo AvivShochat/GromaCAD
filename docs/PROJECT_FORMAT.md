@@ -16,7 +16,7 @@ A plain zip (deflate). Media type: `application/vnd.gromacad.project+zip`.
 | `document.json` | the document exactly as the app keeps it: tabs (Part Designs, assemblies, Library, simulations, generative parts), features incl. configurations, variables and custom (script) features, folders, versions |
 | `assets/<file>` | model files that Import features use, under the content-named file name the feature already stores (`<sha1-10>_<name>.<ext>`) |
 | `refs/<name>.json` | other documents that Derived features take parts from (one level), with their imported files in `assets/` |
-| `results/<tab>.json` | stored simulation / generative results of this document's tabs (optional) |
+| `results/<tab>.json` | stored simulation / generative results of this document's tabs (only when "Include simulation results" is ticked; off by default) |
 | `results/fields/<file>` | generative density fields those results point at |
 | `thumbnail.png` | a 320 px picture of the model (optional) |
 
@@ -48,7 +48,9 @@ Rules:
   current version (add one each time the version goes up).
 - `min_reader_version`: the oldest reader that can still use the file. A reader older than that refuses with
   "saved by a newer GromaCAD … update"; a reader older than `format_version` but not older than
-  `min_reader_version` opens it with a warning.
+  `min_reader_version` opens it with a warning, and **only as an unlinked copy**: saving it back would write it in
+  the older format and drop what the newer version added. A linked file that another computer re-saves in a newer
+  format stops being linked (the window says so; pending changes go to a conflict copy).
 - Entries a reader doesn't know are refused (keep new data inside known entries, or raise `min_reader_version`).
 
 ## Linked documents ("save anywhere")
@@ -62,10 +64,51 @@ later (atomic replace), plus on engine stop and before an update.
   document takes the file's version.
 - File changed elsewhere *and* there are local changes: the local version goes to
   `<name> (conflict <date time>).groma` beside it and the document links to that file; the other file is untouched.
+  The top bar then reads "Saved to conflict copy <file>" (hover it, or Where is it saved?, for the full path and why).
+- Linked files keep the results choice made when saving (a file opened with results in it keeps writing them).
 - **Send a copy (export .groma)…** and **Import a copy of a project file…** do the same without linking.
 - Opening a file whose document name is taken gives the copy a new name (`Name 2`). A referenced document that
   differs from the local one of the same name is added under a new name and the Derived features are pointed at it.
 - Recently opened / saved project files: `recent-projects.json` in the settings folder (`hostos.config_dir()`).
+
+## Simulation results
+
+Not in project files by default. Save as / Send a copy ask "Include simulation results" (off) when the document has
+stored results. They can also travel on their own: **Export simulation results…** writes a `.gromaresults` zip,
+**Import simulation results…** reads one into the open document.
+
+| Entry | What |
+|-------|------|
+| `manifest.json` | `"format": "groma-results"`, `format_version` 1, `min_reader_version`, app version, `doc_id` and `name` of the document, entries with `tab`, `tab_name`, `tab_type`, size, SHA-1 |
+| `results/<tab>.json`, `results/fields/<file>` | as in a project file |
+
+Import matches the document by `doc_id` (copies opened from the same project file share it; the user confirms
+otherwise) and each result by tab id; results for tabs the document doesn't have are skipped with a warning.
+
+## Opening files from the desktop
+
+Double-clicking a `.groma` file runs the launcher with its path: `Groma.vbs "<path>"` (Windows, registered per user
+under `HKCU\Software\Classes\.groma` -> `GromaCAD.Project` at every launch) or `scripts/gromacad <path>` (Linux:
+`engine/fileassoc.py` installs a shared-mime-info package, `MimeType=` + `%f` in `gromacad.desktop` and the default
+app under `$XDG_DATA_HOME` / `$XDG_CONFIG_HOME`; done by install.sh and once by an installed engine, never by a
+development checkout). macOS: see docs/MAC_FILE_ASSOCIATION.md.
+
+The launcher starts the engine if needed and posts `POST /api/project/launch {path}` -> `{window_open}`. The open
+window gets `open_project` from `/api/ui/poll` and opens the file linked; with no window open the launcher opens
+one, which picks the file up on its first poll (requests older than 2 minutes are dropped).
+
+## Document names
+
+New and renamed documents can't start with `_`: the documents folder keeps the app's own files under such names
+(`_links.json`, `_files/`, `_thumbs/`) and the document list hides them. Opening a project whose document name
+starts with `_` drops the leading `_`.
+
+## AI agents
+
+`project_file_status`, `save_project_file` (link, include_results, overwrite), `open_project_file` (link),
+`export_simulation_results`, `import_simulation_results` (force). Paths: only a full path the user gave, or none,
+and then the user picks the file in the system dialog. Relative paths, paths inside GromaCAD's own folders and
+replacing a file that isn't a GromaCAD file of that kind are refused; replacing one needs `overwrite: true`.
 
 ## File dialogs
 
@@ -74,8 +117,12 @@ Windows, `osascript` on macOS, zenity / kdialog / tkinter on Linux. When none wo
 
 ## Endpoints
 
-- `POST /api/project/save {name, path?, link?=true, results?=true, thumbnail?: data URL}` → `{path, linked, size, missing}`
-- `POST /api/project/open {path?, link?=true}` → `{name, path, linked, warnings}`
+- `POST /api/project/save {name, path?, link?=true, results?=false, thumbnail?: data URL}` → `{path, linked, size, missing}`
+- `POST /api/project/open {path?, link?=true}` → `{name, path, linked, newer, warnings}` (`newer`: opened as a copy)
+- `GET /api/project/results?name=X` → `[{tab, name, type, size}]`; `POST /api/project/results/export {name, path?, tabs?}`,
+  `POST /api/project/results/import {name, path?, force?}` (→ `{mismatch, message}` when the document id differs)
+- `POST /api/project/launch {path}` → `{window_open}` (the launcher's hand-over)
 - `POST /api/project/unlink?name=X`, `GET /api/project/recent`, `GET /api/project/thumbnail?path=X`
 - Without `path` the engine shows a dialog; `{cancelled: true}` when the user cancels, `400 {error: "no_dialog"}` when it can't.
-- `GET /api/doc`, `POST /api/doc` and `/api/ui/poll` carry `link: {path, exists, pending, error}` for linked documents.
+- `GET /api/doc`, `POST /api/doc` and `/api/ui/poll` carry `link: {path, exists, pending, error, notice}` for linked
+  documents (`notice`: `{kind: "conflict", original, path, message}`), or once `{path: null, unlinked: message}`.

@@ -4,6 +4,7 @@
 # window (a Chrome-family browser in app mode with its own profile, or the default browser).
 #
 #   scripts/gromacad            start GromaCAD
+#   scripts/gromacad FILE.groma open a project file (in the running window, or start GromaCAD with it)
 #   GROMA_PORT=8766 scripts/gromacad   another port (test engines)
 set -u
 
@@ -60,6 +61,16 @@ engine_up() {
   fi
 }
 
+# a project file to open (double-click in the file manager runs "gromacad <path>")
+OPEN=
+if [ $# -gt 0 ] && [ -n "$1" ]; then
+  case $1 in
+    file://*) OPEN=$(printf '%s' "${1#file://}" | sed 's/%20/ /g') ;;
+    /*) OPEN=$1 ;;
+    *) OPEN=$(pwd)/$1 ;;
+  esac
+fi
+
 PY=; FC_DIR=
 find_python || fail "FreeCAD 1.1 was not found. Install GromaCAD again, or set FREECAD_DIR to a FreeCAD folder."
 
@@ -78,6 +89,30 @@ if ! engine_up; then
     [ $i -gt 80 ] && fail "The engine didn't start. Details are in $ROOT/engine.log"
     sleep 0.25
   done
+fi
+
+# ---- hand the file to the engine; the open window takes it (or the window opened below, when it comes up)
+if [ -n "$OPEN" ]; then
+  open_in=$("$PY" - "${URL}api/project/launch" "$OPEN" 2>/dev/null <<'PYEOF'
+import json, sys, urllib.request
+req = urllib.request.Request(sys.argv[1], data=json.dumps({"path": sys.argv[2]}).encode(),
+                             headers={"Content-Type": "application/json"})
+try:
+    r = json.load(urllib.request.urlopen(req, timeout=5))
+    print("window" if r.get("window_open") else "new")
+except Exception as e:
+    print("error %s" % e)
+PYEOF
+)
+  if [ "$open_in" = window ]; then
+    # bring the window forward where a tool for that exists (X11); the window opens the file either way
+    if [ "$OS" != Darwin ] && command -v wmctrl >/dev/null 2>&1; then
+      wmctrl -x -a GromaCAD >/dev/null 2>&1
+    fi
+    # MAC: bring the window forward here too (see docs/MAC_FILE_ASSOCIATION.md)
+    exit 0
+  fi
+  case $open_in in error*) say "couldn't hand $OPEN to GromaCAD: ${open_in#error }" ;; esac
 fi
 
 # ---- the window: a Chrome-family browser in app mode, with its own profile so it behaves like its own app

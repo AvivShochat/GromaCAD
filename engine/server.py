@@ -201,12 +201,52 @@ class Host:
         return read_doc(name)
 
     def save_document(self, name, doc):
+        if read_doc(name) is None:
+            check_new_name(name)
         doc["name"] = name
         write_doc(name, doc, "agent")
         FOLLOW.update(doc=name, t=time.time())
 
     def set_default_document(self, name):
         DEFAULT_DOC[0] = name
+
+    # project files for agents: paths come from the user (given in the chat) or from the dialog the user answers
+    def project_path(self, path, kind, name=None, results=False, overwrite=False):
+        return agent_file_path(path, kind, name, results, overwrite)
+
+    def project_save(self, name, path, link, include_results):
+        with _user_errors():
+            return save_project(name, path, link=link, include_results=include_results)
+
+    def project_open(self, path, link):
+        with _user_errors():
+            r = open_project(path, link=link)
+        DEFAULT_DOC[0] = r["name"]
+        FOLLOW.update(doc=r["name"], t=time.time())      # the window switches to it
+        return r
+
+    def project_status(self, name):
+        return {"document": name, "project_file": link_info(name), "stored_results": results_summary(name),
+                "recent_project_files": recent_projects()[:10]}
+
+    def results_export(self, name, path, tabs=None):
+        with _user_errors():
+            return export_results(name, path, tabs)
+
+    def results_import(self, name, path, force=False):
+        with _user_errors():
+            return import_results(name, path, force)
+
+
+class _user_errors:
+    """Problems with a file the user chose go back to the agent as plain messages."""
+    def __enter__(self):
+        return self
+
+    def __exit__(self, et, e, tb):
+        if et is not None and issubclass(et, (ValueError, OSError)) or et is projectfile.ProjectError:
+            raise agent.AgentError(str(e))
+        return False
 
     def regen(self, features, rollback):
         with ENGINE_LOCK:
@@ -509,7 +549,8 @@ def agent_call(name, args):
 
 def _agent_call(name, args):
     try:
-        if name in ("screenshot", "run_simulation", "build_propeller", "run_generative_part", "check_design"):  # long waits: must not hold the engine lock
+        if name in ("screenshot", "run_simulation", "build_propeller", "run_generative_part", "check_design",  # long waits: must not hold the engine lock
+                    "save_project_file", "open_project_file", "export_simulation_results", "import_simulation_results"):  # (file dialogs)
             return True, agent.call(HOST, name, args)
         with ENGINE_LOCK:
             return True, agent.call(HOST, name, args)
@@ -563,6 +604,8 @@ import projectfile  # noqa: E402
 LINK_LOCK = threading.RLock()
 LINK_PENDING = {}     # document name -> time of the save to write back
 LINK_ERRORS = {}      # document name -> last write-back problem
+LINK_NOTICES = {}     # document name -> {kind: "conflict", original, path, message}: saved, but somewhere else
+LINK_GONE = {}        # document name -> why it is no longer linked (its file became a newer format)
 
 
 def _links_path():
@@ -623,7 +666,7 @@ def _file_sig(path):
         return os.path.getmtime(path), hashlib.sha1(fh.read()).hexdigest()
 
 
-def pack_document(name, include_results=True, thumbnail=None, created=None):
+def pack_document(name, include_results=False, thumbnail=None, created=None):
     doc = read_doc(name)
     if doc is None:
         raise ValueError("No document called “%s”" % name)
@@ -640,7 +683,7 @@ def pack_document(name, include_results=True, thumbnail=None, created=None):
     return data, manifest
 
 
-def save_project(name, path, link=True, include_results=True, thumbnail_png=None):
+def save_project(name, path, link=True, include_results=False, thumbnail_png=None):
     """Write document `name` to the project file `path`. link=True: later saves go to that file too."""
     path = os.path.abspath(os.path.expanduser(path))
     if not path.lower().endswith(projectfile.EXT):
@@ -663,14 +706,15 @@ def save_project(name, path, link=True, include_results=True, thumbnail_png=None
             links[name] = {"path": path, "mtime": mt, "sha1": sha, "include_results": bool(include_results)}
             LINK_PENDING.pop(name, None)
             LINK_ERRORS.pop(name, None)
+            LINK_NOTICES.pop(name, None)
         write_links(links)
     add_recent(path, name)
     return {"ok": True, "path": path, "linked": bool(link), "size": len(data), "missing": manifest["missing"]}
 
 
 def _unique_name(base):
-    base = re.sub(r"[^\w\- ]", " ", base or "Untitled document").strip()[:70] or "Untitled document"
-    base = re.sub(r"\s+", " ", base)
+    base = re.sub(r"[^\w\- ]", " ", base or "Untitled document").strip()[:70]
+    base = re.sub(r"\s+", " ", base).lstrip("_ ") or "Untitled document"     # _names are the app's own files
     if read_doc(base) is None:
         return base
     for k in range(2, 1000):
@@ -711,33 +755,113 @@ def install_project(proj, name):
             if f.get("type") == "derived" and f.get("doc") in renamed:
                 f["doc"] = renamed[f["doc"]]
     doc["name"] = name
-    tabs = {t.get("id") for t in doc.get("tabs") or []}
-    fields = os.path.join(SIM_DIR, "fields")
-    for tab, data in proj["results"].items():
-        if tab not in tabs:
-            continue
-        try:
-            r = json.loads(data.decode("utf-8"))
-        except ValueError:
-            continue
-        r["doc"] = name
-        res = r.get("result") or {}
-        old = os.path.basename(res.get("field") or "")
-        if old and old in proj["fields"]:
-            new = "%s__%s.npz" % (projectfile.safe_key(name), projectfile.safe_key(tab))
-            os.makedirs(fields, exist_ok=True)
-            projectfile.write_atomic(os.path.join(fields, new), proj["fields"][old])
-            res["field"] = new
-        os.makedirs(SIM_DIR, exist_ok=True)
-        projectfile.write_atomic(sim_file(name, tab), json.dumps(r).encode("utf-8"))
-        if r.get("job"):
-            SIM_RUNS[(name, tab)] = r["job"]
+    install_results(name, doc, proj["results"], proj["fields"])
     if proj.get("thumbnail"):
         os.makedirs(os.path.dirname(_thumb_path(name)), exist_ok=True)
         projectfile.write_atomic(_thumb_path(name), proj["thumbnail"])
     with DOC_LOCK:
         write_doc(name, doc, "project")
     return warnings
+
+
+def install_results(name, doc, results, fields):
+    """Store results {tab id: result json bytes} (+ density fields {file: bytes}) for the tabs of document `name`.
+    Results of tabs the document doesn't have are skipped. Returns the tab ids stored."""
+    tabs = {t.get("id") for t in doc.get("tabs") or []}
+    fdir = os.path.join(SIM_DIR, "fields")
+    done = []
+    for tab, data in results.items():
+        if tab not in tabs:
+            continue
+        try:
+            r = json.loads(data.decode("utf-8"))
+        except ValueError:
+            continue
+        if not isinstance(r, dict):
+            continue
+        r["doc"] = name
+        res = r.get("result") or {}
+        old = os.path.basename(res.get("field") or "") if isinstance(res, dict) else ""
+        if old and old in fields:
+            new = "%s__%s.npz" % (projectfile.safe_key(name), projectfile.safe_key(tab))
+            os.makedirs(fdir, exist_ok=True)
+            projectfile.write_atomic(os.path.join(fdir, new), fields[old])
+            res["field"] = new
+        os.makedirs(SIM_DIR, exist_ok=True)
+        projectfile.write_atomic(sim_file(name, tab), json.dumps(r).encode("utf-8"))
+        if r.get("job"):
+            SIM_RUNS[(name, tab)] = r["job"]
+        done.append(tab)
+    return done
+
+
+def results_summary(name):
+    """Tabs of document `name` that have stored simulation / generative results: [{tab, name, type, size}]."""
+    doc = read_doc(name)
+    if doc is None:
+        return []
+    out = []
+    for t in doc.get("tabs") or []:
+        p = sim_file(name, t.get("id") or "")
+        if os.path.isfile(p):
+            out.append({"tab": t["id"], "name": t.get("name"), "type": t.get("type"), "size": os.path.getsize(p)})
+    return out
+
+
+def _ensure_doc_id(name):
+    doc = read_doc(name)
+    if doc is None:
+        raise ValueError("No document called “%s”" % name)
+    if not doc.get("id"):
+        import uuid
+        doc["id"] = uuid.uuid4().hex
+        write_doc(name, doc, "project")
+    return doc
+
+
+def export_results(name, path, tabs=None):
+    """Write the stored results of document `name` to a standalone .gromaresults file."""
+    path = os.path.abspath(os.path.expanduser(path))
+    if not path.lower().endswith(projectfile.RESULTS_EXT):
+        path += projectfile.RESULTS_EXT
+    doc = _ensure_doc_id(name)
+    data, manifest = projectfile.pack_results(doc, name, sim_file, os.path.join(SIM_DIR, "fields"), app_version(), tabs)
+    if not any(e["kind"] == "result" for e in manifest["entries"]):
+        raise ValueError("“%s” has no stored simulation results to export. Run a simulation first." % name)
+    projectfile.write_atomic(path, data)
+    return {"ok": True, "path": path, "size": len(data),
+            "tabs": [{"tab": e["tab"], "name": e.get("tab_name")} for e in manifest["entries"] if e["kind"] == "result"]}
+
+
+def import_results(name, path, force=False):
+    """Read a .gromaresults file into document `name`. The file must belong to this document (same document id;
+    copies opened from the same project file share it) unless force=True; results go to the tabs with the same id."""
+    path = os.path.abspath(os.path.expanduser(path))
+    if not os.path.isfile(path):
+        raise ValueError("File not found: %s" % path)
+    with open(path, "rb") as fh:
+        rf = projectfile.read_results(fh.read())
+    doc = read_doc(name)
+    if doc is None:
+        raise ValueError("No document called “%s”" % name)
+    m = rf["manifest"]
+    if m.get("doc_id") and doc.get("id") != m.get("doc_id") and not force:
+        return {"ok": False, "mismatch": True, "from": m.get("name"), "path": path,
+                "message": "These results were saved from the document “%s”, not from “%s”." % (m.get("name"), name)}
+    names = {e.get("tab"): e.get("tab_name") for e in m.get("entries") or [] if e.get("kind") == "result"}
+    done = install_results(name, doc, rf["results"], rf["fields"])
+    skipped = [names.get(t) or t for t in rf["results"] if t not in done]
+    warnings = list(rf["warnings"])
+    if skipped:
+        warnings.append("No matching tab in this document for: %s" % ", ".join(skipped))
+    if not done:
+        raise ValueError("None of the results in this file match a tab of “%s”" % name)
+    tabname = {t.get("id"): t.get("name") for t in doc.get("tabs") or []}
+    with DOC_LOCK:
+        r = DOC_REV.setdefault(name, {"rev": 0, "writer": None})
+        r["rev"] += 1                    # open windows reload the document and show the results
+        r["writer"] = "project"
+    return {"ok": True, "path": path, "tabs": [tabname.get(t) for t in done], "warnings": warnings}
 
 
 def open_project(path, link=True):
@@ -749,9 +873,21 @@ def open_project(path, link=True):
     with open(path, "rb") as fh:
         raw = fh.read()
     proj = projectfile.read(raw)
+    newer = link and proj.get("newer")
+    if newer:
+        # saving back would write it in this version's older format and lose what the newer version added
+        link = False
+        proj["warnings"].append("It was opened as a copy (not linked to the file), so saving never writes the file back "
+                                "in this version's older format. Update GromaCAD to work in the file itself.")
     with LINK_LOCK:
         links = read_links()
         same = next((k for k, v in links.items() if os.path.normcase(v.get("path", "")) == os.path.normcase(path)), None)
+        if newer and same:
+            # a document linked to this file: the file is newer now, so stop writing to it (pending changes go to a
+            # conflict copy beside it, as for any file changed elsewhere)
+            moved = (unlink(same) or {}).get("path")
+            LINK_GONE[same] = ("%s was saved by a newer GromaCAD, so “%s” no longer saves to it.%s" % (
+                os.path.basename(path), same, " Your unsaved changes went to %s." % moved if moved else ""))
         if link and same and read_doc(same) is not None:
             name = same       # opening a file that is already open as a linked document: refresh that one
         else:
@@ -761,13 +897,14 @@ def open_project(path, link=True):
         if link:
             import hashlib
             links[name] = {"path": path, "mtime": os.path.getmtime(path), "sha1": hashlib.sha1(raw).hexdigest(),
-                           "include_results": True}
+                           "include_results": bool(proj["results"])}   # a file that came with results keeps them
             LINK_PENDING.pop(name, None)
             LINK_ERRORS.pop(name, None)
+            LINK_NOTICES.pop(name, None)
             write_links(links)
     add_recent(path, name)
     return {"ok": True, "name": name, "path": path, "linked": bool(link), "warnings": warnings,
-            "app_version": proj["manifest"].get("app_version")}
+            "app_version": proj["manifest"].get("app_version"), "newer": bool(newer)}
 
 
 def refresh_linked(name):
@@ -791,6 +928,14 @@ def refresh_linked(name):
             write_links(links)
             return False
         try:
+            if (projectfile.peek(p) or {}).get("format_version", 1) > projectfile.FORMAT_VERSION:
+                links = read_links()
+                links.pop(name, None)
+                write_links(links)
+                LINK_GONE[name] = ("%s was saved by a newer GromaCAD, so this document no longer saves to it (that "
+                                   "would write it back in this version's older format). Open the file again to get "
+                                   "a copy of the newer version, or update GromaCAD." % os.path.basename(p))
+                return False
             open_project(p, link=True)
         except Exception as e:
             LINK_ERRORS[name] = "Couldn't read the project file again: %s" % e
@@ -811,13 +956,15 @@ def flush_link(name):
                 # someone else changed the file since we last saw it: keep theirs, put ours beside it
                 stem = os.path.splitext(p)[0]
                 p2 = "%s (conflict %s)%s" % (stem, time.strftime("%Y-%m-%d %H%M%S"), projectfile.EXT)
-                data, _ = pack_document(name, ln.get("include_results", True))
+                data, _ = pack_document(name, ln.get("include_results", False))
                 projectfile.write_atomic(p2, data)
-                LINK_ERRORS[name] = ("The project file was changed elsewhere, so your changes were saved to %s. "
-                                     "Your document is now linked to that file." % p2)
+                LINK_ERRORS.pop(name, None)
+                LINK_NOTICES[name] = {"kind": "conflict", "original": p, "path": p2,
+                                      "message": "%s was changed elsewhere, so your changes were saved to %s beside it. "
+                                                 "This document now saves to that file." % (os.path.basename(p), p2)}
                 p = p2
             else:
-                data, _ = pack_document(name, ln.get("include_results", True))
+                data, _ = pack_document(name, ln.get("include_results", False))
                 projectfile.write_atomic(p, data)
                 LINK_ERRORS.pop(name, None)
             mt, sha = _file_sig(p)
@@ -852,9 +999,11 @@ def note_saved(name, writer):
 def link_info(name):
     ln = read_links().get(name)
     if not ln:
+        if name in LINK_GONE:        # once: the window shows why the document stopped saving to its file
+            return {"path": None, "unlinked": LINK_GONE.pop(name)}
         return None
     return {"path": ln.get("path"), "exists": os.path.exists(ln.get("path") or ""), "pending": name in LINK_PENDING,
-            "error": LINK_ERRORS.get(name)}
+            "error": LINK_ERRORS.get(name), "notice": LINK_NOTICES.get(name)}
 
 
 def unlink(name):
@@ -864,6 +1013,8 @@ def unlink(name):
         links = read_links()
         links.pop(name, None)
         write_links(links)
+        LINK_ERRORS.pop(name, None)
+        return LINK_NOTICES.pop(name, None)     # a conflict copy the last write-back went to, if any
 
 
 def rename_link(old, new):
@@ -874,6 +1025,9 @@ def rename_link(old, new):
             write_links(links)
             LINK_PENDING[new] = time.time()     # the name inside the file changes too
         LINK_PENDING.pop(old, None)
+        for d in (LINK_ERRORS, LINK_NOTICES, LINK_GONE):
+            if old in d:
+                d[new] = d.pop(old)
         if os.path.exists(_thumb_path(old)):
             os.replace(_thumb_path(old), _thumb_path(new))
 
@@ -889,12 +1043,105 @@ def recent_projects():
     return out
 
 
-def dialog_path(kind, name=None, initial=None):
-    """A path from the OS's own file dialog (None when cancelled)."""
+def dialog_path(kind, name=None, initial=None, results=False):
+    """A path from the OS's own file dialog (None when cancelled). results=True: a .gromaresults file."""
     import filedialog
+    if results:
+        kw = {"ext": projectfile.RESULTS_EXT, "label": "GromaCAD simulation results"}
+        if kind == "open":
+            return filedialog.open_file(title="Import simulation results", initial=initial, **kw)
+        return filedialog.save_file(title="Export simulation results", initial=initial,
+                                    name="%s results%s" % (name or "Untitled document", projectfile.RESULTS_EXT), **kw)
     if kind == "open":
         return filedialog.open_file(initial=initial)
     return filedialog.save_file(initial=initial, name=(name or "Untitled document") + projectfile.EXT)
+
+
+def dialog_start(name):
+    """Where a file dialog starts: the document's project file, else the folder of the last project file used."""
+    start = (read_links().get(name or "") or {}).get("path")
+    if not start and read_recent():
+        start = os.path.dirname(read_recent()[0]["path"])
+    return start
+
+
+def agent_file_path(path, kind, name=None, results=False, overwrite=False):
+    """A file path for an agent's project-file tool. No path: the user picks one in the system's file dialog (None
+    when they cancel). A given path must be one the user named: absolute, and when saving it must not replace a
+    file unless overwrite is set and that file is a GromaCAD file of the same kind; the app's own folders are off
+    limits."""
+    import filedialog
+    ext = projectfile.RESULTS_EXT if results else projectfile.EXT
+    if not path:
+        try:
+            return dialog_path(kind, name, dialog_start(name), results=results)
+        except filedialog.DialogUnavailable:
+            raise agent.AgentError("No file dialog can be shown on this computer. Ask the user for the full path of "
+                                   "the %s file and pass it as path." % ext)
+    p = os.path.expanduser(os.path.expandvars(str(path)))
+    if not os.path.isabs(p):
+        raise agent.AgentError("Give the full path the user named (%r is relative), or leave path out so the user "
+                               "picks the file." % path)
+    p = os.path.abspath(p)
+    for inside in (DOC_DIR, SIM_DIR, os.path.join(ROOT, "engine"), os.path.join(ROOT, "ui")):
+        if os.path.normcase(p).startswith(os.path.normcase(os.path.abspath(inside)) + os.sep):
+            raise agent.AgentError("That path is inside GromaCAD's own folders; choose a place outside them.")
+    if kind == "open":
+        if not os.path.isfile(p):
+            raise agent.AgentError("No file at %s" % p)
+        return p
+    if not p.lower().endswith(ext):
+        p += ext
+    if not os.path.isdir(os.path.dirname(p)):
+        raise agent.AgentError("The folder %s doesn't exist" % os.path.dirname(p))
+    if os.path.exists(p):
+        fmt = (projectfile.peek(p) or {}).get("format")
+        if fmt != (projectfile.RESULTS_FORMAT if results else projectfile.FORMAT):
+            raise agent.AgentError("%s exists and isn't a GromaCAD %s file; it was not replaced." %
+                                   (p, "results" if results else "project"))
+        if not overwrite:
+            raise agent.AgentError("%s already exists. Pass overwrite=true only if the user said to replace it." % p)
+    return p
+
+
+# ---------------------------------------------------------------- opening a file from the desktop
+# Double-clicking a .groma file runs the launcher (Groma.vbs / scripts/gromacad) with its path. The launcher starts
+# the engine if needed and hands the path over with POST /api/project/launch; the open window (or the one the
+# launcher opens next) picks it up from /api/ui/poll and opens it as a linked project file.
+LAUNCH_QUEUE = []      # [{"path", "t"}]
+
+
+def queue_launch(path):
+    path = os.path.abspath(os.path.expanduser(path))
+    if not os.path.isfile(path):
+        raise ValueError("File not found: %s" % path)
+    LAUNCH_QUEUE.append({"path": path, "t": time.time()})
+    del LAUNCH_QUEUE[:-5]
+    now = time.time()
+    window = any(now - c.get("seen", 0) < 5 for c in UI_CLIENTS.values())
+    return {"ok": True, "queued": path, "window_open": window}
+
+
+def take_launch():
+    while LAUNCH_QUEUE:
+        r = LAUNCH_QUEUE.pop(0)
+        if time.time() - r["t"] < 120:       # a window that comes up much later shouldn't open an old request
+            return r["path"]
+    return None
+
+
+# ---------------------------------------------------------------- document names
+def check_new_name(name):
+    """Names a new or renamed document may have. Names starting with _ are kept for the app's own files in the
+    documents folder (_links.json, _files, _thumbs), which are hidden from the document list."""
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError("Give the document a name")
+    if name.startswith("_"):
+        raise ValueError("A document name can't start with “_” (GromaCAD keeps those names for its own files). "
+                         "Try “%s”." % (name.lstrip("_ ") or "Untitled document"))
+    if not SAFE_NAME.match(name):
+        raise ValueError("A document name can only have letters, digits, spaces, - and _ (up to 80 characters)")
+    return name
 
 
 def claude_extension():
@@ -1528,6 +1775,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(docs)
             if u.path == "/api/project/recent":
                 return self.send_json(recent_projects())
+            if u.path == "/api/project/results":
+                return self.send_json(results_summary((q.get("name") or [""])[0]))
             if u.path == "/api/project/thumbnail":
                 png = projectfile.read_thumbnail((q.get("path") or [""])[0])
                 if not png:
@@ -1571,7 +1820,7 @@ class Handler(BaseHTTPRequestHandler):
             and os.path.exists(doc_file(FOLLOW["doc"])) else None
         sims = {tab: jid for (doc, tab), jid in SIM_RUNS.items() if doc == name}
         return self.send_json({"rev": r["rev"], "writer": r["writer"], "shot": shot, "open": follow, "sims": sims, "boot": BOOT_ID,
-                              "link": link_info(name) if name else None})
+                              "link": link_info(name) if name else None, "open_project": take_launch()})
 
     def serve_file(self, full, ctype):
         if not os.path.isfile(full):
@@ -1676,6 +1925,8 @@ class Handler(BaseHTTPRequestHandler):
                 client = (q.get("client") or ["ui"])[0]
                 base = q.get("base")
                 with DOC_LOCK:
+                    if not os.path.exists(doc_file(name)):
+                        check_new_name(name)      # a new document
                     cur = DOC_REV.get(name) if os.path.exists(doc_file(name)) else None
                     # the window was editing an older copy than an agent just wrote: don't clobber it
                     if base is not None and cur and cur["writer"] != client and int(base[0]) < cur["rev"]:
@@ -1691,9 +1942,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not path:
                     import filedialog
                     try:
-                        start = req.get("initial") or (read_links().get(req.get("name") or "") or {}).get("path")
-                        if not start and read_recent():
-                            start = os.path.dirname(read_recent()[0]["path"])
+                        start = req.get("initial") or dialog_start(req.get("name"))
                         path = dialog_path("save" if saving else "open", req.get("name"), start)
                     except filedialog.DialogUnavailable as e:
                         return self.send_json({"error": "no_dialog", "message": str(e)}, 400)
@@ -1704,10 +1953,33 @@ class Handler(BaseHTTPRequestHandler):
                         png = req.get("thumbnail") or ""
                         png = base64.b64decode(png.split(",", 1)[-1]) if png else None
                         return self.send_json(save_project(req.get("name") or "", path, link=req.get("link", True) is not False,
-                                                           include_results=req.get("results", True) is not False, thumbnail_png=png))
+                                                           include_results=bool(req.get("results")), thumbnail_png=png))
                     return self.send_json(open_project(path, link=req.get("link", True) is not False))
                 except projectfile.ProjectError as e:
                     return self.send_json({"error": str(e)}, 400)
+            if u.path in ("/api/project/results/export", "/api/project/results/import"):
+                req = self.read_json()
+                saving = u.path.endswith("export")
+                name = req.get("name") or ""
+                if saving and not results_summary(name):
+                    return self.send_json({"error": "“%s” has no stored simulation results to export. Run a simulation first." % name}, 400)
+                path = req.get("path")
+                if not path:
+                    import filedialog
+                    try:
+                        path = dialog_path("save" if saving else "open", name, req.get("initial") or dialog_start(name), results=True)
+                    except filedialog.DialogUnavailable as e:
+                        return self.send_json({"error": "no_dialog", "message": str(e)}, 400)
+                    if not path:
+                        return self.send_json({"cancelled": True})
+                try:
+                    if saving:
+                        return self.send_json(export_results(name, path, req.get("tabs")))
+                    return self.send_json(import_results(name, path, force=bool(req.get("force"))))
+                except projectfile.ProjectError as e:
+                    return self.send_json({"error": str(e)}, 400)
+            if u.path == "/api/project/launch":
+                return self.send_json(queue_launch(self.read_json().get("path") or ""))
             if u.path == "/api/project/unlink":
                 unlink((q.get("name") or [""])[0])
                 return self.send_json({"ok": True})
@@ -1806,6 +2078,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"ok": True})
             if u.path == "/api/rename":
                 src = self.doc_path({"name": q.get("from", [""])})
+                check_new_name(q.get("to", [""])[0])
                 dst = self.doc_path({"name": q.get("to", [""])})
                 if os.path.exists(dst):
                     return self.send_json({"error": "A document with that name already exists"}, 409)
@@ -1918,6 +2191,16 @@ def main():
     restore_sim_runs()
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     threading.Thread(target=link_loop, daemon=True).start()
+    if PORT == 8765 and not os.environ.get("GROMA_DEV") and not os.path.exists(os.path.join(ROOT, ".git")):
+        # an installed copy: double-clicking a .groma file opens GromaCAD (once per install folder; a development
+        # checkout never registers itself)
+        def _assoc():
+            try:
+                import fileassoc
+                fileassoc.ensure(ROOT)
+            except Exception:
+                traceback.print_exc()
+        threading.Thread(target=_assoc, daemon=True).start()
     if PORT == 8765 and not os.environ.get("GROMA_DEV"):
         threading.Thread(target=update_loop, daemon=True).start()
     try:
