@@ -11,8 +11,9 @@ The traces come from scripts/trace_runtime.py runs of the engine and the tests o
     lib2to3/, __pycache__ and site-packages
   - from site-packages: numpy and freecad whole, scipy whole when a trace loaded it, and any other traced file
   - every traced file under the FreeCAD folder (Python modules, FreeCAD's lib/*.so modules, dylibs)
-  - whole Mod/<name> folders for FreeCAD modules that were loaded (they hold data files, e.g. Material cards,
-    that a trace of loaded code doesn't see), and Ext/
+  - whole Mod/<name> folders for the FreeCAD modules the engine uses (Part, Material, Mesh, MeshPart, Import:
+    they hold data files, e.g. Material cards, that a trace of loaded code doesn't see); for other loaded modules
+    (Fem) only the traced files and their Init.py; Ext/ and ssl/
   - with --sim-tools: bin/ccx and bin/gmsh (structural simulation); otherwise a TODO note
   - the closure of every kept Mach-O file through `otool -L` (@rpath, @loader_path, @executable_path),
     repeated until nothing new turns up
@@ -61,8 +62,8 @@ class Runtime:
         if rel is None or rel in self.kept:
             return
         s = os.path.join(self.src, rel)
-        if not os.path.lexists(s):
-            return
+        if not os.path.lexists(s) or (os.path.isdir(s) and not os.path.islink(s)):
+            return                       # a real folder is not an entry of its own: its files are
         self.kept.add(rel)
         d = os.path.join(self.out, rel)
         os.makedirs(os.path.dirname(d), exist_ok=True)
@@ -73,8 +74,6 @@ class Runtime:
             t = os.path.normpath(target if os.path.isabs(target) else os.path.join(os.path.dirname(s), target))
             if t.startswith(self.src + os.sep):
                 self.keep(os.path.relpath(t, self.src))     # the target may itself be a link: followed in turn
-            return
-        if os.path.isdir(s):
             return
         shutil.copy2(s, d)
         if is_macho(s):
@@ -174,7 +173,13 @@ def main():
     for n in os.listdir(os.path.join(src, "bin")):         # python3 / python3.X links to it, if any
         if n.startswith("python") and os.path.islink(os.path.join(src, "bin", n)):
             rt.keep("bin/" + n)
-    pylib = sorted(n for n in os.listdir(os.path.join(src, "lib")) if re.fullmatch(r"python3\.\d+", n))
+    # the Python library folder: the real lib/python3.X folder; other names for it (FreeCAD.app has a
+    # lib/python3.1 symlink to lib/python3.11) are kept as links only, never copied twice
+    libdir = os.path.join(src, "lib")
+    names = [n for n in os.listdir(libdir) if re.fullmatch(r"python3\.\d+", n)]
+    pylib = sorted(n for n in names if not os.path.islink(os.path.join(libdir, n)))
+    for n in sorted(set(names) - set(pylib)):
+        rt.keep("lib/" + n)
     for v in pylib:
         rt.keep_tree("lib/" + v, skip=STDLIB_SKIP)
         sp = "lib/%s/site-packages" % v
@@ -186,9 +191,15 @@ def main():
             for extra in os.listdir(os.path.join(src, sp)) if os.path.isdir(os.path.join(src, sp)) else []:
                 if extra.startswith(pkg + ".libs") or (extra.startswith(pkg + "-") and extra.endswith(".dist-info")):
                     rt.keep_tree("%s/%s" % (sp, extra))
-    mods = set(BASE_MODS) | {r.split("/")[1] for r in rels if r.startswith("Mod/") and r.count("/") >= 2}
-    for m in sorted(mods):
+    # FreeCAD modules the engine uses are kept whole (data files such as Material cards); other modules that
+    # were loaded (Fem, through femtools) keep only their traced files plus the Init.py FreeCAD runs at start
+    traced_mods = {r.split("/")[1] for r in rels if r.startswith("Mod/") and r.count("/") >= 2}
+    for m in BASE_MODS:
         rt.keep_tree("Mod/" + m)
+    for m in sorted(traced_mods - set(BASE_MODS)):
+        for init in ("Init.py", "__init__.py"):
+            rt.keep("Mod/%s/%s" % (m, init))
+    mods = sorted(set(BASE_MODS) | traced_mods)
     rt.keep_tree("Ext")
     rt.keep_tree("ssl")              # CA certificates for HTTPS (updates, importing a model from a link)
     for r in sorted(rels):
@@ -214,7 +225,7 @@ def main():
     if a.list:
         with open(a.list, "w") as f:
             f.write("\n".join(files) + "\n")
-    print(json.dumps({"files": len(files), "macho": len(rt.macho), "mods": sorted(mods),
+    print(json.dumps({"files": len(files), "macho": len(rt.macho), "mods": mods,
                       "scipy": any(f.startswith("lib/python") and "/site-packages/scipy/" in f for f in files),
                       "size_mb": round(size / 2 ** 20, 1), "codesign_failures": bad[:50], "notes": notes}, indent=1))
     if bad and a.strict:

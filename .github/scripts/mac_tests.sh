@@ -3,7 +3,8 @@
 # tests that work without a browser against it, stop it. Results go to <out>/tests.txt; the browser tests
 # (Playwright + Chrome) are not run here.
 #   PY=<FreeCAD python> FC=<FreeCAD folder> PORT=<port> TRACE=0|1 sh .github/scripts/mac_tests.sh <out dir>
-# Exits 1 only when the engine doesn't start; test failures are recorded, not fatal.
+# Exits 1 when the engine doesn't start or a test fails, except math_smoke (written for the mock engine, it
+# stops at build_blade on the real one): a file missing from a trimmed runtime fails the step.
 set -u
 OUTD=$1
 mkdir -p "$OUTD"
@@ -20,9 +21,10 @@ for i in $(seq 120); do curl -sf "${GROMA_URL}api/status" && up=1 && break; slee
 echo; echo "engine up: $up"
 if [ $up != 1 ]; then cat "$OUTD/engine.log"; kill -KILL $ENG 2>/dev/null; exit 1; fi
 
+BAD=0
 run() {
   echo "=== $*" >> "$T"; s=$(date +%s)
-  if "$@" >> "$T" 2>&1; then r=PASS; else r=FAIL; fi
+  if "$@" >> "$T" 2>&1; then r=PASS; else r=FAIL; case "$*" in *math_smoke*) ;; *) BAD=$((BAD + 1)) ;; esac; fi
   echo "=== $r ($(( $(date +%s) - s ))s): $*" | tee -a "$T"
 }
 kernel() {   # a test that imports FreeCAD itself (no server); traced too when TRACE=1
@@ -44,4 +46,7 @@ kill -TERM $ENG
 for i in $(seq 40); do kill -0 $ENG 2>/dev/null || break; sleep 0.5; done
 kill -0 $ENG 2>/dev/null && { echo "engine still running after TERM"; kill -KILL $ENG; }
 [ "$TRACE" = 1 ] && ls -l "$OUTD"/trace-*.json
-exit 0
+grep -n "Traceback\|Error" "$OUTD/engine.log" | head -20 > "$OUTD/engine-errors.txt"
+[ -s "$OUTD/engine-errors.txt" ] && { echo "engine.log mentions errors:"; cat "$OUTD/engine-errors.txt"; }
+echo "unexpected test failures: $BAD"
+[ $BAD = 0 ]

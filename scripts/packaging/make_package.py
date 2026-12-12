@@ -22,7 +22,7 @@ import argparse, hashlib, io, json, os, subprocess, sys, tarfile, time, zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 HERE = os.path.dirname(os.path.abspath(__file__))
-SKIP_TOP = {"tests", "documents", "_to_delete", "exports", "sim-results", "freecad"}
+SKIP_TOP = {"tests", "documents", "_to_delete", "exports", "sim-results", "freecad", ".github"}   # .github: CI only
 SKIP_FILES = {".gitignore", ".gitattributes", "Strata.vbs"}
 
 

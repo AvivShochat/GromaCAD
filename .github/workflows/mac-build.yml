@@ -1,7 +1,10 @@
 # Build and check the macOS packages: trace the engine on the full FreeCAD, trim FreeCAD to what it loaded,
 # prove the trimmed copy by rerunning the tests on it, package it, and install the package offline.
-# No release is created. macOS minutes on a private repo count 10x: started by hand only (a pushed
-# mac-build-<n> tag, or workflow_dispatch once this file is on the default branch).
+# No release is created here. macOS minutes on a private repo count 10x: started by hand only (a pushed tag, or
+# workflow_dispatch once this file is on the default branch).
+#   tag mac-build-<n>         a check; the build is named mac-ci-<run number>
+#   tag mac-release-<build>   the same, built as <build> (e.g. mac-release-v0.27 -> --build v0.27); the runtime and
+#                             package files are kept as artifacts for 30 days, to upload to the release from a PC
 name: mac-build
 
 on:
@@ -11,7 +14,7 @@ on:
         description: FreeCAD release tag
         default: "1.1.4"
   push:
-    tags: ["mac-build-*"]
+    tags: ["mac-build-*", "mac-release-*"]
 
 permissions:
   contents: read
@@ -48,6 +51,11 @@ jobs:
           echo "_out/" >> .git/info/exclude      # make_package.py packs untracked files: keep CI output out
           echo "FCR=$RUNNER_TEMP/fc/Resources" >> "$GITHUB_ENV"
           echo "RT=$RUNNER_TEMP/rt" >> "$GITHUB_ENV"
+          case "$GITHUB_REF_NAME" in
+            mac-release-?*) build=${GITHUB_REF_NAME#mac-release-} ;;
+            *) build=mac-ci-${{ github.run_number }} ;;
+          esac
+          echo "BUILD=$build" >> "$GITHUB_ENV"; echo "Build: $build"
 
       - name: Download, verify and copy FreeCAD
         run: |
@@ -89,8 +97,25 @@ jobs:
       - name: Package
         if: ${{ !cancelled() && steps.rt.outcome == 'success' }}
         run: |
+          known=
+          case "$GITHUB_REF_NAME" in mac-release-?*)
+            # the other platforms' runtime ids, from the release's current app zip (public releases repo), so the
+            # package's version.json lists them too
+            url="https://github.com/AvivShochat/GromaCAD-releases/releases/download/$BUILD/GromaCAD-app-$BUILD.zip"
+            if curl -fsSL --retry 3 -o "$RUNNER_TEMP/prev-app.zip" "$url"; then
+              known=$(python3 - "$RUNNER_TEMP/prev-app.zip" ${{ matrix.plat }} <<'EOF2'
+          import json, sys, zipfile
+          rts = json.loads(zipfile.ZipFile(sys.argv[1]).read("version.json")).get("runtimes") or {}
+          print(" ".join("--known-runtime %s=%s" % kv for kv in sorted(rts.items()) if kv[0] != sys.argv[2]))
+          EOF2
+              )
+            else
+              echo "no app zip at $url: version.json lists this platform's runtime only"
+            fi ;;
+          esac
+          echo "known runtimes: ${known:-none}"
           python3 scripts/packaging/make_package.py "$RUNNER_TEMP/pkg" --platform ${{ matrix.plat }} --runtime "$RT" \
-            --build "mac-ci-${{ github.run_number }}" | tee "$OUT/release.json"
+            --build "$BUILD" $known | tee "$OUT/release.json"
           ls -l "$RUNNER_TEMP/pkg" | tee -a "$OUT/sizes.txt"
 
       - name: Install offline and start the installed engine
@@ -131,11 +156,23 @@ jobs:
           path: _out/
           retention-days: 7
 
-      # the whole package holds the runtime too; the runtime tar.gz alone is not uploaded (artifact storage)
+      # a check uploads the whole package only (it holds the runtime too); a release build also keeps the runtime
+      # archive, the app zip and release.json, which go to the GitHub release
       - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() && steps.rt.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.rt.outcome == 'success' && !startsWith(github.ref_name, 'mac-release-') }}
         with:
           name: mac-package-${{ matrix.plat }}
           path: ${{ runner.temp }}/pkg/GromaCAD-*-${{ matrix.plat }}.tar.gz
           compression-level: 0
           retention-days: 7
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.rt.outcome == 'success' && startsWith(github.ref_name, 'mac-release-') }}
+        with:
+          name: mac-release-${{ matrix.plat }}
+          path: |
+            ${{ runner.temp }}/pkg/GromaCAD-*.tar.gz
+            ${{ runner.temp }}/pkg/GromaCAD-app-*.zip
+            ${{ runner.temp }}/pkg/release.json
+          compression-level: 0
+          retention-days: 30
