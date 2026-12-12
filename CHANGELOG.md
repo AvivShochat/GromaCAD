@@ -22,7 +22,8 @@
   every 6 hours). When one is out, an **Update … available** button appears in the top bar; **Install and restart**
   saves your document, installs the update and restarts the engine, and the window reloads. Updates work the same
   on Windows, Linux and macOS (engine/updater.py): only full releases count (never pre-releases), the FreeCAD part
-  is downloaded only when it changed, and a failed update puts the previous version back. Release packages are
+  is downloaded only when it changed, and a failed update puts the previous version back. Releases are published
+  to the public AvivShochat/GromaCAD-releases repo (installers only, no source code), so installs need no access key. Release packages are
   built per platform (`make_package.py --platform windows-x64|linux-x64|macos-arm64|macos-x64`); the program
   files are one download shared by every platform.
 

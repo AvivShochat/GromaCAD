@@ -5,7 +5,8 @@ Release feed (update.json in the package root):
                              never reach installed copies), the same rule as scripts/update.ps1.
     {"folder": "<path>"}     a folder holding release.json and the files make_package.py writes.
 version.json (package root) says what is installed: {"build", "runtime" | "runtimes": {platform: id}, ...}.
-A read-only GitHub token for a private repo: <config dir>/update-token.txt (hostos.config_dir()).
+Releases live in a public repo (AvivShochat/GromaCAD-releases), so no key is needed. Optional: a read-only GitHub
+token in <config dir>/update-token.txt (hostos.config_dir()) for a private release repo.
 
 Release files:
     GromaCAD-app-<build>.zip                 program files, the same for every platform
@@ -151,7 +152,7 @@ class Feed:
                 rel = json.load(r)
         except urllib.error.HTTPError as e:
             if e.code == 404:
-                raise UpdateError("no release found at %s (a private repo needs update-token.txt)" % self.repo)
+                raise UpdateError("no release found at %s yet" % self.repo)
             raise UpdateError("release check failed: HTTP %s" % e.code)
         except (urllib.error.URLError, OSError) as e:
             raise UpdateError("release check failed: %s" % getattr(e, "reason", e))

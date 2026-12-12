@@ -144,10 +144,15 @@ def read(root, *p):
 # ---------------------------------------------------------------- tests
 os.makedirs(os.environ["XDG_CONFIG_HOME"] + "/gromacad", exist_ok=True)
 os.makedirs(os.path.join(os.environ["APPDATA"], "GromaCAD"), exist_ok=True)
-open(os.path.join(hostos.config_dir(), "update-token.txt"), "w").write("tok123\n")
 
 root = make_install("v1", "fc-a")
 release("v1", {"GromaCAD-app-v1.zip": app_zip("v1", "fc-a", "old engine"), runtime_name("fc-a"): runtime_archive("fc-a")})
+# public releases repo: no key needed, and none is sent
+SEEN.clear()
+st = updater.check(root)
+check("public release found without a key", st.get("latest") == "v1" and "error" not in st, st)
+check("no key sent without update-token.txt", SEEN and all(auth is None for _, _, auth in SEEN), SEEN)
+open(os.path.join(hostos.config_dir(), "update-token.txt"), "w").write("tok123\n")
 release("v2", {"GromaCAD-app-v2.zip": app_zip("v2", "fc-a", "engine v2")})
 release("v3-beta", {"GromaCAD-app-v3-beta.zip": app_zip("v3-beta", "fc-z", "beta")}, prerelease=True)
 
@@ -228,7 +233,7 @@ os.makedirs(os.path.join(dev, ".git"))
 check("dev checkout skipped", updater.apply(dev)["updated"] is False and read(dev, "engine", "server.py") == "old engine")
 check("dev checkout: check says why", updater.check(dev).get("disabled") == "development checkout")
 
-# no token: a private repo answers 404 -> a clear message
+# no release (or a private repo without a key) answers 404 -> a clear message
 os.remove(os.path.join(hostos.config_dir(), "update-token.txt"))
 RELEASES.clear()
 st = updater.check(root)

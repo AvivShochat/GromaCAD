@@ -8,11 +8,11 @@
 # `gromacad` command in ~/.local/bin and, on Linux, an app-menu entry, then starts GromaCAD. After this,
 # GromaCAD updates itself (engine/updater.py). An existing install keeps its documents, exports and settings.
 #
-# Environment: GROMA_REPO (default AvivShochat/GromaCAD), GROMA_TOKEN (read-only GitHub key for a private
-# repo; saved for updates), GROMA_DEST (install folder), GROMA_NO_LAUNCH=1 (don't start it).
+# Environment: GROMA_REPO (default AvivShochat/GromaCAD-releases, public: releases only), GROMA_TOKEN (only for a private
+# release repo; saved for updates), GROMA_DEST (install folder), GROMA_NO_LAUNCH=1 (don't start it).
 set -eu
 
-REPO=${GROMA_REPO:-AvivShochat/GromaCAD}
+REPO=${GROMA_REPO:-AvivShochat/GromaCAD-releases}
 API=${GROMA_UPDATE_API:-https://api.github.com}
 say() { printf '  %s\n' "$*"; }
 die() { printf '  GromaCAD setup failed: %s\n' "$*" >&2; exit 1; }
@@ -49,16 +49,7 @@ else
   auth=
   [ -s "$TOKFILE" ] && auth="Authorization: Bearer $(cat "$TOKFILE")"
   get_release() { curl -fsSL -H "Accept: application/vnd.github+json" ${auth:+-H "$auth"} "$API/repos/$REPO/releases/latest" -o "$tmp/release.json"; }
-  if ! get_release; then
-    # a private repo answers 404 without a key: ask for one (works under curl | sh through the terminal)
-    ( : < /dev/tty ) 2>/dev/null || die "can't read the release page of $REPO (set GROMA_TOKEN for a private repo)"
-    printf '  This release page needs your GitHub access key (paste it, then Enter): ' > /dev/tty
-    read -r key < /dev/tty
-    [ -n "$key" ] || die "no access key"
-    mkdir -p "$CFG"; printf '%s\n' "$key" > "$TOKFILE"; chmod 600 "$TOKFILE"
-    auth="Authorization: Bearer $key"
-    get_release || die "can't read the release page of $REPO"
-  fi
+  get_release || die "can't read the newest release of $REPO (no release yet, or no internet connection)"
   # the asset API url that comes just before the whole-package name for this platform
   url=$(tr ',{}' '\n\n\n' < "$tmp/release.json" | awk -v plat="-$PLAT.tar.gz\"" '
         /"url": *"[^"]*\/releases\/assets\// { u = $0; sub(/.*"url": *"/, "", u); sub(/".*/, "", u) }
