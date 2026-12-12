@@ -83,12 +83,9 @@ fi
 # ---- the window: a Chrome-family browser in app mode, with its own profile so it behaves like its own app
 browser=
 if [ "$OS" = Darwin ]; then
-  for b in "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
-           "/Applications/Chromium.app/Contents/MacOS/Chromium" \
-           "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge" \
-           "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"; do   # MAC
-    [ -x "$b" ] && { browser=$b; break; }
-  done
+  # MAC: the same browser list the engine uses (hostos.find_browser); none found -> `open` below
+  browser=$("$PY" -c "import sys; sys.path.insert(0, sys.argv[1]); import hostos; print(hostos.find_browser() or '')" \
+            "$ROOT/engine" 2>/dev/null) || browser=
 else
   for b in google-chrome google-chrome-stable chromium chromium-browser microsoft-edge microsoft-edge-stable brave-browser; do
     if command -v "$b" >/dev/null 2>&1; then browser=$(command -v "$b"); break; fi
