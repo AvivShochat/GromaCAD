@@ -15,6 +15,7 @@ import { loadSlicers, startInsert, startTransform } from './actions.js';
 import { clearFlow } from './flowviz.js';
 import { addImportFile, libraryResult, loadStandards, previewId, runLibraryAction } from './library.js';
 import { runCheck } from './checks.js';
+import { startUpdateChecks } from './updates.js';
 import { exitSection, sectionDialog, sectionFromSpec, sectionOf, startSection, syncSection } from './section.js';
 import { adoptSimJobs, setSimView, loadSimCatalog, newSimTab, refreshSimViewport, simAction, simHover } from './simulation.js';
 import { activeMateDialog, assemblyHandlers, bakePlacements, connectorFromHit, drawConnectors, flatInstances, nodeOf, solveAssembly, startMate, startRelation, studioPoseMats } from './assembly.js';
@@ -879,6 +880,7 @@ async function boot() {
     app.engine = st.engine; app.engineVersion = st.version;
   } catch { app.engine = 'down'; }
   setEnginePill();
+  startUpdateChecks();
 
   let docs = [];
   try { docs = await api('/api/docs'); } catch { /* ignore */ }

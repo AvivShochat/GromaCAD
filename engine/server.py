@@ -8,6 +8,9 @@ Serves the UI and a small JSON API on http://127.0.0.1:8765
   POST /api/doc?name=X  (body=doc)  -> save
   POST /api/export   {"features": [...], "part": id, "format": "step"|"stl"} -> file
   GET  /api/status                  -> {"engine": "freecad"|"mock", "version": ...}
+  GET  /api/update/status           -> {"current", "latest", "available", "pending_restart", ...}
+  POST /api/update/check            -> the same, after asking the release page now
+  POST /api/update/apply            -> install the newest release and restart the engine
 
 AI agents (see /llms.txt and docs/AGENT_API.md):
   GET  /api/agent/tools             -> tool list with JSON schemas
@@ -405,6 +408,54 @@ BOOT_ID = "%x" % int(time.time() * 1000)   # changes when the engine restarts: o
 
 
 # ---------------------------------------------------------------- developer engine (testing without touching the user's window)
+# ---------------------------------------------------------------- updates (engine/updater.py)
+UPDATE_EVERY = 6 * 3600            # an installed copy checks the release page at start and then every 6 hours
+UPDATE = {"checked": 0, "status": None, "applying": False}
+
+
+def update_status(refresh=False):
+    """What the window shows: {'current', 'latest', 'available', 'pending_restart', 'disabled'?, 'error'?}."""
+    import updater
+    if refresh or UPDATE["status"] is None:
+        st = updater.check(ROOT)
+        UPDATE.update(checked=time.time(), status=st)
+    st = dict(UPDATE["status"], applying=UPDATE["applying"], checked=UPDATE["checked"])
+    st["pending_restart"] = os.path.exists(os.path.join(ROOT, "freecad.new", ".complete"))
+    return st
+
+
+def update_loop():
+    import updater
+    if updater.updatable(ROOT):
+        UPDATE["status"] = updater.check(ROOT)          # says why updates are off; no network
+        return
+    time.sleep(20)                                      # let the window load first
+    while True:
+        try:
+            update_status(refresh=True)
+        except Exception as e:                          # offline etc.: try again next round
+            UPDATE["status"] = {"available": False, "error": str(e)}
+        time.sleep(UPDATE_EVERY)
+
+
+def update_apply():
+    """Install the newest release: a detached updater waits for this engine to stop, updates the program
+    files, and starts the engine again. The window reconnects by itself."""
+    import updater
+    why = updater.updatable(ROOT)
+    if why:
+        return {"error": "Updates are off here (%s)" % why}
+    import subprocess
+    log = open(os.path.join(ROOT, "update.log"), "a")
+    env = dict(os.environ, GROMA_MOCK="1") if MOCK else None     # the restarted engine keeps the same mode
+    subprocess.Popen([sys.executable, os.path.join(ROOT, "engine", "updater.py"), "--root", ROOT, "apply",
+                      "--wait-port", str(PORT), "--restart"], cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT,
+                     stdin=subprocess.DEVNULL, close_fds=True, **hostos.detached())
+    UPDATE["applying"] = True
+    threading.Timer(0.5, lambda: os._exit(0)).start()
+    return {"ok": True}
+
+
 def dev_allowed():
     """Test engines can be started over HTTP only when the Groma folder holds a .groma-dev file (or this is one)."""
     return bool(os.environ.get("GROMA_DEV")) or any(os.path.exists(os.path.join(ROOT, n)) for n in (".groma-dev", ".strata-dev"))
@@ -1047,6 +1098,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"engine": ENGINE_NAME, "version": ENGINE_VERSION})
             if u.path == "/api/ping":
                 return self.send_json({"ok": True})
+            if u.path == "/api/update/status":
+                return self.send_json(update_status())
             if u.path == "/api/ui/poll":
                 return self.ui_poll(q)
             if u.path == "/api/sim/catalog":
@@ -1187,6 +1240,10 @@ class Handler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         q = parse_qs(u.query)
         try:
+            if u.path == "/api/update/check":
+                return self.send_json(update_status(refresh=True))
+            if u.path == "/api/update/apply":
+                return self.send_json(update_apply())
             if u.path == "/api/import/upload":
                 n = int(self.headers.get("Content-Length", 0))
                 name = (q.get("name") or ["model.stl"])[0]
@@ -1461,6 +1518,8 @@ def main():
     print("Groma engine (%s %s) on http://127.0.0.1:%d" % (ENGINE_NAME, ENGINE_VERSION, PORT), flush=True)
     restore_sim_runs()
     threading.Thread(target=srv.serve_forever, daemon=True).start()
+    if PORT == 8765 and not os.environ.get("GROMA_DEV"):
+        threading.Thread(target=update_loop, daemon=True).start()
     try:
         while True:
             time.sleep(2)

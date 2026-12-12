@@ -47,6 +47,9 @@ input, select { font: inherit; color: var(--text); }
 .engine-pill { font-size: 11px; padding: 2px 8px; border-radius: 10px; background: var(--bg-chrome); color: var(--text-dim); border: 1px solid var(--border-soft); }
 .engine-pill.ok { color: #2d7a36; background: #eaf6ec; border-color: #cfe9d3; }
 .engine-pill.mock { color: #8a5a00; background: #fdf3e0; border-color: #f3dcb0; }
+.update-pill { font-size: 11px; padding: 2px 8px; border-radius: 10px; cursor: pointer; color: #1a56b8; background: #e8f0fd; border: 1px solid #c7d9f7; margin-right: 6px; }
+.update-pill:hover:not(:disabled) { background: #d9e6fb; }
+.update-pill:disabled { cursor: default; opacity: .85; }
 .engine-pill.down { color: var(--error); background: var(--error-soft); border-color: #f2c4c1; }
 
 .icon-btn { width: 30px; height: 30px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid transparent; border-radius: 3px; background: transparent; cursor: pointer; padding: 0; }

@@ -1,6 +1,18 @@
 # Changelog
 
 ## Unreleased
+- **Runs on Linux.** The engine now starts and works on Linux (tested on Ubuntu 24.04 with the FreeCAD 1.1.4
+  AppImage): sketches, extrude, fillet, design checks and STL / STEP export, with the window in Chrome's app mode.
+  Everything that differs between Windows, Linux and macOS (settings folders, opening a folder, stopping a process
+  on a port, background processes, finding FreeCAD and the browser) is in one place, engine/hostos.py; Windows
+  behaves as before. Simulation with OpenFOAM still needs Windows + WSL for now.
+
+- **Update notice in the window.** An installed copy also checks for a newer version while it runs (at start and
+  every 6 hours). When one is out, an **Update … available** button appears in the top bar; **Install and restart**
+  saves your document, installs the update and restarts the engine, and the window reloads. Updates work the same
+  on Windows, Linux and macOS (engine/updater.py): only full releases count (never pre-releases), the FreeCAD part
+  is downloaded only when it changed, and a failed update puts the previous version back.
+
 - **Set up OpenFOAM in one click.** When OpenFOAM is missing, the Flow settings of a Simulation tab show a
   **Set up OpenFOAM** button instead of only a warning. It installs OpenFOAM from openfoam.com inside WSL (about
   400 MB, 5 to 15 minutes) and shows its progress; you can keep working meanwhile. On a PC without WSL it first

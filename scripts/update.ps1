@@ -11,6 +11,20 @@ $log = Join-Path $Root 'update.log'
 function Log($m) { try { Add-Content -Path $log -Value ("{0:u} {1}" -f (Get-Date), $m) -Encoding UTF8 } catch {} }
 
 if (Test-Path (Join-Path $Root '.git')) { exit 0 }
+# A FreeCAD runtime that engine\updater.py downloaded while the engine was running from the old one: swap it in
+# now, before anything runs from it. If that fails the old runtime stays and the next start tries again.
+$staged = Join-Path $Root 'freecad.new'
+if (Test-Path (Join-Path $staged '.complete')) {
+  try {
+    $rtNow = Join-Path $Root 'freecad'; $old = Join-Path $Root 'freecad.old'
+    if (Test-Path $old) { Remove-Item $old -Recurse -Force }
+    if (Test-Path $rtNow) { Rename-Item $rtNow 'freecad.old' }
+    try { Rename-Item $staged 'freecad' } catch { if (Test-Path $old) { Rename-Item $old 'freecad' }; throw }
+    Remove-Item (Join-Path $rtNow '.complete') -Force
+    Remove-Item $old -Recurse -Force -ErrorAction SilentlyContinue
+    Log 'FreeCAD runtime replaced'
+  } catch { Log "runtime swap failed: $($_.Exception.Message)" }
+}
 $cfgFile = Join-Path $Root 'update.json'
 if (-not (Test-Path $cfgFile)) { exit 0 }
 try {
