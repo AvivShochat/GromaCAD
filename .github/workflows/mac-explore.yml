@@ -1,5 +1,6 @@
 # Exploratory, run by hand only: learn the macOS FreeCAD layout and which files the GromaCAD engine loads.
-# macOS minutes on a private repo count 10x, so: workflow_dispatch only, short timeout, small artifacts.
+# macOS minutes on a private repo count 10x, so: started by hand only (workflow_dispatch once this file is on the
+# default branch; until then by pushing a tag named mac-explore-<n>), short timeout, small artifacts.
 name: mac-explore
 
 on:
@@ -8,6 +9,8 @@ on:
       fc_version:
         description: FreeCAD release tag
         default: "1.1.4"
+  push:
+    tags: ["mac-explore-*"]
 
 permissions:
   contents: read
@@ -27,7 +30,7 @@ jobs:
     env:
       OUT: ${{ github.workspace }}/_out
       GH_TOKEN: ${{ github.token }}
-      FC_VERSION: ${{ inputs.fc_version }}
+      FC_VERSION: ${{ inputs.fc_version || '1.1.4' }}
     steps:
       - uses: actions/checkout@v4
 
