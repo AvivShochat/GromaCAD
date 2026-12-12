@@ -4,9 +4,9 @@
 - **macOS pieces (not yet tested on a Mac).** The Linux/macOS installer (`scripts/packaging/install.sh`) now also
   adds **GromaCAD** to `~/Applications` on a Mac, so it opens from Launchpad, Spotlight or the Dock. That is a
   small app wrapper with the GromaCAD icon that starts the installed launcher. It clears the download quarantine
-  mark and needs no admin rights. On a Mac the launcher (`scripts/gromacad`) finds Chrome, Chromium, Edge or Brave
+  mark and needs no admin rights. On a Mac the launcher (`scripts/gromacad`) finds Chrome, Chromium, Edge or Brave (in /Applications or ~/Applications)
   the same way the engine does, and otherwise opens the default browser. The Mac icon (`ui/groma.icns`) is made
-  from `ui/groma.png` by `scripts/packaging/make_icns.py`, which runs on any OS.
+  from the 16–256 px images in `ui/groma.ico` by `scripts/packaging/make_icns.py`, which runs on any OS.
 
 - **Runs on Linux.** The engine now starts and works on Linux (tested on Ubuntu 24.04 with the FreeCAD 1.1.4
   AppImage): sketches, extrude, fillet, design checks and STL / STEP export, with the window in Chrome's app mode.

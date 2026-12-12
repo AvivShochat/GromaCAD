@@ -189,10 +189,9 @@ def find_browser():
                  os.path.join(e("ProgramFiles", r"C:\Program Files"), r"Microsoft\Edge\Application\msedge.exe")]
         return next((c for c in cands if os.path.isfile(c)), None)
     if MAC:
-        cands = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-                 "/Applications/Chromium.app/Contents/MacOS/Chromium",
-                 "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
-                 "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"]
+        apps = ["Google Chrome.app/Contents/MacOS/Google Chrome", "Chromium.app/Contents/MacOS/Chromium",
+                "Microsoft Edge.app/Contents/MacOS/Microsoft Edge", "Brave Browser.app/Contents/MacOS/Brave Browser"]
+        cands = [os.path.join(base, a) for base in ("/Applications", os.path.join(_home(), "Applications")) for a in apps]
         return next((c for c in cands if os.path.isfile(c)), None)
     for n in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge",
               "microsoft-edge-stable", "brave-browser"):
