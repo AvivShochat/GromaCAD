@@ -25,6 +25,7 @@
     path you gave them; otherwise you choose the file in the system's file dialog.
   - Document names can't start with "_" any more (new documents and renames say why); GromaCAD keeps those names for
     its own files in the documents folder.
+  - Menus taller than the window (the Document menu on a short window) scroll instead of running off the screen.
 
 - **Runs on Linux.** The engine starts and works on Linux (tested on Ubuntu 24.04, GNOME on X11, with FreeCAD 1.1.4):
   sketches, extrude, revolve, fillet, chamfer, shell, patterns, mirror, boolean, loft, sweep, design checks,
