@@ -147,8 +147,10 @@ def freecad_python_in(folder):
 
 
 def freecad_dirs():
-    """Candidate FreeCAD install folders, best first (FREECAD_DIR, then standard places)."""
-    out = []
+    """Candidate FreeCAD install folders, best first: the trimmed copy a GromaCAD package carries (<root>/freecad,
+    as Groma.vbs prefers it too), FREECAD_DIR, then standard places."""
+    root = os.environ.get("GROMA_ROOT") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    out = [os.path.join(root, "freecad")]
     if os.environ.get("FREECAD_DIR"):
         out.append(os.environ["FREECAD_DIR"])
     if WINDOWS:
@@ -156,7 +158,8 @@ def freecad_dirs():
             for v in ("FreeCAD 26.3", "FreeCAD 1.1", "FreeCAD 1.0"):
                 out.append(os.path.join(base, v))
     elif MAC:
-        out += ["/Applications/FreeCAD.app/Contents/Resources"]
+        # MAC: the macOS thread owns these paths (FreeCAD.app layout, trimmed runtime)
+        out += ["/Applications/FreeCAD.app/Contents/Resources", os.path.join(_home(), "Applications", "FreeCAD.app", "Contents", "Resources")]
     else:
         # an AppImage unpacked with --appimage-extract into ~/Applications/freecad-<version>/squashfs-root
         apps = os.path.join(_home(), "Applications")
