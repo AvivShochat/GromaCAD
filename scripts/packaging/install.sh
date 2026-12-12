@@ -1,0 +1,123 @@
+#!/bin/sh
+# GromaCAD installer for Linux and macOS (install.ps1 does the same on Windows). No admin rights needed.
+#
+#   From an unpacked package folder:  sh install.sh
+#   Online, one line:                 curl -fsSL <url of this file> | sh
+#
+# Installs into ~/.local/share/gromacad (Linux) or ~/Library/Application Support/GromaCAD (macOS), adds a
+# `gromacad` command in ~/.local/bin and, on Linux, an app-menu entry, then starts GromaCAD. After this,
+# GromaCAD updates itself (engine/updater.py). An existing install keeps its documents, exports and settings.
+#
+# Environment: GROMA_REPO (default AvivShochat/GromaCAD), GROMA_TOKEN (read-only GitHub key for a private
+# repo; saved for updates), GROMA_DEST (install folder), GROMA_NO_LAUNCH=1 (don't start it).
+set -eu
+
+REPO=${GROMA_REPO:-AvivShochat/GromaCAD}
+API=${GROMA_UPDATE_API:-https://api.github.com}
+say() { printf '  %s\n' "$*"; }
+die() { printf '  GromaCAD setup failed: %s\n' "$*" >&2; exit 1; }
+printf '\nGromaCAD setup\n'
+
+case "$(uname -s)" in
+  Linux) os=linux
+         DEST=${GROMA_DEST:-${XDG_DATA_HOME:-$HOME/.local/share}/gromacad}
+         CFG=${XDG_CONFIG_HOME:-$HOME/.config}/gromacad ;;
+  Darwin) os=macos                                                       # MAC: the macOS thread owns this
+         DEST=${GROMA_DEST:-$HOME/Library/Application Support/GromaCAD}
+         CFG="$HOME/Library/Application Support/GromaCAD" ;;
+  *) die "this installer is for Linux and macOS; on Windows use install.ps1" ;;
+esac
+case "$(uname -m)" in
+  x86_64|amd64) arch=x64 ;;
+  arm64|aarch64) arch=arm64 ;;
+  *) die "unsupported processor $(uname -m)" ;;
+esac
+PLAT=$os-$arch
+TOKFILE="$CFG/update-token.txt"
+[ -n "${GROMA_TOKEN:-}" ] && { mkdir -p "$CFG"; printf '%s\n' "$GROMA_TOKEN" > "$TOKFILE"; chmod 600 "$TOKFILE"; }
+
+# ---- the package: this folder, or the newest release for this platform
+here=
+[ -f "$0" ] && here=$(cd "$(dirname "$0")" && pwd)      # not when piped into sh
+src=
+if [ -n "$here" ] && [ -f "$here/engine/server.py" ] && [ -d "$here/freecad" ]; then
+  src=$here
+else
+  command -v curl >/dev/null 2>&1 || die "curl is needed to download GromaCAD"
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/groma-install.XXXXXX")
+  trap 'rm -rf "$tmp"' EXIT
+  auth=
+  [ -s "$TOKFILE" ] && auth="Authorization: Bearer $(cat "$TOKFILE")"
+  get_release() { curl -fsSL -H "Accept: application/vnd.github+json" ${auth:+-H "$auth"} "$API/repos/$REPO/releases/latest" -o "$tmp/release.json"; }
+  if ! get_release; then
+    # a private repo answers 404 without a key: ask for one (works under curl | sh through the terminal)
+    ( : < /dev/tty ) 2>/dev/null || die "can't read the release page of $REPO (set GROMA_TOKEN for a private repo)"
+    printf '  This release page needs your GitHub access key (paste it, then Enter): ' > /dev/tty
+    read -r key < /dev/tty
+    [ -n "$key" ] || die "no access key"
+    mkdir -p "$CFG"; printf '%s\n' "$key" > "$TOKFILE"; chmod 600 "$TOKFILE"
+    auth="Authorization: Bearer $key"
+    get_release || die "can't read the release page of $REPO"
+  fi
+  # the asset API url that comes just before the whole-package name for this platform
+  url=$(tr ',{}' '\n\n\n' < "$tmp/release.json" | awk -v plat="-$PLAT.tar.gz\"" '
+        /"url": *"[^"]*\/releases\/assets\// { u = $0; sub(/.*"url": *"/, "", u); sub(/".*/, "", u) }
+        /"name": *"GromaCAD-/ && index($0, plat) { print u; exit }')
+  [ -n "$url" ] || die "the newest release has no GromaCAD package for $PLAT yet"
+  say "Downloading the newest GromaCAD for $PLAT ..."
+  # curl drops the key when GitHub redirects the download to its file storage
+  curl -fL --progress-bar -H "Accept: application/octet-stream" ${auth:+-H "$auth"} "$url" -o "$tmp/pkg.tar.gz" ||
+    die "download failed"
+  tar -xzf "$tmp/pkg.tar.gz" -C "$tmp"
+  src="$tmp/GromaCAD"
+  [ -f "$src/engine/server.py" ] || die "the package is incomplete"
+fi
+
+# ---- copy: program folders and the FreeCAD runtime are replaced, user data folders stay
+mkdir -p "$DEST"
+if [ "$(cd "$src" && pwd)" != "$(cd "$DEST" && pwd)" ]; then
+  say "Installing into $DEST ..."
+  for d in engine ui mcp scripts docs licenses freecad; do
+    if [ -d "$src/$d" ]; then
+      rm -rf "$DEST/$d.new"
+      cp -R "$src/$d" "$DEST/$d.new"
+      rm -rf "$DEST/$d"
+      mv "$DEST/$d.new" "$DEST/$d"
+    fi
+  done
+  for f in "$src"/*; do
+    [ -f "$f" ] && cp "$f" "$DEST/"
+  done
+fi
+for d in documents exports; do mkdir -p "$DEST/$d"; done
+chmod +x "$DEST/scripts/gromacad" 2>/dev/null || true
+
+# ---- command and app-menu entry
+mkdir -p "$HOME/.local/bin"
+ln -sf "$DEST/scripts/gromacad" "$HOME/.local/bin/gromacad"
+if [ "$os" = linux ]; then
+  apps=${XDG_DATA_HOME:-$HOME/.local/share}/applications
+  mkdir -p "$apps"
+  cat > "$apps/gromacad.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=GromaCAD
+Comment=Parametric CAD with simulation and an AI interface
+Exec="$DEST/scripts/gromacad"
+Icon=$DEST/ui/groma.png
+Terminal=false
+Categories=Graphics;Engineering;3DGraphics;
+StartupWMClass=GromaCAD
+EOF
+  command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$apps" >/dev/null 2>&1 || true
+fi
+# MAC: the macOS thread adds the GromaCAD.app wrapper in ~/Applications here
+
+build=$(sed -n 's/.*"build": *"\([^"]*\)".*/\1/p' "$DEST/version.json" 2>/dev/null | head -n 1)
+say "Installed GromaCAD ${build:-} in $DEST"
+case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) say "(add ~/.local/bin to your PATH to start it with the gromacad command)" ;; esac
+if [ "${GROMA_NO_LAUNCH:-}" != 1 ]; then
+  say "Starting GromaCAD ..."
+  "$DEST/scripts/gromacad" || true
+fi
+printf '\n'

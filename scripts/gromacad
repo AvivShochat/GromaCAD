@@ -1,0 +1,106 @@
+#!/bin/sh
+# GromaCAD launcher for Linux and macOS (Groma.vbs does the same on Windows).
+# Updates an installed copy, starts the engine with FreeCAD's Python if it isn't running, then opens the app
+# window (a Chrome-family browser in app mode with its own profile, or the default browser).
+#
+#   scripts/gromacad            start GromaCAD
+#   GROMA_PORT=8766 scripts/gromacad   another port (test engines)
+set -u
+
+# ---- where this copy lives (the script may be reached through a symlink, e.g. ~/.local/bin/gromacad)
+self=$0
+while [ -L "$self" ]; do
+  link=$(readlink "$self")
+  case $link in /*) self=$link ;; *) self=$(dirname "$self")/$link ;; esac
+done
+ROOT=${GROMA_ROOT:-$(cd "$(dirname "$self")/.." && pwd)}
+PORT=${GROMA_PORT:-8765}
+URL="http://127.0.0.1:$PORT/"
+OS=$(uname -s)
+
+if [ "$OS" = Darwin ]; then
+  # MAC: the macOS thread owns these (FreeCAD.app layout, .app wrapper, app support folder)
+  DATA="$HOME/Library/Application Support/GromaCAD"
+else
+  DATA="${XDG_DATA_HOME:-$HOME/.local/share}/gromacad"
+fi
+PROFILE="$DATA/window"
+
+say() { printf 'GromaCAD: %s\n' "$*" >&2; }
+fail() {
+  say "$*"
+  if [ "$OS" = Darwin ]; then
+    osascript -e "display alert \"GromaCAD\" message \"$*\"" >/dev/null 2>&1   # MAC
+  elif command -v zenity >/dev/null 2>&1; then
+    zenity --error --title=GromaCAD --text="$*" >/dev/null 2>&1
+  elif command -v notify-send >/dev/null 2>&1; then
+    notify-send GromaCAD "$*"
+  fi
+  exit 1
+}
+
+# ---- FreeCAD's Python: the packaged runtime first (same order as engine/hostos.py freecad_dirs)
+find_python() {
+  for d in "$ROOT/freecad" ${FREECAD_DIR:+"$FREECAD_DIR"} \
+           "$HOME"/Applications/freecad*/squashfs-root/usr "$HOME"/Applications/freecad*/usr \
+           /Applications/FreeCAD.app/Contents/Resources "$HOME/Applications/FreeCAD.app/Contents/Resources" \
+           /usr/lib/freecad /usr/lib/freecad-python3 /usr/local/lib/freecad; do
+    for p in "$d/bin/python3" "$d/bin/python"; do
+      if [ -x "$p" ]; then FC_DIR=$d; PY=$p; return 0; fi
+    done
+  done
+  return 1
+}
+
+engine_up() {
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsS -m 2 "${URL}api/status" >/dev/null 2>&1
+  else
+    "$PY" -c "import urllib.request,sys; urllib.request.urlopen(sys.argv[1], timeout=2)" "${URL}api/status" >/dev/null 2>&1
+  fi
+}
+
+PY=; FC_DIR=
+find_python || fail "FreeCAD 1.1 was not found. Install GromaCAD again, or set FREECAD_DIR to a FreeCAD folder."
+
+if ! engine_up; then
+  # an installed copy (update.json, no .git) takes the newest release first; offline it gives up in seconds
+  if [ -f "$ROOT/update.json" ] && [ ! -e "$ROOT/.git" ]; then
+    "$PY" "$ROOT/engine/updater.py" --root "$ROOT" apply >/dev/null 2>&1
+    find_python || fail "The FreeCAD part of GromaCAD is missing; see $ROOT/update.log"
+  fi
+  mkdir -p "$DATA"
+  ( cd "$ROOT" && FREECAD_DIR="$FC_DIR" GROMA_ROOT="$ROOT" GROMA_PORT="$PORT" \
+      nohup "$PY" "$ROOT/engine/server.py" --idle-exit >>"$ROOT/engine.log" 2>&1 </dev/null & )
+  i=0
+  until engine_up; do
+    i=$((i + 1))
+    [ $i -gt 80 ] && fail "The engine didn't start. Details are in $ROOT/engine.log"
+    sleep 0.25
+  done
+fi
+
+# ---- the window: a Chrome-family browser in app mode, with its own profile so it behaves like its own app
+browser=
+if [ "$OS" = Darwin ]; then
+  for b in "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
+           "/Applications/Chromium.app/Contents/MacOS/Chromium" \
+           "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge" \
+           "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"; do   # MAC
+    [ -x "$b" ] && { browser=$b; break; }
+  done
+else
+  for b in google-chrome google-chrome-stable chromium chromium-browser microsoft-edge microsoft-edge-stable brave-browser; do
+    if command -v "$b" >/dev/null 2>&1; then browser=$(command -v "$b"); break; fi
+  done
+fi
+if [ -n "$browser" ]; then
+  mkdir -p "$PROFILE"
+  nohup "$browser" --app="$URL" --window-size=1600,960 --user-data-dir="$PROFILE" \
+    --class=GromaCAD >/dev/null 2>&1 </dev/null &
+elif [ "$OS" = Darwin ]; then
+  open "$URL"
+else
+  xdg-open "$URL" >/dev/null 2>&1 &
+fi
+exit 0
