@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.27 — 2026-12-12 (pre-release)
 - **Runs on Linux.** The engine starts and works on Linux (tested on Ubuntu 24.04, GNOME on X11, with FreeCAD 1.1.4):
   sketches, extrude, revolve, fillet, chamfer, shell, patterns, mirror, boolean, loft, sweep, design checks,
   STL / STEP export and import, and strength simulations. Everything that differs between Windows, Linux and macOS
