@@ -93,8 +93,9 @@ else
 fi
 if [ -n "$browser" ]; then
   mkdir -p "$PROFILE"
+  # a new profile would open Chrome's welcome dialog instead of the app window: skip first-run screens
   nohup "$browser" --app="$URL" --window-size=1600,960 --user-data-dir="$PROFILE" \
-    --class=GromaCAD >/dev/null 2>&1 </dev/null &
+    --class=GromaCAD --no-first-run --no-default-browser-check >/dev/null 2>&1 </dev/null &
 elif [ "$OS" = Darwin ]; then
   open "$URL"
 else

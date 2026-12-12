@@ -7,7 +7,7 @@
 # Your documents are never replaced: an existing install keeps its documents, exports and settings.
 param(
   [string]$Dest = (Join-Path $env:LOCALAPPDATA 'GromaCAD'),
-  [string]$Repo = 'AvivShochat/GromaCAD',
+  [string]$Repo = 'AvivShochat/GromaCAD-releases',      # public: releases only, no source code
   [string]$Token = '',
   [switch]$NoLaunch
 )
@@ -23,14 +23,10 @@ if ($PSScriptRoot -and (Test-Path (Join-Path $PSScriptRoot 'engine\server.py')) 
 }
 $tokDir = Join-Path $env:APPDATA 'GromaCAD'
 $tokFile = Join-Path $tokDir 'update-token.txt'
+# -Token: only for a private release repo (the default one is public and needs none)
 if ($Token) { New-Item -ItemType Directory -Force -Path $tokDir | Out-Null; Set-Content -Path $tokFile -Value $Token -Encoding ASCII }
 
 New-Item -ItemType Directory -Force -Path $Dest | Out-Null
-if ($src -and -not (Test-Path $tokFile)) {
-  # Updates come from a private GitHub repo: they need a read-only access key, asked for once
-  $k = Read-Host "  Paste your GromaCAD update key for automatic updates (or press Enter to skip)"
-  if ($k.Trim()) { New-Item -ItemType Directory -Force -Path $tokDir | Out-Null; Set-Content -Path $tokFile -Value $k.Trim() -Encoding ASCII }
-}
 if ($src) {
   if ((Resolve-Path $src).Path.TrimEnd('\') -ne (Resolve-Path $Dest).Path.TrimEnd('\')) {
     Say "Copying GromaCAD to $Dest ..."
@@ -52,13 +48,7 @@ if ($src) {
   try {
     $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -Headers $headers
   } catch {
-    if (-not $Token) {
-      $Token = Read-Host "  This release page needs your GitHub access key (paste it, then Enter)"
-      New-Item -ItemType Directory -Force -Path $tokDir | Out-Null
-      Set-Content -Path $tokFile -Value $Token.Trim() -Encoding ASCII
-      $headers['Authorization'] = 'Bearer ' + $Token.Trim()
-      $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -Headers $headers
-    } else { throw }
+    throw "Can't read the newest release of $Repo (no release yet, or no internet connection): $_"
   }
   $a = $rel.assets | Where-Object { $_.name -like 'GromaCAD-app*.zip' } | Select-Object -First 1
   $h = $headers.Clone(); $h['Accept'] = 'application/octet-stream'

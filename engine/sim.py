@@ -1035,6 +1035,8 @@ def _find_openfoam():
         bins = glob.glob(os.path.join(root, "platforms", "*", "bin", "simpleFoam*"))
         if bins:
             return {"kind": "native", "root": root, "bin": os.path.dirname(bins[0]), "version": os.path.basename(root)}
+    if not hostos.WINDOWS:
+        return find_posix_openfoam()
     pats = [r"%USERPROFILE%\OpenFOAM\msys64\home\ofuser\OpenFOAM\OpenFOAM-v*",
             r"%ProgramFiles%\ESI-OpenCFD\OpenFOAM\v*\msys64\home\ofuser\OpenFOAM\OpenFOAM-v*",
             r"%ProgramFiles%\ESI-OpenCFD\OpenFOAM\v*", r"%ProgramFiles%\OpenFOAM\v*", r"C:\OpenFOAM\v*", r"%LOCALAPPDATA%\ESI-OpenCFD\OpenFOAM\v*",
@@ -1047,6 +1049,36 @@ def _find_openfoam():
                 if native_runs(inst):
                     return inst
     return find_wsl_openfoam()
+
+
+FOAM_BASHRCS = ["/usr/lib/openfoam/openfoam*/etc/bashrc", "/opt/openfoam*/etc/bashrc", "~/OpenFOAM/OpenFOAM-*/etc/bashrc",
+                 "/opt/OpenFOAM/OpenFOAM-*/etc/bashrc"]
+
+
+def _foam_version_key(p):
+    return [int(x) if x.isdigit() else x for x in re.split(r"(\d+)", p)]
+
+
+def find_posix_openfoam():
+    """OpenFOAM installed on this Linux (or macOS) computer, used through its etc/bashrc like the WSL install:
+    {'kind': 'bash', 'bashrc', 'version'}. GROMA_OPENFOAM_BASHRC names one directly (tests, unusual installs)."""
+    import glob as _glob
+    if os.environ.get("GROMA_OPENFOAM_BASHRC"):
+        cands = [os.environ["GROMA_OPENFOAM_BASHRC"]]
+    else:
+        cands = sorted({p for pat in FOAM_BASHRCS for p in _glob.glob(os.path.expanduser(pat))}, key=_foam_version_key, reverse=True)
+    for p in cands:
+        if os.path.isfile(p) and shutil.which("bash"):
+            return {"kind": "bash", "bashrc": p, "version": os.path.basename(os.path.dirname(os.path.dirname(p)))}
+    return None
+
+
+def foam_bash_command(bashrc, case, app, args=()):
+    """The bash command that runs one OpenFOAM program on a case (WSL and Linux alike). WM_MPLIB=dummy: serial
+    runs need no MPI installed."""
+    import shlex
+    return "source %s WM_MPLIB=dummy >/dev/null 2>&1; cd %s && %s" % (
+        shlex.quote(bashrc), shlex.quote(case), " ".join(shlex.quote(str(x)) for x in [app] + list(args)))
 
 
 def find_wsl_openfoam():
@@ -1158,8 +1190,35 @@ def openfoam_status():
         ubuntu = [d["name"] for d in info["distros"] if d["default"] or d["name"].lower().startswith("ubuntu")]
         st["plan"] = "openfoam" if ubuntu else "wsl"
     elif not inst:
-        st["plan"] = "manual"
+        st["plan"] = "apt" if posix_setup_command(False) else "manual"
+        st["os"] = _os_release().get("PRETTY_NAME")
     return st
+
+
+def _os_release():
+    out = {}
+    try:
+        with open("/etc/os-release", encoding="utf-8") as fh:
+            for line in fh:
+                k, _, v = line.strip().partition("=")
+                out[k] = v.strip('"')
+    except OSError:
+        pass
+    return out
+
+
+def posix_setup_command(simulate):
+    """How the Set up OpenFOAM button installs it on this Linux: the openfoam.com apt repository on Ubuntu / Debian,
+    as root through pkexec (the desktop asks for the password). None where that doesn't apply (other Linux, macOS)."""
+    if hostos.WINDOWS or hostos.MAC:
+        return None
+    rel = _os_release()
+    family = (rel.get("ID", "") + " " + rel.get("ID_LIKE", "")).lower()
+    if not any(x in family.split() for x in ("ubuntu", "debian")) or not shutil.which("apt-get"):
+        return None
+    if not shutil.which("pkexec") or not shutil.which("bash"):
+        return None
+    return ["pkexec", "bash", "-c", FOAM_INSTALL % ("-s" if simulate else "")]
 
 
 FOAM_INSTALL = r"""
@@ -1190,7 +1249,7 @@ def setup_openfoam():
 
 def _setup_openfoam(job):
     if os.name != "nt":
-        raise RuntimeError("Install OpenFOAM from openfoam.com with your package manager, then run again.")
+        return _setup_openfoam_posix(job)
     job.step("Checking Windows Subsystem for Linux", 0.02)
     info = wsl_info()
     target = _setup_target(info)
@@ -1243,6 +1302,41 @@ def _setup_openfoam(job):
     if not inst:
         raise RuntimeError("OpenFOAM was installed but Groma can't find it in %s. See the log for details." % target)
     return {"ok": True, "distro": target, "version": inst.get("version"), "kind": inst["kind"]}
+
+
+def _setup_openfoam_posix(job):
+    simulate = os.environ.get("GROMA_OPENFOAM_SETUP_SIMULATE") == "1"      # tests: apt only pretends to install
+    cmd = posix_setup_command(simulate)
+    if not cmd:
+        raise RuntimeError("Install OpenFOAM from openfoam.com for your Linux (or use its Docker image), then run again.")
+    job.step("Installing OpenFOAM from openfoam.com (about 400 MB; 5 to 15 minutes). Enter your password when asked", 0.1)
+    seen = {"n": 0}
+
+    def on_line(line):
+        if line.startswith("GROMA-PKG "):
+            job.live.update(package=line.split()[1])
+            job.step("Installing %s" % line.split()[1], 0.35)
+        elif line.startswith(("Get:", "Unpacking", "Setting up", "Inst ", "Conf ")):
+            seen["n"] += 1
+            job.progress = max(job.progress, min(0.95, 0.35 + 0.6 * (1 - math.exp(-seen["n"] / 120.0))))
+        job.say(line[:300])
+    try:
+        job.run_proc(cmd, tempfile.gettempdir(), on_line)
+    except RuntimeError as e:
+        why = str(e).split("):", 1)[-1].strip()
+        if "exit 126" in str(e) or "exit 127" in str(e) or "code 126" in str(e) or "code 127" in str(e):
+            raise RuntimeError("Installing OpenFOAM needs your password: press Set up OpenFOAM again and enter it.")
+        if "no OpenFOAM package" in why:
+            raise RuntimeError("openfoam.com has no OpenFOAM package for this Linux version yet.")
+        raise RuntimeError("Installing OpenFOAM failed: %s" % why)
+    job.step("Checking the installation", 0.97)
+    _FOAM_CACHE.update(t=0, v=None)
+    inst = find_openfoam()
+    if simulate:
+        return {"ok": True, "simulated": True, "version": inst and inst.get("version")}
+    if not inst:
+        raise RuntimeError("OpenFOAM was installed but Groma can't find it. See the log for details.")
+    return {"ok": True, "version": inst.get("version"), "kind": inst["kind"]}
 
 
 _NATIVE_OK = {}
@@ -1344,6 +1438,8 @@ class Foam:
                 if "3236495362" in str(e) or "0xC0E90002" in str(e).upper() or "-1058471934" in str(e):
                     raise FoamBlocked("%s: %s" % (app, e))
                 raise
+        if self.inst["kind"] == "bash":            # OpenFOAM installed on this Linux / macOS computer
+            return self.job.run_proc(["bash", "-lc", foam_bash_command(self.inst["bashrc"], self.case, app, args)], self.case, on_line)
         # WM_MPLIB=dummy: serial runs need no MPI installed
         cmd = "source %s WM_MPLIB=dummy >/dev/null 2>&1; cd '%s' && %s %s" % (self.inst["bashrc"], wsl_path(self.case), app, " ".join(args))
         return self.job.run_proc(wsl_cmd(self.inst.get("distro")) + ["-e", "bash", "-lc", cmd], self.case, on_line)

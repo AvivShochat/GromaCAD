@@ -33,6 +33,27 @@ def detached():
     return {"start_new_session": True}
 
 
+def _use_bundled_certificates():
+    """FreeCAD's Linux / macOS Python looks for HTTPS root certificates where it was built, not where it is: point
+    it at the copy it carries (<prefix>/ssl/cacert.pem) so downloads and update checks can verify servers."""
+    if WINDOWS or os.environ.get("SSL_CERT_FILE"):
+        return
+    try:
+        import ssl
+        if os.path.exists(ssl.get_default_verify_paths().openssl_cafile or ""):
+            return
+    except ImportError:
+        return
+    for name in ("cacert.pem", "cert.pem"):
+        p = os.path.join(sys.prefix, "ssl", name)
+        if os.path.isfile(p):
+            os.environ["SSL_CERT_FILE"] = p
+            return
+
+
+_use_bundled_certificates()
+
+
 # ---------------------------------------------------------------- app folders
 def _home():
     return os.path.expanduser("~")
