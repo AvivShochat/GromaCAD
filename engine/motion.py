@@ -153,13 +153,21 @@ def asm_drivers(doc, asm):
     """the same list as the Animate panel (ui/js/motion.js drivers)"""
     out = []
     for m in asm.get("mates", []):
-        if m.get("suppressed") or m.get("type") not in ("revolute", "slider"):
+        if m.get("suppressed"):
             continue
-        unit = "deg" if m["type"] == "revolute" else "mm"
-        lo = m.get("min") if m.get("min") not in (None, "") else None
-        hi = m.get("max") if m.get("max") not in (None, "") else None
-        a, b, lim = _driver_range(unit, None if lo is None else float(lo), None if hi is None else float(hi), agent.mate_value(m))
-        out.append({"key": "M|%s" % m["id"], "label": m.get("name") or m["id"], "unit": unit, "from": a, "to": b, "limited": lim})
+        dofs = agent.mate_dofs(m)
+        for k, kind, lab in dofs:
+            if agent.driving_relation(asm, m["id"], k):
+                continue          # follows its driver through a gear / rack relation
+            unit = "deg" if kind == "a" else "mm"
+            d = agent.dof_get(m, k)
+            lo = d.get("min") if d.get("min") not in (None, "") else None
+            hi = d.get("max") if d.get("max") not in (None, "") else None
+            a, b, lim = _driver_range(unit, None if lo is None else float(lo), None if hi is None else float(hi), agent.dof_value(m, k))
+            label = m.get("name") or m["id"]
+            if len(dofs) > 1:
+                label = "%s · %s" % (label, lab)
+            out.append({"key": agent.dof_key(m, k), "label": label, "unit": unit, "from": a, "to": b, "limited": lim})
     for inst in asm.get("instances", []):
         if not inst.get("whole") or inst.get("suppressed"):
             continue
@@ -194,7 +202,8 @@ def asm_pose(doc, asm, ids, drivers):
             if parts[0] == "M":
                 for m in a2["mates"]:
                     if m["id"] == parts[1]:
-                        m["value"] = v
+                        ds = agent.mate_dofs(m)
+                        agent.dof_put(m, parts[2] if len(parts) > 2 else (ds[0][0] if ds else "rz"), v)
             else:
                 for i in a2["instances"]:
                     if i["id"] == parts[1]:

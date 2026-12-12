@@ -6,6 +6,16 @@ CLAUDE.md is loaded automatically; this file is the longer briefing.
 
 ## >>> Current state 2026-11-27 (read this first) <<<
 
+### Packaging and self-update (2026-11-29)
+scripts/packaging/: build_runtime.py (trimmed FreeCAD from runtime-files.txt + scipy, ~340 MB, verified with
+PATH stripped to System32), make_package.py (app zip from git-tracked + untracked non-ignored files, i.e. the
+working copy; runtime zip; full "-windows" zip with install.ps1 + "Install GromaCAD.cmd"), publish.ps1
+(%APPDATA%\GromaCAD\publish.json = {"repo"} for GitHub releases or {"folder"}; skips when the content hash is
+unchanged; -Install adds an hourly scheduled task; runtime zip uploaded only when it changes).
+scripts/update.ps1 runs from Groma.vbs before the engine starts when update.json exists; never in a checkout
+with .git. Groma.vbs prefers <root>\freecad. Test engines: pick a port nobody uses (8766 is often taken by other
+threads' dev engines; two servers can bind it on Windows and requests go to either).
+
 ### Collision check through motion (2026-11-28, committed)
 engine/motion.py (new): every limited joint / revolute-slider mate / whole-instance joint is moved through its range
 (unlimited revolute: one turn; unlimited slider: skipped with a motion_unbounded info flag). Only pairs whose
@@ -110,7 +120,8 @@ Known gaps / next steps (priority order):
 1. Fillet radius drag handle (extrude already has one in dialogs.js `manipulators`).
 2. Hole feature; thicken; draft; more plane types (3-point, midplane, angle).
 3. Sketch: trim, extend, sketch fillet, text.
-4. Mates: cylindrical, planar, ball, mate limits; mate connectors placed manually.
+4. Mates: tangent (needs contact solving), closed loops (the mate solver is a tree); mate connectors placed manually.
+   (Cylindrical, pin slot, planar, ball, parallel, screw mates, limits on every motion, gear / rack relations: done 2026-11-28.)
 5. Variables table (#name usable in any number field); configurations later.
 6. Persistent naming is geometric-signature based (nearest centroid/midpoint + area). It is
    robust for typical edits; big topology changes can re-bind to the wrong face. A FreeCAD fork

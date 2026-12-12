@@ -2,17 +2,17 @@
 // The maths (joint poses, chains, whole instances) lives in assembly.js; nothing here reaches the engine.
 import * as THREE from 'three';
 import { app, commit, displayResult, partName, tabById } from './state.js';
-import { clone, contextMenu, el, ico, parseLength, prompt, toast, uid } from './util.js';
+import { clone, contextMenu, el, ico, parseAngle, parseLength, prompt, toast, uid } from './util.js';
 import { icons } from './icons.js';
 import { vp } from './viewport.js';
-import { clampRange, JOINT_TYPES, jointLimits, jointNum, jointValue, liveJoints, mateValue, solveAssembly, studioPoseMats } from './assembly.js';
+import { dofGet, dofKey, dofLabel, dofPut, dofUnit, dofValue, drivingRelation, JOINT_TYPES, jointLimits, jointNum, jointValue, liveJoints, mateDofs, solveAssembly, studioPoseMats } from './assembly.js';
 
 const fmtV = (v, unit) => `${+(+v).toFixed(unit === 'deg' ? 1 : 2)} ${unit === 'deg' ? '°' : 'mm'}`;
 const parseV = (txt, unit) => {
   const t = String(txt).trim();
   if (!t) return null;
   if (t.startsWith('=')) return t;                       // an expression over the Part Design's variables
-  const v = unit === 'deg' ? parseFloat(t) : parseLength(t);
+  const v = unit === 'deg' ? parseAngle(t) : parseLength(t);
   return Number.isFinite(v) ? v : undefined;
 };
 
@@ -304,12 +304,17 @@ export const animating = () => !!anim;
 
 function drivers(as) {
   const out = [];
+  // every free motion of every mate (a motion a gear / rack relation drives follows its driver instead)
   for (const m of as.mates || []) {
-    if (m.suppressed || (m.type !== 'revolute' && m.type !== 'slider')) continue;
-    const lim = m.min != null && m.max != null;
-    const v = mateValue(m);
-    out.push({ key: 'M|' + m.id, kind: 'mate', id: m.id, label: m.name, unit: m.type === 'revolute' ? 'deg' : 'mm', on: lim,
-      from: lim ? +m.min : v, to: lim ? +m.max : v + (m.type === 'revolute' ? 360 : 20) });
+    if (m.suppressed) continue;
+    for (const [k] of mateDofs(m)) {
+      if (drivingRelation(as, m.id, k)) continue;
+      const d = dofGet(m, k), unit = dofUnit(m, k);
+      const lim = d.min != null && d.min !== '' && d.max != null && d.max !== '';
+      const v = dofValue(m, k);
+      out.push({ key: dofKey(m, k), kind: 'mate', id: m.id, dof: k, label: dofLabel(m, k), unit, on: lim,
+        from: lim ? +d.min : v, to: lim ? +d.max : v + (unit === 'deg' ? 360 : 20) });
+    }
   }
   for (const inst of as.instances) {
     if (!inst.whole) continue;
@@ -328,7 +333,7 @@ export function startAnimate(as, only) {
   if (anim) { anim.close(); if (!only) return; }
   const list = drivers(as);
   if (only) for (const d of list) d.on = d.key === only;     // play just this joint (the others can be ticked back on)
-  if (!list.length) { toast('Nothing to animate: add a revolute or slider mate, or insert a whole Part Design that has joints', 4500); return; }
+  if (!list.length) { toast('Nothing to animate: add a mate that moves (revolute, slider, cylindrical, planar…), or insert a whole Part Design that has joints', 4500); return; }
   app.miniDialog?.cancel?.();
   import('./checks.js').then((c) => c.closeCheck());     // its red volumes and pose belong to the parts at rest
   const saved = clone({ mates: as.mates || [], joints: as.instances.map((i) => [i.id, i.joints || null]) });
@@ -338,7 +343,7 @@ export function startAnimate(as, only) {
     for (const d of list) {
       if (!d.on) continue;
       const v = d.from + (d.to - d.from) * t;
-      if (d.kind === 'mate') { const m = as.mates.find((x) => x.id === d.id); if (m) m.value = clampRange(v, m.min, m.max); }
+      if (d.kind === 'mate') { const m = as.mates.find((x) => x.id === d.id); if (m) dofPut(m, d.dof, v); }
       else { const i = as.instances.find((x) => x.id === d.inst); if (i) i.joints = { ...(i.joints || {}), [d.id]: Math.round(v * 1000) / 1000 }; }
     }
     const { mats } = solveAssembly(as);

@@ -172,11 +172,15 @@ Round edges of a part.
 - `name`: (string)
 
 ### chamfer
-Bevel edges of a part.
+Bevel edges of a part. chamfer_type 'equal' (default), 'two_distance' (distance along one face, distance2 along the other) or 'distance_angle' (distance along one face, angle in degrees from it). The first distance runs along a selected face, or along one face of each picked edge; flip: true swaps sides. distance 'max' picks the largest first distance that builds.
 
 - `part`: Part id, part name, index, or 'last'. Default 'last'.
 - `edges`*: Edge selector: 'all' | 'vertical' | 'horizontal' | 'circular' | a face name ('top','bottom','front','back','left','right') meaning that face's edges | [x,y,z] nearest edge midpoint | {'index': n} | a list of these.
 - `distance`*: Size in mm, or 'max' for the largest size that still builds on these edges (found by bisection on the kernel).
+- `chamfer_type`: (string, one of "equal" | "two_distance" | "distance_angle")
+- `distance2`: (number)
+- `angle`: (number)
+- `flip`: (boolean)
 - `name`: (string)
 
 ### max_edge_size
@@ -226,6 +230,21 @@ Copy parts around an axis.
 - `count`*: (integer)
 - `angle`: (number) Total angle, default 360 (equal spacing)
 - `operation`: (string, one of "new" | "add")
+- `name`: (string)
+
+### transform
+Move or rotate parts, or add moved copies. type 'translate': 'distance' along 'direction'; 'translate_xyz': dx, dy, dz in mm; 'rotate': 'angle' degrees about 'axis' (right-hand rule). copy: true keeps the originals and adds the moved copies as new parts; otherwise the parts move and keep their ids.
+
+- `parts`*: List of parts (ids/names), or 'all'.
+- `type`: (string, one of "translate" | "translate_xyz" | "rotate")
+- `direction`: translate: 'x'|'y'|'z'|'-x'..., {'origin','direction'}, {'part','edge'} (straight edge) or {'part','face'} (planar face normal)
+- `distance`: (number)
+- `dx`: (number)
+- `dy`: (number)
+- `dz`: (number)
+- `axis`: rotate: 'x'|'y'|'z' (through origin), {'origin','direction'}, {'part','edge'} (straight edge or a circular edge's axis) or {'part','face'} (a cylindrical face's axis)
+- `angle`: (number)
+- `copy`: (boolean)
 - `name`: (string)
 
 ### mirror
@@ -287,7 +306,7 @@ Loft through profiles in order. Each profile is {sketch, region} (region selecto
 - `name`: (string)
 
 ### update_feature
-Change fields of an existing feature (e.g. {'depth': 12} on an extrude, {'radius': 3} on a fillet, {'suppressed': true}). Use get_feature to see the fields.
+Change fields of an existing feature (e.g. {'depth': 12} on an extrude, {'radius': 3} on a fillet, {'suppressed': true}, {'suppressedWhen': 'not #holes'} to suppress it in some configurations, '' to clear). Use get_feature to see the fields.
 
 - `feature`*: (string)
 - `changes`*: (object)
@@ -391,17 +410,17 @@ Add a Generative Part tab: Groma grows the lightest stiff shape inside a design 
 - `parts`: List of parts (ids/names), or 'all'.
 
 ### set_generative_part
-Set up a Generative Part. roles = {part: 'design' (material may grow there) | 'keep' (stays exactly, e.g. mounting plates, bolt bosses) | 'avoid' (stays empty, e.g. room for a shaft) | 'off' (ignored)}; parts default to 'design'. changes: material (PLA, PETG, ... see list_materials), fill_percent (share of the design space, 5-80) or target_mass_g, min_thickness_mm (0 = automatic), resolution ('coarse' ~1 min, 'medium', 'fine'), keep_holes_open (bool), level (surface threshold 0.2-0.8), loads ([] clears the loads).
+Set up a Generative Part. roles = {part: 'design' (material may grow there) | 'keep' (stays exactly, e.g. mounting plates, bolt bosses) | 'avoid' (stays empty, e.g. room for a shaft) | 'off' (ignored)}; parts default to 'design'. changes: material (PLA, PETG, ... see list_materials), fill_percent (share of the design space, 5-80) or target_mass_g, min_thickness_mm (0 = automatic), resolution ('coarse' ~1 min, 'medium', 'fine'), keep_holes_open (bool), clear_load_faces (bool, default true: no material grows over the faces of Keep parts that carry a support or load), level (surface threshold 0.2-0.8), loads ([] clears the loads).
 
 - `generative_part`: (string) Generative Part tab name or id. Default: the last one.
 - `roles`: (object)
 - `changes`: (object)
 
 ### add_generative_load
-Add a support or load to a Generative Part (faces of its own parts, usually the Keep parts): type fixed (held in place), force (N, total, shared over the faces), pressure (MPa), gravity (in g). It needs one fixed support and one load at least. Change or delete loads with set_generative_part changes {'loads': [...]}.
+Add a support or load to a Generative Part (faces of its own parts, usually the Keep parts): type fixed (held in place), force (N, total, shared over the faces), pressure (MPa), gravity (in g), clear (a face of a Keep part that must stay bare: a flat face stays flat, e.g. where a motor or servo sits; a round one stays round, e.g. a boss or shaft seat). It needs one fixed support and one load at least. Change or delete loads with set_generative_part changes {'loads': [...]}.
 
 - `generative_part`: (string) Generative Part tab name or id. Default: the last one.
-- `type`*: (string, one of "fixed" | "force" | "pressure" | "gravity")
+- `type`*: (string, one of "fixed" | "force" | "pressure" | "gravity" | "clear")
 - `part`: Part id, part name, index, or 'last'. Default 'last'.
 - `faces`: Face selector: 'top'|'bottom'|'front'|'back'|'left'|'right' (outermost planar face facing that way) | 'largest' | [x,y,z] nearest face centre | {'index': n} | a list of these.
 - `value`: (number)
@@ -441,6 +460,24 @@ Create or change a document variable (a Variable feature, #name). Any number fie
 - `name`*: (string) Identifier, e.g. 'L' or 'blade_len'
 - `value`*: Number or expression over earlier variables, e.g. 40 or '2*L + 5'
 - `description`: (string)
+
+### set_configuration_inputs
+Add, change or remove configuration inputs of a Part Design (or, with assembly, of an assembly). Inputs are named values the user picks in the Configuration panel; features use them like variables: number fields '=#length/2' or '= 3 if size == "M3" else 4', and update_feature {'suppressedWhen': 'not #holes'} suppresses a feature while that is true. Assembly inputs drive instance configurations, suppression and mate values (edit_assembly).
+
+- `inputs`: (array of object) Inputs, each {key, label?, type: 'list'|'number'|'bool', default?, ...}. list: options ['Short','Long'] and optionally columns ['L','d'] with rows {'Short': {'L': 20, 'd': 3}, 'Long': {...}} (each column becomes a number name). number: min?, max?, unit? ('mm'|'deg'). An input with an existing key is replaced.
+- `remove`: (array of string) Input keys to delete
+- `assembly`: (string) Set the inputs of this assembly instead of a Part Design
+
+### set_configuration
+Pick the configuration shown in a Part Design (or, with assembly, an assembly), e.g. {'size': 'M4', 'holes': true}. The parts rebuild for it; assembly instances keep their own configurations.
+
+- `values`*: (object)
+- `assembly`: (string) Configure this assembly instead
+
+### get_configurations
+Configuration inputs of a Part Design (or an assembly), the values shown, which features use each input, and any error.
+
+- `assembly`: (string) Read this assembly's inputs instead
 
 ### design_propeller
 Design a minimum-induced-loss (maximum efficiency) propeller with the Adkins-Liebeck method. Pure math, nothing is drawn: returns blade stations (radius, chord, pitch_angle in mm/deg) and predicted thrust, power, torque, efficiency. Pass the result's stations to build_propeller (or build_blade).
@@ -538,6 +575,7 @@ Insert a part into an assembly, or a Library model (screw, nut, ESP32...) with l
 - `library_item`: (string) Insert a model from a Library tab instead of a Part Design part (name or id)
 - `whole`: (boolean) Insert every part of the Part Design (or Library item) as ONE instance that keeps its joints (add_joint), so the parts can move in the assembly (set_joint_value, Animate). part is then ignored.
 - `parameters`: (object) With library_item: parameter values, e.g. {"size": "M3", "length": 12}
+- `configuration`: (object) For a configured Part Design: input values, e.g. {"length": 40, "holes": false} (missing ones: the configuration shown in the Part Design). '=expr' follows the assembly's inputs, e.g. '=#span - 10'.
 - `name`: (string)
 
 ### transform_instance
@@ -551,21 +589,38 @@ Move/rotate an instance (absolute placement), or fix/unfree it. Mated instances 
 - `name`: (string)
 
 ### add_mate
-Mate two instances: the connectors' Z axes are made to face each other (flip = same direction). fastened = rigid; revolute = free rotation about the connector axis (value = angle, deg); slider = translation along it (value = mm).
+Mate two instances: the connectors' Z axes are made to face each other (flip = same direction). fastened = rigid; revolute = turns about the connector axis (value = angle, deg); slider = slides along it (value = mm); cylindrical = turns and slides on the axis; pin_slot = slides along the first connector's X axis and turns about Z; planar = slides in the connector plane (X, Y) and turns about Z; ball = turns any way about the connector point; parallel = axes stay parallel, moves in X, Y, Z and turns about Z; screw = turning moves it along the axis by `lead` mm per turn. value / min / max are for the first free motion (revolute, screw, cylindrical, ball: rz; slider: tz; pin_slot, planar, parallel: tx); the others go in values {dof: value} and limits {dof: [min, max]} (dof keys tx, ty, tz in mm, rx, ry, rz in deg). Tie two mates together with add_mate_relation (gears, rack and pinion).
 
 - `assembly`: (string) Assembly tab name or id. Default: the active one, else the first.
-- `type`*: (string, one of "fastened" | "revolute" | "slider")
+- `type`*: (string, one of "fastened" | "revolute" | "slider" | "cylindrical" | "pin_slot" | "planar" | "ball" | "parallel" | "screw")
 - `first`*: (object) {'instance': name, 'face': face selector} or {'instance': name, 'edge': edge selector} (circular edge = its centre and axis). Selectors as in get_part_geometry. On a whole instance (add_instance whole) also give 'part': the part of it to mate.
 - `second`*: (object) {'instance': name, 'face': face selector} or {'instance': name, 'edge': edge selector} (circular edge = its centre and axis). Selectors as in get_part_geometry. On a whole instance (add_instance whole) also give 'part': the part of it to mate.
 - `value`: (number)
 - `flip`: (boolean)
-- `quarter_turns`: (integer) Extra 90-degree turns about the axis
-- `min`: (number) revolute/slider: lowest value (dragging and Animate stay inside)
+- `quarter_turns`: (integer) Extra 90-degree turns about the axis (pin_slot: turns the slot direction)
+- `min`: (number) lowest value of the first free motion (dragging and Animate stay inside)
 - `max`: (number)
+- `values`: (object) {dof: value} for any free motion, e.g. {'tx': 5, 'ty': -2, 'rz': 30} on a planar mate
+- `limits`: (object) {dof: [min, max]} for any free motion; null for no limit on one side
+- `lead`: (number) screw: mm travelled along the axis per turn (negative = left-hand)
+- `name`: (string)
+
+### add_mate_relation
+Tie two mates' motions together. gear: the driven mate turns `ratio` times per turn of the driver (gear teeth: driver / driven; reverse true for two meshing gears, which turn opposite ways). rack: one turn of the driver (the pinion, a mate that turns) slides the driven mate (the rack: slider, cylindrical, pin slot...) by `ratio` mm (pi x pitch diameter). The driven motion keeps its current value at the driver's current value, so nothing jumps. Dragging or animating either mate moves the other. Give relation (name or id) to change an existing one, delete true removes it.
+
+- `assembly`: (string) Assembly tab name or id. Default: the active one, else the first.
+- `type`: (string, one of "gear" | "rack")
+- `driver`: (string) mate name or id
+- `driven`: (string) mate name or id
+- `ratio`: (number)
+- `reverse`: (boolean)
+- `relation`: (string)
+- `delete`: (boolean)
+- `suppressed`: (boolean)
 - `name`: (string)
 
 ### edit_assembly
-Change or delete a mate or instance: changes on a mate {value, flip, quarter_turns, suppressed, type, name, min, max} (min/max null removes the limit); delete:true removes it (deleting an instance removes its mates).
+Change or delete a mate or instance: changes on a mate {value, flip, quarter_turns, suppressed, type, name, min, max, values {dof: v}, limits {dof: [min, max]}, lead} (min/max null removes the limit; value '=#gap + 1' follows the assembly's configuration inputs; suppressed_when '#short' suppresses it while true); changes on an instance: configuration {input: value or '=expr'} (a configured Part Design), suppressed, suppressed_when, or placement fields as in transform_instance; delete:true removes it (deleting an instance removes its mates).
 
 - `assembly`: (string) Assembly tab name or id. Default: the active one, else the first.
 - `mate`: (string)
@@ -673,6 +728,7 @@ Find problems without screenshots: in a Part Design, failed features, parts that
 
 - `assembly`: (string) Check this assembly instead (empty string = the active or first one)
 - `overlaps`: (boolean) Test for overlaps (default true; slower with many parts)
+- `motion`: (boolean) Also move every joint and limited revolute/slider mate through its range and report parts that collide on the way (motion_collision flags with the ranges where they hit; default true when something can move). Only moving parts are tested, and the test cannot step over a collision between samples.
 
 ### measure
 Exact measurements between parts or assembly instances: minimum distance (clearance; 0 = touching or overlapping) with the closest points, and each one's volume, area, bounding box and centre of mass.
@@ -789,6 +845,31 @@ You do not need to do arithmetic in your head:
 
 Bolt circle example: compute "pts = [[round(40*cosd(a), 3), round(40*sind(a), 3)] for a in range(0, 360, 60)]",
 then create_sketch with one circle per point.
+
+## Configurations (one design, several versions)
+
+A Part Design can have configuration inputs: List (named options, each optionally with a table of
+numbers), Number (with a min/max range) and Checkbox. They work like Variables: any field can use
+them ("=#L * 2", "=thick + 1"), Variables can use them, and any feature can be suppressed by an
+expression over them.
+
+- set_configuration_inputs {"inputs": [{"key": "size", "type": "list", "options": ["Short", "Long"],
+  "columns": ["L"], "rows": {"Short": {"L": 30}, "Long": {"L": 60}}}, {"key": "thick", "type": "number",
+  "default": 5, "min": 2, "max": 20, "unit": "mm"}, {"key": "holes", "type": "bool", "default": true}]}.
+  A list's columns become names of their own (here L is 30 or 60). Use remove: ["key"] to drop one.
+- update_feature "Hole" {"suppressedWhen": "not holes"} (or size == "Long", thick > 8 and holes).
+  Expressions accept ==, !=, <, >, and/or/not, "a if cond else b" and quoted text.
+- set_configuration {"values": {"size": "Long"}} changes what the Part Design tab shows.
+- get_configurations lists the inputs, the current values and which features use each input.
+- Assembly instances pick their own configuration: add_instance {"configuration": {"size": "Short"}}
+  or edit_assembly instance changes {"configuration": {...}}. A Part Design with inputs is always
+  inserted with its configuration written out, so later changes to the tab don't change the instance.
+- Assemblies have inputs too: set_configuration_inputs {"assembly": "Assembly 1", "inputs": [...]}.
+  Then an instance value can be an expression over them ({"configuration": {"holes": "=two"}}),
+  instances and mates take "suppressed_when", and a moving mate's (first) value can be "=expr".
+  set_configuration {"assembly": ..., "values": {...}} rebuilds what they drive.
+- Library parameters behave the same way: an instance of a Library item can take its parameters from
+  the assembly's inputs.
 
 ## Propellers, fans, wings and blades
 
@@ -912,9 +993,12 @@ returns a smooth printable body (not editable as features). Each one has its own
   space (a block the part may fill) and the bits it must keep (mounting plates, bolt bosses) there with the
   usual tools (part_studio = parts_tab), or link parts from another Part Design with from_part_design.
 - set_generative_part {roles: {part: design|keep|avoid|off}, changes: {material, fill_percent or
-  target_mass_g, min_thickness_mm, resolution coarse|medium|fine, keep_holes_open, level}}. Keep parts stay
+  target_mass_g, min_thickness_mm, resolution coarse|medium|fine, keep_holes_open, clear_load_faces, level}}. Keep parts stay
   exactly as modelled and their holes stay open; avoid parts stay empty (room for a shaft or a cable).
-- add_generative_load: fixed / force / pressure / gravity on faces of the tab's parts (usually the keep parts).
+- add_generative_load: fixed / force / pressure / gravity on faces of the tab's parts (usually the keep parts),
+  or clear: a face of a keep part that must stay bare (no material grows over it). A flat face stays flat
+  (e.g. where a motor sits), a round one stays round (e.g. a boss or shaft seat). Faces of keep parts with a
+  support or load stay clear anyway unless clear_load_faces is false.
 - run_generative_part: coarse takes about a minute. Returns mass, fill, and a CalculiX check of the
   smooth result (minFos, maxStress, maxDisp). get_generative_part shows the setup and the last run.
 - export_generative_part {to: file (STL/3MF in exports) | part_design (a body in a Part Design, about
@@ -931,9 +1015,17 @@ Example: a lightweight bracket
 ## Assemblies, tabs, versions, order
 
 - get_assembly; add_instance {part, part_studio, position, rotation, fixed}; transform_instance;
-  add_mate {type "fastened"|"revolute"|"slider", first {instance, face|edge}, second {...}, value,
-  flip, quarter_turns}; edit_assembly (change or delete a mate or instance). Mates work like
-  this: connector Z axes face each other; a circular edge gives its centre and axis.
+  add_mate {type, first {instance, face|edge}, second {...}, value, flip, quarter_turns, min, max, values, limits,
+  lead}; edit_assembly (change or delete a mate or instance). Mates work like this: connector Z axes face each
+  other; a circular edge gives its centre and axis. Then the second part may move by the mate's free motions,
+  named in the first connector's frame (tx, ty, tz in mm; rx, ry, rz in deg):
+  fastened (none), revolute (rz), slider (tz), cylindrical (rz, tz: shaft in a plain bearing), pin_slot (tx along
+  the slot, rz), planar (tx, ty, rz: faces stay on each other), ball (rz, ry, rx about the connector point),
+  parallel (tx, ty, tz, rz: axes stay parallel), screw (rz; moves lead mm along the axis per turn).
+  value / min / max set the first motion listed; values {dof: v} and limits {dof: [min, max]} any of them.
+- add_mate_relation {type "gear"|"rack", driver, driven, ratio, reverse} ties two mates: gear = driven turns
+  ratio times per driver turn (reverse for meshing gears); rack = one pinion turn slides the rack ratio mm
+  (pi x pitch diameter). Nothing jumps when it is added; get_assembly lists relations and marks driven motions.
 - Fix only ONE part per assembly (the first instance is fixed for you). Never set fixed on more than one
   part: hold the others in place with mates (fastened, revolute, slider) to the fixed part instead.
 - create_tab, edit_tab (rename, duplicate, delete), versions (list, create, restore, delete).
@@ -956,8 +1048,9 @@ Example: a lightweight bracket
 - add_instance {part_studio, whole: true} inserts every part as ONE instance that keeps its joints.
   set_joint_value {instance, joint, value, locked} poses it; get_assembly lists each whole instance's joints.
   Mate to a part of it with a connector {instance, part, face|edge}: things mated to the horn follow it.
-- Revolute and slider mates take min / max too. In the app, Animate plays every joint and limited mate
-  through its range together.
+- Every free motion of a mate takes min / max too. In the app, Animate plays every joint and limited mate
+  motion through its range together; check_design moves each one through its range looking for collisions
+  (motions a relation drives follow their driver).
 
 ## Good habits
 

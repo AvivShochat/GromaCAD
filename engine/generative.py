@@ -19,6 +19,7 @@ import os
 import time
 
 import numpy as np
+from scipy import ndimage
 
 import sim
 import topopt
@@ -96,11 +97,85 @@ def inside_grid(T, xs, ys, zs):
 
 
 def classify(shapes, xs, ys, zs, h):
+    # a lattice point that lies exactly on a face (a box face at a round coordinate) would be in or out at
+    # random along that face, leaving pinholes in the skin: nudge the points by a tiny odd offset so a whole
+    # layer falls on the same side
+    xs, ys, zs = (np.asarray(a, float) + f * h for a, f in zip((xs, ys, zs), (1.37e-3, 2.71e-3, 1.93e-3)))
     m = np.zeros((len(xs), len(ys), len(zs)), bool)
     for s in shapes:
         for sol in (s.Solids or [s]):
             m |= inside_grid(shape_tris(sol, h), xs, ys, zs)
     return m
+
+
+def clear_faces(st, req, roles, h):
+    """Faces of Keep parts that must stay bare: the Clear face picks, plus (unless switched off) the faces that
+    carry a support or a load. Material may not grow past them; the returned shapes are treated like Avoid parts.
+    A flat face is swept outward into a prism (so it stays flat), a round face (a boss, a shaft seat, a ball)
+    gets a skin a few elements thick laid over it (so it stays round), h is the element size."""
+    import FreeCAD
+    import Part
+    out = []
+    auto = req.get("clearLoadFaces", req.get("flatLoadFaces", True)) is not False
+    for L in req.get("loads") or []:
+        typ = L.get("type")
+        if typ == "gravity" or (typ not in CLEAR and not auto):
+            continue
+        for ref in L.get("faces") or []:
+            if roles.get(ref.get("part")) != "keep":
+                continue
+            try:
+                f = st.resolve_face(ref)
+                u0, u1, v0, v1 = f.ParameterRange
+                um, vm = (u0 + u1) / 2, (v0 + v1) / 2
+                n = f.normalAt(um, vm)
+                if "Plane" in f.Surface.TypeId:
+                    b = st.parts[ref["part"]].BoundBox
+                    reach = 4.0 * max(b.DiagonalLength, 1.0) + 1000.0
+                    # the outline only: bolt holes in the face would leave columns where stray bits can grow
+                    out.append(Part.Face(f.OuterWire).extrude(FreeCAD.Vector(n.x, n.y, n.z) * reach))
+                    continue
+                skin = clear_skin(f, um, vm, n, h)
+                if skin is not None:
+                    out.append(skin)
+            except Exception:
+                continue
+    return out
+
+
+def clear_skin(f, um, vm, n, h):
+    """A solid skin over a curved face, on the side its normal points to (out of the part). Convex faces get a
+    skin about 3 elements thick; a concave one (a hole) is filled up to near its axis."""
+    surf = f.Surface
+    p = f.valueAt(um, vm)
+    r = None
+    radial = None
+    if hasattr(surf, "Radius") and hasattr(surf, "Center"):
+        c = surf.Center
+        d = p - c
+        if hasattr(surf, "Axis") and "Sphere" not in surf.TypeId:
+            a = surf.Axis
+            d = d - a * d.dot(a)
+        r, radial = float(surf.Radius), d
+    D = max(3.0 * h, min(0.5 * r, 8.0 * h)) if r else 3.0 * h
+    if radial is not None and radial.Length > 1e-9 and n.dot(radial) < 0:
+        D = 0.9 * r                                # concave: the normal points to the axis
+    import Part
+    for k in (1.0, 0.6, 0.35):
+        try:
+            try:
+                sk = f.makeOffsetShape(D * k, 1e-3, fill=True)
+            except Exception:                      # a closed face (a whole ball) has no edges to fill between
+                o = f.makeOffsetShape(D * k, 1e-3)
+                a, b = Part.Solid(Part.Shell(o.Faces)), Part.Solid(Part.Shell([f]))
+                sk = a.cut(b) if a.Volume >= b.Volume else b.cut(a)
+            if sk.Volume < 0:                      # a face near a pole can come out inside out
+                sk.reverse()
+            if sk.Volume > 1e-6 and sk.isValid():
+                return sk
+        except Exception:
+            continue
+    return None
 
 
 def hole_cylinders(shape):
@@ -178,6 +253,7 @@ def face_samples(face, spacing):
     return P, W, N
 
 
+CLEAR = ("clear", "flat")                       # "flat" is the old name of Clear face
 AXES = {"x": [1, 0, 0], "y": [0, 1, 0], "z": [0, 0, 1], "-x": [-1, 0, 0], "-y": [0, -1, 0], "-z": [0, 0, -1],
         "+x": [1, 0, 0], "+y": [0, 1, 0], "+z": [0, 0, 1]}
 
@@ -246,11 +322,15 @@ def setup(job, engine, req):
         h = float(req["elementSize"])
     n = [max(4, int(math.ceil(size[d] / h))) for d in range(3)]
     n = [v + (-v) % 8 for v in n]                       # multigrid wants multiples of 8
-    centre = (lo + hi) / 2
-    origin = centre - np.array(n) * h / 2
+    # put the low faces of the parts on cell faces (not through cell centres), spare cells split both sides
+    spare = np.floor((np.array(n) * h - size) / (2 * h))
+    origin = lo - spare * h
     job.live.update(grid="%d × %d × %d" % tuple(n), element_size=round(h, 3))
     job.step("Grid %d × %d × %d, element %.2f mm" % (n[0], n[1], n[2], h), 0.04)
     xs, ys, zs = (origin[d] + (np.arange(n[d]) + 0.5) * h for d in range(3))
+    clears = clear_faces(st, req, roles, h)
+    if clears:
+        job.say("%d face%s of Keep parts kept clear" % (len(clears), "" if len(clears) == 1 else "s"))
 
     # --- element classes
     job.step("Placing the parts on the grid", 0.05)
@@ -260,6 +340,12 @@ def setup(job, engine, req):
     else:
         design = np.ones(n, bool)
     avoid = classify(by["avoid"], xs, ys, zs, h) if by["avoid"] else np.zeros(n, bool)
+    if clears:
+        # one more element all round, so material can't reach a clear face by an element edge at its rim
+        # (it would hang on by a hinge that the smooth surface then cuts)
+        cm = ndimage.binary_dilation(classify(clears, xs, ys, zs, h), structure=np.ones((3, 3, 3), bool))
+        avoid |= cm & ~keep
+        by["avoid"] = by["avoid"] + clears
     holes = []
     if req.get("keepHolesOpen", True):
         for s in by["keep"]:
@@ -290,6 +376,8 @@ def setup(job, engine, req):
     faces_out = []
     for L in req.get("loads") or []:
         typ = L.get("type")
+        if typ in CLEAR:
+            continue
         if typ == "gravity":
             gravity = (float(L.get("value", 1.0)), np.array(AXES.get(str(L.get("direction", "-z")).lower(), [0, 0, -1]), float))
             continue
@@ -354,13 +442,36 @@ def target_fraction(req, S):
     return max(0.03, min(0.9, f)), vd, vk
 
 
-def surface(x, S, level=0.5, step_div=2.0, smooth=10, max_tris=400000):
+def drop_pieces(V, T, min_piece):
+    """Remove loose pieces smaller than min_piece x the volume of the biggest (1.0: keep only the biggest)."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    e = np.concatenate([T[:, [0, 1]], T[:, [1, 2]]])
+    k, lab = connected_components(coo_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), shape=(len(V), len(V))), directed=False)
+    if k <= 1:
+        return V, T
+    P = V[T]
+    tl = lab[T[:, 0]]
+    vol = np.abs(np.bincount(tl, weights=np.einsum("ij,ij->i", P[:, 0], np.cross(P[:, 1], P[:, 2])) / 6.0, minlength=k))
+    ok = vol >= min_piece * vol.max() * 0.999
+    T = T[ok[tl]]
+    used = np.unique(T)
+    remap = np.full(len(V), -1)
+    remap[used] = np.arange(len(used))
+    return V[used], remap[T]
+
+
+def surface(x, S, level=0.5, step_div=2.0, smooth=10, max_tris=400000, blur=0.5, min_piece=0.05):
     """Smooth mesh of the density field, with Keep parts forced solid and Avoid parts forced empty at the
     finer lattice, so their boundaries stay where they were modelled."""
     h, origin = S["h"], S["origin"]
     for div in (step_div, step_div / 1.4, step_div / 2):
         step = h / div
         Fd, lo, axes = topopt.resample(x, origin, h, step)
+        # a light blur (about half an element) irons out the element-sized lumps the cubic resample keeps;
+        # members are at least a few elements thick (the density filter), so none of them disappear
+        if blur > 0:
+            Fd = ndimage.gaussian_filter(Fd, blur * h / step, mode="constant")
         # force Keep / Avoid on the fine lattice
         if S.get("by"):
             ks = S["by"]["keep"]
@@ -381,6 +492,7 @@ def surface(x, S, level=0.5, step_div=2.0, smooth=10, max_tris=400000):
             break
     if not len(T):
         return V, T
+    V, T = drop_pieces(V, T, min_piece)
     V = topopt.taubin(V, T, smooth)
     return V, T
 
@@ -462,8 +574,17 @@ def run(job, engine, req):
     if req.get("verify", True):
         try:
             job.step("Checking strength of the result (Gmsh + CalculiX)", 0.86)
-            Vc, Tc = surface(X, S, level, step_div=0.75, smooth=10, max_tris=60000)
-            out["check"] = verify(job, Vc, Tc, req, S)
+            # strong smoothing can press two thin walls into each other; gmsh rejects a self-intersecting
+            # surface, so fall back to lighter smoothing (marching tets alone never self-intersects)
+            for k, smooth in enumerate((10, 4, 0)):
+                Vc, Tc = surface(X, S, level, step_div=1.25, smooth=smooth, max_tris=120000, min_piece=1.0)
+                try:
+                    out["check"] = verify(job, Vc, Tc, req, S)
+                    break
+                except RuntimeError as e:
+                    if k == 2 or not any(w in str(e).lower() for w in ("gmsh", "meshing")):
+                        raise
+                    job.say("Strength check: surface rejected by the mesher, retrying with smoothing %d" % (4 if k == 0 else 0))
             s = out["check"]["summary"]
             summary.update(minFos=s.get("minFos"), maxStress=s.get("maxStress"), maxDisp=s.get("maxDisp"), fosMode=s.get("fosMode"))
         except sim.Cancelled:
@@ -500,6 +621,7 @@ def resurface(engine, req):
             st = engine.Studio(req.get("features", [])).run()
         roles = req.get("roles") or {}
         S["by"] = {r: [s for p, s in st.parts.items() if (roles.get(p) or "design") == r] for r in ROLES}
+        S["by"]["avoid"] += clear_faces(st, req, roles, S["h"])
         S["explicit"] = bool(S["by"]["design"])
         if req.get("keepHolesOpen", True):
             for s in S["by"]["keep"]:
@@ -575,6 +697,8 @@ def verify(job, V, T, req, S):
             node_area[nid] = node_area.get(nid, 0.0) + A / 3.0
     for L in req.get("loads") or []:
         typ = L.get("type")
+        if typ in CLEAR:
+            continue
         if typ == "gravity":
             g = sim.unit(sim.AXES.get(str(L.get("direction", "-z")).lower(), [0, 0, -1]))
             grav = (float(L.get("value", 1.0)) * 9810.0, g)

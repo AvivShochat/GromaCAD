@@ -17,7 +17,7 @@ import { addImportFile, libraryResult, loadStandards, previewId, runLibraryActio
 import { runCheck } from './checks.js';
 import { exitSection, sectionDialog, sectionFromSpec, sectionOf, startSection, syncSection } from './section.js';
 import { adoptSimJobs, setSimView, loadSimCatalog, newSimTab, refreshSimViewport, simAction, simHover } from './simulation.js';
-import { activeMateDialog, assemblyHandlers, bakePlacements, connectorFromHit, drawConnectors, flatInstances, nodeOf, solveAssembly, startMate, studioPoseMats } from './assembly.js';
+import { activeMateDialog, assemblyHandlers, bakePlacements, connectorFromHit, drawConnectors, flatInstances, nodeOf, solveAssembly, startMate, startRelation, studioPoseMats } from './assembly.js';
 import { activeJointDialog, animating, startAnimate, startJoint } from './motion.js';
 import { adoptGenJob, genAction, genContextMenu, genHover, genPickRef, newGenTab, refreshGenViewport } from './generative.js';
 
@@ -599,9 +599,13 @@ function run(action, e) {
     }
     case 'asm.insert': if (t.type !== 'assembly') return false; startInsert(t); return true;
     case 'asm.animate': if (t.type !== 'assembly') return false; startAnimate(t); return true;
-    case 'asm.fastened': case 'asm.revolute': case 'asm.slider':
+    case 'asm.fastened': case 'asm.revolute': case 'asm.slider': case 'asm.cylindrical': case 'asm.pinSlot':
+    case 'asm.planar': case 'asm.ball': case 'asm.parallel': case 'asm.screw':
       if (t.type !== 'assembly') return false;
       startMate(t, action.slice(4)); return true;
+    case 'asm.gear': case 'asm.rack':
+      if (t.type !== 'assembly') return false;
+      startRelation(t, action.slice(4)); return true;
     case 'asm.transform': {
       if (t.type !== 'assembly') return false;
       const s = app.selection.find((x) => x.kind === 'instance');

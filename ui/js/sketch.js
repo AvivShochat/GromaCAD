@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { app } from './state.js';
 import { el, fmt, parseLength, prompt, toast, uid } from './util.js';
+import { dimKind, parseField, refreshDimValues } from './mathx.js';
 import { entityPolyline, vp } from './viewport.js';
 import { analyze, curveById, curveDetermined, emptySketch, solve, toEngineEntities } from './solver.js';
 
@@ -98,7 +99,9 @@ export function enterSketch(d) {
   vp.handlers = handlers;
   vp.normalTo(frame);
   app.emit('sketch:enter');
-  resolveAndDraw(false);
+  const hasExpr = (d.f.sketch?.cons || []).some((k) => k.expr);
+  if (hasExpr) { const err = refreshDimValues(d.f.sketch, d.env?.() || {}); if (err) toast(err, 4000); }
+  resolveAndDraw(hasExpr);
 }
 
 export function exitSketch() {
@@ -819,9 +822,9 @@ let dimInput = null;
 function closeDimInput() { dimInput?.remove(); dimInput = null; }
 
 const DIM_TEXT = {
-  distance: (k) => fmt(k.value), hDistance: (k) => fmt(k.value), vDistance: (k) => fmt(k.value),
-  length: (k) => fmt(k.value), pointLineDistance: (k) => fmt(k.value), lineDistance: (k) => fmt(k.value),
-  diameter: (k) => 'Ø ' + fmt(k.value), radius: (k) => 'R ' + fmt(k.value), angle: (k) => `${+k.value.toFixed(3)}°`,
+  distance: (k) => dimText(k), hDistance: (k) => dimText(k), vDistance: (k) => dimText(k),
+  length: (k) => dimText(k), pointLineDistance: (k) => dimText(k), lineDistance: (k) => dimText(k),
+  diameter: (k) => 'Ø ' + dimText(k), radius: (k) => 'R ' + dimText(k), angle: (k) => dimText(k),
 };
 const isDim = (k) => k.type in DIM_TEXT;
 
@@ -938,28 +941,39 @@ function createDim(k, pos, ev) {
   editDim(k, ev, true);
 }
 
+// a dimension's label: its value, and the formula when it has one ("L*2 = 100 mm")
+function dimText(k) {
+  const v = k.type === 'angle' ? `${+k.value.toFixed(3)}°` : fmt(k.value);
+  return k.expr ? `${k.expr.replace(/^=/, '')} = ${v}` : v;
+}
+// variables and configuration inputs the sketch can use (those above it in the feature list)
+const sketchEnv = () => S()?.d?.env?.() || {};
+
 function editDim(k, ev, isNew) {
   closeDimInput();
   const r = vp.canvas.getBoundingClientRect();
   const sp = vp.project(vp.sk2w(S().frame, k.pos || [0, 0]));
-  dimInput = el('input', { class: 'dim-input', type: 'text', value: k.type === 'angle' ? `${+k.value.toFixed(4)} deg` : fmt(k.value) });
+  const shown = k.expr ? k.expr.replace(/^=/, '') : k.type === 'angle' ? `${+k.value.toFixed(4)} deg` : fmt(k.value);
+  dimInput = el('input', { class: 'dim-input', type: 'text', value: shown, title: 'A value with or without units (12, 3in, 30deg) or a formula over variables (L/2 + 3mm)' });
   dimInput.style.left = (ev ? ev.clientX - r.left : sp.x) + 'px';
   dimInput.style.top = (ev ? ev.clientY - r.top : sp.y) + 'px';
   document.getElementById('labels').append(dimInput);
   const inp = dimInput;
   setTimeout(() => { inp.focus(); inp.select(); }, 30);
   const apply = () => {
-    const v = k.type === 'angle' ? parseFloat(inp.value) : parseLength(inp.value);
-    if (!Number.isFinite(v) || v < 0 || (v === 0 && k.type !== 'angle')) { inp.style.borderColor = 'var(--error)'; return false; }
+    const pr = parseField(inp.value, dimKind(k), sketchEnv());
+    const v = pr.error ? NaN : pr.value;
+    if (!Number.isFinite(v) || v < 0 || (v === 0 && k.type !== 'angle')) { inp.style.borderColor = 'var(--error)'; inp.title = pr.error || 'Must be more than 0'; return false; }
     const sk = SK();
     const kk = sk.cons.find((x) => x.id === k.id);
     if (!kk) { closeDimInput(); return false; }
-    const old = kk.value;
+    const old = kk.value, oldExpr = kk.expr;
     if (!isNew) snapshot();
     kk.value = v;
+    if (typeof pr.stored === 'string') kk.expr = pr.stored; else delete kk.expr;
     const res = solve(sk);
     if (!res.ok) {
-      kk.value = old; solve(sk);
+      kk.value = old; if (oldExpr) kk.expr = oldExpr; else delete kk.expr; solve(sk);
       if (!isNew) S().undo.pop();
       inp.style.borderColor = 'var(--error)';
       toast('Could not solve the sketch with that value');

@@ -23,6 +23,8 @@ const LOAD_META = {
   force: { label: 'Force', icon: 'simForce', color: 0xe07a1f, unit: 'N' },
   pressure: { label: 'Pressure', icon: 'simPressure', color: 0xc8463c, unit: 'MPa' },
   gravity: { label: 'Gravity', icon: 'simGravity', color: 0x7c5cd6, unit: 'g' },
+  clear: { label: 'Clear face', icon: 'genClear', color: 0x2f7fd0 },
+  flat: { label: 'Clear face', icon: 'genClear', color: 0x2f7fd0 },
 };
 const FIELDS = {
   stress: { label: 'Stress (von Mises)', unit: 'MPa', digits: 2, kind: 'structural' },
@@ -246,7 +248,7 @@ export function glyphs(t) {
     const meta = LOAD_META[L.type];
     const g = { type: L.type, color: meta.color, keys: (L.faces || []).map((f) => f.key), arrows: [] };
     if (L.type === 'gravity') g.arrows.push({ o: center(), d: axisVec(L.direction || '-z') });
-    else if (L.type !== 'fixed') {
+    else if (L.type !== 'fixed' && L.type !== 'clear' && L.type !== 'flat') {
       for (const f of L.faces || []) {
         const n = f.n || [0, 0, 1];
         const d = L.type === 'pressure' || !L.direction || L.direction === 'normal' ? n.map((v) => -v) : axisVec(L.direction);
@@ -927,7 +929,7 @@ export function openLoadDialog(t, type, index = -1) {
   const box = el('div', { class: 'selbox active' });
   const paint = () => {
     box.innerHTML = '';
-    if (!L.faces.length) box.append(el('div', { class: 'ph' }, type === 'fixed' ? 'Faces to hold fixed' : 'Faces the load acts on'));
+    if (!L.faces.length) box.append(el('div', { class: 'ph' }, type === 'fixed' ? 'Faces to hold fixed' : type === 'clear' ? 'Faces of Keep parts to keep clear' : 'Faces the load acts on'));
     L.faces.forEach((f, i) => box.append(el('div', { class: 'item' }, f.label || 'Face',
       el('span', { class: 'x', html: icons.xs, onclick: (e) => { e.stopPropagation(); L.faces.splice(i, 1); paint(); highlight(); } }))));
   };
@@ -938,7 +940,7 @@ export function openLoadDialog(t, type, index = -1) {
   };
   const body = el('div', { class: 'fd-body' });
   if (type !== 'gravity') body.append(el('div', {}, el('div', { class: 'selbox-label' }, 'Faces'), box));
-  if (type !== 'fixed') {
+  if (type !== 'fixed' && type !== 'clear') {
     const unit = meta.unit;
     body.append(el('div', { class: 'field' }, el('label', {}, type === 'force' ? 'Force' : type === 'pressure' ? 'Pressure' : 'Acceleration'),
       el('div', { class: 'grow' }, el('input', { type: 'number', value: L.value, step: 'any', oninput: (e) => { L.value = Number(e.target.value); } })), el('span', { class: 'unit' }, unit)));
@@ -951,6 +953,7 @@ export function openLoadDialog(t, type, index = -1) {
   }
   if (type === 'force') body.append(el('div', { class: 'fd-note' }, 'The total force is shared over the selected faces by area.'));
   if (type === 'pressure') body.append(el('div', { class: 'fd-note' }, '1 MPa = 10 bar. Positive pressure pushes on the faces.'));
+  if (type === 'clear') body.append(el('div', { class: 'fd-note' }, 'No material grows over these faces. A flat face stays flat, e.g. where a motor or servo sits; a round face stays round, e.g. a boss or a shaft seat. Faces with a support or load stay clear already.'));
   if (type === 'gravity') body.append(el('div', { class: 'fd-note' }, '1 g = 9.81 m/s². Use more g for shocks, e.g. 10 g for a hard landing.'));
   const ok = () => {
     if (type !== 'gravity' && !L.faces.length) { toast('Select at least one face'); return; }

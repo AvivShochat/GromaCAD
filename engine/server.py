@@ -341,6 +341,8 @@ class Host:
         if j is not None:
             st = j.status(full=full)
             st["sig"] = SIM_SIGS.get(jid)
+            if not full and j.state == "done" and isinstance(j.result, dict):
+                st["summary"] = j.result.get("summary")
             return st
         stored = load_sim_result(doc, tab_id)
         if not stored:
@@ -860,8 +862,6 @@ def check_bodies(bodies, col_major=True, meshes=None):
         return analysis.check_bodies(items, meshes)
 
 
-def open_in_slicer(req):
-    """Export the given parts (with optional assembly placement) as STL and open them in a slicer."""
 # ---- collisions through motion (engine/motion.py): joints and limited mates moved through their ranges
 def _pose_job_here(req, load):
     import analysis
@@ -923,6 +923,8 @@ def check_motion_studio(features, rollback, studio, part_names=None, motions=Non
                             budget or motion.BUDGET, _pose_job_here, meshes)
 
 
+def open_in_slicer(req):
+    """Export the given parts (with optional assembly placement) as STL and open them in a slicer."""
     if MOCK:
         raise ValueError("Opening a slicer needs the FreeCAD engine")
     sl = next((x for x in find_slicers() if x["id"] == req.get("slicer")), None)
@@ -1201,8 +1203,6 @@ class Handler(BaseHTTPRequestHandler):
                 if meshes is not None:
                     out["overlaps"] = meshes
                 return self.send_json(out)
-            if u.path == "/api/standards":
-                import standards
             if u.path == "/api/check/motion":
                 req = self.read_json()
                 meshes = [] if req.get("meshes") else None
@@ -1216,6 +1216,8 @@ class Handler(BaseHTTPRequestHandler):
                 if meshes is not None:
                     out["overlaps"] = meshes
                 return self.send_json(out)
+            if u.path == "/api/standards":
+                import standards
                 return self.send_json({"catalog": standards.catalog()})
             if u.path == "/api/regen":
                 req = self.read_json()

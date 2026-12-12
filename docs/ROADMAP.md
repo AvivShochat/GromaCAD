@@ -18,7 +18,8 @@
 - Sketch "Use" tool: project part edges (lines, circles, arcs, others as polylines).
 - Measurements of the selection (length, diameter, area, volume, approximate distance).
 - Assemblies: insert linked instances, fix, transform, mate connectors inferred from faces and
-  edges, fastened / revolute / slider mates, drag parts along their free motion.
+  edges, fastened / revolute / slider / cylindrical / pin slot / planar / ball / parallel / screw mates,
+  gear and rack-and-pinion relations, drag parts along their free motion.
   Studio edits flow into assemblies.
 - Export STEP / STL per part.
 - AI agent API (v0.8): MCP + HTTP tools, fully dimensioned sketches, live sync, LLM docs.

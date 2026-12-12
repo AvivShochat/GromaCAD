@@ -13,6 +13,7 @@ Coordinates are millimetres. World is Z-up. Sketch planes:
 import copy
 import json
 import math
+import re
 import uuid
 
 import mathx
@@ -787,8 +788,169 @@ def library_values(item, sid):
     return {k: num(v) for k, v in vals.items()}
 
 
+def cfg_str(v):
+    """one configuration value as it is written in a configured id (same as the UI's)"""
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, float) and v == int(v):
+        return str(int(v))
+    return str(v)
+
+
 def config_id(values):
-    return ";".join("%s=%s" % (k, values[k]) for k in sorted(values))
+    return ";".join("%s=%s" % (k, cfg_str(values[k])) for k in sorted(values))
+
+
+# ---------------------------------------------------------------- configurations
+# A Part Design's configuration lives in a "configuration" feature kept first in its feature list:
+# {type: "configuration", inputs: [{key, label, type: list|number|bool, options, columns, rows, default, min, max, unit}],
+#  values: {key: value}}. values is the configuration shown in its tab. mathx.resolve_features puts the inputs
+# into the expression names, and features may carry "suppressedWhen" (an expression). An assembly keeps its own
+# inputs in asm["config"] = {inputs, values}; instances may bind configuration values to expressions over them
+# (inst["configExpr"]), and instances and mates may have "suppressedWhen"; mates may have "valueExpr".
+def config_feature(st):
+    return next((f for f in (st or {}).get("features", []) if f.get("type") == "configuration"), None)
+
+
+def config_inputs(st):
+    """inputs of a Part Design or Library item (its configuration, else its Library parameters)"""
+    cf = config_feature(st)
+    return list(cf.get("inputs") or []) if cf else list((st or {}).get("params") or [])
+
+
+def typed_value(q, v):
+    kind = q.get("type", "number")
+    if kind == "bool":
+        return v if isinstance(v, bool) else str(v).strip().lower() in ("1", "true", "yes", "on")
+    if kind == "number":
+        try:
+            x = float(v)
+            return int(x) if x == int(x) else x
+        except (TypeError, ValueError):
+            return v
+    return v
+
+
+def config_values(st, sid=None):
+    """every input's value: the studio's shown configuration (Library: the item's values), then the id's"""
+    cf = config_feature(st)
+    if cf:
+        vals = {q["key"]: (cf.get("values") or {}).get(q["key"], q.get("default")) for q in cf.get("inputs") or []}
+        if sid and "@" in str(sid):
+            vals.update({k: v for k, v in parse_config(str(sid).partition("@")[2]).items() if k in vals})
+        return {q["key"]: typed_value(q, vals[q["key"]]) for q in cf.get("inputs") or []}
+    return library_values(st, sid or st.get("id", ""))
+
+
+def base_studio(doc, sid):
+    return studio_by_id(doc, str(sid).partition("@")[0])
+
+
+def configured_id(doc, sid, values):
+    """the studio id for these configuration values (all inputs written out; plain id when it has none)"""
+    st = base_studio(doc, sid)
+    ins = config_inputs(st)
+    if not ins:
+        return str(sid).partition("@")[0]
+    vals = config_values(st, sid)
+    known = {q["key"]: q for q in ins}
+    bad = [k for k in values if k not in known]
+    if bad:
+        raise AgentError("Unknown configuration input(s) %s. Inputs: %s" % (", ".join(bad), ", ".join(known) or "none"))
+    vals.update({k: typed_value(known[k], v) for k, v in values.items()})
+    return st["id"] + "@" + config_id(vals)
+
+
+def check_input(q):
+    """a configuration input as stored, with its fields checked"""
+    k = str(q.get("key") or q.get("name") or "").lstrip("#").strip()
+    if not mathx.valid_name(k):
+        raise AgentError("%r is not a valid input name (letters, digits, _; not a built-in function)" % k)
+    kind = q.get("type") or ("list" if q.get("options") else "number")
+    kind = {"checkbox": "bool", "boolean": "bool", "enum": "list"}.get(kind, kind)
+    if kind not in ("list", "number", "bool"):
+        raise AgentError("Input type must be list, number or bool")
+    out = {"key": k, "label": q.get("label") or k.replace("_", " ").capitalize(), "type": kind}
+    if kind == "list":
+        opts = [str(o) for o in q.get("options") or []]
+        if not opts:
+            raise AgentError("List input %s needs options" % k)
+        out["options"] = opts
+        cols = [str(c) for c in q.get("columns") or []]
+        rows = q.get("rows") or {}
+        for c in cols:
+            if not mathx.valid_name(c):
+                raise AgentError("%r is not a valid column name" % c)
+        if rows and not cols:
+            cols = sorted({c for r in rows.values() for c in r})
+        if cols:
+            out["columns"] = cols
+            out["rows"] = {o: {c: (rows.get(o) or {}).get(c, 0) for c in cols} for o in opts}
+        out["default"] = str(q.get("default", opts[0]))
+        if out["default"] not in opts:
+            raise AgentError("Default %r is not one of %s" % (out["default"], opts))
+    elif kind == "bool":
+        out["default"] = typed_value(out, q.get("default", False))
+    else:
+        for f in ("min", "max"):       # numbers, or text with units / formulas ('2in', 'width/2')
+            if q.get(f) not in (None, ""):
+                out[f] = typed_value(out, q[f])
+        out["default"] = typed_value(out, q.get("default", out.get("min", 0)))
+        if q.get("unit"):
+            out["unit"] = {"length": "mm", "angle": "deg"}.get(q["unit"], q["unit"])
+    return out
+
+
+def asm_env(asm):
+    cfg = asm.get("config") or {}
+    try:
+        return mathx.config_env({"inputs": cfg.get("inputs") or [], "values": cfg.get("values") or {}})
+    except mathx.MathError as e:
+        raise AgentError("Assembly configuration: %s" % e)
+
+
+def asm_values(asm):
+    """an assembly's input values as plain numbers / text (lengths in mm, angles in deg)"""
+    try:
+        return {k: mathx.plain(v) for k, v in asm_env(asm).items()}
+    except mathx.MathError as e:
+        raise AgentError("Assembly configuration: %s" % e)
+
+
+def apply_asm_config(doc, asm):
+    """rewrite what the assembly's inputs drive: instance configurations, suppressed instances and mates, mate values"""
+    if not (asm.get("config") or {}).get("inputs"):
+        return []
+    env = asm_env(asm)
+    errs = []
+
+    def ev(e, what):
+        try:
+            return mathx.evaluate(e, env)
+        except mathx.MathError as x:
+            errs.append("%s: %s" % (what, x))
+            return None
+    for i in asm.get("instances", []):
+        if i.get("configExpr"):
+            vals = {k: (ev(v, i["name"]) if isinstance(v, str) and v.startswith("=") else v) for k, v in i["configExpr"].items()}
+            try:
+                i["studio"] = configured_id(doc, i["studio"], {k: v for k, v in vals.items() if v is not None})
+            except AgentError as x:
+                errs.append("%s: %s" % (i["name"], x))
+        if i.get("suppressedWhen"):
+            v = ev(i["suppressedWhen"], i["name"])
+            if v is not None:
+                i["suppressed"] = bool(v)
+    for m in asm.get("mates", []):
+        if m.get("suppressedWhen"):
+            v = ev(m["suppressedWhen"], m.get("name") or m["id"])
+            if v is not None:
+                m["suppressed"] = bool(v)
+        if m.get("valueExpr"):
+            v = ev(m["valueExpr"], m.get("name") or m["id"])
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                m["value"] = float(v)
+    return errs
 
 
 def configure(features, values):
@@ -797,7 +959,10 @@ def configure(features, values):
     out = []
     for f in features:
         g = dict(f)
-        if g.get("type") == "variable" and g.get("varName") in values:
+        if g.get("type") == "configuration":     # a Part Design's configuration inputs
+            keys = {q.get("key") for q in g.get("inputs") or []}
+            g["values"] = dict(g.get("values") or {}, **{k: v for k, v in values.items() if k in keys})
+        elif g.get("type") == "variable" and g.get("varName") in values:
             g["expr"] = str(values[g["varName"]])
         elif g.get("type") == "standard":
             for k, v in values.items():
@@ -811,14 +976,15 @@ def configure(features, values):
 
 
 def studio_by_id(doc, sid):
-    """a Part Design tab, a Library item, or a configured Library item ('<item>@k=v;...')"""
+    """a Part Design tab, a Library item, or a configured one ('<id>@k=v;...')"""
     if sid is None:
         return None
     t = next((x for x in doc.get("tabs", []) if x["id"] == sid), None)
     if t is not None:
         return t
     base, _, cfg = str(sid).partition("@")
-    it = next((i for _, i in library_items(doc) if i["id"] == base), None)
+    it = next((x for x in doc.get("tabs", []) if x["id"] == base and x.get("type") == "partStudio"), None) \
+        or next((i for _, i in library_items(doc) if i["id"] == base), None)
     if it is None:
         return None
     if not cfg:
@@ -873,13 +1039,17 @@ def t_create(host, a):
 def t_get(host, a):
     s = Session(host, a)
     out = s.summary()
-    out["features"] = [{"id": f["id"], "name": f["name"], "type": f["type"], "suppressed": bool(f.get("suppressed"))} for f in s.studio["features"]]
+    res_f = {f["id"]: f for f in mathx.resolve_features(s.studio["features"])}
+    out["features"] = [dict({"id": f["id"], "name": f["name"], "type": f["type"], "suppressed": bool(res_f[f["id"]].get("suppressed"))},
+                            **({"suppressed_when": f["suppressedWhen"]} if f.get("suppressedWhen") else {})) for f in s.studio["features"]]
     out["rollback_index"] = s.studio.get("rollback")
+    if config_feature(s.studio):
+        out["configuration"] = {"inputs": [q["key"] for q in config_inputs(s.studio)], "values": config_values(s.studio)}
     out["part_studios"] = [t["name"] for t in s.doc["tabs"] if t["type"] == "partStudio"]
     out["planes"] = [{"name": f["name"], "id": f["id"]} for f in s.studio["features"] if f["type"] == "plane"]
     res_f = {f["id"]: f for f in mathx.resolve_features(s.studio["features"])}
     out["variables"] = [{"name": f["varName"], "expression": f.get("expr"), "value": res_f[f["id"]].get("value"),
-                         "feature": f["name"]} for f in s.studio["features"] if f["type"] == "variable"]
+                         **({"unit": res_f[f["id"]]["unit"]} if res_f[f["id"]].get("unit") else {}), "feature": f["name"]} for f in s.studio["features"] if f["type"] == "variable"]
     fn = {f["id"]: f["name"] for f in s.doc.get("folders") or []}
     out["tabs"] = [dict({"name": t["name"], "id": t["id"], "type": {"partStudio": "part_studio"}.get(t["type"], t["type"])},
                         **({"folder": fn[t["folder"]]} if fn.get(t.get("folder")) else {})) for t in s.doc["tabs"]]
@@ -1088,11 +1258,25 @@ def t_fillet(host, a):
     return _add_edge_feature(host, s, f, "radius", a["radius"])
 
 
-@tool("chamfer", "Bevel edges of a part.", {"part": PART, "edges": EDGES, "distance": SIZE_OR_MAX, "name": {"type": "string"}}, ["edges", "distance"])
+@tool("chamfer", "Bevel edges of a part. chamfer_type 'equal' (default), 'two_distance' (distance along one face, "
+      "distance2 along the other) or 'distance_angle' (distance along one face, angle in degrees from it). The first "
+      "distance runs along a selected face, or along one face of each picked edge; flip: true swaps sides. "
+      "distance 'max' picks the largest first distance that builds.",
+      {"part": PART, "edges": EDGES, "distance": SIZE_OR_MAX,
+       "chamfer_type": {"type": "string", "enum": ["equal", "two_distance", "distance_angle"]},
+       "distance2": {"type": "number"}, "angle": {"type": "number"}, "flip": {"type": "boolean"},
+       "name": {"type": "string"}}, ["edges", "distance"])
 def t_chamfer(host, a):
     s = Session(host, a)
+    ct = {"equal": "equal", "two_distance": "twoDistance", "distance_angle": "distanceAngle"}.get(a.get("chamfer_type") or "equal")
+    if ct is None:
+        raise AgentError("chamfer_type must be equal, two_distance or distance_angle")
     f = {"id": uid("F"), "type": "chamfer", "name": a.get("name") or next_name(s.studio, "Chamfer"), "edges": s.edge_refs(a.get("part"), a["edges"]),
-         "chamferType": "equal"}
+         "chamferType": ct, "flip": bool(a.get("flip"))}
+    if ct == "twoDistance":
+        f["distance2"] = float(a.get("distance2", a["distance"] if not isinstance(a["distance"], str) else 1.0))
+    if ct == "distanceAngle":
+        f["angle"] = float(a.get("angle", 45))
     return _add_edge_feature(host, s, f, "distance", a["distance"])
 
 
@@ -1185,6 +1369,37 @@ def t_cp(host, a):
     s = Session(host, a)
     f = {"id": uid("F"), "type": "circularPattern", "name": a.get("name") or next_name(s.studio, "Circular pattern"), "parts": s.parts_refs(a["parts"]),
          "axis": s.direction_ref(a["axis"]), "angle": float(a.get("angle", 360)), "count": int(a["count"]), "flip": False, "op": a.get("operation", "new")}
+    return s.add_feature(f)
+
+
+@tool("transform", "Move or rotate parts, or add moved copies. type 'translate': 'distance' along 'direction'; "
+      "'translate_xyz': dx, dy, dz in mm; 'rotate': 'angle' degrees about 'axis' (right-hand rule). copy: true keeps the "
+      "originals and adds the moved copies as new parts; otherwise the parts move and keep their ids.",
+      {"parts": PARTS, "type": {"type": "string", "enum": ["translate", "translate_xyz", "rotate"]},
+       "direction": {"description": "translate: 'x'|'y'|'z'|'-x'..., {'origin','direction'}, {'part','edge'} (straight edge) "
+                                    "or {'part','face'} (planar face normal)"},
+       "distance": {"type": "number"}, "dx": {"type": "number"}, "dy": {"type": "number"}, "dz": {"type": "number"},
+       "axis": {"description": "rotate: 'x'|'y'|'z' (through origin), {'origin','direction'}, {'part','edge'} (straight edge or a "
+                               "circular edge's axis) or {'part','face'} (a cylindrical face's axis)"},
+       "angle": {"type": "number"}, "copy": {"type": "boolean"}, "name": {"type": "string"}}, ["parts"])
+def t_transform(host, a):
+    s = Session(host, a)
+    typ = a.get("type") or ("rotate" if "axis" in a else "translate_xyz" if any(k in a for k in ("dx", "dy", "dz")) else "translate")
+    ct = {"translate": "translate", "translate_xyz": "translateXYZ", "rotate": "rotate"}.get(typ)
+    if ct is None:
+        raise AgentError("type must be translate, translate_xyz or rotate")
+    f = {"id": uid("F"), "type": "transform", "name": a.get("name") or next_name(s.studio, "Transform"),
+         "transformType": ct, "parts": s.parts_refs(a["parts"]), "copy": bool(a.get("copy")), "flip": False}
+    if ct == "translate":
+        if "direction" not in a or "distance" not in a:
+            raise AgentError("translate needs direction and distance")
+        f.update(direction=s.direction_ref(a["direction"]), distance=float(a["distance"]))
+    elif ct == "translateXYZ":
+        f.update(dx=float(a.get("dx", 0)), dy=float(a.get("dy", 0)), dz=float(a.get("dz", 0)))
+    else:
+        if "axis" not in a or "angle" not in a:
+            raise AgentError("rotate needs axis and angle")
+        f.update(axis=s.direction_ref(a["axis"]), angle=float(a["angle"]))
     return s.add_feature(f)
 
 
@@ -1293,7 +1508,8 @@ def t_loft(host, a):
     return s.add_feature(f)
 
 
-@tool("update_feature", "Change fields of an existing feature (e.g. {'depth': 12} on an extrude, {'radius': 3} on a fillet, {'suppressed': true}). Use get_feature to see the fields.",
+@tool("update_feature", "Change fields of an existing feature (e.g. {'depth': 12} on an extrude, {'radius': 3} on a fillet, {'suppressed': true}, "
+      "{'suppressedWhen': 'not #holes'} to suppress it in some configurations, '' to clear). Use get_feature to see the fields.",
       {"feature": {"type": "string"}, "changes": {"type": "object"}}, ["feature", "changes"])
 def t_update(host, a):
     s = Session(host, a)
@@ -1698,6 +1914,7 @@ def gen_req(gs, t):
             "customMaterial": t.get("customMaterial") or None, "targetMode": t.get("targetMode") or "fill",
             "volumeFraction": t.get("fill") or 30, "targetMass": t.get("targetMass"), "minThickness": t.get("minThickness") or 0,
             "resolution": t.get("resolution") or "medium", "keepHolesOpen": t.get("keepHolesOpen", True) is not False,
+            "clearLoadFaces": t.get("clearLoadFaces", t.get("flatLoadFaces", True)) is not False,
             "iterations": t.get("iterations") or None, "level": t.get("level") or 0.5, "doc": gs.doc_name, "tab": t["id"], "sig": None}
 
 
@@ -1707,6 +1924,7 @@ def describe_gen(gs, t):
             "target": ({"mass_g": t.get("targetMass")} if t.get("targetMode") == "mass" else {"fill_percent": t.get("fill")}),
             "min_thickness_mm": t.get("minThickness") or "auto", "resolution": t.get("resolution"),
             "keep_holes_open": t.get("keepHolesOpen", True) is not False,
+            "clear_load_faces": t.get("clearLoadFaces", t.get("flatLoadFaces", True)) is not False,
             "loads": [describe_load(i, L) for i, L in enumerate(t.get("loads", []))]}
 
 
@@ -1741,6 +1959,7 @@ def t_create_gen(host, a):
       "mounting plates, bolt bosses) | 'avoid' (stays empty, e.g. room for a shaft) | 'off' (ignored)}; parts default to 'design'. "
       "changes: material (PLA, PETG, ... see list_materials), fill_percent (share of the design space, 5-80) or target_mass_g, "
       "min_thickness_mm (0 = automatic), resolution ('coarse' ~1 min, 'medium', 'fine'), keep_holes_open (bool), "
+      "clear_load_faces (bool, default true: no material grows over the faces of Keep parts that carry a support or load), "
       "level (surface threshold 0.2-0.8), loads ([] clears the loads).",
       {"generative_part": GEN, "roles": {"type": "object"}, "changes": {"type": "object"}})
 def t_set_gen(host, a):
@@ -1767,6 +1986,8 @@ def t_set_gen(host, a):
             t["resolution"] = v
         elif k == "keep_holes_open":
             t["keepHolesOpen"] = bool(v)
+        elif k in ("clear_load_faces", "flat_load_faces"):
+            t["clearLoadFaces"] = bool(v)
         elif k == "level":
             t["level"] = max(0.2, min(0.8, float(v)))
         elif k == "iterations":
@@ -1780,9 +2001,10 @@ def t_set_gen(host, a):
 
 
 @tool("add_generative_load", "Add a support or load to a Generative Part (faces of its own parts, usually the Keep parts): type fixed "
-      "(held in place), force (N, total, shared over the faces), pressure (MPa), gravity (in g). It needs one fixed support and one load at least. "
+      "(held in place), force (N, total, shared over the faces), pressure (MPa), gravity (in g), clear (a face of a Keep part that must "
+      "stay bare: a flat face stays flat, e.g. where a motor or servo sits; a round one stays round, e.g. a boss or shaft seat). It needs one fixed support and one load at least. "
       "Change or delete loads with set_generative_part changes {'loads': [...]}.",
-      {"generative_part": GEN, "type": {"type": "string", "enum": ["fixed", "force", "pressure", "gravity"]}, "part": PART, "faces": FACES,
+      {"generative_part": GEN, "type": {"type": "string", "enum": ["fixed", "force", "pressure", "gravity", "clear"]}, "part": PART, "faces": FACES,
        "value": {"type": "number"},
        "direction": {"type": "string", "description": "force: 'normal' (push, default) | '-normal' (pull) | 'x'|'-x'|'y'|'-y'|'z'|'-z'. gravity: default '-z'."},
        "name": {"type": "string"}}, ["type"])
@@ -1790,14 +2012,14 @@ def t_add_genload(host, a):
     s = Session(host, dict(a, part_studio=None))
     t = find_gen(s, a.get("generative_part"))
     gs = gen_session(host, a, t, s)
-    typ = a["type"]
+    typ = "clear" if a["type"] == "flat" else a["type"]
     L = {"id": uid("L"), "type": typ, "name": a.get("name") or "", "faces": [],
          "value": float(a.get("value", 1 if typ == "gravity" else 0)), "direction": a.get("direction") or ("-z" if typ == "gravity" else "normal")}
     if typ != "gravity":
         if a.get("faces") is None:
             raise AgentError("faces is required for %s" % typ)
         L["faces"] = [{k: f[k] for k in ("kind", "part", "c", "n", "planar", "key", "label")} for f in gs.face_refs(a.get("part"), a["faces"])]
-        if typ != "fixed" and "value" not in a:
+        if typ not in ("fixed", "clear") and "value" not in a:
             raise AgentError("value is required (N for force, MPa for pressure)")
     t.setdefault("loads", []).append(L)
     s.save()
@@ -1817,7 +2039,7 @@ def t_run_gen(host, a):
         raise AgentError("Mark a part as the design space (set_generative_part roles)")
     if not any(L["type"] == "fixed" for L in req["loads"]):
         raise AgentError("Add a fixed support first (add_generative_load type 'fixed')")
-    if not any(L["type"] != "fixed" for L in req["loads"]):
+    if not any(L["type"] not in ("fixed", "clear", "flat") for L in req["loads"]):
         raise AgentError("Add a force, pressure or gravity load first")
     if req["targetMode"] == "mass" and not (req["targetMass"] or 0) > 0:
         raise AgentError("Set a target mass (set_generative_part changes target_mass_g)")
@@ -1947,6 +2169,134 @@ def t_setvar(host, a):
     out = s.summary(feature=f)
     out["variables"] = mathx.variables_of(s.studio["features"])
     return out
+
+
+INPUTS = {"type": "array", "items": {"type": "object"}, "description":
+          "Inputs, each {key, label?, type: 'list'|'number'|'bool', default?, ...}. list: options ['Short','Long'] and optionally "
+          "columns ['L','d'] with rows {'Short': {'L': 20, 'd': 3}, 'Long': {...}} (each column becomes a number name). "
+          "number: min?, max?, unit? ('mm'|'deg'). An input with an existing key is replaced."}
+
+
+def config_summary(s, st):
+    cf = config_feature(st)
+    if not cf:
+        return {"inputs": [], "values": {}, "note": "No configuration yet: add inputs with set_configuration_inputs"}
+    res = s.result()
+    keys = [q["key"] for q in cf.get("inputs", [])]
+    cols = [c for q in cf.get("inputs", []) for c in q.get("columns") or []]
+    uses = {}
+    for f in st["features"]:
+        if f is cf:
+            continue
+        txt = " ".join(str(v) for k, v in f.items() if isinstance(v, str) and (v.startswith("=") or k == "suppressedWhen"))
+        if f.get("type") == "variable":
+            txt += " " + str(f.get("expr"))
+        for k in keys + cols:
+            if re.search(r"(?<![A-Za-z0-9_])#?%s(?![A-Za-z0-9_])" % re.escape(k), txt):
+                uses.setdefault(k, []).append(f["name"] + (" (suppress when %s)" % f["suppressedWhen"] if f.get("suppressedWhen") and k in f["suppressedWhen"] else ""))
+    out = {"inputs": cf.get("inputs", []), "values": config_values(st), "used_by": uses}
+    if cf["id"] in res.get("errors", {}):
+        out["error"] = res["errors"][cf["id"]]
+    return out
+
+
+@tool("set_configuration_inputs", "Add, change or remove configuration inputs of a Part Design (or, with assembly, of an assembly). "
+      "Inputs are named values the user picks in the Configuration panel; features use them like variables: number fields "
+      "'=#length/2' or '= 3 if size == \"M3\" else 4', and update_feature {'suppressedWhen': 'not #holes'} suppresses a feature "
+      "while that is true. Assembly inputs drive instance configurations, suppression and mate values (edit_assembly).",
+      {"inputs": INPUTS, "remove": {"type": "array", "items": {"type": "string"}, "description": "Input keys to delete"},
+       "assembly": {"type": "string", "description": "Set the inputs of this assembly instead of a Part Design"}})
+def t_setcfginputs(host, a):
+    s = Session(host, a)
+    new = [check_input(q) for q in a.get("inputs") or []]
+    drop = set(a.get("remove") or [])
+    if a.get("assembly"):
+        asm = find_asm(s, a["assembly"])
+        cfg = asm.setdefault("config", {"inputs": [], "values": {}})
+        ins = [q for q in cfg["inputs"] if q["key"] not in drop and q["key"] not in {n["key"] for n in new}]
+        cfg["inputs"] = ins + new
+        cfg["values"] = {k: v for k, v in (cfg.get("values") or {}).items() if k in {q["key"] for q in cfg["inputs"]}}
+        asm_env(asm)
+        errs = apply_asm_config(s.doc, asm)
+        s.save()
+        return {"assembly": asm["name"], "inputs": cfg["inputs"], "values": asm_values(asm), **({"errors": errs} if errs else {})}
+    st = s.studio
+    cf = config_feature(st)
+    if cf is None:
+        cf = {"id": uid("F"), "type": "configuration", "name": "Configuration", "inputs": [], "values": {}}
+        st["features"].insert(0, cf)
+        if st.get("rollback") is not None:
+            st["rollback"] += 1
+    taken = {f.get("varName") for f in st["features"] if f.get("type") == "variable"}
+    clash = [n["key"] for n in new if n["key"] in taken] + [c for n in new for c in n.get("columns", []) if c in taken]
+    if clash:
+        raise AgentError("%s already names a Variable; pick another name" % ", ".join(clash))
+    cf["inputs"] = [q for q in cf["inputs"] if q["key"] not in drop and q["key"] not in {n["key"] for n in new}] + new
+    cf["values"] = {k: v for k, v in cf.get("values", {}).items() if k in {q["key"] for q in cf["inputs"]}}
+    if not cf["inputs"]:
+        st["features"].remove(cf)
+        if st.get("rollback") is not None:
+            st["rollback"] -= 1
+    s._res = None
+    s.save()
+    return dict(s.summary(), configuration=config_summary(s, st))
+
+
+@tool("set_configuration", "Pick the configuration shown in a Part Design (or, with assembly, an assembly), e.g. "
+      "{'size': 'M4', 'holes': true}. The parts rebuild for it; assembly instances keep their own configurations.",
+      {"values": {"type": "object"}, "assembly": {"type": "string", "description": "Configure this assembly instead"}}, ["values"])
+def t_setcfg(host, a):
+    s = Session(host, a)
+    if a.get("assembly"):
+        asm = find_asm(s, a["assembly"])
+        cfg = asm.get("config") or {}
+        known = {q["key"]: q for q in cfg.get("inputs") or []}
+        bad = [k for k in a["values"] if k not in known]
+        if bad:
+            raise AgentError("Unknown input(s) %s. Inputs: %s" % (", ".join(bad), ", ".join(known) or "none"))
+        old = dict(cfg.get("values") or {})
+        cfg["values"] = dict(old, **{k: typed_value(known[k], v) for k, v in a["values"].items()})
+        try:
+            asm_env(asm)
+        except AgentError:
+            cfg["values"] = old
+            raise
+        errs = apply_asm_config(s.doc, asm)
+        s.save()
+        out = t_getasm(host, {k: a.get(k) for k in ("document",)} | {"assembly": asm["id"]})
+        if errs:
+            out["errors"] = errs
+        return out
+    cf = config_feature(s.studio)
+    if cf is None:
+        raise AgentError("%s has no configuration inputs (set_configuration_inputs)" % s.studio["name"])
+    known = {q["key"]: q for q in cf["inputs"]}
+    bad = [k for k in a["values"] if k not in known]
+    if bad:
+        raise AgentError("Unknown input(s) %s. Inputs: %s" % (", ".join(bad), ", ".join(known)))
+    old = dict(cf.get("values") or {})
+    cf["values"] = dict(old, **{k: typed_value(known[k], v) for k, v in a["values"].items()})
+    res = s.result(refresh=True)
+    if cf["id"] in res.get("errors", {}):
+        cf["values"] = old
+        raise AgentError("Configuration failed: %s" % res["errors"][cf["id"]])
+    s.save()
+    return dict(s.summary(), configuration=config_summary(s, s.studio))
+
+
+@tool("get_configurations", "Configuration inputs of a Part Design (or an assembly), the values shown, which features use "
+      "each input, and any error.", {"assembly": {"type": "string", "description": "Read this assembly's inputs instead"}})
+def t_getcfg(host, a):
+    s = Session(host, a)
+    if a.get("assembly"):
+        asm = find_asm(s, a["assembly"])
+        cfg = asm.get("config") or {}
+        bound = {i["name"]: i["configExpr"] for i in asm["instances"] if i.get("configExpr")}
+        return {"assembly": asm["name"], "inputs": cfg.get("inputs") or [], "values": asm_values(asm) if cfg.get("inputs") else {},
+                "instances_driven": bound,
+                "suppressed_when": {x.get("name") or x["id"]: x["suppressedWhen"] for x in asm["instances"] + asm.get("mates", []) if x.get("suppressedWhen")},
+                "mate_values": {m.get("name") or m["id"]: m["valueExpr"] for m in asm.get("mates", []) if m.get("valueExpr")}}
+    return dict({"part_studio": s.studio["name"]}, **config_summary(s, s.studio))
 
 
 @tool("design_propeller", "Design a minimum-induced-loss (maximum efficiency) propeller with the Adkins-Liebeck method. Pure math, "
@@ -2368,12 +2718,119 @@ def mate_value(m):
     return clamp_range(m.get("value"), m.get("min"), m.get("max"))
 
 
+# Mate types and their free motions (twin of ui/js/assembly.js MATE_TYPES): [key, "a" (deg) | "d" (mm), label].
+# The first is the primary motion (m["value"], m["min"], m["max"]); the others are in m["dofs"][key].
+MATE_DOFS = {
+    "fastened": [],
+    "revolute": [("rz", "a", "Angle")],
+    "slider": [("tz", "d", "Distance")],
+    "cylindrical": [("rz", "a", "Angle"), ("tz", "d", "Along axis")],
+    "pin_slot": [("tx", "d", "Along slot"), ("rz", "a", "Angle")],
+    "planar": [("tx", "d", "X"), ("ty", "d", "Y"), ("rz", "a", "Angle")],
+    "ball": [("rz", "a", "Spin"), ("ry", "a", "Tilt Y"), ("rx", "a", "Tilt X")],
+    "parallel": [("tx", "d", "X"), ("ty", "d", "Y"), ("tz", "d", "Gap (Z)"), ("rz", "a", "Angle")],
+    "screw": [("rz", "a", "Angle")],
+}
+# the document spells pin slot "pinSlot" (the UI's key); agents use "pin_slot"
+MATE_TYPE_DOC = {"pin_slot": "pinSlot"}
+MATE_TYPE_AGENT = {v: k for k, v in MATE_TYPE_DOC.items()}
+
+
+def mate_dofs(m):
+    return MATE_DOFS.get(MATE_TYPE_AGENT.get(m.get("type"), m.get("type")), [])
+
+
+def dof_get(m, k):
+    ds = mate_dofs(m)
+    if ds and ds[0][0] == k:
+        return {"value": m.get("value"), "min": m.get("min"), "max": m.get("max")}
+    return dict((m.get("dofs") or {}).get(k) or {})
+
+
+def _num(v):
+    return None if v is None or v == "" else float(v)
+
+
+def dof_value(m, k):
+    d = dof_get(m, k)
+    return clamp_range(d.get("value"), _num(d.get("min")), _num(d.get("max")))
+
+
+def dof_put(m, k, v, f="value"):
+    ds = mate_dofs(m)
+    if ds and ds[0][0] == k:
+        tgt = m
+    else:
+        m["dofs"] = dict(m.get("dofs") or {})
+        tgt = m["dofs"][k] = dict(m["dofs"].get(k) or {})
+    if v is None and f != "value":
+        tgt.pop(f, None)
+    else:
+        tgt[f] = v
+    if f == "value":
+        tgt["value"] = clamp_range(v, _num(tgt.get("min")), _num(tgt.get("max")))
+
+
+def dof_key(m, k):
+    ds = mate_dofs(m)
+    return "M|%s" % m["id"] if ds and ds[0][0] == k else "M|%s|%s" % (m["id"], k)
+
+
+def relation_k(r):
+    return float(r.get("ratio") or 0) * (-1 if r.get("reverse") else 1) / (360.0 if r.get("type") == "rack" else 1.0)
+
+
+def live_relations(asm):
+    return [r for r in asm.get("relations") or [] if not r.get("suppressed") and (r.get("a") or {}).get("mate")
+            and (r.get("b") or {}).get("mate") and r["a"]["mate"] != r["b"]["mate"]]
+
+
+def driving_relation(asm, mate_id, k):
+    return next((r for r in live_relations(asm) if r["b"]["mate"] == mate_id and r["b"].get("dof") == k), None)
+
+
+def apply_relations(asm, mates):
+    """copies of the mates with every gear / rack relation's follower set from its driver"""
+    rels = live_relations(asm)
+    if not rels:
+        return mates
+    out = [dict(m, dofs=dict(m.get("dofs") or {})) for m in mates]
+    byid = {m["id"]: m for m in out}
+    for _ in range(min(8, len(rels))):
+        for r in rels:
+            A, B = byid.get(r["a"]["mate"]), byid.get(r["b"]["mate"])
+            if A is None or B is None or A.get("suppressed") or B.get("suppressed"):
+                continue
+            dof_put(B, r["b"]["dof"], float(r.get("offset") or 0) + relation_k(r) * dof_value(A, r["a"]["dof"]))
+    return out
+
+
+def _free_matrix(m):
+    t = MATE_TYPE_AGENT.get(m.get("type"), m.get("type"))
+    v = lambda k: dof_value(m, k)
+    rz = lambda d: m_rot("z", math.radians(d))
+    if t == "revolute":
+        return rz(v("rz"))
+    if t == "slider":
+        return m_trans([0, 0, v("tz")])
+    if t == "cylindrical":
+        return m_mul(rz(v("rz")), m_trans([0, 0, v("tz")]))
+    if t == "screw":
+        a_ = v("rz")
+        return m_mul(rz(a_), m_trans([0, 0, float(m.get("lead") or 0) * a_ / 360.0]))
+    if t == "pin_slot":
+        return m_mul(m_trans([v("tx"), 0, 0]), rz(v("rz")))
+    if t == "planar":
+        return m_mul(m_trans([v("tx"), v("ty"), 0]), rz(v("rz")))
+    if t == "parallel":
+        return m_mul(m_trans([v("tx"), v("ty"), v("tz")]), rz(v("rz")))
+    if t == "ball":   # Euler order ZYX as three.js: Rz * Ry * Rx
+        return m_mul(m_mul(rz(v("rz")), m_rot("y", math.radians(v("ry")))), m_rot("x", math.radians(v("rx"))))
+    return m_trans([0, 0, 0])
+
+
 def mate_transform(m):
-    v = mate_value(m)
-    ang = math.radians((v if m.get("type") == "revolute" else 0) + 90 * (m.get("rot") or 0))
-    M = m_rot("z", ang)
-    if m.get("type") == "slider":
-        M = m_mul(M, m_trans([0, 0, v]))
+    M = m_mul(m_rot("z", math.radians(90 * (m.get("rot") or 0))), _free_matrix(m))
     if not m.get("flip"):
         M = m_mul(M, m_rot("x", math.pi))
     return M
@@ -2504,7 +2961,7 @@ def solve_assembly(asm, doc=None):
         L = inst and part_local(studio_by_id(doc, inst["studio"]), pid, inst.get("joints"))
         return m_mul(L, M) if L else M
 
-    mates = [m for m in asm.get("mates", []) if not m.get("suppressed") and node_of((m.get("a") or {}).get("inst")) in byid
+    mates = [m for m in apply_relations(asm, asm.get("mates", [])) if not m.get("suppressed") and node_of((m.get("a") or {}).get("inst")) in byid
              and node_of((m.get("b") or {}).get("inst")) in byid and node_of(m["a"]["inst"]) != node_of(m["b"]["inst"])]
     mats = AsmMats()
     mats.doc, mats.insts = doc, byid
@@ -2582,6 +3039,29 @@ def find_inst(asm, sel):
 ASM = {"type": "string", "description": "Assembly tab name or id. Default: the active one, else the first."}
 
 
+def _mate_motion_summary(asm, m):
+    """free motions of a mate for get_assembly: {dof: {value, min, max, unit, driven_by}} (mates with more than one), lead"""
+    ds = mate_dofs(m)
+    out = {}
+    if m.get("lead") is not None:
+        out["lead"] = m["lead"]
+    if len(ds) > 1 or any(driving_relation(asm, m["id"], d[0]) for d in ds):
+        eff = next((x for x in apply_relations(asm, [m] + [y for y in asm.get("mates", []) if y is not m]) if x["id"] == m["id"]), m)
+        mo = {}
+        for k, kind, label in ds:
+            d = dof_get(m, k)
+            e = {"value": round(dof_value(eff, k), 6), "unit": "deg" if kind == "a" else "mm", "label": label}
+            for f in ("min", "max"):
+                if d.get(f) is not None:
+                    e[f] = d[f]
+            r = driving_relation(asm, m["id"], k)
+            if r:
+                e["driven_by"] = r.get("name") or r["id"]
+            mo[k] = e
+        out["motions"] = mo
+    return out
+
+
 @tool("get_assembly", "Instances (part, studio, solved world position/rotation, fixed), mates and their values, and flags for "
       "interfering instances or mate mistakes.", {"assembly": ASM})
 def t_getasm(host, a):
@@ -2594,18 +3074,36 @@ def t_getasm(host, a):
         pl = matrix_placement(mats[i["id"]])
         src = studio_by_id(s.doc, i["studio"]) or {}
         extra = {"library_item": src.get("name"), "parameters": library_values(studio_by_id(s.doc, i["studio"].partition("@")[0]) or src, i["studio"])} if src.get("lib") else {}
+        if not src.get("lib") and config_feature(src):
+            extra["configuration"] = config_values(base_studio(s.doc, i["studio"]), i["studio"])
+        if i.get("configExpr"):
+            extra["configuration_driven_by"] = i["configExpr"]
+        if i.get("suppressed"):
+            extra["suppressed"] = True
+        if i.get("suppressedWhen"):
+            extra["suppressed_when"] = i["suppressedWhen"]
         if i.get("whole"):
             extra["whole"] = True
             extra["joints"] = [joint_summary(j, src, i) for j in live_joints(src)]
-        insts.append(dict({"id": i["id"], "name": i["name"], "part": i["part"], "part_studio": names.get(i["studio"]) if not src.get("lib") else None,
+        insts.append(dict({"id": i["id"], "name": i["name"], "part": i["part"], "part_studio": names.get(i["studio"].partition("@")[0]) if not src.get("lib") else None,
                       "fixed": bool(i.get("fixed")),
                       "position": pl["t"], "rotation_deg": pl["r"]}, **extra))
-    mates = [{"id": m["id"], "name": m.get("name"), "type": m["type"], "value": m.get("value"), "flip": bool(m.get("flip")),
+    mates = [{"id": m["id"], "name": m.get("name"), "type": MATE_TYPE_AGENT.get(m["type"], m["type"]), "value": m.get("value"), "flip": bool(m.get("flip")),
               "quarter_turns": m.get("rot", 0), "suppressed": bool(m.get("suppressed")),
               "first": conn_summary(s, asm, m["a"]), "second": conn_summary(s, asm, m["b"]),
-              **({"min": m["min"]} if m.get("min") is not None else {}), **({"max": m["max"]} if m.get("max") is not None else {})}
+              **({"min": m["min"]} if m.get("min") is not None else {}), **({"max": m["max"]} if m.get("max") is not None else {}),
+              **({"value_expression": m["valueExpr"]} if m.get("valueExpr") else {}),
+              **({"suppressed_when": m["suppressedWhen"]} if m.get("suppressedWhen") else {}),
+              **_mate_motion_summary(asm, m)}
              for m in asm.get("mates", [])]
     out = {"assembly": asm["name"], "instances": insts, "mates": mates}
+    if asm.get("relations"):
+        mn = {m["id"]: m.get("name") or m["id"] for m in asm.get("mates", [])}
+        out["relations"] = [{"id": r["id"], "name": r.get("name"), "type": r["type"], "driver": mn.get((r.get("a") or {}).get("mate"), "(deleted)"),
+                             "driven": mn.get((r.get("b") or {}).get("mate"), "(deleted)"), "ratio": r.get("ratio"), "reverse": bool(r.get("reverse")),
+                             "suppressed": bool(r.get("suppressed"))} for r in asm["relations"]]
+    if (asm.get("config") or {}).get("inputs"):
+        out["configuration"] = {"inputs": [q["key"] for q in asm["config"]["inputs"]], "values": asm_values(asm)}
     fl = quick_asm_flags(host, s, asm)
     if fl:
         out["flags"] = fl
@@ -2653,6 +3151,8 @@ def quick_asm_flags(host, s, asm):
        "whole": {"type": "boolean", "description": "Insert every part of the Part Design (or Library item) as ONE instance that keeps its joints "
                  "(add_joint), so the parts can move in the assembly (set_joint_value, Animate). part is then ignored."},
        "parameters": {"type": "object", "description": "With library_item: parameter values, e.g. {\"size\": \"M3\", \"length\": 12}"},
+       "configuration": {"type": "object", "description": "For a configured Part Design: input values, e.g. {\"length\": 40, \"holes\": false} "
+                         "(missing ones: the configuration shown in the Part Design). '=expr' follows the assembly's inputs, e.g. '=#span - 10'."},
        "name": {"type": "string"}}, [])
 def t_addinst(host, a):
     if a.get("library_item"):
@@ -2675,6 +3175,18 @@ def t_addinst(host, a):
     else:
         s = Session(host, a)
     asm = find_asm(s, a.get("assembly"))
+    exprs = {}
+    if not a.get("library_item") and (config_feature(s.studio) or a.get("configuration")):
+        # a configured Part Design: the instance always names its whole configuration, so switching the one shown
+        # in the Part Design tab leaves it alone. Values starting with '=' follow the assembly's inputs.
+        cfg = dict(a.get("configuration") or {})
+        exprs = {k: v for k, v in cfg.items() if isinstance(v, str) and v.startswith("=")}
+        sid = configured_id(s.doc, s.studio["id"], {k: v for k, v in cfg.items() if k not in exprs})
+        s.studio = studio_by_id(s.doc, sid)
+        s._res = None
+        res = s.result()
+        if res.get("errors"):
+            raise AgentError("%s with %s fails: %s" % (s.studio["name"], cfg, "; ".join(res["errors"].values())))
     if a.get("whole"):
         return add_whole_instance(host, s, asm, a)
     p = s.find_part(a.get("part"))
@@ -2687,9 +3199,16 @@ def t_addinst(host, a):
             "placement": {"t": [float(v) for v in pos], "r": [float(v) for v in (a.get("rotation") or [0, 0, 0])]}}
     if a.get("fixed") or not asm["instances"]:
         inst["fixed"] = True
+    if exprs:
+        inst["configExpr"] = exprs
     asm["instances"].append(inst)
+    errs = apply_asm_config(s.doc, asm)
     s.save()
     out = {"assembly": asm["name"], "instance": inst["name"], "id": inst["id"]}
+    if config_feature(s.studio):
+        out["configuration"] = config_values(base_studio(s.doc, inst["studio"]), inst["studio"])
+    if errs:
+        out["errors"] = errs
     fl = quick_asm_flags(host, s, asm)
     if fl:
         out["flags"] = fl
@@ -2804,11 +3323,37 @@ CONNECTOR = {"type": "object", "description": "{'instance': name, 'face': face s
              "'part': the part of it to mate."}
 
 
+def _set_dofs(m, values=None, limits=None):
+    """values {dof: v} / limits {dof: [min, max]} on a mate's free motions (AgentError on a dof it does not have)"""
+    keys = [d[0] for d in mate_dofs(m)]
+    for k, rng in (limits or {}).items():
+        if k not in keys:
+            raise AgentError("A %s mate has no %r motion (it has: %s)" % (m["type"], k, ", ".join(keys) or "none"))
+        lo, hi = (list(rng) + [None, None])[:2] if isinstance(rng, (list, tuple)) else (None, None)
+        dof_put(m, k, None if lo is None else float(lo), "min")
+        dof_put(m, k, None if hi is None else float(hi), "max")
+        dof_put(m, k, dof_get(m, k).get("value") or 0)
+    for k, v in (values or {}).items():
+        if k not in keys:
+            raise AgentError("A %s mate has no %r motion (it has: %s)" % (m["type"], k, ", ".join(keys) or "none"))
+        dof_put(m, k, float(v))
+
+
 @tool("add_mate", "Mate two instances: the connectors' Z axes are made to face each other (flip = same direction). "
-      "fastened = rigid; revolute = free rotation about the connector axis (value = angle, deg); slider = translation along it (value = mm).",
-      {"assembly": ASM, "type": {"type": "string", "enum": ["fastened", "revolute", "slider"]}, "first": CONNECTOR, "second": CONNECTOR,
-       "value": {"type": "number"}, "flip": {"type": "boolean"}, "quarter_turns": {"type": "integer", "description": "Extra 90-degree turns about the axis"},
-       "min": {"type": "number", "description": "revolute/slider: lowest value (dragging and Animate stay inside)"}, "max": {"type": "number"},
+      "fastened = rigid; revolute = turns about the connector axis (value = angle, deg); slider = slides along it (value = mm); "
+      "cylindrical = turns and slides on the axis; pin_slot = slides along the first connector's X axis and turns about Z; "
+      "planar = slides in the connector plane (X, Y) and turns about Z; ball = turns any way about the connector point; "
+      "parallel = axes stay parallel, moves in X, Y, Z and turns about Z; screw = turning moves it along the axis by `lead` mm per turn. "
+      "value / min / max are for the first free motion (revolute, screw, cylindrical, ball: rz; slider: tz; pin_slot, planar, parallel: tx); "
+      "the others go in values {dof: value} and limits {dof: [min, max]} (dof keys tx, ty, tz in mm, rx, ry, rz in deg). "
+      "Tie two mates together with add_mate_relation (gears, rack and pinion).",
+      {"assembly": ASM, "type": {"type": "string", "enum": ["fastened", "revolute", "slider", "cylindrical", "pin_slot", "planar", "ball", "parallel", "screw"]},
+       "first": CONNECTOR, "second": CONNECTOR,
+       "value": {"type": "number"}, "flip": {"type": "boolean"}, "quarter_turns": {"type": "integer", "description": "Extra 90-degree turns about the axis (pin_slot: turns the slot direction)"},
+       "min": {"type": "number", "description": "lowest value of the first free motion (dragging and Animate stay inside)"}, "max": {"type": "number"},
+       "values": {"type": "object", "description": "{dof: value} for any free motion, e.g. {'tx': 5, 'ty': -2, 'rz': 30} on a planar mate"},
+       "limits": {"type": "object", "description": "{dof: [min, max]} for any free motion; null for no limit on one side"},
+       "lead": {"type": "number", "description": "screw: mm travelled along the axis per turn (negative = left-hand)"},
        "name": {"type": "string"}}, ["type", "first", "second"])
 def t_mate(host, a):
     s = Session(host, a)
@@ -2817,23 +3362,101 @@ def t_mate(host, a):
     B = connector_for(host, s, asm, a["second"])
     if node_of(A["inst"]) == node_of(B["inst"]):
         raise AgentError("Pick connectors on two different instances (parts of one whole instance move with its joints instead)")
-    n = sum(1 for m in asm.get("mates", []) if m["type"] == a["type"]) + 1
-    m = {"id": uid("M"), "type": a["type"], "name": a.get("name") or "%s %d" % (a["type"].capitalize(), n), "a": A, "b": B,
+    typ = MATE_TYPE_DOC.get(a["type"], a["type"])
+    if MATE_TYPE_AGENT.get(typ, typ) not in MATE_DOFS:
+        raise AgentError("Unknown mate type %r" % a["type"])
+    n = sum(1 for m in asm.get("mates", []) if m["type"] == typ) + 1
+    label = {"pinSlot": "Pin slot"}.get(typ, typ.capitalize())
+    m = {"id": uid("M"), "type": typ, "name": a.get("name") or "%s %d" % (label, n), "a": A, "b": B,
          "value": float(a.get("value", 0) or 0)}
     if a.get("flip"):
         m["flip"] = True
     if a.get("quarter_turns"):
         m["rot"] = int(a["quarter_turns"]) % 4
+    if typ == "screw":
+        m["lead"] = float(a.get("lead", 1) if a.get("lead") is not None else 1)
     for k in ("min", "max"):
-        if a.get(k) is not None and a["type"] != "fastened":
+        if a.get(k) is not None and typ != "fastened":
             m[k] = float(a[k])
+    _set_dofs(m, a.get("values"), a.get("limits"))
     asm.setdefault("mates", []).append(m)
     s.save()
     return t_getasm(host, {k: a.get(k) for k in ("document", "assembly")})
 
 
-@tool("edit_assembly", "Change or delete a mate or instance: changes on a mate {value, flip, quarter_turns, suppressed, type, name, min, max} "
-      "(min/max null removes the limit); "
+@tool("add_mate_relation", "Tie two mates' motions together. gear: the driven mate turns `ratio` times per turn of the driver "
+      "(gear teeth: driver / driven; reverse true for two meshing gears, which turn opposite ways). rack: one turn of the driver "
+      "(the pinion, a mate that turns) slides the driven mate (the rack: slider, cylindrical, pin slot...) by `ratio` mm "
+      "(pi x pitch diameter). The driven motion keeps its current value at the driver's current value, so nothing jumps. "
+      "Dragging or animating either mate moves the other. Give relation (name or id) to change an existing one, delete true removes it.",
+      {"assembly": ASM, "type": {"type": "string", "enum": ["gear", "rack"]}, "driver": {"type": "string", "description": "mate name or id"},
+       "driven": {"type": "string", "description": "mate name or id"}, "ratio": {"type": "number"}, "reverse": {"type": "boolean"},
+       "relation": {"type": "string"}, "delete": {"type": "boolean"}, "suppressed": {"type": "boolean"}, "name": {"type": "string"}})
+def t_relation(host, a):
+    s = Session(host, a)
+    asm = find_asm(s, a.get("assembly"))
+    rels = asm.setdefault("relations", [])
+    find_m = lambda q: next((m for m in asm.get("mates", []) if q in (m["id"], m.get("name"))), None)
+    r = None
+    if a.get("relation"):
+        r = next((x for x in rels if a["relation"] in (x["id"], x.get("name"))), None)
+        if r is None:
+            raise AgentError("Relation %r not found" % a["relation"])
+        if a.get("delete"):
+            # the follower keeps the value the relation gave it
+            eff = {m["id"]: m for m in apply_relations(asm, asm.get("mates", []))}
+            asm["mates"] = [eff.get(m["id"], m) for m in asm.get("mates", [])]
+            rels.remove(r)
+            s.save()
+            return t_getasm(host, {k: a.get(k) for k in ("document", "assembly")})
+    typ = a.get("type") or (r or {}).get("type")
+    if typ not in ("gear", "rack"):
+        raise AgentError("type must be gear or rack")
+    new = dict(r or {"id": uid("R"), "type": typ, "name": a.get("name") or "%s %d" % ("Gear" if typ == "gear" else "Rack and pinion",
+                                                                                     sum(1 for x in rels if x["type"] == typ) + 1)})
+    new["type"] = typ
+    for w, key in (("a", "driver"), ("b", "driven")):
+        if a.get(key) is None and r is not None:
+            continue
+        m = find_m(a.get(key) or "")
+        if m is None:
+            raise AgentError("Mate %r not found (give %s as a mate name or id)" % (a.get(key), key))
+        want = "a" if (w == "a" or typ == "gear") else "d"
+        dof = next((d[0] for d in mate_dofs(m) if d[1] == want), None)
+        if dof is None:
+            raise AgentError("%s (%s) cannot %s" % (m.get("name"), MATE_TYPE_AGENT.get(m["type"], m["type"]), "turn" if want == "a" else "slide"))
+        new[w] = {"mate": m["id"], "dof": dof}
+    if new["a"]["mate"] == new["b"]["mate"]:
+        raise AgentError("Pick two different mates")
+    other = driving_relation(asm, new["b"]["mate"], new["b"]["dof"])
+    if other is not None and other["id"] != new["id"]:
+        raise AgentError("%s already drives that mate" % other.get("name"))
+    if a.get("ratio") is not None:
+        new["ratio"] = float(a["ratio"])
+    new.setdefault("ratio", 1.0 if typ == "gear" else 31.42)
+    if not new["ratio"]:
+        raise AgentError("ratio must not be 0")
+    if a.get("reverse") is not None:
+        new["reverse"] = bool(a["reverse"])
+    if a.get("suppressed") is not None:
+        new["suppressed"] = bool(a["suppressed"])
+    if a.get("name"):
+        new["name"] = a["name"]
+    others = dict(asm, relations=[x for x in rels if x["id"] != new["id"]])
+    eff = {m["id"]: m for m in apply_relations(others, asm.get("mates", []))}
+    new["offset"] = round(dof_value(eff[new["b"]["mate"]], new["b"]["dof"]) - relation_k(new) * dof_value(eff[new["a"]["mate"]], new["a"]["dof"]), 6)
+    if r is not None:
+        rels[rels.index(r)] = new
+    else:
+        rels.append(new)
+    s.save()
+    return t_getasm(host, {k: a.get(k) for k in ("document", "assembly")})
+
+
+@tool("edit_assembly", "Change or delete a mate or instance: changes on a mate {value, flip, quarter_turns, suppressed, type, name, min, max, "
+      "values {dof: v}, limits {dof: [min, max]}, lead} (min/max null removes the limit; value '=#gap + 1' follows the assembly's configuration inputs; suppressed_when '#short' "
+      "suppresses it while true); changes on an instance: configuration {input: value or '=expr'} (a configured Part Design), "
+      "suppressed, suppressed_when, or placement fields as in transform_instance; "
       "delete:true removes it (deleting an instance removes its mates).",
       {"assembly": ASM, "mate": {"type": "string"}, "instance": {"type": "string"}, "changes": {"type": "object"}, "delete": {"type": "boolean"}})
 def t_editasm(host, a):
@@ -2845,23 +3468,96 @@ def t_editasm(host, a):
             raise AgentError("Mate %r not found" % a["mate"])
         if a.get("delete"):
             asm["mates"].remove(m)
-        for k, v in (a.get("changes") or {}).items():
-            key = {"quarter_turns": "rot"}.get(k, k)
+            if asm.get("relations"):
+                asm["relations"] = [r for r in asm["relations"] if m["id"] not in ((r.get("a") or {}).get("mate"), (r.get("b") or {}).get("mate"))]
+        ch = dict(a.get("changes") or {})
+        if ch.get("type"):
+            ch["type"] = MATE_TYPE_DOC.get(ch["type"], ch["type"])
+            if MATE_TYPE_AGENT.get(ch["type"], ch["type"]) not in MATE_DOFS:
+                raise AgentError("Unknown mate type %r" % ch["type"])
+            if ch["type"] == "screw" and m.get("lead") is None:
+                m["lead"] = 1.0
+            # motions with the same key keep their value and limits, the rest go (as the mate dialog does)
+            keep = {d[0]: dof_get(m, d[0]) for d in mate_dofs(m)}
+            for f in ("value", "min", "max", "dofs"):
+                m.pop(f, None)
+            m["type"] = ch.pop("type")
+            for k, kind, lab in mate_dofs(m):
+                d = keep.get(k) or {}
+                for f in ("min", "max"):
+                    if d.get(f) not in (None, ""):
+                        dof_put(m, k, d[f], f)
+                dof_put(m, k, d.get("value") or 0)
+            m.setdefault("value", 0.0)
+        dv, dl = ch.pop("values", None), ch.pop("limits", None)
+        if "lead" in ch:
+            m["lead"] = float(ch.pop("lead") or 0)
+        for k, v in ch.items():
+            key = {"quarter_turns": "rot", "suppressed_when": "suppressedWhen"}.get(k, k)
             if key in ("min", "max") and v is None:
                 m.pop(key, None)
+            elif key == "value" and isinstance(v, str) and v.startswith("="):
+                m["valueExpr"] = v          # follows the assembly's configuration inputs
+            elif key == "suppressedWhen":
+                if v:
+                    m["suppressedWhen"] = str(v)
+                else:
+                    m.pop("suppressedWhen", None)
             elif key in ("value", "flip", "rot", "suppressed", "type", "name", "min", "max"):
                 m[key] = v
+                if key == "value":
+                    m.pop("valueExpr", None)
+                if key == "suppressed":
+                    m.pop("suppressedWhen", None)
+        if not a.get("delete") and (dv or dl):
+            _set_dofs(m, dv, dl)
     elif a.get("instance"):
         i = find_inst(asm, a["instance"])
         if a.get("delete"):
             asm["instances"].remove(i)
             asm["mates"] = [m for m in asm.get("mates", []) if i["id"] not in (node_of(m["a"]["inst"]), node_of(m["b"]["inst"]))]
         else:
-            return t_xform(host, dict(a, **(a.get("changes") or {})))
+            ch = dict(a.get("changes") or {})
+            if "configuration" in ch or "suppressed_when" in ch or "suppressed" in ch:
+                if "configuration" in ch:
+                    cfg = ch.pop("configuration") or {}
+                    exprs = {k: v for k, v in cfg.items() if isinstance(v, str) and v.startswith("=")}
+                    keep = {k: v for k, v in (i.get("configExpr") or {}).items() if k not in cfg}
+                    i["studio"] = configured_id(s.doc, i["studio"], {k: v for k, v in cfg.items() if k not in exprs})
+                    if keep or exprs:
+                        i["configExpr"] = dict(keep, **exprs)
+                    else:
+                        i.pop("configExpr", None)
+                    st = studio_by_id(s.doc, i["studio"])
+                    errs = host.regen(st["features"], st.get("rollback")).get("errors") or {}
+                    if errs:
+                        raise AgentError("%s with that configuration fails: %s" % (i["name"], "; ".join(errs.values())))
+                if "suppressed_when" in ch:
+                    v = ch.pop("suppressed_when")
+                    if v:
+                        i["suppressedWhen"] = str(v)
+                    else:
+                        i.pop("suppressedWhen", None)
+                if "suppressed" in ch:
+                    i["suppressed"] = bool(ch.pop("suppressed"))
+                    i.pop("suppressedWhen", None)
+                errs = apply_asm_config(s.doc, asm)
+                s.save()
+                if ch:
+                    return t_xform(host, dict(a, **ch))
+                out = t_getasm(host, {k: a.get(k) for k in ("document", "assembly")})
+                if errs:
+                    out["errors"] = errs
+                return out
+            return t_xform(host, dict(a, **ch))
     else:
         raise AgentError("Give mate or instance")
+    errs = apply_asm_config(s.doc, asm)
     s.save()
-    return t_getasm(host, {k: a.get(k) for k in ("document", "assembly")})
+    out = t_getasm(host, {k: a.get(k) for k in ("document", "assembly")})
+    if errs:
+        out["errors"] = errs
+    return out
 
 
 @tool("open_in_slicer", "Export parts (or a whole assembly, as placed) as STL and open them in an installed slicer "
@@ -3438,7 +4134,7 @@ def asm_flags(s, asm):
             flags.append({"severity": "error", "code": "missing_source", "instance": i["name"], "message": "%s's Part Design or Library model was deleted" % i["name"]})
     # mates that disagree with the solved positions (a loop of mates that cannot all hold)
     mats = solve_assembly(asm, s.doc)
-    for m in asm.get("mates", []):
+    for m in apply_relations(asm, asm.get("mates", [])):
         if m.get("suppressed") or m["a"]["inst"] not in mats or m["b"]["inst"] not in mats:
             continue
         # connectors on parts of whole instances: compare the parts' matrices (they carry the joint poses)
@@ -3452,6 +4148,12 @@ def asm_flags(s, asm):
     return flags
 
 
+def _new_motion_flags(flags, motion_flags):
+    """motion findings, less collisions that last the whole motion between parts already listed as overlapping"""
+    static = {frozenset((f.get("a"), f.get("b"))) for f in flags if f.get("code") == "overlap"}
+    return [f for f in motion_flags if not (f.get("whole_range") and frozenset((f.get("a"), f.get("b"))) in static)]
+
+
 @tool("check_design", "Find problems without screenshots: in a Part Design, failed features, parts that overlap (intersect), "
       "surfaces that are not solids, invalid geometry; in an Assembly, instances that interfere (overlap volume and region), "
       "more than one fixed part, floating parts, broken or conflicting mates. Run it after a series of edits.",
@@ -3462,13 +4164,14 @@ def asm_flags(s, asm):
                   "something can move). Only moving parts are tested, and the test cannot step over a collision between samples."}}, [])
 def t_check(host, a):
     s = Session(host, a)
+    want_motion = a.get("motion", True) and a.get("overlaps", True) and hasattr(host, "check_motion")
     if a.get("assembly") is not None:
         asm = find_asm(s, a.get("assembly"))
         flags = asm_flags(s, asm)
         if a.get("overlaps", True):
             bodies = asm_bodies(s, asm)
             flags += host.check_bodies(bodies)
-            if want_motion and (any(m.get("type") in ("revolute", "slider") and not m.get("suppressed") for m in asm.get("mates", []))
+            if want_motion and (any(mate_dofs(m) and not m.get("suppressed") for m in asm.get("mates", []))
                                 or any(i.get("whole") for i in asm["instances"])):
                 f, _ = host.check_motion(s.doc, asm=asm, bodies=bodies)
                 flags += _new_motion_flags(flags, f)
@@ -3477,6 +4180,9 @@ def t_check(host, a):
         names = {f["id"]: f["name"] for f in s.studio["features"]}
         pn = {p["id"]: s.part_name(p["id"]) for p in s.result()["parts"]}
         flags = host.check_studio(s.studio["features"], s.studio.get("rollback"), pn, names, a.get("overlaps", True))
+        if want_motion and live_joints(s.studio):
+            f, _ = host.check_motion(s.doc, studio=dict(s.studio, partNames=pn))
+            flags += _new_motion_flags(flags, f)
         where = {"part_studio": s.studio["name"]}
     n = {k: sum(1 for f in flags if f["severity"] == k) for k in ("error", "warning", "info")}
     return dict(where, ok=not n["error"] and not n["warning"], counts=n, flags=flags)
@@ -3537,13 +4243,3 @@ def call(host, name, args):
 
 def tool_list():
     return [{k: v for k, v in t.items() if k != "fn"} for t in TOOLS]
-def _new_motion_flags(flags, motion_flags):
-    """motion findings, less collisions that last the whole motion between parts already listed as overlapping"""
-    static = {frozenset((f.get("a"), f.get("b"))) for f in flags if f.get("code") == "overlap"}
-    return [f for f in motion_flags if not (f.get("whole_range") and frozenset((f.get("a"), f.get("b"))) in static)]
-
-
-    want_motion = a.get("motion", True) and a.get("overlaps", True) and hasattr(host, "check_motion")
-        if want_motion and live_joints(s.studio):
-            f, _ = host.check_motion(s.doc, studio=dict(s.studio, partNames=pn))
-            flags += _new_motion_flags(flags, f)

@@ -13,6 +13,7 @@ A Generative Part grows the lightest stiff shape that joins your mounting points
    - **Avoid**: no material here. Use it for clearance around bolts, cables or other parts.
    - **Off**: left out of the study.
 4. **Hold it and load it**: add a **Fixed** support on the faces that are bolted down, and a **Force**, **Pressure** or **Gravity** load, just like in a Simulation. Faces of Keep parts work best.
+   - Faces of Keep parts that carry a support or a load stay clear: no material grows over them, so a wall plate still sits flat on the wall. To keep another face clear, pick it and click **Clear face**. A flat face stays flat, such as the face a motor or servo sits on; a round face stays round, such as the outside of a boss or a seat for a shaft or bearing. Turn the automatic part off in **More settings** if you want material to wrap over the support and load faces.
 5. **Goal**: choose the material and how much of the design space it may fill (or a target mass in grams). **Thinnest member** keeps struts thick enough to print well.
 6. Click **Generate**. The shape grows live in the view. A coarse run takes about a minute.
 

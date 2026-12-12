@@ -908,11 +908,16 @@ class Studio:
         return self
 
     def run_one(self, f):
-        if f.get("suppressed") or f.get("type") == "variable" and not f.get("__exprError"):
+        if f.get("suppressed") or f.get("type") in ("variable", "configuration") and not f.get("__exprError"):
             return
         try:
             if f.get("__exprError"):
                 raise FeatureError("Expression error: " + f["__exprError"])
+            if f.get("__deferred"):
+                try:
+                    f = mathx.resolve_deferred(f, self.measure_link)
+                except mathx.MathError as e:
+                    raise FeatureError("Expression error: %s" % e)
             fn = getattr(self, "f_" + f["type"], None)
             if fn is None:
                 raise FeatureError("Unsupported feature type: %s" % f["type"])
@@ -921,6 +926,21 @@ class Studio:
             self.errors[f["id"]] = str(e)
         except Exception as e:  # kernel failure
             self.errors[f["id"]] = "Regeneration failed: %s" % e
+
+    def measure_link(self, ref):
+        """(length, radius or None) of an edge picked into an expression field."""
+        try:
+            edges = [e for lst in self.resolve_edges([dict(ref, kind="edge")]).values() for e in lst]
+        except FeatureError as e:
+            raise mathx.MathError("%s (picked edge)" % e)
+        e = edges[0]
+        r = None
+        try:
+            if hasattr(e.Curve, "Radius"):
+                r = float(e.Curve.Radius)
+        except Exception:
+            pass
+        return float(e.Length), r
 
     # -- reference resolution
     def resolve_frame(self, plane):
@@ -1340,8 +1360,9 @@ class Studio:
         size = float(f.get("radius" if kind == "fillet" else "distance", 2))
         if size <= 0:
             raise FeatureError("Size must be greater than zero")
+        spec = self._chamfer_spec(f) if kind == "chamfer" else None
         for pid, edges in self.resolve_edges(refs).items():
-            res, failed = self._edge_try(self.parts[pid], edges, size, kind)
+            res, failed = self._edge_try(self.parts[pid], edges, size, kind, spec)
             if failed == len(edges):
                 raise FeatureError("%s failed: radius may be too large for the selected edges"
                                    % kind.capitalize())
@@ -1351,8 +1372,12 @@ class Studio:
             self.set_part_result(pid, res)
 
     @classmethod
-    def _edge_try(cls, shape, edges, size, kind):
-        """Fillet/chamfer edges of one shape -> (result, number of edges that failed)."""
+    def _edge_try(cls, shape, edges, size, kind, spec=None):
+        """Fillet/chamfer edges of one shape -> (result, number of edges that failed).
+        spec (from _chamfer_spec) makes it a two-distance or distance-and-angle chamfer; size is then the
+        first distance."""
+        if spec is not None:
+            return cls._chamfer_try(shape, edges, size, spec)
         try:
             res = shape.makeFillet(size, edges) if kind == "fillet" else shape.makeChamfer(size, edges)
         except Exception:
@@ -1383,6 +1408,7 @@ class Studio:
         if not refs:
             raise FeatureError("Select edges or faces to %s" % kind)
         groups = [(self.parts[pid], edges) for pid, edges in self.resolve_edges(refs).items()]
+        spec = self._chamfer_spec(f) if kind == "chamfer" else None
         t0 = _time.time()
         memo = {}
 
@@ -1391,7 +1417,7 @@ class Studio:
             if r not in memo:
                 good = True
                 for shape, edges in groups:
-                    res, failed = self._edge_try(shape, edges, r, kind)
+                    res, failed = self._edge_try(shape, edges, r, kind, spec)
                     if failed or len(res.Solids) != max(len(shape.Solids), 1):
                         good = False
                         break
@@ -1438,6 +1464,118 @@ class Studio:
     def _match_edge(shape, edge):
         m = edge_mid(edge)
         return min(shape.Edges, key=lambda e: (edge_mid(e) - m).Length)
+
+    # -- chamfer with two distances, or a distance and an angle
+    def _chamfer_spec(self, f):
+        """None for an equal-distance chamfer. Otherwise how to size each edge: the first distance is measured
+        on a selected face when the edge belongs to one, else on the edge's first face; flip swaps sides."""
+        t = f.get("chamferType") or "equal"
+        if t == "equal":
+            return None
+        spec = {"type": t, "flip": bool(f.get("flip")), "faces": []}
+        if t == "twoDistance":
+            spec["d2"] = float(f.get("distance2", f.get("distance", 1)))
+            if spec["d2"] <= 0:
+                raise FeatureError("Second distance must be greater than zero")
+        elif t == "distanceAngle":
+            a = float(f.get("angle", 45))
+            if not 0 < a < 180:
+                raise FeatureError("Angle must be between 0 and 180 degrees")
+            spec["angle"] = math.radians(a)
+        else:
+            raise FeatureError("Unknown chamfer type: %s" % t)
+        for ref in f.get("edges") or []:
+            if ref.get("kind") == "face":
+                spec["faces"].append(self.resolve_face(ref))
+        return spec
+
+    @staticmethod
+    def _edge_faces(shape, edge):
+        """Faces of shape that share edge, in the order FreeCAD's makeChamfer sees them (first = where d1 goes)."""
+        out = []
+        for fc in shape.Faces:
+            if any(edge.isSame(x) for x in fc.Edges) and not any(fc.isSame(g) for g in out):
+                out.append(fc)
+        return out
+
+    @staticmethod
+    def _corner(edge, on, other):
+        """(middle of the edge, a point just inside face `on`, angle of the corner the chamfer cuts or fills)."""
+        m = (edge.FirstParameter + edge.LastParameter) / 2
+        p = edge.valueAt(m)
+        t = edge.tangentAt(m)
+
+        def normal(fc):
+            u, v = fc.Surface.parameter(p)
+            return fc.normalAt(u, v)
+
+        n1, n2 = normal(on), normal(other)
+        d = n1.cross(t)
+        if d.Length < 1e-12:
+            return p, p, math.pi
+        d.normalize()
+        eps = 1e-3 * max(1.0, edge.Length)
+        dist = lambda q: on.distToShape(Part.Vertex(q))[0]
+        if dist(p + d * eps) > dist(p - d * eps):
+            d = -d
+        # between the outward normals is the turn from one face to the other; the triangle the chamfer cuts
+        # (convex edge) or fills (concave edge) has the supplement of that at the edge
+        return p, p + d * eps, math.pi - n1.getAngle(n2)
+
+    @classmethod
+    def _chamfer_try(cls, shape, edges, size, spec):
+        plan, failed = [], 0
+        for e in edges:
+            faces = cls._edge_faces(shape, e)
+            if len(faces) != 2:
+                failed += 1
+                continue
+            on = next((g for g in faces if any(g.isSame(fc) for fc in spec["faces"])), faces[0])
+            if spec["flip"]:
+                on = faces[1] if on.isSame(faces[0]) else faces[0]
+            other = faces[1] if on.isSame(faces[0]) else faces[0]
+            _, side, corner = cls._corner(e, on, other)
+            if spec["type"] == "twoDistance":
+                b = spec["d2"]
+            else:
+                s = math.sin(corner + spec["angle"])
+                if s <= 1e-6:
+                    failed += 1        # the angle is too steep for this corner
+                    continue
+                b = size * math.sin(spec["angle"]) / s
+            plan.append((e, size, b, side))
+        res = shape
+        while plan:
+            # makeChamfer(d1, d2) puts d1 on each edge's first face: order each pair for the shape as it is now
+            groups = {}
+            for item in plan:
+                e, a, b, side = item
+                cur = cls._match_edge(res, e)
+                faces = cls._edge_faces(res, cur)
+                v = Part.Vertex(side)
+                if len(faces) == 2 and faces[1].distToShape(v)[0] < faces[0].distToShape(v)[0]:
+                    a, b = b, a
+                groups.setdefault((round(a, 9), round(b, 9)), []).append((item, cur))
+            (a, b), batch = next(iter(groups.items()))
+            done = [it for it, _ in batch]
+            cand = cls._chamfer_once(res, a, b, [c for _, c in batch])
+            if cand is None and len(batch) > 1:      # retry edge by edge
+                done = done[:1]
+                cand = cls._chamfer_once(res, a, b, [batch[0][1]])
+            if cand is None:
+                failed += len(done)
+            else:
+                res = cand
+            plan = [it for it in plan if not any(it is x for x in done)]
+        return res, failed
+
+    @staticmethod
+    def _chamfer_once(shape, d1, d2, edges):
+        try:
+            res = shape.makeChamfer(d1, d2, edges)
+        except Exception:
+            return None
+        return res if res.isValid() and res.Solids else None
 
 
     # -- construction plane
@@ -1619,6 +1757,60 @@ class Studio:
                 c.rotate(c0, axis, step * k)
                 copies.append(c)
         self.apply_copies(f, pids, copies)
+
+    # -- move or rotate parts (optionally as copies)
+    def _transform_dir(self, ref):
+        """Unit direction for a translate: a straight edge, a circular edge's axis, a planar face or plane normal."""
+        if ref.get("kind") == "plane":
+            return V(self.resolve_frame(ref)[3])
+        if ref.get("kind") == "face" and not is_planar(self.resolve_face(ref)):
+            raise FeatureError("Pick a planar face, a straight edge or a plane for the direction")
+        return self.resolve_direction(ref)[1]
+
+    def _transform_axis(self, ref):
+        """(point, unit direction) of a rotation axis: a straight edge, a circular edge, or a cylindrical/conical face."""
+        if ref.get("kind") == "face":
+            srf = self.resolve_face(ref).Surface
+            if srf.TypeId == "Part::GeomCylinder":
+                return V(srf.Center), V(srf.Axis)
+            if srf.TypeId == "Part::GeomCone":
+                return V(srf.Apex), V(srf.Axis)
+            raise FeatureError("Pick a straight edge, a circular edge or a cylindrical face as the axis")
+        return self.resolve_direction(ref)
+
+    def f_transform(self, f):
+        pids = self.resolve_parts(f.get("parts"))
+        if not pids:
+            raise FeatureError("Select parts to transform")
+        t = f.get("transformType", "translate")
+        if t == "translate":
+            if not f.get("direction"):
+                raise FeatureError("Select a direction (edge, planar face or plane)")
+            d = self._transform_dir(f["direction"])
+            d.normalize()
+            v = d * (float(f.get("distance", 0)) * (-1.0 if f.get("flip") else 1.0))
+            move = lambda s: s.translate(v)
+        elif t == "translateXYZ":
+            v = V(float(f.get("dx", 0)), float(f.get("dy", 0)), float(f.get("dz", 0)))
+            move = lambda s: s.translate(v)
+        elif t == "rotate":
+            if not f.get("axis"):
+                raise FeatureError("Select an axis (straight or circular edge, or cylindrical face)")
+            c0, axis = self._transform_axis(f["axis"])
+            ang = float(f.get("angle", 0)) * (-1.0 if f.get("flip") else 1.0)
+            move = lambda s: s.rotate(c0, axis, ang)
+        else:
+            raise FeatureError("Unknown transform type: %s" % t)
+        moved = []
+        for p in pids:
+            s = self.parts[p].copy()
+            move(s)
+            moved.append(s)
+        if f.get("copy"):
+            self.apply_copies(dict(f, op="new"), pids, moved)
+        else:       # moved in place: the parts keep their ids, so later references still resolve
+            for p, s in zip(pids, moved):
+                self.parts[p] = s
 
     def apply_copies(self, f, pids, copies):
         if f.get("op", "new") == "add":

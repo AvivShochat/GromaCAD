@@ -1,3 +1,4 @@
+import { parseValue } from './mathx.js';
 import { icons } from './icons.js';
 
 export function el(tag, attrs = {}, ...children) {
@@ -96,16 +97,8 @@ export async function prompt(title, value = '') {
 }
 
 // Parse "25", "25 mm", "1 in", "2*3+1" -> mm
-export function parseLength(s) {
-  if (typeof s === 'number') return s;
-  let t = String(s).trim().toLowerCase();
-  let scale = 1;
-  const units = { mm: 1, cm: 10, m: 1000, in: 25.4, '"': 25.4, ft: 304.8 };
-  for (const [u, f] of Object.entries(units)) {
-    if (t.endsWith(u)) { scale = f; t = t.slice(0, -u.length).trim(); break; }
-  }
-  if (!/^[\d\s.+\-*/()]+$/.test(t)) return NaN;
-  try { return Function('"use strict";return (' + t + ')')() * scale; } catch { return NaN; }
-}
+// A typed length / angle ('12', '3in', '2.5 cm', '10*2', '30deg', '0.5rad') as mm / deg, NaN when it does not work.
+export function parseLength(s, env) { return typeof s === 'number' ? s : parseValue(s, 'length', env); }
+export function parseAngle(s, env) { return typeof s === 'number' ? s : parseValue(s, 'angle', env); }
 
 export const fmt = (v, unit = 'mm') => `${+(+v).toFixed(3)} ${unit}`;

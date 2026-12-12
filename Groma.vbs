@@ -27,6 +27,9 @@ End Function
 
 Function FindFreeCAD()
   Dim c, cands, pf, la
+  ' A packaged install carries its own trimmed FreeCAD in .\freecad
+  FindFreeCAD = root & "\freecad"
+  If fso.FileExists(FindFreeCAD & "\bin\python.exe") Then Exit Function
   FindFreeCAD = sh.ExpandEnvironmentStrings("%FREECAD_DIR%")
   If FindFreeCAD <> "%FREECAD_DIR%" And fso.FileExists(FindFreeCAD & "\bin\python.exe") Then Exit Function
   FindFreeCAD = ""
@@ -69,6 +72,11 @@ MakeShortcut sh.SpecialFolders("Programs")
 On Error GoTo 0
 
 If Not EngineUp() Then
+  ' Packaged installs update themselves from the release page before the engine starts. scripts\update.ps1
+  ' does nothing in a development checkout or without update.json, and gives up quickly when offline.
+  If fso.FileExists(root & "\update.json") And fso.FileExists(root & "\scripts\update.ps1") Then
+    sh.Run "powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File " & Q(root & "\scripts\update.ps1") & " -Root " & Q(root), 0, True
+  End If
   fc = FindFreeCAD()
   If fc = "" Then
     MsgBox "FreeCAD 1.1 was not found." & vbCrLf & vbCrLf & _

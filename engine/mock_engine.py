@@ -183,11 +183,13 @@ def prism(loop, d):
             pts = []
             for p in ring + [ring[0]]:
                 pts.extend(r4(p))
-            edges.append({"p": pts, "c": r4(ring[0]), "kind": "circle", "center": r4(c), "axis": r4(nd), "r": round(rr, 4)})
+            edges.append({"p": pts, "c": r4(ring[0]), "kind": "circle", "center": r4(c), "axis": r4(nd), "r": round(rr, 4),
+                          "len": round(2 * math.pi * rr, 4)})
             continue
         for i in range(n):
             a, b = ring[i], ring[(i + 1) % n]
-            edges.append({"p": r4(a) + r4(b), "c": r4(mul(add(a, b), 0.5)), "kind": "line", "a": r4(a), "b": r4(b)})
+            edges.append({"p": r4(a) + r4(b), "c": r4(mul(add(a, b), 0.5)), "kind": "line", "a": r4(a), "b": r4(b),
+                          "len": round(math.dist(a, b), 4)})
     return verts, idx, groups, faces, edges
 
 
@@ -203,8 +205,14 @@ def regenerate(features, rollback=None, detail="fine"):
         if f.get("__exprError"):
             errors[f["id"]] = "Expression error: " + f["__exprError"]
             continue
-        if t == "variable":
+        if t in ("variable", "configuration"):
             continue
+        if f.get("__deferred"):     # picked edges: the mock has no exact geometry, use the values seen at pick time
+            try:
+                f = mathx.resolve_deferred(f, lambda ref: (float(ref.get("len") or 0), ref.get("r")))
+            except mathx.MathError as e:
+                errors[f["id"]] = "Expression error: %s" % e
+                continue
         if t == "sketch":
             plane = f.get("plane")
             if isinstance(plane, dict) and plane.get("kind") == "plane":
@@ -353,6 +361,48 @@ def regenerate(features, rollback=None, detail="fine"):
                     parts[nid] = {"id": nid, "defaultName": "Part %d" % counter[0], "verts": nv, "idx": idx,
                                   "groups": src["groups"], "faces": faces, "edges": edges, "volume": 0}
                     order.append(nid)
+        elif t == "transform":
+            ids = [r if isinstance(r, str) else r.get("part") for r in f.get("parts") or []]
+            ids = [i for i in ids if i in parts]
+            if not ids:
+                errors[f["id"]] = "Select parts to transform"
+                continue
+            tt = f.get("transformType", "translate")
+            if tt == "translateXYZ":
+                off = (float(f.get("dx", 0)), float(f.get("dy", 0)), float(f.get("dz", 0)))
+            elif tt == "translate":
+                dref = f.get("direction") or {}
+                if dref.get("kind") == "plane":
+                    d = PLANES.get(dref.get("name"), PLANES["Top"])[3]
+                elif dref.get("kind") == "edge" and dref.get("a") and dref.get("b"):
+                    d = sub(dref["b"], dref["a"])
+                elif dref.get("n"):
+                    d = tuple(dref["n"])
+                else:
+                    errors[f["id"]] = "Select a direction (edge, planar face or plane)"
+                    continue
+                ln = math.sqrt(sum(v * v for v in d)) or 1
+                off = mul(d, float(f.get("distance", 0)) * (-1 if f.get("flip") else 1) / ln)
+            else:
+                errors[f["id"]] = "Mock engine: rotate needs the FreeCAD engine"
+                continue
+            for k, pid in enumerate(ids):
+                src = parts[pid]
+                v = src["verts"]
+                nv = []
+                for i in range(0, len(v), 3):
+                    nv.extend(r4(add((v[i], v[i + 1], v[i + 2]), off)))
+                faces = [dict(fc, c=r4(add(tuple(fc["c"]), off))) for fc in src["faces"]]
+                edges = [{"p": [c for i in range(0, len(e["p"]), 3) for c in r4(add(tuple(e["p"][i:i + 3]), off))],
+                          "c": r4(add(tuple(e["c"]), off))} for e in src["edges"]]
+                moved = dict(src, verts=nv, faces=faces, edges=edges)
+                if f.get("copy"):
+                    nid = "%s.%d" % (f["id"], k)
+                    counter[0] += 1
+                    parts[nid] = dict(moved, id=nid, defaultName="Part %d" % counter[0])
+                    order.append(nid)
+                else:
+                    parts[pid] = moved
         elif t == "derived":
             src = load_studio_features(f.get("doc"), f.get("tab"))
             if src is None:

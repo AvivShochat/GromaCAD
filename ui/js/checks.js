@@ -11,7 +11,7 @@ import { activeTab, app, engineFeatures, partName, rollbackIndex, tabById } from
 import { api, el, toast } from './util.js';
 import { icons } from './icons.js';
 import { vp } from './viewport.js';
-import { flatInstances, liveJoints, nodeOf, solveAssembly, studioPoseMats } from './assembly.js';
+import { canMoveMate, dofPut, flatInstances, liveJoints, mateDofs, nodeOf, solveAssembly, studioPoseMats } from './assembly.js';
 
 const SEV = { error: '⛔', warning: '⚠', info: 'ℹ' };
 const RED = 0xe0362c, RED_DARK = 0xa3140c;
@@ -43,7 +43,7 @@ export async function runCheck(t, opts = {}) {
 // ------------------------------------------------------------ motion: collisions while joints and mates move
 function canMove(t) {
   if (t.type === 'assembly') {
-    return (t.mates || []).some((m) => !m.suppressed && (m.type === 'revolute' || m.type === 'slider')) ||
+    return (t.mates || []).some((m) => !m.suppressed && canMoveMate(m)) ||
       t.instances.some((i) => i.whole && !i.suppressed && liveJoints(tabById(i.studio)).length);
   }
   return liveJoints(t).length > 0;
@@ -55,7 +55,7 @@ function motionRequest(t, motions) {
       id: i.id, name: i.name, part: i.part, features: engineFeatures(tabById(i.studio).features) }));
     const studios = [...new Set(t.instances.filter((i) => i.whole).map((i) => i.studio))].filter((sid) => tabById(sid))
       .map((sid) => { const s = tabById(sid); return { id: sid, features: s.features, joints: s.joints || [] }; });
-    return { bodies, studios, asm: { instances: t.instances, mates: t.mates || [] }, motions, meshes: true };
+    return { bodies, studios, asm: { instances: t.instances, mates: t.mates || [], relations: t.relations || [] }, motions, meshes: true };
   }
   const res = app.results[t.id];
   const partNames = Object.fromEntries((res?.parts || []).map((p) => [p.id, partName(t, p.id, res)]));
@@ -108,7 +108,7 @@ function poseMats(t, f) {
     const as = { ...t, mates: (t.mates || []).map((m) => ({ ...m })), instances: t.instances.map((i) => ({ ...i, joints: { ...(i.joints || {}) } })) };
     for (const [key, v] of vals) {
       const [kind, a, b] = key.split('|');
-      if (kind === 'M') { const m = as.mates.find((x) => x.id === a); if (m) m.value = v; }
+      if (kind === 'M') { const m = as.mates.find((x) => x.id === a); if (m) { if (b) m.dofs = { ...(m.dofs || {}) }; dofPut(m, b || mateDofs(m)[0]?.[0], v); } }
       else { const i = as.instances.find((x) => x.id === a); if (i) i.joints[b] = v; }
     }
     return solveAssembly(as).mats;

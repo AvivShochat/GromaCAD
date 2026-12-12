@@ -1,6 +1,6 @@
 // Assembly dialogs (Insert, Transform) and part export.
-import { activeTab, app, commit, displayResult, engineFeatures, partName, studios, tabById } from './state.js';
-import { clone, el, ico, parseLength, toast, uid } from './util.js';
+import { activeTab, app, baseId, commit, configuredId, displayResult, engineFeatures, partName, studios, tabById } from './state.js';
+import { clone, el, ico, parseAngle, parseLength, toast, uid } from './util.js';
 import { icons } from './icons.js';
 import { flatInstances, liveJoints, nodeOf } from './assembly.js';
 
@@ -151,10 +151,11 @@ export function startInsert(as) {
         const [sid, pid] = key.split('|');
         const st = tabById(sid);
         const whole = pid === '*';
-        const count = a.instances.filter((i) => i.studio === sid && (whole ? i.whole : i.part === pid)).length + 1;
+        const count = a.instances.filter((i) => baseId(i.studio) === sid && (whole ? i.whole : i.part === pid)).length + 1;
         const b = bb(sid, pid);
         const x = Number.isFinite(cursorX) ? cursorX + 10 - b.mn[0] : 0;
-        a.instances.push({ id: uid('I'), studio: sid, ...(whole ? { whole: true, part: null, joints: {} } : { part: pid }),
+        // a configured Part Design comes in with the configuration its tab shows, written out in full
+        a.instances.push({ id: uid('I'), studio: st?.type === 'partStudio' ? configuredId(sid) : sid, ...(whole ? { whole: true, part: null, joints: {} } : { part: pid }),
           name: `${whole ? st.name : partName(st, pid)} <${count}>`,
           placement: { t: [x, 0, 0], r: [0, 0, 0] }, fixed: a.instances.length === 0 || undefined });
         if (Number.isFinite(cursorX) || true) cursorX = x + b.mx[0];
@@ -173,7 +174,7 @@ export function startTransform(as, instId) {
   const row = (label, arr, i, unit) => {
     const inp = el('input', { type: 'text', value: `${pl[arr][i]} ${unit}` });
     const apply = () => {
-      const n = unit === 'deg' ? parseFloat(inp.value) : parseLength(inp.value);
+      const n = unit === 'deg' ? parseAngle(inp.value) : parseLength(inp.value);
       if (!Number.isFinite(n)) return;
       pl[arr][i] = n;
       inst.placement = clone(pl);

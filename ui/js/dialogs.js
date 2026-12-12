@@ -6,7 +6,7 @@ import { CATALOG } from './library.js';
 import { icons } from './icons.js';
 import { vp } from './viewport.js';
 import { emptySketch } from './solver.js';
-import { evaluate, fieldValue, isExpr, variablesBefore } from './mathx.js';
+import { evaluate, evaluateQ, fieldKind, fieldText, fieldValue, isExpr, kindOfUnit, linkEnv, parseField, parseValue, variablesBefore } from './mathx.js';
 
 export const FEATURES = {};
 let current = null;
@@ -77,6 +77,8 @@ export class FeatureDialog {
     this.root = el('div', { class: 'fdialog' }, head, el('div', { class: 'fd-body', style: { paddingBottom: 0 } }, this.errBox), this.body);
     this.root.querySelector('.fd-body').hidden = true;
     host.append(this.root);
+    this._pd = (e) => this.onPointerDown(e);
+    document.addEventListener('pointerdown', this._pd, true);
     this.dragHead(head);
     this.rebuild();
     this.prefill();
@@ -130,49 +132,122 @@ export class FeatureDialog {
     this.body.append(el('div', { class: 'field' }, el('label', {}, label), el('div', { class: 'grow' }, sel)));
   }
 
-  // variables visible to this feature, and a field's number value (fields may hold "=expression")
-  env() { return variablesBefore(this.studio.features, this.index); }
-  num(key) { return fieldValue(this.f[key], this.env()); }
+  // variables visible to this feature (with its own picked edges), and a field's number value
+  // (fields may hold "=expression": "=L/2", "=3in", "=2*length(edge1)")
+  env() { return linkEnv(this.f, variablesBefore(this.studio.features, this.index), (ref) => this.liveEdge(ref)); }
+  num(key) { return fieldValue(this.f[key], this.env(), this.inputs[key]?.kind ?? fieldKind(key)); }
+
+  // [length, radius|null] of a picked edge on the model as it is before this feature (null when not found)
+  liveEdge(ref) {
+    const base = this.beforeResult || this.baseResult;
+    const part = (base?.parts || []).find((p) => p.id === ref.part);
+    if (!part) return null;
+    let best = null, bd = 1e18;
+    for (const e of part.edges || []) {
+      if (!e.c) continue;
+      const dd = Math.hypot(e.c[0] - ref.c[0], e.c[1] - ref.c[1], e.c[2] - ref.c[2]);
+      if (dd < bd) { bd = dd; best = e; }
+    }
+    return best && bd < 2 && best.len != null ? [best.len, best.kind === 'circle' ? best.r : null] : null;
+  }
 
   number(label, key, { flipKey, unit = 'mm', min = 0 } = {}) {
-    const v = this.f[key];
-    const show = (x) => (isExpr(x) ? x : `${+(+x).toFixed(4)} ${unit}`);
-    const inp = el('input', { type: 'text', value: show(v), title: isExpr(v) ? `= ${+this.num(key).toFixed(4)} ${unit}` : 'Type a value, or =expression using variables (e.g. =L/2)' });
+    const kind = kindOfUnit(unit);
+    const shown = (x) => fieldText(x, unit);
+    const tip = () => {
+      const v = this.f[key];
+      if (!isExpr(v)) return `Type a value with or without units (12, 3in, 30deg), a formula (L/2 + 3mm) or click an edge to use its length`;
+      const n = this.num(key);
+      const links = Object.keys(this.f.links || {}).filter((nm) => new RegExp(`\\b${nm}\\b`).test(v));
+      return `= ${Number.isFinite(n) ? +n.toFixed(4) : '?'} ${unit}${links.length ? ` · ${links.join(', ')}: picked edge${links.length > 1 ? 's' : ''}, measured on every rebuild` : ''}`;
+    };
+    const inp = el('input', { type: 'text', value: shown(this.f[key]) });
+    inp.title = tip();
+    const bad = (msg) => { inp.style.borderColor = 'var(--error)'; inp.title = msg; };
     const apply = () => {
       const txt = inp.value.trim();
-      if (/^[=#]/.test(txt)) {          // expression over variables: stored as text, evaluated at rebuild
-        const ex = '=' + txt.replace(/^[=#]\s*/, '');
-        try {
-          const n = evaluate(ex, this.env());
-          if (n < min) throw new Error('too small');
-          this.set(key, ex); inp.value = ex; inp.title = `= ${+n.toFixed(4)} ${unit}`; inp.style.borderColor = '';
-        } catch { inp.style.borderColor = 'var(--error)'; }
-        return;
-      }
-      const n = unit === 'deg' ? parseFloat(txt) : parseLength(txt);
-      if (Number.isFinite(n) && n >= min) { this.set(key, n); inp.value = show(n); inp.title = ''; inp.style.borderColor = ''; }
-      else inp.style.borderColor = 'var(--error)';
+      const r = parseField(txt, kind, this.env());
+      if (r.error) return bad(r.error);
+      if (r.value < min) return bad(`Must be at least ${min}${unit ? ' ' + unit : ''}`);
+      if (kind === 'number' && key === 'count' && !isExpr(r.stored)) r.stored = Math.round(r.stored);
+      this.set(key, r.stored);
+      if (document.activeElement !== inp) inp.value = shown(r.stored);
+      inp.title = tip(); inp.style.borderColor = '';
     };
     inp.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') { apply(); inp.blur(); e.preventDefault(); e.stopPropagation(); } // a second Enter accepts the dialog
-      if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !isExpr(this.f[key])) {
         const step = e.shiftKey ? 10 : 1;
         const n = (this.num(key) || 0) + (e.key === 'ArrowUp' ? step : -step);
-        if (n >= min) { this.set(key, n); inp.value = show(n); }
+        if (n >= min) { this.set(key, n); inp.value = shown(n); }
         e.preventDefault();
       }
       if (e.key === 'Escape') inp.blur();
     });
     inp.addEventListener('change', apply);
-    this.inputs[key] = { inp, unit };
-    inp.addEventListener('focus', () => setTimeout(() => inp.select(), 0));
+    this.inputs[key] = { inp, unit, kind, apply };
+    inp.addEventListener('focus', () => {
+      setTimeout(() => inp.select(), 0);
+      this.numField = null;
+      if (kind === 'length') { vp.hoverFilter = ['edge']; hint.hidden = false; }
+    });
+    inp.addEventListener('blur', () => { if (this.numField?.inp !== inp) { this.paintFields(); hint.hidden = true; } });
     const row = el('div', { class: 'num' }, inp);
     if (flipKey) {
       row.append(el('button', { class: 'flip' + (this.f[flipKey] ? ' on' : ''), title: 'Opposite direction', html: icons.flip,
         onclick: () => this.set(flipKey, !this.f[flipKey], { rebuild: true }) }));
     }
-    this.body.append(el('div', { class: 'field' }, el('label', {}, label), row));
+    const hint = el('div', { class: 'fd-note fd-linkhint', hidden: true }, 'Tip: click an edge to use its length');
+    this.inputs[key].hint = hint;
+    this.body.append(el('div', { class: 'field' }, el('label', {}, label), row), hint);
     return inp;
+  }
+
+  // a pointer press anywhere: on the model it may pick an edge into the length field being typed in (numField)
+  // (the model's canvas never takes the focus, so the field keeps it while you click)
+  onPointerDown(e) {
+    const a = document.activeElement;
+    const key = e.target?.id === 'gl' && Object.keys(this.inputs).find((k) => this.inputs[k].inp === a && this.inputs[k].kind === 'length');
+    if (key) { this.numField = { key, inp: a, at: [a.selectionStart, a.selectionEnd] }; return; }
+    if (e.target?.id === 'gl' || !this.numField) return;
+    const h = this.inputs[this.numField.key]?.hint;
+    if (h && document.activeElement !== this.numField.inp) h.hidden = true;
+    this.numField = null;
+  }
+
+  // An edge clicked while a length field was being typed in: insert length(edgeN) (a circle: diameter, an arc: radius)
+  // at the text cursor. The link is stored in f.links and measured again on every rebuild.
+  linkEdge(hit) {
+    const nf = this.numField;
+    this.numField = null;
+    if (nf && this.inputs[nf.key]?.hint) this.inputs[nf.key].hint.hidden = true;
+    this.paintFields();
+    const d = hit?.data;
+    if (!nf || !d || d.kind !== 'edge' || !nf.inp.isConnected) return false;
+    const ref = refFromHit(hit, this.studio);
+    if (!this.existedBefore(ref)) { toast(`That edge is made by this ${this.f.name}. Pick one that exists before it.`); nf.inp.focus(); return true; }
+    const links = (this.f.links ||= {});
+    const near = (r) => r.part === ref.part && Math.hypot(r.c[0] - ref.c[0], r.c[1] - ref.c[1], r.c[2] - ref.c[2]) < 1e-3;
+    let name = Object.keys(links).find((n) => near(links[n]));
+    if (!name) {
+      const env = variablesBefore(this.studio.features, this.index);
+      let k = 1;
+      while (`edge${k}` in links || `edge${k}` in env) k++;
+      name = `edge${k}`;
+      const live = this.liveEdge(ref);
+      links[name] = { kind: 'edge', part: ref.part, c: ref.c, len: live?.[0] ?? d.len, ...(d.curve === 'circle' ? { r: d.r } : {}) };
+    }
+    const fn = d.curve === 'circle' ? (d.arc ? 'radius' : 'diameter') : 'length';
+    const inp = nf.inp, [s0, s1] = nf.at;
+    const txt = inp.value;
+    const all = s0 === 0 && s1 === txt.length;        // the whole text was selected: replace it
+    inp.value = all ? `${fn}(${name})` : txt.slice(0, s0) + `${fn}(${name})` + txt.slice(s1);
+    this.inputs[nf.key].apply();
+    this.touched.add('links');
+    inp.focus();
+    const at = all ? inp.value.length : s0 + fn.length + name.length + 2;
+    setTimeout(() => inp.setSelectionRange(at, at), 0);
+    return true;
   }
 
   text(label, key, { placeholder = '', onApply } = {}) {
@@ -233,6 +308,7 @@ export class FeatureDialog {
   // Viewport pick while dialog open. Returns true if consumed.
   acceptPick(hit) {
     if (!hit) return false;
+    if (this.numField && this.linkEdge(hit)) return true;
     const ref = refFromHit(hit, this.studio);
     const asPart = ref && this.activeField?.asPart && (ref.kind === 'face' || ref.kind === 'edge') ? { kind: 'part', part: ref.part } : ref;
     if (!this.existedBefore(asPart)) {
@@ -304,6 +380,11 @@ export class FeatureDialog {
     if (current !== this) return;
     try { this.spec.beforeOk?.(this); } catch (e) { this.errBox.textContent = e.message; this.errBox.hidden = false; this.errBox.parentElement.hidden = false; return; }
     const f = clone(this.f);
+    if (f.links) {      // forget picked edges no field uses any more
+      const used = Object.values(f).filter(isExpr).join(' ');
+      for (const n of Object.keys(f.links)) if (!new RegExp(`\\b${n}\\b`).test(used)) delete f.links[n];
+      if (!Object.keys(f.links).length) delete f.links;
+    }
     const st = this.studio;
     commit(() => {
       if (this.isNew) {
@@ -325,11 +406,12 @@ export class FeatureDialog {
     this.f[key] = value;
     this.touched.add(key);
     const i = this.inputs[key];
-    if (i) i.inp.value = `${+(+value).toFixed(3)} ${i.unit}`;
+    if (i) { i.inp.value = fieldText(+(+value).toFixed(3), i.unit); i.inp.style.borderColor = ''; }
     this.preview();
   }
 
   close(keepPreview = false) {
+    document.removeEventListener('pointerdown', this._pd, true);
     this.preview.cancel();
     vp.setManips([]);
     app.previewOwner = null;
@@ -434,18 +516,20 @@ FEATURES.revolve = {
 FEATURES.variable = {
   label: 'Variable', icon: icons.variable,
   defaults: () => ({ varName: '', expr: '10', description: '' }),
+  onChange(d, key) { if (key === 'expr' || key === 'varName') setTimeout(() => d.rebuild(), 0); },
   build(d) {
     d.text('Name', 'varName', { placeholder: 'e.g. L', onApply: (v, inp) => {
       const ok = /^[A-Za-z][A-Za-z0-9_]*$/.test(v);
       inp.style.borderColor = ok ? '' : 'var(--error)';
       return ok;
     } });
-    d.text('Value', 'expr', { placeholder: 'number or expression, e.g. 2*W + 5', onApply: (v, inp) => {
-      try { evaluate(v, d.env()); inp.style.borderColor = ''; return true; } catch { inp.style.borderColor = 'var(--error)'; return false; }
+    d.text('Value', 'expr', { placeholder: 'e.g. 25mm, 2in, 30deg, 2*W + 5mm', onApply: (v, inp) => {
+      try { const x = evaluateQ(v, d.env()); if (!Number.isFinite(+x)) throw new Error(); inp.style.borderColor = ''; inp.title = ''; return true; }
+      catch (e) { inp.style.borderColor = 'var(--error)'; inp.title = e.message || 'Not a number'; return false; }
     } });
     let val = '';
-    try { val = d.f.expr ? `= ${+evaluate(d.f.expr, d.env()).toFixed(6)}` : ''; } catch (e) { val = e.message; }
-    d.note(`${val}  ·  Use it in any number field as =${d.f.varName || 'name'}`);
+    try { val = d.f.expr ? `= ${String(evaluateQ(d.f.expr, d.env()))}` : ''; } catch (e) { val = e.message; }
+    d.note(`${val}  ·  Type ${d.f.varName || 'its name'} in any number field (e.g. ${d.f.varName || 'L'}/2). Give it units (25mm, 30deg) to have them checked.`);
     d.text('Description', 'description', { placeholder: 'optional' });
   },
   beforeOk(d) {
@@ -471,15 +555,28 @@ FEATURES.fillet = {
 
 FEATURES.chamfer = {
   label: 'Chamfer', icon: icons.chamfer,
-  defaults: () => ({ edges: [], distance: 1 }),
+  defaults: () => ({ edges: [], distance: 1, chamferType: 'equal', distance2: 2, angle: 45, flip: false }),
   build(d) {
-    d.select('Chamfer type', 'chamferType', [['equal', 'Equal distance']]);
+    const t = d.f.chamferType || 'equal';
+    // chamfers saved before these types (or made by an agent) lack the other values: show what the engine uses
+    if (t === 'twoDistance' && d.f.distance2 == null) d.f.distance2 = d.f.distance ?? 2;
+    if (t === 'distanceAngle' && d.f.angle == null) d.f.angle = 45;
+    d.select('Chamfer type', 'chamferType', [['equal', 'Equal distance'], ['twoDistance', 'Two distances'],
+      ['distanceAngle', 'Distance and angle']]);
     d.selField('Edges or faces to chamfer', 'edges', ['edge', 'face']);
-    edgeSizeField(d, 'Distance', 'distance');
+    edgeSizeField(d, t === 'twoDistance' ? 'Distance 1' : 'Distance', 'distance');
+    if (t === 'twoDistance') d.number('Distance 2', 'distance2');
+    if (t === 'distanceAngle') d.number('Angle', 'angle', { unit: 'deg' });
+    if (t !== 'equal') {
+      d.checkbox('Swap sides', 'flip');
+      d.note(t === 'twoDistance'
+        ? 'Distance 1 runs along the selected face (or one face of each picked edge). Swap sides if it lands on the wrong one.'
+        : 'The distance runs along the selected face (or one face of each picked edge); the angle is measured from that face.');
+    }
   },
   manipulators: edgeManips('distance'),
   onOpen: (d) => edgeMaxSoon(d, 'distance'),
-  onChange: (d, key) => { if (key === 'edges') edgeMaxSoon(d, 'distance'); },
+  onChange: (d, key) => { if (['edges', 'chamferType', 'distance2', 'angle', 'flip'].includes(key)) edgeMaxSoon(d, 'distance'); },
   errorHint: (d) => edgeMaxHint(d, 'distance'),
 };
 
@@ -658,7 +755,8 @@ function edgeManips(key) {
 
 // ---- Largest fillet radius / chamfer distance that builds (engine bisection, /api/edge/max)
 // d.edgeMax = { sig, state: 'busy'|'ok'|'error', value, limit, error }
-const edgeSig = (d) => JSON.stringify((d.f.edges || []).map((r) => r.key || r.c));
+const edgeSig = (d) => JSON.stringify([(d.f.edges || []).map((r) => r.key || r.c),
+  d.f.type === 'chamfer' ? [d.f.chamferType, d.f.distance2, d.f.angle, !!d.f.flip] : null]);
 const edgeMaxNow = (d) => (d.edgeMax?.state === 'ok' && d.edgeMax.sig === edgeSig(d) ? d.edgeMax.value : null);
 
 function edgeMaxRequest(d, key) {
@@ -814,6 +912,71 @@ FEATURES.circularPattern = {
   },
 };
 
+const unitV = (v) => { const L = Math.hypot(...v) || 1; return v.map((x) => x / L); };
+// a part's edge or face record (from a regeneration result) for a picked edge/face reference
+const pickedGeom = (ref, res) => {
+  const pe = res?.parts?.find((q) => q.id === ref?.part);
+  const i = +String(ref?.key || '').split('|')[2];
+  return ref?.kind === 'edge' ? pe?.edges?.[i] : ref?.kind === 'face' ? pe?.faces?.[i] : null;
+};
+
+FEATURES.transform = {
+  label: 'Transform', icon: icons.transform,
+  defaults: () => ({ transformType: 'translate', parts: [], direction: null, distance: 10, flip: false,
+    dx: 0, dy: 0, dz: 0, axis: null, angle: 90, copy: false }),
+  build(d) {
+    const t = d.f.transformType || 'translate';
+    d.select('Transform type', 'transformType', [['translate', 'Translate'], ['translateXYZ', 'Translate XYZ'], ['rotate', 'Rotate']]);
+    partField(d, 'Parts to transform');
+    if (t === 'translate') {
+      d.selField('Direction', 'direction', ['edge', 'face', 'plane'], { single: true, filter: planarFace,
+        placeholder: 'Select a straight edge, planar face or plane…' });
+      d.number('Distance', 'distance', { flipKey: 'flip', min: -1e9 });
+    } else if (t === 'translateXYZ') {
+      d.number('X', 'dx', { min: -1e9 });
+      d.number('Y', 'dy', { min: -1e9 });
+      d.number('Z', 'dz', { min: -1e9 });
+    } else {
+      d.selField('Axis', 'axis', ['edge', 'face'], { single: true, filter: (r) => r.kind !== 'face' || r.planar === false,
+        placeholder: 'Select an edge or cylindrical face…' });
+      d.number('Angle', 'angle', { flipKey: 'flip', unit: 'deg', min: -1e9 });
+    }
+    d.checkbox('Copy (keep the original)', 'copy');
+  },
+  manipulators(d, res) {
+    const base = d.beforeResult || d.baseResult || res;
+    const p = (d.f.parts || [])[0];
+    const ctr = partCenter(base?.parts?.find((q) => q.id === (p?.part || p)));
+    const t = d.f.transformType || 'translate';
+    if (t === 'translate' && d.f.direction && ctr) {
+      const ref = d.f.direction;
+      let dir = null;
+      if (ref.kind === 'axis') dir = unitV(ref.d);
+      else if (ref.kind === 'edge') {
+        const e = pickedGeom(ref, base);
+        if (e?.kind === 'line') dir = lineOf(ref, base)?.dir;
+        else if (e?.kind === 'circle') dir = e.axis;
+      } else dir = refFrame(ref, base)?.n;
+      return dir ? [linearManip(d, 'distance', ctr, dir, { flipKey: 'flip' })] : [];
+    }
+    if (t === 'rotate' && d.f.axis) {
+      const g = pickedGeom(d.f.axis, base);
+      let o, axis;
+      if (d.f.axis.kind === 'axis') { o = d.f.axis.o || [0, 0, 0]; axis = unitV(d.f.axis.d); }
+      else if (g?.kind === 'circle') { o = g.center; axis = g.axis; }
+      else if (g?.kind === 'line') { const L = lineOf(d.f.axis, base); o = L.a; axis = L.dir; }
+      else if (g?.axis) { o = g.axisPt; axis = g.axis; }
+      if (!o || !axis) return [];
+      let r0 = ctr ? ctr.map((v, i) => v - o[i]) : perpTo(axis);
+      const k = r0.reduce((s2, v, i) => s2 + v * axis[i], 0);
+      r0 = r0.map((v, i) => v - axis[i] * k);
+      if (Math.hypot(...r0) < 1e-6) r0 = perpTo(axis);
+      return [angleManip(d, 'angle', o, axis, r0, { flipKey: 'flip' })];
+    }
+    return [];
+  },
+};
+
 FEATURES.boolean = {
   label: 'Boolean', icon: icons.boolean,
   defaults: () => ({ op: 'union', tools: [], targets: [], keepTools: false }),
@@ -954,7 +1117,7 @@ FEATURES.import = {
       [0, 1, 2].forEach((i) => {
         const inp = el('input', { type: 'text', value: String(d.f[key]?.[i] ?? 0), title: ['X', 'Y', 'Z'][i] + ' (' + unit + ')', style: { width: '33%' } });
         inp.addEventListener('change', () => {
-          const n = unit === 'deg' ? parseFloat(inp.value) : parseLength(inp.value);
+          const n = parseValue(inp.value, unit === 'deg' ? 'angle' : 'length', d.env());
           if (!Number.isFinite(n)) { inp.style.borderColor = 'var(--error)'; return; }
           inp.style.borderColor = ''; const v = [...(d.f[key] || [0, 0, 0])]; v[i] = n; d.set(key, v);
         });

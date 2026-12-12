@@ -6,10 +6,11 @@ import { contextMenu, el, ico, prompt, toast } from './util.js';
 import { exportPart, slicerMenuForAssembly, slicerMenuForPart, startTransform } from './actions.js';
 import { renderSimPanel } from './simulation.js';
 import { renderGenPanel } from './generative.js';
-import { variablesBefore } from './mathx.js';
-import { bakePlacements, JOINT_TYPES, jointLimits, jointValue, liveJoints, MATE_TYPES, nodeOf, solveAssembly, startMate } from './assembly.js';
+import { isQ, isSuppressed, variablesBefore } from './mathx.js';
+import { configNames, configPanel, editInputs, instanceConfig, instanceConfigLabel, isConfigurable, mateValueExpr, suppressWhen } from './configurations.js';
+import { applyRelations, bakePlacements, canMoveMate, JOINT_TYPES, jointLimits, jointValue, liveJoints, MATE_TYPES, nodeOf, RELATION_TYPES, solveAssembly, startMate, startRelation } from './assembly.js';
 import { motionSection, startAnimate } from './motion.js';
-import { doneEditing, editItem, instanceParams, isLibraryInstance, libraryConfigLabel, renderLibrary } from './library.js';
+import { doneEditing, editItem, isLibraryInstance, renderLibrary } from './library.js';
 
 const panel = () => document.getElementById('leftPanel');
 const ui = { defaultOpen: false, filter: '' };
@@ -42,7 +43,11 @@ function renderStudio(st, p) {
 
   const filterBtn = el('button', { class: 'icon-btn', title: 'Filter features', html: icons.filter,
     onclick: () => { ui.showFilter = !ui.showFilter; renderPanel(); } });
-  p.append(el('div', { class: 'panel-head' }, el('span', {}, 'Features', el('span', { class: 'count' }, `(${st.features.length})`)), filterBtn));
+  const cfgSec = configPanel(st);
+  if (cfgSec) p.append(cfgSec);
+  const nFeat = st.features.filter((f) => f.type !== 'configuration').length;
+  p.append(el('div', { class: 'panel-head' }, el('span', {}, 'Features', el('span', { class: 'count' }, `(${nFeat})`)),
+    el('span', { class: 'head-btns' }, cfgSec ? null : el('button', { class: 'icon-btn', title: 'Configuration: inputs (list, number, checkbox) that drive this Part Design', html: icons.configuration, onclick: () => editInputs(st) }), filterBtn)));
   if (ui.showFilter) {
     const inp = el('input', { type: 'text', placeholder: 'Filter by name or type', value: ui.filter,
       style: { margin: '6px 8px', height: '24px', border: '1px solid var(--border)', padding: '0 6px', userSelect: 'text' },
@@ -72,16 +77,19 @@ function renderStudio(st, p) {
     }
     st.features.forEach((f, i) => {
       if (i === rb) list.append(rollbackBar(st, list));
+      if (f.type === 'configuration') return;   // shown as the Configuration panel above
       if (ui.filter && !(f.name.toLowerCase().includes(ui.filter) || f.type.includes(ui.filter))) return;
       const cls = ['row'];
       if (i >= rb) cls.push('rolled');
-      if (f.suppressed) cls.push('suppressed');
+      const supp = f.suppressedWhen ? isSuppressed(f, variablesBefore(st.features, i)) : f.suppressed;
+      if (supp) cls.push('suppressed');
       if (errors[f.id] && i < rb) cls.push('error');
       if (i === editingIndex) cls.push('editing');
       if (app.selection.some((s) => s.kind === 'feature' && s.id === f.id)) cls.push('selected');
-      const row = el('div', { class: cls.join(' '), title: errors[f.id] || notes[f.id] || (f.type === 'import' ? f.label || '' : '') },
+      const row = el('div', { class: cls.join(' '), title: errors[f.id] || notes[f.id] || (f.suppressedWhen ? `Suppressed when ${f.suppressedWhen}` : '') || (f.type === 'import' ? f.label || '' : '') },
         el('span', { class: 'ico', html: errors[f.id] && i < rb ? icons.error : featureIcon(f.type) }),
-        el('span', { class: 'name' }, f.name, f.type === 'variable' ? el('span', { class: 'varval' }, ` = ${f.expr}${(() => { const v = variablesBefore(st.features, i + 1)[f.varName]; return v === undefined || String(v) === String(f.expr) ? '' : ` (${+v.toFixed(4)})`; })()}`) : null),
+        el('span', { class: 'name' }, f.name, f.type === 'variable' ? el('span', { class: 'varval' }, ` = ${f.expr}${(() => { const v = variablesBefore(st.features, i + 1)[f.varName]; return v === undefined || String(+v) === String(f.expr).trim() ? '' : ` (${+(+v).toFixed(4)}${isQ(v) ? ' ' + v.units() : ''})`; })()}`) : null),
+        f.suppressedWhen ? el('span', { class: 'cfg-when', title: `Suppressed when ${f.suppressedWhen}` }, 'ƒ') : null,
         (app.featureTimes?.[f.id] ?? 0) >= 0.3 && i < rb ? el('span', { class: 'ftime' + (app.featureTimes[f.id] >= 2 ? ' slow' : ''), title: 'Time this feature takes to rebuild' }, `${app.featureTimes[f.id] < 10 ? app.featureTimes[f.id].toFixed(1) : Math.round(app.featureTimes[f.id])} s`) : null,
         f.type === 'sketch' || f.type === 'plane' ? eye(f.visible === false, () => commit(() => { tabById(st.id).features[i].visible = f.visible === false; }, { regen: false })) : null);
       row.dataset.index = i;
@@ -172,10 +180,12 @@ function rollbackBar(st, list) {
 function usesFeature(f, other) {
   const js = JSON.stringify(f);
   if (js.includes(`"${other.id}"`) || js.includes(`"${other.id}.`) || js.includes(`|${other.id}|`) || js.includes(`|${other.id}.`)) return true;
-  if (other.type === 'variable' && other.varName) {   // expressions like "=L/2" use the variable by name
-    const re = new RegExp(`(^|[^A-Za-z0-9_])${other.varName.replace(/[^\w]/g, '')}([^A-Za-z0-9_]|$)`);
+  const names = other.type === 'variable' && other.varName ? [other.varName] : other.type === 'configuration' ? configNames(other) : [];
+  if (names.length) {   // expressions like "=L/2" use the variable (or configuration input) by name
+    const re = new RegExp(`(^|[^A-Za-z0-9_])(${names.map((n) => n.replace(/[^\w]/g, '')).join('|')})([^A-Za-z0-9_]|$)`);
     const exprs = [];
     JSON.stringify(f, (k, v) => { if (typeof v === 'string' && v.trim().startsWith('=')) exprs.push(v); return v; });
+    if (f.suppressedWhen) exprs.push(String(f.suppressedWhen));
     if (f.type === 'variable' && f.expr != null) exprs.push(String(f.expr));
     return exprs.some((x) => re.test(x));
   }
@@ -254,7 +264,8 @@ function featureMenu(e, st, i) {
       const n = await prompt('Rename feature', f.name);
       if (n) commit(() => { tabById(st.id).features[i].name = n; }, { regen: false });
     } },
-    { label: f.suppressed ? 'Unsuppress' : 'Suppress', icon: 'suppress', action: () => commit(() => { tabById(st.id).features[i].suppressed = !f.suppressed; }) },
+    f.suppressedWhen ? null : { label: f.suppressed ? 'Unsuppress' : 'Suppress', icon: 'suppress', action: () => commit(() => { tabById(st.id).features[i].suppressed = !f.suppressed; }) },
+    { label: f.suppressedWhen ? 'Suppress when… (set)' : 'Suppress when…', icon: 'configuration', action: () => suppressWhen(st, 'feature', f.id) },
     { label: 'Move up', icon: 'caret', disabled: i === 0, action: () => moveFeature(st, i, i - 1) },
     { label: 'Move down', icon: 'caret', disabled: i >= st.features.length - 1, action: () => moveFeature(st, i, i + 1) },
     { label: 'Roll to here', icon: 'rollhere', action: () => commit(() => { tabById(st.id).rollback = i + 1 >= st.features.length ? null : i + 1; }) },
@@ -301,13 +312,19 @@ export function partMenu(e, st, pid) {
 
 // ------------------------------------------------------------ assembly panel
 function renderAssembly(as, p) {
-  p.append(el('div', { class: 'panel-head' }, el('span', {}, 'Instances', el('span', { class: 'count' }, `(${as.instances.length})`))));
+  const cfgSec = configPanel(as);
+  if (cfgSec) p.append(cfgSec);
+  p.append(el('div', { class: 'panel-head' }, el('span', {}, 'Instances', el('span', { class: 'count' }, `(${as.instances.length})`)),
+    cfgSec ? null : el('button', { class: 'icon-btn', title: 'Configuration: inputs of this assembly that pick configurations and suppress instances or mates', html: icons.configuration, onclick: () => editInputs(as) })));
   const list = el('div', { class: 'feature-list' });
   for (const inst of as.instances) {
     const key = 'I|' + inst.id;
-    const row = el('div', { class: 'row' + (app.selection.some((s) => s.key === key) ? ' selected' : '') },
+    const sub = instanceConfigLabel(inst);
+    const driven = [inst.configExpr && `Configuration from the assembly: ${Object.entries(inst.configExpr).map(([k, v]) => `${k} ${v}`).join(', ')}`,
+      inst.suppressedWhen && `Suppressed when ${inst.suppressedWhen}`].filter(Boolean).join('\n');
+    const row = el('div', { class: 'row' + (inst.suppressed ? ' suppressed' : '') + (app.selection.some((s) => s.key === key) ? ' selected' : ''), title: driven || null },
       ico(isLibraryInstance(inst) ? 'library' : 'part'), el('span', { class: 'name' }, inst.name),
-      libraryConfigLabel(inst) ? el('span', { class: 'lib-sub' }, libraryConfigLabel(inst)) : null, inst.fixed ? el('span', { class: 'ico', title: 'Fixed', html: icons.fix }) : null,
+      sub ? el('span', { class: 'lib-sub' }, sub) : null, driven ? el('span', { class: 'cfg-when' }, 'ƒ') : null, inst.fixed ? el('span', { class: 'ico', title: 'Fixed', html: icons.fix }) : null,
       eye(inst.hidden, () => commit(() => { tabById(as.id).instances.find((x) => x.id === inst.id).hidden = !inst.hidden; }, { regen: false })));
     row.addEventListener('click', (e) => selectRow(e, { kind: 'instance', inst: inst.id, key, label: inst.name }));
     row.addEventListener('dblclick', () => startTransform(as, inst.id));
@@ -321,8 +338,9 @@ function renderAssembly(as, p) {
   const ml = el('div', { class: 'parts-list' });
   for (const mt of mates) {
     const key = 'M|' + mt.id;
-    const row = el('div', { class: 'row' + (mt.suppressed ? ' suppressed' : '') + (app.selection.some((s) => s.key === key) ? ' selected' : '') },
-      ico(MATE_TYPES[mt.type]?.icon || 'mate'), el('span', { class: 'name' }, mt.name));
+    const mDriven = [mt.valueExpr && `Value ${mt.valueExpr}`, mt.suppressedWhen && `Suppressed when ${mt.suppressedWhen}`].filter(Boolean).join('\n');
+    const row = el('div', { class: 'row' + (mt.suppressed ? ' suppressed' : '') + (app.selection.some((s) => s.key === key) ? ' selected' : ''), title: mDriven || null },
+      ico(MATE_TYPES[mt.type]?.icon || 'mate'), el('span', { class: 'name' }, mt.name), mDriven ? el('span', { class: 'cfg-when' }, 'ƒ') : null);
     row.addEventListener('click', (e) => selectRow(e, { kind: 'mate', id: mt.id, key, label: mt.name }));
     row.addEventListener('dblclick', () => startMate(as, mt.type, mt));
     row.addEventListener('contextmenu', (e) => {
@@ -330,14 +348,41 @@ function renderAssembly(as, p) {
       contextMenu(e.clientX, e.clientY, [
         { header: mt.name },
         { label: 'Edit…', icon: 'edit', action: () => startMate(as, mt.type, mt) },
-        { label: mt.suppressed ? 'Unsuppress' : 'Suppress', icon: 'suppress', action: () => commit(() => { tabById(as.id).mates.find((x) => x.id === mt.id).suppressed = !mt.suppressed; }, { regen: false }) },
+        mt.suppressedWhen ? null : { label: mt.suppressed ? 'Unsuppress' : 'Suppress', icon: 'suppress', action: () => commit(() => { tabById(as.id).mates.find((x) => x.id === mt.id).suppressed = !mt.suppressed; }, { regen: false }) },
+        { label: 'Suppress when…', icon: 'configuration', action: () => suppressWhen(as, 'mate', mt.id) },
+        canMoveMate(mt) ? { label: 'Value from configuration…', icon: 'variable', action: () => mateValueExpr(as, mt) } : null,
         '-',
-        { label: 'Delete', icon: 'trash', action: () => commit(() => { const a = tabById(as.id); bakePlacements(a); a.mates = a.mates.filter((x) => x.id !== mt.id); }, { regen: false }) },
+        { label: 'Delete', icon: 'trash', action: () => commit(() => {
+          const a = tabById(as.id); bakePlacements(a); a.mates = a.mates.filter((x) => x.id !== mt.id);
+          if (a.relations) a.relations = a.relations.filter((r) => r.a?.mate !== mt.id && r.b?.mate !== mt.id);
+        }, { regen: false }) },
       ]);
     });
     ml.append(row);
   }
-  if (!mates.length) ml.append(el('div', { class: 'empty-hint' }, 'Mate parts together: Fastened (J), Revolute, Slider'));
+  // relations (gear, rack and pinion) between mates, listed after them
+  for (const r of as.relations || []) {
+    const mn = (w) => mates.find((x) => x.id === r[w]?.mate)?.name;
+    const broken = !mn('a') || !mn('b');
+    const row = el('div', { class: 'row' + (r.suppressed ? ' suppressed' : ''), title: broken ? 'One of its mates was deleted' : `${mn('a')} drives ${mn('b')}` },
+      ico(RELATION_TYPES[r.type]?.icon || 'mate'), el('span', { class: 'name' }, r.name), broken ? el('span', { class: 'cfg-when' }, '!') : null);
+    // the follower keeps the value the relation gave it, so nothing jumps when the relation stops
+    const keep = (a) => { if (!r.suppressed) a.mates = JSON.parse(JSON.stringify(applyRelations(a, a.mates || []))); };
+    const edit = (fn) => commit(() => { const a = tabById(as.id); keep(a); fn(a.relations.find((x) => x.id === r.id)); }, { regen: false });
+    row.addEventListener('dblclick', () => startRelation(as, r.type, r));
+    row.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      contextMenu(e.clientX, e.clientY, [
+        { header: r.name },
+        { label: 'Edit…', icon: 'edit', action: () => startRelation(as, r.type, r) },
+        { label: r.suppressed ? 'Unsuppress' : 'Suppress', icon: 'suppress', action: () => edit((x) => { x.suppressed = !r.suppressed; }) },
+        '-',
+        { label: 'Delete', icon: 'trash', action: () => commit(() => { const a = tabById(as.id); keep(a); a.relations = a.relations.filter((x) => x.id !== r.id); }, { regen: false }) },
+      ]);
+    });
+    ml.append(row);
+  }
+  if (!mates.length) ml.append(el('div', { class: 'empty-hint' }, 'Mate parts together: Fastened (J), Revolute, Slider, and more next to them in the toolbar'));
   p.append(el('div', { class: 'parts-section' },
     el('div', { class: 'panel-head' }, el('span', {}, 'Mates', el('span', { class: 'count' }, `(${mates.length})`))), ml));
 }
@@ -392,8 +437,10 @@ export function instanceMenu(e, as, inst) {
       const n = await prompt('Rename instance', inst.name);
       if (n) commit(() => { tabById(as.id).instances.find((x) => x.id === inst.id).name = n; }, { regen: false });
     } },
+    inst.suppressedWhen ? null : { label: inst.suppressed ? 'Unsuppress' : 'Suppress', icon: 'suppress', action: () => commit(() => { tabById(as.id).instances.find((x) => x.id === inst.id).suppressed = !inst.suppressed; }, { regen: false }) },
+    { label: 'Suppress when…', icon: 'configuration', action: () => suppressWhen(as, 'instance', inst.id) },
     ...(isLibraryInstance(inst) ? [
-      { label: 'Change parameters…', icon: 'variable', action: () => instanceParams(as, inst) },
+      { label: 'Change parameters…', icon: 'variable', action: () => instanceConfig(as, inst) },
       { label: 'Open in Library', icon: 'library', action: () => {
         const base = inst.studio.split('@')[0];
         const lib = app.doc.tabs.find((x) => x.type === 'library' && (x.items || []).some((i) => i.id === base));
@@ -401,7 +448,8 @@ export function instanceMenu(e, as, inst) {
         app.activeTabId = lib.id; app.doc.activeTab = lib.id;
         editItem(lib, lib.items.find((i) => i.id === base));
       } }]
-      : [{ label: 'Open in Part Design', icon: 'partStudio', action: () => { app.activeTabId = inst.studio; app.emit('tab'); } }]),
+      : [isConfigurable(inst) ? { label: 'Change configuration…', icon: 'configuration', action: () => instanceConfig(as, inst) } : null,
+        { label: 'Open in Part Design', icon: 'partStudio', action: () => { app.activeTabId = inst.studio.split('@')[0]; app.emit('tab'); } }]),
     ...(() => {
       const mats = solveAssembly(tabById(as.id)).mats;
       const all = slicerMenuForAssembly(as, mats), one = slicerMenuForAssembly(as, mats, inst.id).filter((m) => m.label.startsWith('Open this'));

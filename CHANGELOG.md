@@ -16,6 +16,41 @@
   and 4 MB). Warnings on features before the edit no longer disappear after a rebuild.
   Set GROMA_FEATURE_CACHE=0 before starting the engine to rebuild everything after the edited feature (for comparison).
 
+- **Install on another PC, with automatic updates.** A GromaCAD package is one folder with its own trimmed copy
+  of FreeCAD's geometry engine (about 120 MB to download, 340 MB installed; no separate FreeCAD install needed).
+  Unzip it and double-click **Install GromaCAD.cmd**: it installs into your user folder (no admin rights),
+  adds the Desktop and Start menu shortcuts and starts GromaCAD. Every launch then checks for a newer version
+  and updates the program files in a few seconds; your documents are never touched. The FreeCAD part is
+  downloaded again only when it changes. Builds come from `scripts/packaging/publish.ps1`, which can run as a
+  scheduled task and publishes only when something changed. (Airflow simulation still needs OpenFOAM in WSL.)
+- **More mate types.** Next to Fastened, Revolute and Slider, the mate dialog (and a new toolbar menu beside them)
+  offers **Cylindrical** (turns and slides on one axis, like a shaft in a plain bearing), **Pin slot** (slides along a
+  slot and turns), **Planar** (slides anywhere on a face and turns), **Ball** (turns any way about a point),
+  **Parallel** (the axes stay parallel, moves freely) and **Screw** (turning moves it along the axis by a lead per
+  turn). Each free motion has its own value and optional minimum and maximum in the dialog. Drag a part to move
+  it: plain drag slides it, Shift+drag turns it, a ball mate turns like a trackball. Animate lists every motion
+  of every mate, and Check design moves each one through its range looking for collisions.
+- **Gear and Rack and pinion relations.** Tie two mates together (toolbar menu next to the mates): a gear makes one
+  revolute turn another at a ratio (Reverse for meshing gears), a rack and pinion makes a turn drive a slide by
+  a travel per turn. Drag or animate either one and the other follows; the collision check follows them too.
+  Relations are listed under Mates (right-click to edit, suppress or delete; nothing jumps when one is added or
+  removed).
+- **For AI agents:** add_mate takes the new types (pin slot is "pin_slot") with values / limits per motion and a
+  screw lead; new add_mate_relation; get_assembly lists each mate's motions and the relations.
+
+- **Chamfer types.** Chamfer now has **Two distances** (a different distance along each face) and **Distance and
+  angle** (a distance along one face and the angle from it, correct on corners that aren't square too), next to
+  Equal distance. The first distance runs along the face you selected, or along one face of each picked edge;
+  **Swap sides** flips it. Max and the drag arrow work on the first distance. For AI agents: chamfer takes
+  chamfer_type, distance2, angle and flip.
+
+- **Transform.** A new Part Design feature (toolbar, next to Split) moves or turns whole parts. **Translate** moves
+  them a distance along a straight edge, a planar face's normal or a plane's normal, with a drag arrow and a flip
+  button; **Translate XYZ** moves them by X, Y and Z; **Rotate** turns them an angle about a straight edge, the
+  axis of a round edge or of a cylindrical face, with a drag handle. **Copy** keeps the originals and adds the
+  moved copies as new parts; without it the parts keep their identity, so later features on them still find
+  their faces and edges. Every number takes formulas. For AI agents: new transform tool.
+
 - **Smooth outlines on round edges.** Hole rims, arcs and other curved edges are drawn with about 64 segments per
   full circle instead of a polygon sized to the whole part, so a small hole on a big part no longer shows an
   8-sided outline around a smooth hole. Straight edges are unchanged; a document's display data grows a few
@@ -39,12 +74,26 @@
 - **Fix:** Check design could miss an overlap on the seam of a revolved part (a turntable against a screw in a
   hole on its seam reported nothing). Faces that only touch no longer show up as a hair-thin overlap.
 
+- **Configurations.** A Part Design can now come in several versions. Click the configuration button at the
+  top of the Features list and add inputs: a **List** (named options, each with an optional table of numbers,
+  for example Short / Long with a length L of 30 / 60 mm), a **Number** with a range, or a **Checkbox**. They
+  appear in a Configuration panel above the features, and any field, Variable or expression can use them by name
+  (=#L * 2). Right-click a feature > **Suppress when…** to switch it off by a condition such as `not holes` or
+  `size == "Long"`. Expressions now also understand ==, <, >, and / or / not, `a if cond else b` and quoted text.
+  In an assembly each instance keeps its own configuration (right-click > **Change configuration…**), and an
+  assembly can have inputs of its own that pick instance configurations, suppress instances and mates
+  (**Suppress when…**) and set revolute or slider mate values. Library parameters work the same way.
+- **For AI agents:** set_configuration_inputs, set_configuration, get_configurations; add_instance and
+  edit_assembly take a configuration, suppressed_when and mate value expressions.
+
 - **Generative Part.** A new tab (add-tab menu > Create Generative Part) that grows the lightest stiff shape
   for a job. Make a block for the space the part may fill and the bits it must keep (a mounting plate, a bolt
   boss), or bring parts in from another tab; give each part a role (Design space, Keep, Avoid, Off); add Fixed
   supports and Force, Pressure or Gravity loads as in Simulation; pick the material and how much of the space
   to fill (or a target mass), and Generate. The shape grows live in the window and comes out as a smooth body;
-  Keep parts stay exact and their bolt holes stay open. Then see its stress and safety factor (a CalculiX check
+  Keep parts stay exact and their bolt holes stay open, and faces of Keep parts that carry a support or a load
+  stay clear (mark more with Clear face: a flat face stays flat where a motor sits, a round one stays round
+  for a boss or shaft seat). Then see its stress and safety factor (a CalculiX check
   of the smooth shape), slide the threshold for a thicker or thinner version without solving again, export
   STL or 3MF, open it in your slicer, or add it to a Part Design to insert into an Assembly.
 - **For AI agents:** create_generative_part, set_generative_part, add_generative_load, run_generative_part,

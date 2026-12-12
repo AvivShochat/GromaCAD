@@ -63,6 +63,10 @@ Math: compute (sandboxed calculations), set_variable (#variables usable as "=exp
 field), math sketch curves (airfoil, parametric, function), design_propeller (Adkins-Liebeck
 minimum-induced-loss design), build_propeller, build_blade.
 
+Configurations: set_configuration_inputs (List / Number / Checkbox inputs of a Part Design or an
+assembly), set_configuration (pick the values), get_configurations. Features, instances and mates
+take a "Suppress when" expression; instances pick a configuration or bind it to the assembly's inputs.
+
 Assemblies and document: get_assembly, add_instance, transform_instance, add_mate, edit_assembly,
 create_tab, edit_tab, versions, open_in_slicer.
 

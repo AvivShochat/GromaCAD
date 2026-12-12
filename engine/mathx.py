@@ -103,6 +103,331 @@ def _solve(fn, lo, hi, tol=1e-10):
     return (a + b) / 2
 
 
+# ======================================================================== units
+# A value with units is a Q: v in base units (mm for length, degrees for angle) and the exponents of
+# length (L) and angle (A). A bare number has no units and means the field's default unit (mm or deg)
+# where it meets a length or an angle, so '10' in a length field is 10 mm and 'L + 5' adds 5 mm.
+# Twin of the Q class in ui/js/mathx.js: keep the two identical (tests/units_cases.json runs on both).
+LENGTH_UNITS = {"mm": 1.0, "cm": 10.0, "m": 1000.0, "in": 25.4, "inch": 25.4, "ft": 304.8}
+ANGLE_UNITS = {"deg": 1.0, "rad": 180.0 / math.pi}
+
+
+def _dims_text(L, A):
+    def part(u, n):
+        return "" if n == 0 else u if n == 1 else "%s%s" % (u, {2: "²", 3: "³"}.get(n, "^%g" % n))
+    top = [part("mm", L) if L > 0 else "", part("deg", A) if A > 0 else ""]
+    bot = [part("mm", -L) if L < 0 else "", part("deg", -A) if A < 0 else ""]
+    t = "·".join(x for x in top if x) or "1"
+    b = "·".join(x for x in bot if x)
+    return t + ("/" + b if b else "")
+
+
+class Q:
+    __slots__ = ("v", "L", "A")
+
+    def __init__(self, v, L=0, A=0):
+        self.v, self.L, self.A = float(v), L, A
+
+    def units(self):
+        return _dims_text(self.L, self.A)
+
+    def __repr__(self):
+        return "%g %s" % (self.v, self.units())
+
+    def __float__(self):
+        return self.v
+
+    def __hash__(self):
+        return hash((self.v, self.L, self.A))
+
+    def __bool__(self):
+        return self.v != 0
+
+    __add__ = lambda a, b: q_add(a, b)
+    __radd__ = lambda a, b: q_add(b, a)
+    __sub__ = lambda a, b: q_sub(a, b)
+    __rsub__ = lambda a, b: q_sub(b, a)
+    __mul__ = lambda a, b: q_mul(a, b)
+    __rmul__ = lambda a, b: q_mul(b, a)
+    __truediv__ = lambda a, b: q_div(a, b)
+    __rtruediv__ = lambda a, b: q_div(b, a)
+    __neg__ = lambda a: q_neg(a)
+    __lt__ = lambda a, b: q_cmp(operator.lt)(a, b)
+    __gt__ = lambda a, b: q_cmp(operator.gt)(a, b)
+    __le__ = lambda a, b: q_cmp(operator.le)(a, b)
+    __ge__ = lambda a, b: q_cmp(operator.ge)(a, b)
+
+
+def mk(v, L=0, A=0):
+    """Q, or a plain float when nothing is left of the units (mm/mm)."""
+    if abs(L) < 1e-12 and abs(A) < 1e-12:
+        return float(v)
+    return Q(v, round(L, 9), round(A, 9))
+
+
+def is_q(x):
+    return isinstance(x, Q)
+
+
+def _num(x, what):
+    if isinstance(x, EdgeLink):
+        raise MathError("Use length(%s), diameter(%s) or radius(%s)" % (x.name, x.name, x.name))
+    if isinstance(x, bool) or not isinstance(x, (int, float, Q)):
+        raise MathError("%s needs numbers" % what)
+    return x
+
+
+def _same(a, b, what):
+    """Both sides of + - < etc.: (va, vb, L, A). A bare number takes the other side's units."""
+    _num(a, what)
+    _num(b, what)
+    qa, qb = isinstance(a, Q), isinstance(b, Q)
+    if qa and qb:
+        if abs(a.L - b.L) > 1e-9 or abs(a.A - b.A) > 1e-9:
+            raise MathError("Can't %s %s and %s" % (what, a.units(), b.units()))
+        return a.v, b.v, a.L, a.A
+    if qa:
+        return a.v, float(b), a.L, a.A
+    return float(a), b.v, b.L, b.A
+
+
+def q_add(a, b):
+    if not (isinstance(a, Q) or isinstance(b, Q)):
+        return a + b
+    x, y, L, A = _same(a, b, "add")
+    return mk(x + y, L, A)
+
+
+def q_sub(a, b):
+    if not (isinstance(a, Q) or isinstance(b, Q)):
+        return a - b
+    x, y, L, A = _same(a, b, "subtract")
+    return mk(x - y, L, A)
+
+
+def _parts(x):
+    return (x.v, x.L, x.A) if isinstance(x, Q) else (x, 0, 0)
+
+
+def q_mul(a, b):
+    if not (isinstance(a, Q) or isinstance(b, Q)):
+        return a * b
+    (x, La, Aa), (y, Lb, Ab) = _parts(_num(a, "multiply")), _parts(_num(b, "multiply"))
+    return mk(x * y, La + Lb, Aa + Ab)
+
+
+def q_div(a, b):
+    if not (isinstance(a, Q) or isinstance(b, Q)):
+        return a / b
+    (x, La, Aa), (y, Lb, Ab) = _parts(_num(a, "divide")), _parts(_num(b, "divide"))
+    if y == 0:
+        raise ZeroDivisionError()
+    return mk(x / y, La - Lb, Aa - Ab)
+
+
+def q_floordiv(a, b):
+    if not (isinstance(a, Q) or isinstance(b, Q)):
+        return a // b
+    r = q_div(a, b)
+    return mk(math.floor(r.v), r.L, r.A) if isinstance(r, Q) else float(math.floor(r))
+
+
+def q_mod(a, b):
+    if not (isinstance(a, Q) or isinstance(b, Q)):
+        return a % b
+    if isinstance(b, Q):
+        x, y, L, A = _same(a, b, "take the remainder of")
+    else:
+        x, y, L, A = a.v, float(_num(b, "%")), a.L, a.A
+    if y == 0:
+        raise ZeroDivisionError()
+    return mk(x - y * math.floor(x / y), L, A)
+
+
+def q_pow(a, b):
+    if isinstance(b, Q):
+        raise MathError("A power can't have units (%s)" % b.units())
+    if not isinstance(a, Q):
+        return operator.pow(a, b)
+    b = float(_num(b, "power"))
+    return mk(a.v ** b, a.L * b, a.A * b)
+
+
+def q_neg(a):
+    return Q(-a.v, a.L, a.A) if isinstance(a, Q) else -a
+
+
+def q_cmp(op):
+    def f(a, b):
+        if isinstance(a, Q) or isinstance(b, Q):
+            if isinstance(a, (str, list, tuple, type(None))) or isinstance(b, (str, list, tuple, type(None))):
+                return op is operator.ne
+            x, y, _, _ = _same(a, b, "compare")
+            return op(x, y)
+        return op(a, b)
+    return f
+
+
+def unit_value(num, unit):
+    """'10in' -> Q(254 mm)."""
+    if unit in LENGTH_UNITS:
+        return Q(num * LENGTH_UNITS[unit], 1, 0)
+    if unit in ANGLE_UNITS:
+        return Q(num * ANGLE_UNITS[unit], 0, 1)
+    raise MathError("Unknown unit %r" % unit)
+
+
+def plain(v):
+    """A value with its units dropped (mm / deg), for code that wants a float."""
+    return v.v if isinstance(v, Q) else v
+
+
+def _angle_rad(x, fname):
+    if isinstance(x, Q):
+        if x.L == 0 and x.A == 1:
+            return math.radians(x.v)
+        raise MathError("%s() needs an angle, not %s" % (fname, x.units()))
+    return x
+
+
+def _angle_deg(x, fname):
+    if isinstance(x, Q):
+        if x.L == 0 and x.A == 1:
+            return x.v
+        raise MathError("%s() needs an angle, not %s" % (fname, x.units()))
+    return x
+
+
+def _no_units(fname):
+    def f(*a):
+        raise MathError("%s() doesn't take units" % fname)
+    return f
+
+
+def _root(n):
+    def f(x):
+        if not isinstance(x, Q):
+            return math.sqrt(x) if n == 2 else math.copysign(abs(x) ** (1 / 3), x)
+        if x.v < 0 and n == 2:
+            raise MathError("sqrt of a negative value")
+        v = math.sqrt(x.v) if n == 2 else math.copysign(abs(x.v) ** (1 / 3), x.v)
+        return mk(v, x.L / n, x.A / n)
+    return f
+
+
+def _q_minmax(pick):
+    def f(*a):
+        if len(a) == 1 and isinstance(a[0], (list, tuple)):
+            a = tuple(a[0])
+        if not a:
+            raise MathError("needs values")
+        best = a[0]
+        for x in a[1:]:
+            if pick(x, best):
+                best = x
+        return best
+    return f
+
+
+def _q_hypot(*a):
+    if not any(isinstance(x, Q) for x in a):
+        return math.hypot(*a)
+    acc = 0.0
+    for x in a:
+        acc = q_add(acc, q_mul(x, x))
+    return _root(2)(acc)
+
+
+def _q_atan2(y, x, deg=False):
+    if isinstance(y, Q) or isinstance(x, Q):
+        y, x, _, _ = _same(y, x, "compare")
+    r = math.atan2(y, x)
+    return math.degrees(r) if deg else r
+
+
+# Functions that know about units. Every other function in FUNCS refuses a value with units.
+UNIT_FUNCS = {
+    "sin": lambda x: math.sin(_angle_rad(x, "sin")), "cos": lambda x: math.cos(_angle_rad(x, "cos")),
+    "tan": lambda x: math.tan(_angle_rad(x, "tan")),
+    "sind": lambda x: math.sin(math.radians(_angle_deg(x, "sind"))), "cosd": lambda x: math.cos(math.radians(_angle_deg(x, "cosd"))),
+    "tand": lambda x: math.tan(math.radians(_angle_deg(x, "tand"))),
+    "atan2": lambda y, x: _q_atan2(y, x), "atan2d": lambda y, x: _q_atan2(y, x, True),
+    "sqrt": _root(2), "cbrt": _root(3), "hypot": _q_hypot,
+    "abs": lambda x: Q(abs(x.v), x.L, x.A) if isinstance(x, Q) else abs(x),
+    "min": _q_minmax(lambda x, b: q_cmp(operator.lt)(x, b)), "max": _q_minmax(lambda x, b: q_cmp(operator.gt)(x, b)),
+    "floor": lambda x: Q(math.floor(x.v), x.L, x.A) if isinstance(x, Q) else math.floor(x),
+    "ceil": lambda x: Q(math.ceil(x.v), x.L, x.A) if isinstance(x, Q) else math.ceil(x),
+    "round": lambda x, n=0: Q(round(x.v, int(n)), x.L, x.A) if isinstance(x, Q) else (round(x, int(n)) if n else round(x)),
+    "sign": lambda x: float((plain(x) > 0) - (plain(x) < 0)),
+    "pow": lambda a, b: q_pow(a, b),
+    "clamp": lambda x, lo, hi: _q_minmax(lambda p, q: q_cmp(operator.gt)(p, q))(lo, _q_minmax(lambda p, q: q_cmp(operator.lt)(p, q))(hi, x)),
+    "lerp": lambda a, b, t: q_add(a, q_mul(q_sub(b, a), t)),
+    # radians(30deg) / rad(30deg) -> 0.5236, degrees(...) / deg(...) -> 30: an angle as a plain number
+    "radians": lambda x: math.radians(_angle_deg(x, "radians")) if isinstance(x, Q) else math.radians(x),
+    "rad": lambda x: math.radians(_angle_deg(x, "rad")) if isinstance(x, Q) else math.radians(x),
+    "degrees": lambda x: _angle_deg(x, "degrees") if isinstance(x, Q) else math.degrees(x),
+    "deg": lambda x: _angle_deg(x, "deg") if isinstance(x, Q) else math.degrees(x),
+    "sum": lambda v, start=0: __import__("functools").reduce(q_add, list(v), start),
+    "len": len, "list": list, "sorted": lambda v, **k: sorted(v, key=plain, **{x: y for x, y in k.items() if x == "reverse"}),
+    "reversed": lambda v: list(reversed(v)), "zip": lambda *a: list(zip(*a)), "enumerate": lambda v: list(enumerate(v)),
+    "tuple": tuple, "any": any, "all": all, "bool": bool, "str": str,
+    "float": lambda x: plain(x), "int": lambda x: int(plain(x)),
+    "mean": lambda v: q_div(__import__("functools").reduce(q_add, list(v), 0), len(v)),
+}
+
+
+_UNIT_RE = __import__("re").compile(
+    r"(?<![A-Za-z0-9_.])((?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)"
+    r"(?:\s*(mm|cm|ft|deg|rad|inch|m)(?![A-Za-z0-9_(])|\s*(in)(?![A-Za-z0-9_(])(?!\s*[A-Za-z0-9_\[(\"'])|\s*(°))")
+
+
+def units_src(src):
+    """'10in + 2*L' -> '_U(10, "in") + 2*L', leaving quoted text alone. '×' means '*'."""
+    out, i, n = [], 0, len(src)
+    while i < n:
+        c = src[i]
+        if c in "'\"":
+            j = src.find(c, i + 1)
+            j = n if j < 0 else j + 1
+            out.append(src[i:j])
+            i = j
+            continue
+        j = i
+        while j < n and src[j] not in "'\"":
+            j += 1
+        seg = src[i:j].replace("×", "*").replace("÷", "/")
+        out.append(_UNIT_RE.sub(lambda m: '_U(%s, "%s")' % (m.group(1), m.group(2) or m.group(3) or "deg"), seg))
+        i = j
+    return "".join(out)
+
+
+def field_number(v, kind=None, what="value"):
+    """Final value of a feature field. kind: 'length' (mm), 'angle' (deg), 'number' (no units), None (length or angle)."""
+    if isinstance(v, bool) or not isinstance(v, (int, float, Q)):
+        raise MathError("%s is not a number" % what)
+    if isinstance(v, Q):
+        ok = {"length": (1, 0), "angle": (0, 1)}
+        if kind in ok and (v.L, v.A) == ok[kind]:
+            return v.v
+        if kind is None and (v.L, v.A) in ((1, 0), (0, 1)):
+            return v.v
+        need = {"length": "a length", "angle": "an angle", "number": "a plain number"}.get(kind, "a length or an angle")
+        raise MathError("%s is in %s; it needs %s" % (what, v.units(), need))
+    v = float(v)
+    if math.isnan(v) or math.isinf(v):
+        raise MathError("%s is not a finite number" % what)
+    return v
+
+
+# keys of feature fields that are angles or plain numbers (any other field takes a length or an angle)
+ANGLE_FIELDS = {"angle", "angle2", "twist", "draftAngle", "taper"}
+NUMBER_FIELDS = {"count", "count2", "position", "maxTriangles", "samples", "scale"}
+
+
+def field_kind(key):
+    return "angle" if key in ANGLE_FIELDS else "number" if key in NUMBER_FIELDS else None
+
+
 FUNCS = {
     "sin": math.sin, "cos": math.cos, "tan": math.tan, "asin": math.asin, "acos": math.acos, "atan": math.atan,
     "atan2": math.atan2, "sinh": math.sinh, "cosh": math.cosh, "tanh": math.tanh,
@@ -118,14 +443,45 @@ FUNCS = {
     "int": int, "float": float, "bool": bool, "str": str, "dict": dict, "tuple": tuple, "any": any, "all": all,
     "mean": lambda v: sum(v) / len(v), "cumsum": _cumsum, "trapz": _trapz, "polyval": _polyval, "solve": _solve,
     "isfinite": math.isfinite, "factorial": math.factorial, "gcd": math.gcd,
+    "_U": unit_value,
 }
 CONSTS = {"pi": math.pi, "e": math.e, "tau": math.tau, "inf": math.inf, "g0": 9.80665, "True": True, "False": False, "None": None}
 RESERVED = set(FUNCS) | set(CONSTS)
 
-BIN = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv,
-       ast.FloorDiv: operator.floordiv, ast.Mod: operator.mod, ast.Pow: operator.pow}
-CMP = {ast.Eq: operator.eq, ast.NotEq: operator.ne, ast.Lt: operator.lt, ast.LtE: operator.le, ast.Gt: operator.gt,
-       ast.GtE: operator.ge, ast.In: lambda a, b: a in b, ast.NotIn: lambda a, b: a not in b}
+BIN = {ast.Add: q_add, ast.Sub: q_sub, ast.Mult: q_mul, ast.Div: q_div,
+       ast.FloorDiv: q_floordiv, ast.Mod: q_mod, ast.Pow: q_pow}
+CMP = {ast.Eq: q_cmp(operator.eq), ast.NotEq: q_cmp(operator.ne), ast.Lt: q_cmp(operator.lt), ast.LtE: q_cmp(operator.le),
+       ast.Gt: q_cmp(operator.gt), ast.GtE: q_cmp(operator.ge), ast.In: lambda a, b: a in b, ast.NotIn: lambda a, b: a not in b}
+
+
+class EdgeLink:
+    """A model edge picked into a field ('length(edge1)'): measured when its feature rebuilds.
+    measure(ref) -> (length mm, radius mm or None), raising MathError when the edge is gone."""
+    __slots__ = ("name", "ref", "measure")
+
+    def __init__(self, name, ref, measure):
+        self.name, self.ref, self.measure = name, ref, measure
+
+    def __repr__(self):
+        return self.name
+
+
+def _link_radius(e):
+    r = e.measure(e.ref)[1]
+    if r is None:
+        raise MathError("%s isn't round, so it has no radius" % e.name)
+    return Q(r, 1, 0)
+
+
+LINK_FUNCS = {"length": lambda e: Q(e.measure(e.ref)[0], 1, 0), "radius": _link_radius,
+              "diameter": lambda e: q_mul(2, _link_radius(e))}
+
+
+def _has_q(args, kw):
+    for x in list(args) + list(kw.values()):
+        if isinstance(x, Q) or (isinstance(x, (list, tuple)) and any(isinstance(y, Q) for y in x[:1000])):
+            return True
+    return False
 
 
 class _Return(Exception):
@@ -171,7 +527,7 @@ class Interp:
             if type(n.op) is ast.Pow and isinstance(b, (int, float)) and abs(b) > 1e4 and isinstance(a, int):
                 raise MathError("Exponent too large")
             if type(n.op) is ast.BitXor:          # ^ means power, as in most CAD tools
-                return operator.pow(a, b)
+                return q_pow(a, b)
             fn = BIN.get(type(n.op))
             if fn is None:
                 raise MathError("Unsupported operator")
@@ -186,7 +542,7 @@ class Interp:
         if t is ast.UnaryOp:
             v = self.ev(n.operand, scopes)
             if type(n.op) is ast.USub:
-                return -v
+                return q_neg(v)
             if type(n.op) is ast.UAdd:
                 return +v
             if type(n.op) is ast.Not:
@@ -216,6 +572,19 @@ class Interp:
             return True
         if t is ast.IfExp:
             return self.ev(n.body, scopes) if self.ev(n.test, scopes) else self.ev(n.orelse, scopes)
+        if t is ast.Call and type(n.func) is ast.Name and n.func.id in LINK_FUNCS and len(n.args) == 1:
+            arg = self.ev(n.args[0], scopes)
+            if isinstance(arg, EdgeLink):
+                return LINK_FUNCS[n.func.id](arg)
+            fn = self.ev(n.func, scopes)
+            if not callable(fn):
+                raise MathError("Not a function")
+            try:
+                return fn(arg)
+            except (MathError, _Return):
+                raise
+            except Exception as e:
+                raise MathError("%s: %s" % (n.func.id, e))
         if t is ast.Call:
             fn = self.ev(n.func, scopes)
             if not callable(fn):
@@ -227,6 +596,11 @@ class Interp:
                 else:
                     args.append(self.ev(a, scopes))
             kw = {k.arg: self.ev(k.value, scopes) for k in n.keywords if k.arg}
+            fname = getattr(n.func, "id", None)
+            if fname in FUNCS and fn is FUNCS[fname] and _has_q(args, kw):
+                if fname not in UNIT_FUNCS:
+                    raise MathError("%s() doesn't take values with units" % fname)
+                fn = UNIT_FUNCS[fname]
             try:
                 return fn(*args, **kw)
             except (MathError, _Return):
@@ -375,22 +749,32 @@ class _Continue(Exception):
     pass
 
 
+_HASH_NAME = __import__("re").compile(r"#(?=[A-Za-z_])")
+
+
 def _parse(src, mode):
     src = str(src).strip()
     if mode == "eval":
         src = src.lstrip("=#").strip()
+        src = _HASH_NAME.sub("", src)     # '#length' inside an expression means the name 'length'
+    src = units_src(src)
     try:
         return ast.parse(src, mode=mode)
     except SyntaxError as e:
         raise MathError("Syntax error: %s" % (e.msg,))
 
 
-def evaluate(expr, env=None):
-    """One expression -> value."""
-    if isinstance(expr, (int, float)):
+def evaluate_q(expr, env=None):
+    """One expression -> value, keeping units (a Q for '10in', 'L*2' with L a length)."""
+    if isinstance(expr, (int, float, Q)):
         return expr
     tree = _parse(expr, "eval")
     return Interp(env).ev(tree.body)
+
+
+def evaluate(expr, env=None):
+    """One expression -> value, with units turned into plain mm / deg numbers."""
+    return plain(evaluate_q(expr, env))
 
 
 def run_program(src, env=None):
@@ -410,6 +794,8 @@ def jsonable(v, depth=0):
         return str(v)
     if isinstance(v, bool) or v is None or isinstance(v, str):
         return v
+    if isinstance(v, Q):
+        v = v.v
     if isinstance(v, int):
         return v
     if isinstance(v, float):
@@ -430,16 +816,110 @@ def valid_name(n):
     return isinstance(n, str) and n.isidentifier() and n not in RESERVED and not n.startswith("_")
 
 
-def resolve_features(features):
-    """Evaluate Variable features in order and every '=expression' field of later features.
+def input_kind(q):
+    """'length', 'angle' or None (a plain number) for a Number input of a configuration."""
+    u = str(q.get("unit") or "").strip().lower()
+    if u in LENGTH_UNITS or u == "length":
+        return "length"
+    if u in ANGLE_UNITS or u in ("angle", "°"):
+        return "angle"
+    return None
 
-    Returns new feature dicts (inputs untouched). A feature whose expression fails gets
-    '__exprError', which the regenerator reports as that feature's error."""
+
+def input_number(x, kind, what):
+    """A configuration number (value, min or max) as the input's kind: Q for a length/angle, else a float."""
+    if isinstance(x, bool) or not isinstance(x, (int, float, Q)):
+        raise MathError("%s must be a number" % what)
+    if kind is None:
+        return field_number(x, "number", what)
+    return Q(field_number(x, kind, what), *((1, 0) if kind == "length" else (0, 1)))
+
+
+def config_env(f, values=None):
+    """Values of a Configuration feature's inputs as expression names. A List input gives the option's
+    name (text) plus one value per table column, a checkbox True/False, a number a float, or a length / angle
+    with units when the input has unit mm / deg. Values, min and max may be expressions over the inputs above
+    ('2in', 'width/2'). Raises MathError for a value the input does not allow."""
+    vals = dict(f.get("values") or {})
+    if values:
+        vals.update(values)
+    env = {}
+    for q in f.get("inputs") or []:
+        k = q.get("key")
+        label = q.get("label") or k
+        if not valid_name(k):
+            raise MathError("Invalid input name %r" % k)
+        v = vals.get(k, q.get("default"))
+        kind = q.get("type", "number")
+        if kind == "bool":
+            v = v if isinstance(v, bool) else str(v).strip().lower() in ("1", "true", "yes", "on")
+        elif kind == "list":
+            opts = [str(o) for o in q.get("options") or []]
+            if not opts:
+                raise MathError("%s has no options" % label)
+            v = opts[0] if v in (None, "") else str(v)
+            if v not in opts:
+                raise MathError("%s has no option %r (options: %s)" % (label, v, ", ".join(opts)))
+            row = (q.get("rows") or {}).get(v) or {}
+            for col in q.get("columns") or []:
+                if not valid_name(col):
+                    raise MathError("Invalid column name %r" % col)
+                try:
+                    x = evaluate_q(row.get(col, 0) if row.get(col, 0) not in (None, "") else 0, env)
+                except MathError as e:
+                    raise MathError("%s = %s, %s: %s" % (label, v, col, e))
+                if isinstance(x, bool) or not isinstance(x, (int, float, Q)):
+                    raise MathError("%s = %s: %s is not a number" % (label, v, col))
+                env[col] = x if isinstance(x, Q) else float(x)
+        else:
+            unit = input_kind(q)
+            try:
+                v = input_number(evaluate_q(v if v not in (None, "") else 0, env), unit, label)
+                lo = None if q.get("min") in (None, "") else input_number(evaluate_q(q["min"], env), unit, label + " min")
+                hi = None if q.get("max") in (None, "") else input_number(evaluate_q(q["max"], env), unit, label + " max")
+            except MathError as e:
+                raise MathError(str(e) if str(e).startswith(label) else "%s: %s" % (label, e))
+            if (lo is not None and plain(v) < plain(lo) - 1e-9) or (hi is not None and plain(v) > plain(hi) + 1e-9):
+                u = {"length": " mm", "angle": " deg"}.get(unit, "")
+                raise MathError("%s = %g%s is outside %s to %s" % (label, plain(v), u, "-" if lo is None else "%g" % plain(lo),
+                                                                 "-" if hi is None else "%g%s" % (plain(hi), u)))
+        env[k] = v
+    return env
+
+
+_SKIP_FIELDS = ("name", "id", "type", "suppressedWhen")
+
+
+def _uses(expr, names):
+    import re
+    return any(re.search(r"(?<![A-Za-z0-9_])%s(?![A-Za-z0-9_])" % re.escape(n), expr) for n in names)
+
+
+def _field(f, k, v, env):
+    val = evaluate_q(v, env)
+    val = field_number(val, field_kind(k), k)
+    return int(round(val)) if k == "count" else float(val)
+
+
+def resolve_env(features):
+    """(resolved feature dicts, names defined after the last of them). See resolve_features."""
     env = {}
     out = []
     for f in features:
         if not isinstance(f, dict):
             out.append(f)
+            continue
+        if f.get("type") == "configuration":
+            g = dict(f)
+            try:
+                env.update(config_env(f))
+            except MathError as e:
+                g["__exprError"] = str(e)
+                try:      # the rest of the studio builds with the inputs' defaults
+                    env.update(config_env(dict(f, values={})))
+                except MathError:
+                    pass
+            out.append(g)
             continue
         if f.get("type") == "variable":
             g = dict(f)
@@ -448,37 +928,84 @@ def resolve_features(features):
                 try:
                     if not valid_name(name):
                         raise MathError("Invalid variable name %r" % name)
-                    v = evaluate(f.get("expr", 0), env)
-                    if not isinstance(v, (int, float)) or isinstance(v, bool):
+                    v = evaluate_q(f.get("expr", 0), env)
+                    if isinstance(v, bool) or not isinstance(v, (int, float, Q)):
                         raise MathError("A variable must be a number")
-                    env[name] = float(v)
-                    g["value"] = float(v)
+                    if not math.isfinite(plain(v)):
+                        raise MathError("Not a finite number")
+                    env[name] = v if isinstance(v, Q) else float(v)
+                    g["value"] = float(plain(v))
+                    g["unit"] = v.units() if isinstance(v, Q) else ""
                 except MathError as e:
                     g["__exprError"] = str(e)
             out.append(g)
             continue
         g = None
+        cond = f.get("suppressedWhen")
+        if isinstance(cond, str) and cond.strip().lstrip("=").strip():
+            g = dict(f)
+            try:
+                g["suppressed"] = bool(evaluate_q(cond, env))
+            except MathError as e:
+                g["__exprError"] = "Suppress when: %s" % e
+        links = f.get("links") if isinstance(f.get("links"), dict) else {}
         for k, v in f.items():
-            if isinstance(v, str) and v.startswith("=") and k not in ("name", "id", "type"):
+            if isinstance(v, str) and v.startswith("=") and k not in _SKIP_FIELDS:
                 if g is None:
                     g = dict(f)
+                if links and _uses(v, links):       # measured on the model when this feature rebuilds
+                    g.setdefault("__deferred", {})[k] = v
+                    g["__env"] = dict(env)
+                    continue
                 try:
-                    val = evaluate(v, env)
-                    if isinstance(val, bool) or not isinstance(val, (int, float)):
-                        raise MathError("not a number")
-                    g[k] = int(round(val)) if k == "count" else float(val)
+                    g[k] = _field(f, k, v, env)
                 except MathError as e:
                     g["__exprError"] = "%s: %s" % (k, e)
         out.append(g if g is not None else f)
-    return out
+    return out, env
+
+
+def resolve_features(features):
+    """Evaluate Variable features in order and every '=expression' field of later features.
+
+    A Configuration feature (always first) puts its inputs into the names, and a feature with
+    'suppressedWhen' (an expression) is suppressed while it is true.
+    Values may carry units ('=10in', '=30deg'); a field ends up as a plain mm / deg number.
+    A field that uses a picked edge (f['links'] = {name: edge ref}, '=2*length(edge1)') is left for
+    resolve_deferred, which the regenerator calls when it reaches the feature.
+    Returns new feature dicts (inputs untouched). A feature whose expression fails gets
+    '__exprError', which the regenerator reports as that feature's error."""
+    return resolve_env(features)[0]
+
+
+def resolve_deferred(f, measure):
+    """Fields of f that use picked edges. measure(ref) -> (length, radius or None). Returns the new dict.
+    Raises MathError (message names the field)."""
+    if not f.get("__deferred"):
+        return f
+    g = dict(f)
+    env = dict(f.get("__env") or {})
+    for name, ref in (f.get("links") or {}).items():
+        env[name] = EdgeLink(name, ref, measure)
+    for k, v in f["__deferred"].items():
+        try:
+            g[k] = _field(f, k, v, env)
+        except MathError as e:
+            raise MathError("%s: %s" % (k, e))
+    g.pop("__deferred", None)
+    g.pop("__env", None)
+    return g
 
 
 def variables_of(features, upto=None):
-    env = {}
-    for f in resolve_features(features[:upto] if upto is not None else features):
-        if f.get("type") == "variable" and "value" in f:
-            env[f["varName"]] = f["value"]
-    return env
+    """Variables and configuration inputs as plain numbers (mm / deg), for agents."""
+    env = resolve_env(features[:upto] if upto is not None else features)[1]
+    return {k: plain(v) for k, v in env.items()}
+
+
+def env_of(features, upto=None):
+    """Like variables_of, keeping units."""
+    return resolve_env(features[:upto] if upto is not None else features)[1]
 
 
 # ======================================================================== airfoils

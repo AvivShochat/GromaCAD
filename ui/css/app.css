@@ -526,9 +526,48 @@ body.rebuilding #viewport::after { content: ""; position: absolute; left: 0; rig
 .motion-play.on { background: var(--accent-soft); border-radius: 4px; }
 .motion-section .row .motion-play { margin-left: 4px; }
 
+/* ---- configurations (configurations.js) */
+.cfg-section { border-bottom: 1px solid var(--border-soft); padding-bottom: 4px; flex: none; }
+.cfg-row { display: flex; align-items: center; gap: 6px; min-height: 26px; padding: 1px 8px 1px 10px; }
+.cfg-row > label { flex: 0 0 38%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cfg-row select, .cfg-row input[type="text"] { height: 24px; border: 1px solid var(--border); border-radius: 2px; padding: 0 6px; background: var(--bg); flex: 1; min-width: 0; outline: none; user-select: text; }
+.cfg-row select:focus, .cfg-row input[type="text"]:focus { border-color: var(--accent); }
+.cfg-row input.bad { border-color: var(--error); }
+.cfg-num { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; }
+.cfg-unit { color: var(--text-dim); font-size: 11px; }
+.cfg-row .cfg-expr { flex: 0 0 36%; font-family: ui-monospace, monospace; font-size: 11px; }
+.cfg-error { color: var(--error); font-size: 11px; padding: 2px 10px; }
+.cfg-when { color: var(--accent); font-style: italic; font-weight: 600; padding: 0 4px; flex: none; }
+.head-btns { display: flex; align-items: center; gap: 2px; }
+.cfg-edit { min-width: 440px; max-height: 60vh; overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column; gap: 8px; }
+.cfg-edit .cfg-row { padding: 1px 0; }
+.cfg-card { border: 1px solid var(--border); border-radius: 4px; padding: 6px 8px; display: flex; flex-direction: column; gap: 6px; }
+.cfg-line { display: flex; align-items: center; gap: 6px; }
+.cfg-line label { color: var(--text-dim); }
+.cfg-card input[type="text"], .cfg-card select { height: 24px; border: 1px solid var(--border); border-radius: 2px; padding: 0 6px; background: var(--bg); min-width: 0; flex: 1; outline: none; user-select: text; }
+.cfg-card .cfg-key { font-family: ui-monospace, monospace; flex: 0 0 90px; }
+.cfg-card .cfg-short { flex: 0 0 60px; width: 60px; }
+.cfg-table { border-collapse: collapse; width: 100%; }
+.cfg-table th { text-align: left; font-weight: 500; color: var(--text-dim); padding: 0 4px; }
+.cfg-table td { padding: 1px 4px; }
+.cfg-table td input[type="text"] { width: 100%; }
+.cfg-addopt { align-self: flex-start; }
+.cfg-add { display: flex; align-items: center; gap: 6px; color: var(--text-dim); }
+
 /* Fillet / chamfer: "Max" button next to the size, and the largest-size note */
 .fd-max { flex: none; height: 26px; margin-left: 4px; padding: 0 8px; border: 1px solid var(--border); border-radius: 2px; background: var(--bg); cursor: pointer; font-size: 11px; }
 .fd-max:hover { border-color: var(--accent); }
 .fd-max:disabled { opacity: .5; cursor: progress; }
 .fd-maxnote { margin-top: -2px; }
 .fd-maxnote.err { color: var(--error); }
+
+/* mate dialog: type grid and one row per free motion */
+.seg.wrap { flex-wrap: wrap; }
+.seg.wrap button { flex: 1 0 30%; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: center; gap: 3px; font-size: 11.5px; }
+.seg.mate-types { margin-bottom: 6px; border-bottom: 0; }
+.seg.mate-types .ico { width: 15px; height: 15px; display: inline-flex; }
+.seg.mate-types .ico svg { width: 15px; height: 15px; }
+.mate-dofs { display: grid; grid-template-columns: auto 1fr 1fr 1fr; gap: 3px 4px; align-items: center; margin: 4px 0; }
+.mate-dofs .h { font-size: 11px; color: var(--text-faint); }
+.mate-dofs label { font-size: 12px; white-space: nowrap; padding-right: 4px; }
+.mate-dofs input { width: 100%; min-width: 0; box-sizing: border-box; }

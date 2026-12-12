@@ -19,7 +19,7 @@ The first check of a big assembly can take several seconds while every pair of t
 
 ## Collisions while parts move
 
-If something can move (joints in a Part Design, revolute or slider mates, or a whole Part Design with joints inserted into an assembly), the check also moves each of them through its range and lists the parts that run into each other on the way, under **Collisions while moving**. The panel opens with the normal results first and shows "Moving each joint through its range…" while this runs.
+If something can move (joints in a Part Design, mates that move (revolute, slider, cylindrical, planar, ball and the rest, gear and rack relations included), or a whole Part Design with joints inserted into an assembly), the check also moves each of them through its range and lists the parts that run into each other on the way, under **Collisions while moving**. The panel opens with the normal results first and shows "Moving each joint through its range…" while this runs.
 
 - Only parts whose position changes are tested, each against everything else. Parts that move together, or stay still together, are not tested again.
 - It also finds collisions between steps: a thin arm that sweeps through a thin post is found even when no step lands on it.

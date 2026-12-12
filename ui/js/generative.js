@@ -14,7 +14,7 @@ export const ROLES = {
   avoid: { label: 'Avoid', color: 0xc8463c, opacity: 0.4, tip: 'No material here: clearance for bolts, cables, other parts' },
   off: { label: 'Off', color: 0x9aa1a9, opacity: 0.12, tip: 'Not part of the study' },
 };
-const LOADS = { fixed: ['simFixed', 'Fixed'], force: ['simForce', 'Force'], pressure: ['simPressure', 'Pressure'], gravity: ['simGravity', 'Gravity'] };
+const LOADS = { fixed: ['simFixed', 'Fixed'], force: ['simForce', 'Force'], pressure: ['simPressure', 'Pressure'], gravity: ['simGravity', 'Gravity'], clear: ['genClear', 'Clear face'] };
 const VIEWS = { shape: 'Shape', stress: 'Stress (von Mises)', fos: 'Safety factor' };
 const UNITS = { stress: 'MPa', fos: '' };
 
@@ -35,7 +35,7 @@ export function newGenTab(d) {
   const gid = uid('T');
   const st = { id: uid('T'), type: 'partStudio', name: `${name} (parts)`, features: [], rollback: null, partNames: {}, partColors: {}, hidden: {}, genOf: gid };
   const g = { id: gid, type: 'generative', name, studio: st.id, roles: {}, loads: [], material: 'PLA', targetMode: 'fill', fill: 30, targetMass: null,
-    minThickness: 0, resolution: 'medium', keepHolesOpen: true, level: 0.5 };
+    minThickness: 0, resolution: 'medium', keepHolesOpen: true, clearLoadFaces: true, level: 0.5 };
   return [g, st];
 }
 
@@ -45,7 +45,7 @@ const parts = (t) => displayResult(t.studio)?.parts || [];
 function signature(t) {
   const st = tabById(t.studio);
   return JSON.stringify([st && engineFeatures(st.features.slice(0, rollbackIndex(st))), t.roles, t.loads, t.material, t.targetMode, t.fill, t.targetMass,
-    t.minThickness, t.resolution, t.keepHolesOpen, t.iterations]);
+    t.minThickness, t.resolution, t.keepHolesOpen, t.clearLoadFaces, t.iterations]);
 }
 
 function request(t) {
@@ -54,7 +54,7 @@ function request(t) {
   return { features: engineFeatures(st.features.slice(0, rollbackIndex(st))), roles: Object.fromEntries(ids.map((id) => [id, roleOf(t, id)])),
     partNames: Object.fromEntries(ids.map((id) => [id, partName(st, id)])), loads: t.loads.filter((L) => !L.suppressed),
     material: t.material, customMaterial: t.customMaterial || null, targetMode: t.targetMode, volumeFraction: t.fill, targetMass: t.targetMass,
-    minThickness: t.minThickness || 0, resolution: t.resolution, keepHolesOpen: t.keepHolesOpen !== false, iterations: t.iterations || null,
+    minThickness: t.minThickness || 0, resolution: t.resolution, keepHolesOpen: t.keepHolesOpen !== false, clearLoadFaces: t.clearLoadFaces !== false && t.flatLoadFaces !== false, iterations: t.iterations || null,
     level: t.level || 0.5, doc: app.docName, tab: t.id, sig: signature(t) };
 }
 
@@ -222,12 +222,12 @@ export function renderGenPanel(t, p) {
   // 2. supports and loads
   body.append(sec(2, 'Hold it and load it'));
   body.append(el('div', { class: 'sim-addloads' }, ...Object.entries(LOADS).map(([ty, [icon, label]]) =>
-    el('button', { class: 'btn', title: ty === 'gravity' ? 'Weight of the part' : 'Select faces in the model, then click', onclick: () => openLoadDialog(t, ty) },
+    el('button', { class: 'btn', title: ty === 'gravity' ? 'Weight of the part' : ty === 'clear' ? 'Faces of Keep parts that must stay bare: a flat face stays flat, a round one stays round' : 'Select faces in the model, then click', onclick: () => openLoadDialog(t, ty) },
       el('span', { class: 'ico', html: icons[icon] }), label))));
   const list = el('div', { class: 'sim-loads' });
   t.loads.forEach((L, i) => {
-    const [icon, label] = LOADS[L.type];
-    const val = L.type === 'fixed' ? `${L.faces.length} face${L.faces.length === 1 ? '' : 's'}` : `${L.value} ${{ force: 'N', pressure: 'MPa', gravity: 'g' }[L.type]}`;
+    const [icon, label] = LOADS[L.type] || LOADS.clear;
+    const val = L.type === 'fixed' || L.type === 'clear' || L.type === 'flat' ? `${L.faces.length} face${L.faces.length === 1 ? '' : 's'}` : `${L.value} ${{ force: 'N', pressure: 'MPa', gravity: 'g' }[L.type]}`;
     list.append(el('div', { class: 'row' + (L.suppressed ? ' suppressed' : ''), title: 'Double-click to edit', ondblclick: () => openLoadDialog(t, L.type, i) },
       el('span', { class: 'ico', html: icons[icon] }), el('span', { class: 'name' }, L.name || label), el('span', { class: 'val' }, val),
       el('button', { class: 'icon-btn', title: 'Edit', html: icons.edit, onclick: () => openLoadDialog(t, L.type, i) }),
@@ -258,6 +258,9 @@ export function renderGenPanel(t, p) {
   body.append(el('details', { class: 'sim-adv', open: ui.adv, ontoggle: (e) => { ui.adv = e.target.open; } }, el('summary', {}, 'More settings'),
     el('label', { class: 'check', title: 'Round holes in Keep parts stay open, so bolts still fit' }, el('input', { type: 'checkbox', checked: t.keepHolesOpen !== false,
       onchange: (e) => set((x) => { x.keepHolesOpen = e.target.checked; }) }), 'Keep holes in Keep parts open'),
+    el('label', { class: 'check', title: 'No material grows over the faces of Keep parts that carry a support or a load, so they stay bare (flat faces flat, round faces round)' },
+      el('input', { type: 'checkbox', checked: t.clearLoadFaces !== false && t.flatLoadFaces !== false, onchange: (e) => set((x) => { x.clearLoadFaces = e.target.checked; delete x.flatLoadFaces; }) }),
+      'Keep support and load faces clear'),
     field('Iterations', num(t.iterations || null, (v) => set((x) => { x.iterations = v ? Math.max(5, Math.round(v)) : null; }), { min: 5, step: 5, placeholder: '80' }))));
 
   // 4. run
@@ -334,7 +337,7 @@ export async function runGen(t) {
   if (!st) return;
   if (!parts(t).some((p) => roleOf(t, p.id) === 'design')) { toast('Mark a part as the design space'); return; }
   if (!t.loads.some((L) => L.type === 'fixed' && !L.suppressed)) { toast('Add a Fixed support first'); return; }
-  if (!t.loads.some((L) => L.type !== 'fixed' && !L.suppressed)) { toast('Add a Force, Pressure or Gravity load'); return; }
+  if (!t.loads.some((L) => L.type !== 'fixed' && L.type !== 'clear' && L.type !== 'flat' && !L.suppressed)) { toast('Add a Force, Pressure or Gravity load'); return; }
   if (t.targetMode === 'mass' && !(t.targetMass > 0)) { toast('Enter a target mass'); return; }
   closeSimDialog();
   try {
@@ -480,7 +483,7 @@ export function genContextMenu(e, hit, t) {
     items.push('-');
   }
   items.push({ label: 'Fixed support', icon: 'simFixed', action: pick('fixed') }, { label: 'Force', icon: 'simForce', action: pick('force') },
-    { label: 'Pressure', icon: 'simPressure', action: pick('pressure') }, '-',
+    { label: 'Pressure', icon: 'simPressure', action: pick('pressure') }, { label: 'Clear face', icon: 'genClear', action: pick('clear') }, '-',
     { label: 'Edit parts', icon: 'partStudio', action: () => editParts(t) },
     { label: 'Generate', icon: 'simRun', action: () => runGen(t) },
     { label: 'Zoom to fit', icon: 'fit', kbd: 'F', action: () => vp.fit() });
@@ -495,6 +498,7 @@ export function genAction(id, t) {
     case 'gen.force': openLoadDialog(t, 'force'); return true;
     case 'gen.pressure': openLoadDialog(t, 'pressure'); return true;
     case 'gen.gravity': openLoadDialog(t, 'gravity'); return true;
+    case 'gen.clear': openLoadDialog(t, 'clear'); return true;
     case 'gen.run': runGen(t); return true;
     default: return false;
   }

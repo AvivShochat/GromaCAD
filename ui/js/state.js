@@ -1,6 +1,7 @@
 // Central app state, document model, undo/redo, regeneration and autosave.
 import { api, clone, debounce, uid } from './util.js';
-import { toEngineEntities } from './solver.js';
+import { solve, toEngineEntities } from './solver.js';
+import { configEnv, evaluateAny, refreshDimValues, variablesBefore } from './mathx.js';
 
 export const app = {
   doc: null,
@@ -47,6 +48,10 @@ export const parseConfig = (c) => Object.fromEntries((c || '').split(';').filter
 export const configId = (vals) => Object.keys(vals).sort().map((k) => `${k}=${vals[k]}`).join(';');
 export function configure(features, values) {
   return features.map((f) => {
+    if (f.type === 'configuration') {   // a Part Design's configuration inputs
+      const keys = new Set((f.inputs || []).map((q) => q.key));
+      return { ...f, values: { ...(f.values || {}), ...Object.fromEntries(Object.entries(values).filter(([k]) => keys.has(k))) } };
+    }
     if (f.type === 'variable' && f.varName in values) return { ...f, expr: String(values[f.varName]) };
     if (f.type === 'standard') {
       const g = { ...f };
@@ -62,7 +67,7 @@ const _virt = new Map();
 function libStudio(id) {
   const at = id.indexOf('@');
   const base = at < 0 ? id : id.slice(0, at);
-  const it = libItems().find((i) => i.id === base);
+  const it = libItems().find((i) => i.id === base) || (at > 0 ? app.doc.tabs.find((t) => t.id === base && t.type === 'partStudio') : undefined);
   if (!it) return undefined;
   if (at < 0) return it;
   const sig = JSON.stringify(it.features);
@@ -82,6 +87,70 @@ export function itemValues(it, id) {
   const v = itemDefaults(it);
   return id && id.includes('@') ? { ...v, ...parseConfig(id.slice(id.indexOf('@') + 1)) } : v;
 }
+// ---- configurations (see engine/agent.py): a Part Design keeps its inputs in a 'configuration' feature at
+// index 0; an assembly keeps its own in as.config = {inputs, values}. Configured ids list every input.
+export const cfgStr = (v) => (typeof v === 'boolean' ? (v ? 'true' : 'false') : String(v));
+export const configFeature = (st) => (st?.features || []).find((f) => f.type === 'configuration') || null;
+export const baseId = (sid) => String(sid).split('@')[0];
+export function typedValue(q, v) {
+  if (q.type === 'bool') return typeof v === 'boolean' ? v : ['1', 'true', 'yes', 'on'].includes(String(v).trim().toLowerCase());
+  if (q.type === 'number' || (q.type !== 'list' && q.type !== 'choice' && v !== '' && !Number.isNaN(+v))) return v === '' || Number.isNaN(+v) ? v : +v;
+  return String(v);
+}
+/** every input's value for a studio id: the tab's shown configuration, then the id's own values */
+export function configValues(st, sid) {
+  const cf = configFeature(st);
+  if (!cf) return itemValues(st, sid);
+  const vals = Object.fromEntries((cf.inputs || []).map((q) => [q.key, typedValue(q, (cf.values || {})[q.key] ?? q.default)]));
+  if (sid && String(sid).includes('@')) {
+    for (const [k, v] of Object.entries(parseConfig(String(sid).slice(String(sid).indexOf('@') + 1)))) {
+      const q = cf.inputs.find((x) => x.key === k);
+      if (q) vals[k] = typedValue(q, v);
+    }
+  }
+  return vals;
+}
+/** the studio id for these values (all inputs written out; the plain id when it has none) */
+export function configuredId(sid, values = {}) {
+  const base = baseId(sid);
+  const st = tabById(base);
+  const cf = configFeature(st);
+  if (!cf && st?.params?.length) {     // a Library item: its parameters
+    const vals = itemValues(st, sid);
+    for (const [k, v] of Object.entries(values)) if (st.params.some((p) => p.key === k)) vals[k] = v;
+    return `${base}@${configId(vals)}`;
+  }
+  if (!cf || !(cf.inputs || []).length) return base;
+  const vals = { ...configValues(st, sid) };
+  for (const [k, v] of Object.entries(values)) { const q = cf.inputs.find((x) => x.key === k); if (q) vals[k] = typedValue(q, v); }
+  return `${base}@${Object.keys(vals).sort().map((k) => `${k}=${cfgStr(vals[k])}`).join(';')}`;
+}
+/** rewrite what an assembly's inputs drive: instance configurations, suppressed instances and mates, mate values */
+export function applyAsmConfig(as) {
+  const cfg = as.config;
+  if (!cfg?.inputs?.length) return [];
+  const errs = [];
+  let env;
+  try { env = configEnv({ inputs: cfg.inputs, values: cfg.values || {} }); } catch (e) { return [`Assembly configuration: ${e.message}`]; }
+  const ev = (x, what) => { try { return evaluateAny(x, env); } catch (e) { errs.push(`${what}: ${e.message}`); return undefined; } };
+  for (const i of as.instances || []) {
+    if (i.configExpr) {
+      const vals = {};
+      for (const [k, v] of Object.entries(i.configExpr)) {
+        const x = typeof v === 'string' && v.startsWith('=') ? ev(v, i.name) : v;
+        if (x !== undefined) vals[k] = x;
+      }
+      if (tabById(baseId(i.studio))) i.studio = configuredId(i.studio, vals);
+    }
+    if (i.suppressedWhen) { const v = ev(i.suppressedWhen, i.name); if (v !== undefined) i.suppressed = !!v; }
+  }
+  for (const m of as.mates || []) {
+    if (m.suppressedWhen) { const v = ev(m.suppressedWhen, m.name || m.id); if (v !== undefined) m.suppressed = !!v; }
+    if (m.valueExpr) { const v = ev(m.valueExpr, m.name || m.id); if (typeof v === 'number' && Number.isFinite(v)) m.value = v; }
+  }
+  return errs;
+}
+
 export const studios = () => app.doc.tabs.filter((t) => t.type === 'partStudio');
 
 export function rollbackIndex(st) {
@@ -107,6 +176,7 @@ export function commit(mutate, { regen = true } = {}) {
   if (app.undoStack.length > 200) app.undoStack.shift();
   app.redoStack = [];
   mutate(app.doc);
+  for (const t of app.doc.tabs) if (t.type === 'assembly') applyAsmConfig(t);
   afterChange(regen);
 }
 
@@ -133,11 +203,19 @@ function afterChange(regen) {
 
 // ---- regeneration
 // Sketches are stored as constraint models; the engine wants plain curves.
+// A sketch whose dimensions are formulas over variables (k.expr) is solved again with the variables'
+// current values (a configuration change moves it); a formula that fails or can't be solved shows on the sketch.
 export function engineFeatures(features) {
-  return features.map((f) => {
+  return features.map((f, i) => {
     if (f.type !== 'sketch' || !f.sketch) return f;
     const { sketch, ...rest } = f;
-    return { ...rest, entities: toEngineEntities(sketch) };
+    if (!(sketch.cons || []).some((k) => k.expr)) return { ...rest, entities: toEngineEntities(sketch) };
+    const sk = JSON.parse(JSON.stringify(sketch));
+    const env = variablesBefore(features, i);
+    const err = refreshDimValues(sk, env);
+    const changed = sk.cons.some((k, n) => k.expr && Math.abs(k.value - sketch.cons[n].value) > 1e-9);
+    if (changed && !solve(sk).ok) return { ...rest, entities: toEngineEntities(sketch), __exprError: 'The sketch can\'t be solved with the variables\' values' };
+    return { ...rest, entities: toEngineEntities(changed ? sk : sketch), ...(err ? { __exprError: `Sketch dimension ${err}` } : {}) };
   });
 }
 

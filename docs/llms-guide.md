@@ -201,6 +201,31 @@ You do not need to do arithmetic in your head:
 Bolt circle example: compute "pts = [[round(40*cosd(a), 3), round(40*sind(a), 3)] for a in range(0, 360, 60)]",
 then create_sketch with one circle per point.
 
+## Configurations (one design, several versions)
+
+A Part Design can have configuration inputs: List (named options, each optionally with a table of
+numbers), Number (with a min/max range) and Checkbox. They work like Variables: any field can use
+them ("=#L * 2", "=thick + 1"), Variables can use them, and any feature can be suppressed by an
+expression over them.
+
+- set_configuration_inputs {"inputs": [{"key": "size", "type": "list", "options": ["Short", "Long"],
+  "columns": ["L"], "rows": {"Short": {"L": 30}, "Long": {"L": 60}}}, {"key": "thick", "type": "number",
+  "default": 5, "min": 2, "max": 20, "unit": "mm"}, {"key": "holes", "type": "bool", "default": true}]}.
+  A list's columns become names of their own (here L is 30 or 60). Use remove: ["key"] to drop one.
+- update_feature "Hole" {"suppressedWhen": "not holes"} (or size == "Long", thick > 8 and holes).
+  Expressions accept ==, !=, <, >, and/or/not, "a if cond else b" and quoted text.
+- set_configuration {"values": {"size": "Long"}} changes what the Part Design tab shows.
+- get_configurations lists the inputs, the current values and which features use each input.
+- Assembly instances pick their own configuration: add_instance {"configuration": {"size": "Short"}}
+  or edit_assembly instance changes {"configuration": {...}}. A Part Design with inputs is always
+  inserted with its configuration written out, so later changes to the tab don't change the instance.
+- Assemblies have inputs too: set_configuration_inputs {"assembly": "Assembly 1", "inputs": [...]}.
+  Then an instance value can be an expression over them ({"configuration": {"holes": "=two"}}),
+  instances and mates take "suppressed_when", and a moving mate's (first) value can be "=expr".
+  set_configuration {"assembly": ..., "values": {...}} rebuilds what they drive.
+- Library parameters behave the same way: an instance of a Library item can take its parameters from
+  the assembly's inputs.
+
 ## Propellers, fans, wings and blades
 
 - design_propeller {diameter (mm), rpm, speed (m/s, design flight or inflow speed > 0), thrust (N)
@@ -323,9 +348,12 @@ returns a smooth printable body (not editable as features). Each one has its own
   space (a block the part may fill) and the bits it must keep (mounting plates, bolt bosses) there with the
   usual tools (part_studio = parts_tab), or link parts from another Part Design with from_part_design.
 - set_generative_part {roles: {part: design|keep|avoid|off}, changes: {material, fill_percent or
-  target_mass_g, min_thickness_mm, resolution coarse|medium|fine, keep_holes_open, level}}. Keep parts stay
+  target_mass_g, min_thickness_mm, resolution coarse|medium|fine, keep_holes_open, clear_load_faces, level}}. Keep parts stay
   exactly as modelled and their holes stay open; avoid parts stay empty (room for a shaft or a cable).
-- add_generative_load: fixed / force / pressure / gravity on faces of the tab's parts (usually the keep parts).
+- add_generative_load: fixed / force / pressure / gravity on faces of the tab's parts (usually the keep parts),
+  or clear: a face of a keep part that must stay bare (no material grows over it). A flat face stays flat
+  (e.g. where a motor sits), a round one stays round (e.g. a boss or shaft seat). Faces of keep parts with a
+  support or load stay clear anyway unless clear_load_faces is false.
 - run_generative_part: coarse takes about a minute. Returns mass, fill, and a CalculiX check of the
   smooth result (minFos, maxStress, maxDisp). get_generative_part shows the setup and the last run.
 - export_generative_part {to: file (STL/3MF in exports) | part_design (a body in a Part Design, about
@@ -342,9 +370,17 @@ Example: a lightweight bracket
 ## Assemblies, tabs, versions, order
 
 - get_assembly; add_instance {part, part_studio, position, rotation, fixed}; transform_instance;
-  add_mate {type "fastened"|"revolute"|"slider", first {instance, face|edge}, second {...}, value,
-  flip, quarter_turns}; edit_assembly (change or delete a mate or instance). Mates work like
-  this: connector Z axes face each other; a circular edge gives its centre and axis.
+  add_mate {type, first {instance, face|edge}, second {...}, value, flip, quarter_turns, min, max, values, limits,
+  lead}; edit_assembly (change or delete a mate or instance). Mates work like this: connector Z axes face each
+  other; a circular edge gives its centre and axis. Then the second part may move by the mate's free motions,
+  named in the first connector's frame (tx, ty, tz in mm; rx, ry, rz in deg):
+  fastened (none), revolute (rz), slider (tz), cylindrical (rz, tz: shaft in a plain bearing), pin_slot (tx along
+  the slot, rz), planar (tx, ty, rz: faces stay on each other), ball (rz, ry, rx about the connector point),
+  parallel (tx, ty, tz, rz: axes stay parallel), screw (rz; moves lead mm along the axis per turn).
+  value / min / max set the first motion listed; values {dof: v} and limits {dof: [min, max]} any of them.
+- add_mate_relation {type "gear"|"rack", driver, driven, ratio, reverse} ties two mates: gear = driven turns
+  ratio times per driver turn (reverse for meshing gears); rack = one pinion turn slides the rack ratio mm
+  (pi x pitch diameter). Nothing jumps when it is added; get_assembly lists relations and marks driven motions.
 - Fix only ONE part per assembly (the first instance is fixed for you). Never set fixed on more than one
   part: hold the others in place with mates (fastened, revolute, slider) to the fixed part instead.
 - create_tab, edit_tab (rename, duplicate, delete), versions (list, create, restore, delete).
@@ -367,8 +403,9 @@ Example: a lightweight bracket
 - add_instance {part_studio, whole: true} inserts every part as ONE instance that keeps its joints.
   set_joint_value {instance, joint, value, locked} poses it; get_assembly lists each whole instance's joints.
   Mate to a part of it with a connector {instance, part, face|edge}: things mated to the horn follow it.
-- Revolute and slider mates take min / max too. In the app, Animate plays every joint and limited mate
-  through its range together.
+- Every free motion of a mate takes min / max too. In the app, Animate plays every joint and limited mate
+  motion through its range together; check_design moves each one through its range looking for collisions
+  (motions a relation drives follow their driver).
 
 ## Good habits
 
