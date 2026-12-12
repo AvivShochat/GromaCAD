@@ -1,17 +1,30 @@
 # Changelog
 
 ## Unreleased
-- **Runs on Linux.** The engine now starts and works on Linux (tested on Ubuntu 24.04 with the FreeCAD 1.1.4
-  AppImage): sketches, extrude, fillet, design checks and STL / STEP export, with the window in Chrome's app mode.
-  Everything that differs between Windows, Linux and macOS (settings folders, opening a folder, stopping a process
-  on a port, background processes, finding FreeCAD and the browser) is in one place, engine/hostos.py; Windows
-  behaves as before. Simulation with OpenFOAM still needs Windows + WSL for now.
+- **Runs on Linux.** The engine starts and works on Linux (tested on Ubuntu 24.04, GNOME on X11, with FreeCAD 1.1.4):
+  sketches, extrude, revolve, fillet, chamfer, shell, patterns, mirror, boolean, loft, sweep, design checks,
+  STL / STEP export and import, and strength simulations. Everything that differs between Windows, Linux and macOS
+  (settings folders, opening a folder, stopping a process on a port, background processes, finding FreeCAD and the
+  browser) is in one place, engine/hostos.py; Windows behaves as before.
+  - **Install on Linux** with one line (`curl -fsSL <install.sh link> | sh`) or `sh install.sh` in an unpacked
+    package: it installs into ~/.local/share/gromacad (no admin rights), adds a `gromacad` command and a GromaCAD
+    entry with its icon in the app menu, and starts it. The `gromacad` launcher updates the install, starts the
+    engine and opens the window in Chrome's app mode with its own profile (or the default browser).
+  - **Its own FreeCAD**: a Linux package carries a trimmed FreeCAD 1.1.4 (172 MB download, 489 MB installed,
+    built from the AppImage by scripts/packaging/build_runtime_posix.py), so no separate FreeCAD install is needed.
+  - **Airflow simulations with OpenFOAM** installed on Linux (openfoam.com packages, /opt or ~/OpenFOAM). On Ubuntu
+    and Debian, **Set up OpenFOAM** in the Simulation window adds the openfoam.com package source and installs it
+    (it asks for your password).
+  - Fixed: FreeCAD's Linux Python couldn't check HTTPS certificates (it looked for them where FreeCAD was built),
+    which would have broken update checks and importing a model from a link.
 
 - **Update notice in the window.** An installed copy also checks for a newer version while it runs (at start and
   every 6 hours). When one is out, an **Update … available** button appears in the top bar; **Install and restart**
   saves your document, installs the update and restarts the engine, and the window reloads. Updates work the same
   on Windows, Linux and macOS (engine/updater.py): only full releases count (never pre-releases), the FreeCAD part
-  is downloaded only when it changed, and a failed update puts the previous version back.
+  is downloaded only when it changed, and a failed update puts the previous version back. Release packages are
+  built per platform (`make_package.py --platform windows-x64|linux-x64|macos-arm64|macos-x64`); the program
+  files are one download shared by every platform.
 
 - **Set up OpenFOAM in one click.** When OpenFOAM is missing, the Flow settings of a Simulation tab show a
   **Set up OpenFOAM** button instead of only a warning. It installs OpenFOAM from openfoam.com inside WSL (about
