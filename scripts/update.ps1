@@ -27,6 +27,9 @@ if (Test-Path (Join-Path $staged '.complete')) {
 }
 $cfgFile = Join-Path $Root 'update.json'
 if (-not (Test-Path $cfgFile)) { exit 0 }
+# the switch is UPDATES_ENABLED in engine\updater.py: off means no network at all
+$upd = Join-Path $Root 'engine\updater.py'
+if ($env:GROMA_UPDATES -ne '1' -and -not ((Test-Path $upd) -and (Select-String -Path $upd -Pattern '^UPDATES_ENABLED = True' -Quiet))) { exit 0 }
 try {
   [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
   $cfg = Get-Content $cfgFile -Raw | ConvertFrom-Json

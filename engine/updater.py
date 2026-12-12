@@ -47,6 +47,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import hostos  # noqa: E402
 
+# The one switch for automatic updates. Off while releases aren't public: no update checks at launch or while
+# running, no update button, nothing sent over the network. scripts/update.ps1 (Windows) reads this line too.
+# GROMA_UPDATES=1 turns it on for one run (the updater tests do).
+UPDATES_ENABLED = False
 API = os.environ.get("GROMA_UPDATE_API", "https://api.github.com")   # tests point this at a local fake
 PROGRAM_DIRS = ("engine", "ui", "mcp", "scripts", "docs", "licenses")
 KEEP_FILES = {"version.json", "update.json"}
@@ -214,6 +218,8 @@ def state(root):
 
 def updatable(root):
     """None when this folder takes updates, else why not."""
+    if not (UPDATES_ENABLED or os.environ.get("GROMA_UPDATES") == "1"):
+        return "updates are off"
     if os.path.exists(os.path.join(root, ".git")):
         return "development checkout"
     if not os.path.exists(os.path.join(root, "update.json")):

@@ -38,6 +38,12 @@ if ($src) {
     }
   }
 } else {
+  # Online install (iex (irm ...)) needs public releases; off for now, as are automatic updates
+  if ($env:GROMA_ONLINE_INSTALL -ne '1') {
+    Write-Host "  Online install isn't available yet. Download GromaCAD-<version>-windows-x64.zip, unzip it," -ForegroundColor Yellow
+    Write-Host "  and double-click 'Install GromaCAD.cmd'." -ForegroundColor Yellow
+    exit 1
+  }
   # Online install: the updater downloads the newest release into $Dest
   Say "Downloading the newest GromaCAD ..."
   $boot = Join-Path $Dest 'scripts'
