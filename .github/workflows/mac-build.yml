@@ -1,0 +1,132 @@
+# Build and check the macOS packages: trace the engine on the full FreeCAD, trim FreeCAD to what it loaded,
+# prove the trimmed copy by rerunning the tests on it, package it, and install the package offline.
+# No release is created. macOS minutes on a private repo count 10x: started by hand only (a pushed
+# mac-build-<n> tag, or workflow_dispatch once this file is on the default branch).
+name: mac-build
+
+on:
+  workflow_dispatch:
+    inputs:
+      fc_version:
+        description: FreeCAD release tag
+        default: "1.1.4"
+  push:
+    tags: ["mac-build-*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15        # Apple silicon
+            arch: arm64
+            plat: macos-arm64
+          - runner: macos-15-intel  # Intel
+            arch: x86_64
+            plat: macos-x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      OUT: ${{ github.workspace }}/_out
+      GH_TOKEN: ${{ github.token }}
+      FC_VERSION: ${{ inputs.fc_version || '1.1.4' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0          # make_package.py names the build after the last tag
+
+      - name: Prepare
+        run: |
+          mkdir -p "$OUT/full" "$OUT/trim"
+          echo "_out/" >> .git/info/exclude      # make_package.py packs untracked files: keep CI output out
+          echo "FCR=$RUNNER_TEMP/fc/Resources" >> "$GITHUB_ENV"
+          echo "RT=$RUNNER_TEMP/rt" >> "$GITHUB_ENV"
+
+      - name: Download, verify and copy FreeCAD
+        run: |
+          base="https://github.com/FreeCAD/FreeCAD/releases/download/$FC_VERSION"
+          name="FreeCAD_${FC_VERSION}-macOS-${{ matrix.arch }}-py311.dmg"
+          curl -fL --retry 3 -o "$RUNNER_TEMP/fc.dmg" "$base/$name"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/fc.sha" "$base/$name-SHA256.txt"
+          want=$(awk '{print tolower($1)}' "$RUNNER_TEMP/fc.sha" | head -1)
+          got=$(shasum -a 256 "$RUNNER_TEMP/fc.dmg" | awk '{print $1}')
+          echo "sha256 want $want"; echo "sha256 got  $got"
+          [ "$want" = "$got" ] || { echo "SHA-256 mismatch"; exit 1; }
+          mnt=$(hdiutil attach -nobrowse -readonly "$RUNNER_TEMP/fc.dmg" | awk -F'\t' '/\/Volumes\//{print $NF}' | tail -1)
+          app=$(find "$mnt" -maxdepth 2 -name "*.app" -type d | head -1)
+          cp -R "$app/Contents" "$RUNNER_TEMP/fc"
+          hdiutil detach "$mnt" -quiet || true
+          rm -f "$RUNNER_TEMP/fc.dmg"
+          du -sh "$RUNNER_TEMP/fc"
+
+      - name: Full FreeCAD - engine under the tracer + tests
+        run: |
+          PY="$FCR/bin/python" FC="$FCR" TRACE=1 PORT=8799 sh .github/scripts/mac_tests.sh "$OUT/full"
+
+      - name: Build the trimmed runtime
+        run: |
+          python3 scripts/packaging/build_runtime_mac.py "$RT" --freecad "$FCR" --trace "$OUT"/full/trace-*.json \
+            --sim-tools --list "$OUT/runtime-files-${{ matrix.plat }}.txt" | tee "$OUT/runtime-build.json"
+          du -sh "$RT" | tee "$OUT/sizes.txt"
+          # nothing may fall back to the full FreeCAD from here on
+          mv "$RUNNER_TEMP/fc" "$RUNNER_TEMP/fc.off"
+
+      - name: Trimmed FreeCAD - engine + the same tests
+        run: |
+          PY="$RT/bin/python" FC="$RT" TRACE=0 PORT=8798 sh .github/scripts/mac_tests.sh "$OUT/trim"
+
+      - name: Package
+        run: |
+          python3 scripts/packaging/make_package.py "$RUNNER_TEMP/pkg" --platform ${{ matrix.plat }} --runtime "$RT" \
+            --build "mac-ci-${{ github.run_number }}" | tee "$OUT/release.json"
+          ls -l "$RUNNER_TEMP/pkg" | tee -a "$OUT/sizes.txt"
+
+      - name: Install offline and start the installed engine
+        run: |
+          full=$(ls "$RUNNER_TEMP"/pkg/GromaCAD-*-${{ matrix.plat }}.tar.gz)
+          mkdir -p "$RUNNER_TEMP/unpack" "$RUNNER_TEMP/home"
+          tar -xzf "$full" -C "$RUNNER_TEMP/unpack"
+          export HOME="$RUNNER_TEMP/home" GROMA_NO_LAUNCH=1
+          sh "$RUNNER_TEMP/unpack/GromaCAD/install.sh" 2>&1 | tee "$OUT/install.txt"
+          DEST="$HOME/Library/Application Support/GromaCAD"
+          APP="$HOME/Applications/GromaCAD.app"
+          {
+            echo "== app"; find "$APP" | sed "s|$HOME|~|"
+            echo "== plutil"; plutil -lint "$APP/Contents/Info.plist"
+            echo "== wrapper"; cat "$APP/Contents/MacOS/GromaCAD"; test -x "$APP/Contents/MacOS/GromaCAD" && echo executable
+            echo "== launcher syntax"; sh -n "$DEST/scripts/gromacad" && echo ok
+            echo "== installed size"; du -sh "$DEST"
+          } 2>&1 | tee -a "$OUT/install.txt"
+          # the engine command scripts/gromacad runs (the launcher itself would also open a browser window)
+          ( cd "$DEST" && FREECAD_DIR="$DEST/freecad" GROMA_ROOT="$DEST" GROMA_PORT=8797 \
+              nohup "$DEST/freecad/bin/python" "$DEST/engine/server.py" > "$OUT/installed-engine.log" 2>&1 & )
+          ok=0; for i in $(seq 120); do curl -sf http://127.0.0.1:8797/api/status && ok=1 && break; sleep 0.5; done
+          echo; echo "installed engine status: $ok" | tee -a "$OUT/install.txt"
+          pkill -f "$DEST/engine/server.py" || true
+          [ $ok = 1 ]
+
+      - name: Summary
+        if: always()
+        run: |
+          for p in full trim; do echo "== $p"; grep -h "^=== \(PASS\|FAIL\)" "$OUT/$p/tests.txt" 2>/dev/null; done | tee "$OUT/summary.txt"
+          cat "$OUT/sizes.txt" 2>/dev/null | tee -a "$OUT/summary.txt"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac-build-logs-${{ matrix.arch }}
+          path: _out/
+          retention-days: 7
+
+      # the whole package holds the runtime too; the runtime tar.gz alone is not uploaded (artifact storage)
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: mac-package-${{ matrix.plat }}
+          path: ${{ runner.temp }}/pkg/GromaCAD-*-${{ matrix.plat }}.tar.gz
+          compression-level: 0
+          retention-days: 7
