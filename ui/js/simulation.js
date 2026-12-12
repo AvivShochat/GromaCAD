@@ -897,14 +897,19 @@ function fillFoamCard() {
     kids.push(el('b', {}, 'Restart Windows to finish'), el('div', {}, res.message), setupBtn('Set up OpenFOAM'));
   } else if (res?.ok) {
     kids.push(el('b', {}, res.simulated ? 'Setup test finished (nothing was installed)' : `OpenFOAM ${res.version || ''} is ready`),
-      el('div', {}, `Installed in WSL (${res.distro}). Run the simulation again for real results.`));
+      el('div', {}, res.distro ? `Installed in WSL (${res.distro}). Run the simulation again for real results.`
+        : 'Run the simulation again for real results.'));
   } else {
     const plan = st?.plan;
     kids.push(el('div', {}, `OpenFOAM, the free flow solver Groma uses, was not found on this computer, so ${box.dataset.fallback}.`));
     if (j && (j.state === 'error' || j.state === 'cancelled')) kids.push(el('div', { class: 'foam-err' }, j.state === 'cancelled' ? 'Setup was cancelled.' : j.error));
     if (!st) kids.push(el('div', { class: 'sim-note' }, 'Checking this computer…'));
     else if (st.error) kids.push(el('div', { class: 'foam-err' }, st.error));
-    else if (plan === 'manual') kids.push(el('div', {}, 'Install OpenFOAM from openfoam.com with your package manager, then restart Groma.'));
+    else if (plan === 'manual') kids.push(el('div', {}, st.platform === 'nt'
+      ? 'Install OpenFOAM from openfoam.com with your package manager, then restart Groma.'
+      : 'Install OpenFOAM from openfoam.com for your system (or its Docker image), then restart Groma.'));
+    else if (plan === 'apt') kids.push(el('div', {}, `Setup adds the openfoam.com package source to ${st.os || 'this Linux'} and installs OpenFOAM: about 400 MB to download, 5 to 15 minutes. It asks for your password.`),
+      setupBtn(j ? 'Try again' : 'Set up OpenFOAM'));
     else {
       const what = plan === 'wsl'
         ? 'Setup installs Windows Subsystem for Linux with Ubuntu, then OpenFOAM inside it (about 1 GB to download). Windows asks for permission, and the first time it may need a restart.'
