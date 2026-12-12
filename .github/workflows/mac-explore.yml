@@ -1,0 +1,159 @@
+# Exploratory, run by hand only: learn the macOS FreeCAD layout and which files the GromaCAD engine loads.
+# macOS minutes on a private repo count 10x, so: workflow_dispatch only, short timeout, small artifacts.
+name: mac-explore
+
+on:
+  workflow_dispatch:
+    inputs:
+      fc_version:
+        description: FreeCAD release tag
+        default: "1.1.4"
+
+permissions:
+  contents: read
+
+jobs:
+  explore:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15        # Apple silicon
+            arch: arm64
+          - runner: macos-15-intel  # Intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    env:
+      OUT: ${{ github.workspace }}/_out
+      GH_TOKEN: ${{ github.token }}
+      FC_VERSION: ${{ inputs.fc_version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Find and download the FreeCAD dmg
+        run: |
+          mkdir -p "$OUT"
+          curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/FreeCAD/FreeCAD/releases/tags/$FC_VERSION" > "$RUNNER_TEMP/rel.json"
+          python3 - "$RUNNER_TEMP/rel.json" "${{ matrix.arch }}" > "$RUNNER_TEMP/pick.txt" <<'EOF'
+          import json, re, sys
+          rel = json.load(open(sys.argv[1])); arch = sys.argv[2]
+          names = [a["name"] for a in rel.get("assets", [])]
+          print("ALL ASSETS:", file=sys.stderr)
+          for n in names: print("  " + n, file=sys.stderr)
+          alias = {"arm64": ("arm64", "aarch64", "apple"), "x86_64": ("x86_64", "x86-64", "intel", "x64")}[arch]
+          cands = [a for a in rel["assets"] if "macos" in a["name"].lower() and a["name"].lower().endswith(".dmg")
+                   and any(k in a["name"].lower() for k in alias)]
+          if not cands:
+              sys.exit("no macOS %s dmg among the assets" % arch)
+          def min_os(a):   # prefer the oldest macOS minimum when several match (e.g. ...-macOS-11-...)
+              m = re.search(r"macos[-_]?(\d+(?:\.\d+)?)", a["name"].lower())
+              return float(m.group(1)) if m else 0.0
+          cands.sort(key=min_os)
+          print("MATCHES:", [a["name"] for a in cands], file=sys.stderr)
+          print(cands[0]["name"]); print(cands[0]["browser_download_url"])
+          EOF
+          name=$(sed -n 1p "$RUNNER_TEMP/pick.txt"); url=$(sed -n 2p "$RUNNER_TEMP/pick.txt")
+          echo "Picked: $name"
+          echo "$name" > "$OUT/dmg-name.txt"
+          curl -fL --retry 3 -o "$RUNNER_TEMP/fc.dmg" "$url"
+          ls -l "$RUNNER_TEMP/fc.dmg"
+          mnt=$(hdiutil attach -nobrowse -readonly "$RUNNER_TEMP/fc.dmg" | awk -F'\t' '/\/Volumes\//{print $NF}' | tail -1)
+          echo "Mounted at: $mnt"
+          app=$(find "$mnt" -maxdepth 2 -name "*.app" -type d | head -1)
+          echo "App: $app"
+          echo "APP=$app" >> "$GITHUB_ENV"
+
+      - name: Report the layout
+        run: |
+          C="$APP/Contents"
+          {
+            echo "== dmg: $(cat "$OUT/dmg-name.txt")"
+            echo "== dirs (maxdepth 3)"; find "$C" -maxdepth 3 -type d | sed "s|$C|Contents|" | sort
+            echo "== sizes under Contents"; du -sh "$C"/* 2>/dev/null | sort -rh
+            echo "== sizes under Contents/Resources"; du -sh "$C"/Resources/* 2>/dev/null | sort -rh
+            echo "== total"; du -sh "$C"
+            echo "== Resources/bin"; ls -l "$C/Resources/bin"
+            for py in "$C"/Resources/bin/python*; do
+              [ -f "$py" ] || continue
+              echo "== otool -L $py"; otool -L "$py"
+              echo "== rpaths $py"; otool -l "$py" | grep -A2 LC_RPATH || true
+              echo "== codesign $py"; codesign -dv "$py" 2>&1 || true
+            done
+            for lib in $(find "$C" \( -name "FreeCAD.so" -o -name "libFreeCADApp*.dylib" -o -name "Part.so" \) | head -5); do
+              echo "== otool -L $lib"; otool -L "$lib"
+              echo "== rpaths $lib"; otool -l "$lib" | grep -A2 LC_RPATH || true
+            done
+            echo "== codesign app"; codesign -dv "$APP" 2>&1 || true
+          } > "$OUT/layout.txt" 2>&1
+          cat "$OUT/layout.txt"
+
+      - name: Copy out of the dmg and import FreeCAD
+        run: |
+          cp -R "$APP/Contents" "$RUNNER_TEMP/fc"
+          R="$RUNNER_TEMP/fc/Resources"
+          PY=""; for n in python3 python; do [ -x "$R/bin/$n" ] && PY="$R/bin/$n" && break; done
+          echo "PY=$PY" >> "$GITHUB_ENV"; echo "FCR=$R" >> "$GITHUB_ENV"
+          {
+            echo "python: $PY"
+            echo "== plain import"
+            "$PY" -c "import FreeCAD, Part, Sketcher; print(FreeCAD.Version())" 2>&1 && echo "PLAIN: OK" || echo "PLAIN: FAILED"
+            echo "== with PYTHONPATH=lib and FREECAD_DIR"
+            PYTHONPATH="$R/lib" FREECAD_DIR="$R" "$PY" -c "import FreeCAD, Part, Sketcher; print(FreeCAD.Version())" 2>&1 && echo "LIBPATH: OK" || echo "LIBPATH: FAILED"
+          } | tee "$OUT/import.txt"
+
+      - name: Engine under the tracer + tests
+        continue-on-error: true
+        env:
+          GROMA_PORT: "8799"
+          GROMA_URL: "http://127.0.0.1:8799/"
+        run: |
+          export FREECAD_DIR="$FCR" GROMA_ROOT="$GITHUB_WORKSPACE"
+          "$PY" scripts/trace_runtime.py "$OUT/trace-engine.json" > "$OUT/engine.log" 2>&1 &
+          ENG=$!
+          up=0; for i in $(seq 120); do curl -sf http://127.0.0.1:8799/api/status && up=1 && break; sleep 0.5; done
+          echo; echo "engine up: $up"
+          T="$OUT/tests.txt"; : > "$T"
+          run() { echo "=== $*" | tee -a "$T"; s=$(date +%s); if "$@" >> "$T" 2>&1; then r=PASS; else r=FAIL; fi; echo "=== $r ($(( $(date +%s)-s ))s): $*" | tee -a "$T"; }
+          run "$PY" tests/math_smoke.py
+          # Kernel tests (no server): each under the tracer too, so its loaded files count
+          for t in chamfer_smoke transform_smoke custom_features_smoke; do
+            run env PYTHONPATH="$FCR/lib" "$PY" scripts/trace_runtime.py "$OUT/trace-$t.json" --script tests/$t.py
+          done
+          run "$PY" tests/units_test.py
+          run "$PY" tests/updater_test.py
+          kill -TERM $ENG; for i in $(seq 20); do kill -0 $ENG 2>/dev/null || break; sleep 0.5; done
+          kill -0 $ENG 2>/dev/null && echo "engine still running after TERM" && kill -KILL $ENG
+          ls -l "$OUT"; test -s "$OUT/trace-engine.json" && echo "trace-engine.json OK"
+
+      - name: Summarise traced files
+        if: always()
+        run: |
+          python3 - "$OUT" "$FCR" > "$OUT/trace-summary.txt" <<'EOF' || true
+          import glob, json, os, sys
+          out, res = sys.argv[1], os.path.realpath(sys.argv[2])
+          files = set()
+          for p in glob.glob(os.path.join(out, "trace-*.json")):
+              d = json.load(open(p)); files |= set(d["modules"]) | set(d["libraries"])
+          files = {f for f in files if os.path.isfile(f)}
+          inside = [f for f in files if f.startswith(res + "/")]
+          size = lambda f: os.path.getsize(f)
+          print("files: %d (%d inside Resources), %.1f MB inside" % (len(files), len(inside), sum(map(size, inside)) / 2**20))
+          tops = {}
+          for f in inside:
+              t = os.path.relpath(f, res).split("/")[0]; tops[t] = tops.get(t, 0) + size(f)
+          for t, s in sorted(tops.items(), key=lambda x: -x[1]): print("  %-30s %8.1f MB" % (t, s / 2**20))
+          print("top 20:")
+          for f in sorted(inside, key=size, reverse=True)[:20]: print("  %8.1f MB  %s" % (size(f) / 2**20, os.path.relpath(f, res)))
+          print("outside Resources:")
+          for f in sorted(files - set(inside)): print("  " + f)
+          EOF
+          cat "$OUT/trace-summary.txt"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac-explore-${{ matrix.arch }}
+          path: _out/
+          retention-days: 7
