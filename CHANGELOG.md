@@ -1,6 +1,13 @@
 # Changelog
 
-## Unreleased
+## v0.27.1 — 2026-12-12 (unreleased)
+- **Automatic updates are off for now**, while GromaCAD's releases aren't public. Installed copies don't check for
+  updates at launch or while running, show no update button, and make no network requests for updates; install a new
+  version from a downloaded package. One switch turns it all back on: `UPDATES_ENABLED` in engine/updater.py (the
+  Windows launch-time updater, scripts/update.ps1, reads the same line). The updater itself is unchanged and its
+  tests still run, with the switch on.
+- **Installing needs a downloaded package.** `install.sh` and `install.ps1` install from an unpacked package as
+  before; started online (`curl … | sh`, `iex (irm …)`) they now say to download the package instead of failing.
 - **macOS packages (Apple silicon and Intel).** A Mac package carries its own trimmed FreeCAD 1.1.4 (141 MB
   download and 438 MB installed on Apple silicon; 163 MB and 518 MB on Intel), built from FreeCAD's macOS app by
   `scripts/packaging/build_runtime_mac.py` from traced engine runs. On GitHub's macOS 15 machines the engine on the

@@ -20,6 +20,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
 
 TMP = tempfile.mkdtemp(prefix="groma-updater-test-")
+os.environ["GROMA_UPDATES"] = "1"                               # the tests run with updates switched on
 os.environ["XDG_CONFIG_HOME"] = os.path.join(TMP, "config")     # update-token.txt lives here on Linux
 os.environ["APPDATA"] = os.path.join(TMP, "config")             # ... and here on Windows
 import hostos  # noqa: E402
@@ -238,6 +239,17 @@ os.remove(os.path.join(hostos.config_dir(), "update-token.txt"))
 RELEASES.clear()
 st = updater.check(root)
 check("no release -> message, no crash", "error" in st and not st["available"], st)
+
+# the switch off (as shipped): no check, no install, nothing sent
+if not updater.UPDATES_ENABLED:
+    del os.environ["GROMA_UPDATES"]
+    release("v9", {"GromaCAD-app-v9.zip": app_zip("v9", "fc-a", "v9 engine")})
+    SEEN.clear()
+    st = updater.check(root)
+    check("switch off: check says so", st.get("disabled") == "updates are off" and not st["available"], st)
+    check("switch off: install does nothing", updater.apply(root) == {"updated": False, "reason": "updates are off"})
+    check("switch off: no network", not SEEN, SEEN)
+    os.environ["GROMA_UPDATES"] = "1"
 
 shutil.rmtree(TMP, ignore_errors=True)
 print("\n%d failed" % len(fails) if fails else "\nall passed")

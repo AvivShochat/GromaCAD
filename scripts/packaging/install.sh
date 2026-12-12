@@ -14,6 +14,8 @@ set -eu
 
 REPO=${GROMA_REPO:-AvivShochat/GromaCAD-releases}
 API=${GROMA_UPDATE_API:-https://api.github.com}
+# online install (curl ... | sh) needs public releases; off for now, as are automatic updates (engine/updater.py)
+ONLINE=${GROMA_ONLINE_INSTALL:-0}
 say() { printf '  %s\n' "$*"; }
 die() { printf '  GromaCAD setup failed: %s\n' "$*" >&2; exit 1; }
 printf '\nGromaCAD setup\n'
@@ -43,6 +45,8 @@ src=
 if [ -n "$here" ] && [ -f "$here/engine/server.py" ] && [ -d "$here/freecad" ]; then
   src=$here
 else
+  [ "$ONLINE" = 1 ] || die "online install isn't available yet. Download the GromaCAD package for $PLAT
+  (GromaCAD-<version>-$PLAT.tar.gz), unpack it, and run: sh GromaCAD/install.sh"
   command -v curl >/dev/null 2>&1 || die "curl is needed to download GromaCAD"
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/groma-install.XXXXXX")
   trap 'rm -rf "$tmp"' EXIT
