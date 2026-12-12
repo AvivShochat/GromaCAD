@@ -21,6 +21,8 @@ import time
 import traceback
 import uuid
 
+import hostos
+
 # --------------------------------------------------------------------------- materials
 # E, strengths: typical FDM datasheet values (XY = along the layers, Z = across layers).
 MATERIALS = {
@@ -98,9 +100,8 @@ class Job:
 
     def run_proc(self, args, cwd, on_line=None, env=None):
         """Run an external program, streaming its output into the job (and to on_line)."""
-        flags = 0x08000000 if os.name == "nt" else 0
         self.proc = subprocess.Popen(args, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                     creationflags=flags, env=env, bufsize=1, universal_newlines=True, errors="replace")
+                                     env=env, bufsize=1, universal_newlines=True, errors="replace", **hostos.no_window())
         tail = []
         for line in self.proc.stdout:
             line = line.replace("\x00", "").rstrip()
@@ -1079,8 +1080,7 @@ SETUP = {"job": None}
 
 
 def _foam_pref():
-    base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
-    return os.path.join(base, "GromaCAD", "openfoam-wsl-distro.txt")
+    return os.path.join(hostos.data_dir(), "openfoam-wsl-distro.txt")
 
 
 def foam_distro():
@@ -1286,8 +1286,8 @@ def native_runs(inst):
         try:
             _NATIVE_OK[key] = True
             for app in ("blockMesh", "snappyHexMesh", "simpleFoam"):   # Smart App Control may block some and not others
-                r = subprocess.run([os.path.join(inst["bin"], app + ".exe"), "-help"], capture_output=True, env=f.env, timeout=30,
-                                   creationflags=0x08000000)
+                r = subprocess.run([os.path.join(inst["bin"], hostos.exe_name(app)), "-help"], capture_output=True, env=f.env, timeout=30,
+                                   **hostos.no_window())
                 if r.returncode != 0:
                     _NATIVE_OK[key] = False
                     if r.returncode & 0xFFFFFFFF == 0xC0E90002:
@@ -3411,10 +3411,9 @@ def pe_imports(path):
 
 def dev_kill(q):
     name = q.get("name", "")
-    if not re.match(r"^[\w.-]+\.exe$", name):
+    if not re.match(r"^[\w.-]+\.exe$" if hostos.WINDOWS else r"^[\w.-]+$", name):
         return "bad name"
-    r = subprocess.run(["taskkill", "/F", "/IM", name], capture_output=True, creationflags=0x08000000)
-    return (r.stdout + r.stderr).decode("utf-8", "ignore")
+    return hostos.kill_image(name)
 
 
 def dev_foam(q):
@@ -3431,8 +3430,8 @@ def dev_foam(q):
         if "=" in kv:
             k, v = kv.split("=", 1)
             env[k] = v
-    exe = os.path.join(inst["bin"], q.get("app", "blockMesh") + ".exe")
-    r = subprocess.run([exe] + (q.get("args") or "").split(), cwd=case, capture_output=True, env=env, timeout=60, creationflags=0x08000000)
+    exe = os.path.join(inst["bin"], hostos.exe_name(q.get("app", "blockMesh")))
+    r = subprocess.run([exe] + (q.get("args") or "").split(), cwd=case, capture_output=True, env=env, timeout=60, **hostos.no_window())
     return {"code": r.returncode, "hex": hex(r.returncode & 0xFFFFFFFF), "out": (r.stdout + r.stderr).decode("utf-8", "ignore")[-3000:],
             "path": env.get("PATH", "")[:600]}
 
@@ -3551,16 +3550,11 @@ def dev_takeover(q):
     stop the process listening there, then start a normal engine. Used to restart the user's engine
     when the old one cannot restart itself."""
     port = int(q.get("port", 8765))
-    r = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True, text=True, creationflags=0x08000000)
-    pids = set()
-    for line in r.stdout.splitlines():
-        parts = line.split()
-        if len(parts) >= 5 and parts[1].endswith(":%d" % port) and parts[3] == "LISTENING":
-            pids.add(parts[4])
+    pids = hostos.listening_pids(port)
     if str(os.getpid()) in pids:
         return "refusing to stop myself"
     for pid in pids:
-        subprocess.run(["taskkill", "/F", "/PID", pid], capture_output=True, creationflags=0x08000000)
+        hostos.kill_pid(pid)
     time.sleep(1.0)
     root = os.environ.get("GROMA_ROOT") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     env = dict(os.environ, GROMA_PORT=str(port), GROMA_ROOT=root, GROMA_RESTARTED="1")
@@ -3569,6 +3563,6 @@ def dev_takeover(q):
     log = open(logp, "a")
     p = subprocess.Popen([sys.executable, os.path.join(root, "engine", "server.py"), "--idle-exit"], env=env, cwd=root,
                          stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                         creationflags=0x00000008 | 0x00000200 | 0x08000000, close_fds=True)
+                         close_fds=True, **hostos.detached())
     return {"stopped": sorted(pids), "started": p.pid, "log": logp}
 

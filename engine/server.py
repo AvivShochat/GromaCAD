@@ -60,6 +60,9 @@ def load_freecad():
     except ImportError:
         pass
     fc = os.environ.get("FREECAD_DIR")
+    if not fc and os.name != "nt":      # Linux / macOS: a FreeCAD found in the usual places (hostos.freecad_dirs)
+        import hostos
+        fc = hostos.find_freecad()[0]
     if not fc:
         raise SystemExit("FreeCAD not found. Set FREECAD_DIR to your FreeCAD install folder, "
                          "or run with --mock.")
@@ -73,6 +76,7 @@ def load_freecad():
 
 
 import agent  # noqa: E402
+import hostos  # noqa: E402
 import sim  # noqa: E402
 
 if MOCK:
@@ -418,10 +422,9 @@ def spawn_dev_engine(port, replacing=False):
         log = open(os.path.join(ROOT, name), "a")
     except OSError:      # the launcher keeps engine.log open while its engine runs
         log = open(os.path.join(ROOT, name.replace(".log", "-%d.log" % (int(time.time()) % 100000))), "a")
-    flags = 0x00000008 | 0x00000200 | 0x08000000 if os.name == "nt" else 0   # detached, own group, no window
     p = subprocess.Popen([sys.executable, os.path.abspath(__file__), "--idle-exit"] + (["--mock"] if MOCK else []),
                          env=env, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                         creationflags=flags, close_fds=True)
+                         close_fds=True, **hostos.detached())
     return {"ok": True, "pid": p.pid, "port": port}
 
 
@@ -1314,8 +1317,7 @@ class Handler(BaseHTTPRequestHandler):
                 case = (res or {}).get("case")
                 if not case or not os.path.isdir(case):
                     return self.send_json({"error": "The case folder of this run is no longer there"}, 404)
-                if os.name == "nt":
-                    os.startfile(case)
+                hostos.open_folder(case)
                 return self.send_json({"ok": True, "folder": case})
             if u.path == "/api/sim/openfoam/setup":
                 return self.send_json(sim.setup_openfoam().status())

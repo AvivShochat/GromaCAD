@@ -1,0 +1,199 @@
+"""Operating-system differences in one place: app folders, opening a folder, processes on a port,
+starting detached or windowless child processes, and finding FreeCAD and a Chrome-family browser.
+
+Windows behaviour is what the app always did there; Linux and macOS get their native equivalents.
+(Named hostos, not platform, so it doesn't shadow Python's own platform module: engine/ is on sys.path.)
+"""
+import glob
+import os
+import shutil
+import signal
+import subprocess
+import sys
+
+WINDOWS = os.name == "nt"
+MAC = sys.platform == "darwin"
+LINUX = not WINDOWS and not MAC
+
+CREATE_NO_WINDOW = 0x08000000
+DETACHED_PROCESS = 0x00000008
+CREATE_NEW_PROCESS_GROUP = 0x00000200
+
+
+def no_window():
+    """Popen/run keyword arguments for a console tool that must not flash a window (Windows only)."""
+    return {"creationflags": CREATE_NO_WINDOW} if WINDOWS else {}
+
+
+def detached():
+    """Popen keyword arguments for a child that outlives this process: detached, own group, no window on
+    Windows; its own session elsewhere, so it isn't stopped with this process's terminal or group."""
+    if WINDOWS:
+        return {"creationflags": DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW}
+    return {"start_new_session": True}
+
+
+# ---------------------------------------------------------------- app folders
+def _home():
+    return os.path.expanduser("~")
+
+
+def config_dir():
+    """Settings (publish.json, update.json …): %APPDATA%\\GromaCAD, ~/.config/gromacad,
+    ~/Library/Application Support/GromaCAD."""
+    if WINDOWS:
+        return os.path.join(os.environ.get("APPDATA") or os.path.join(_home(), "AppData", "Roaming"), "GromaCAD")
+    if MAC:
+        return os.path.join(_home(), "Library", "Application Support", "GromaCAD")
+    return os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(_home(), ".config"), "gromacad")
+
+
+def data_dir():
+    """Machine-local data (OpenFOAM choice, caches): %LOCALAPPDATA%\\GromaCAD (or ~\\GromaCAD when that
+    variable is missing, as before), ~/.local/share/gromacad, ~/Library/Application Support/GromaCAD."""
+    if WINDOWS:
+        return os.path.join(os.environ.get("LOCALAPPDATA") or _home(), "GromaCAD")
+    if MAC:
+        return os.path.join(_home(), "Library", "Application Support", "GromaCAD")
+    return os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.join(_home(), ".local", "share"), "gromacad")
+
+
+def window_profile_dir():
+    """Browser profile of the app window, kept apart from the user's own browser profile.
+    Windows: %LOCALAPPDATA%\\Groma\\window, the folder Groma.vbs has always used."""
+    if WINDOWS:
+        return os.path.join(os.environ.get("LOCALAPPDATA") or _home(), "Groma", "window")
+    return os.path.join(data_dir(), "window")
+
+
+# ---------------------------------------------------------------- folders and processes
+def open_folder(path):
+    """Show a folder in the system file manager. Returns False when nothing could open it."""
+    try:
+        if WINDOWS:
+            os.startfile(path)
+        elif MAC:
+            subprocess.Popen(["open", path], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, close_fds=True)
+        else:
+            opener = shutil.which("xdg-open") or shutil.which("gio")
+            if not opener:
+                return False
+            args = [opener, "open", path] if opener.endswith("gio") else [opener, path]
+            subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, close_fds=True, start_new_session=True)
+        return True
+    except OSError:
+        return False
+
+
+def listening_pids(port):
+    """PIDs (as strings) of processes listening on a local TCP port."""
+    pids = set()
+    if WINDOWS:
+        r = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True, text=True, creationflags=CREATE_NO_WINDOW)
+        for line in r.stdout.splitlines():
+            parts = line.split()
+            if len(parts) >= 5 and parts[1].endswith(":%d" % port) and parts[3] == "LISTENING":
+                pids.add(parts[4])
+        return pids
+    if shutil.which("lsof"):
+        r = subprocess.run(["lsof", "-nP", "-t", "-iTCP:%d" % port, "-sTCP:LISTEN"], capture_output=True, text=True)
+        pids.update(p.strip() for p in r.stdout.split() if p.strip().isdigit())
+        if pids:
+            return pids
+    if shutil.which("ss"):
+        import re
+        r = subprocess.run(["ss", "-ltnpH", "sport = :%d" % port], capture_output=True, text=True)
+        pids.update(re.findall(r"pid=(\d+)", r.stdout))
+    return pids
+
+
+def kill_pid(pid):
+    """Stop a process at once (taskkill /F on Windows, SIGKILL elsewhere)."""
+    if WINDOWS:
+        subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True, creationflags=CREATE_NO_WINDOW)
+        return
+    try:
+        os.kill(int(pid), signal.SIGKILL)
+    except (OSError, ValueError):
+        pass
+
+
+def kill_image(name):
+    """Stop every process with this program name; returns the tool's output."""
+    if WINDOWS:
+        r = subprocess.run(["taskkill", "/F", "/IM", name], capture_output=True, creationflags=CREATE_NO_WINDOW)
+    else:
+        r = subprocess.run(["pkill", "-KILL", "-x", name], capture_output=True)
+    return (r.stdout + r.stderr).decode("utf-8", "ignore")
+
+
+def exe_name(name):
+    """A program's file name on this system: blockMesh -> blockMesh.exe on Windows."""
+    return name + ".exe" if WINDOWS and not name.lower().endswith(".exe") else name
+
+
+# ---------------------------------------------------------------- FreeCAD and the browser
+def freecad_python_in(folder):
+    """The Python of a FreeCAD install folder (Windows bin\\python.exe, a Linux AppImage's usr/bin/python),
+    or None."""
+    names = [os.path.join("bin", "python.exe")] if WINDOWS else [os.path.join("bin", "python3"), os.path.join("bin", "python")]
+    for n in names:
+        p = os.path.join(folder, n)
+        if os.path.isfile(p):
+            return p
+    return None
+
+
+def freecad_dirs():
+    """Candidate FreeCAD install folders, best first (FREECAD_DIR, then standard places)."""
+    out = []
+    if os.environ.get("FREECAD_DIR"):
+        out.append(os.environ["FREECAD_DIR"])
+    if WINDOWS:
+        for base in (os.environ.get("ProgramFiles", r"C:\Program Files"), os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs")):
+            for v in ("FreeCAD 26.3", "FreeCAD 1.1", "FreeCAD 1.0"):
+                out.append(os.path.join(base, v))
+    elif MAC:
+        out += ["/Applications/FreeCAD.app/Contents/Resources"]
+    else:
+        # an AppImage unpacked with --appimage-extract into ~/Applications/freecad-<version>/squashfs-root
+        apps = os.path.join(_home(), "Applications")
+        out += sorted(glob.glob(os.path.join(apps, "freecad*", "squashfs-root", "usr")), reverse=True)
+        out += sorted(glob.glob(os.path.join(apps, "freecad*", "usr")), reverse=True)
+        out += ["/usr/lib/freecad", "/usr/lib/freecad-python3", "/usr/local/lib/freecad"]
+    return out
+
+
+def find_freecad():
+    """(folder, python) of the first FreeCAD install found, or (None, None)."""
+    for d in freecad_dirs():
+        py = freecad_python_in(d)
+        if py:
+            return d, py
+    return None, None
+
+
+def find_browser():
+    """A Chrome-family browser that supports --app windows, or None."""
+    if WINDOWS:
+        e = os.environ.get
+        cands = [os.path.join(e("ProgramFiles", r"C:\Program Files"), r"Google\Chrome\Application\chrome.exe"),
+                 os.path.join(e("ProgramFiles(x86)", r"C:\Program Files (x86)"), r"Google\Chrome\Application\chrome.exe"),
+                 os.path.join(e("LOCALAPPDATA", ""), r"Google\Chrome\Application\chrome.exe"),
+                 os.path.join(e("ProgramFiles(x86)", r"C:\Program Files (x86)"), r"Microsoft\Edge\Application\msedge.exe"),
+                 os.path.join(e("ProgramFiles", r"C:\Program Files"), r"Microsoft\Edge\Application\msedge.exe")]
+        return next((c for c in cands if os.path.isfile(c)), None)
+    if MAC:
+        cands = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+                 "/Applications/Chromium.app/Contents/MacOS/Chromium",
+                 "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+                 "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"]
+        return next((c for c in cands if os.path.isfile(c)), None)
+    for n in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge",
+              "microsoft-edge-stable", "brave-browser"):
+        p = shutil.which(n)
+        if p:
+            return p
+    return None

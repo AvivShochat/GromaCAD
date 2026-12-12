@@ -12,6 +12,8 @@ import tempfile
 import threading
 import time
 
+import hostos
+
 MAX_PAIRS = 2500          # pairwise overlap tests per check (40-80 parts)
 TIME_BUDGET = 90.0        # seconds for the overlap tests (they run in parallel worker processes)
 WORKERS = max(1, min(8, (os.cpu_count() or 2) - 2))
@@ -128,7 +130,7 @@ class _Worker:
         env = dict(os.environ, STRATA_SYSPATH=json.dumps([p for p in sys.path if p]))
         self.p = subprocess.Popen([sys.executable, "-u", os.path.join(os.path.dirname(os.path.abspath(__file__)), "overlap_worker.py")],
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env,
-                                  creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), text=True, encoding="utf-8", bufsize=1)
+                                  text=True, encoding="utf-8", bufsize=1, **hostos.no_window())
 
     def alive(self):
         return self.p.poll() is None

@@ -26,6 +26,8 @@ for _k, _v in list(os.environ.items()):
 PORT = int(os.environ.get("GROMA_PORT", "8765"))
 URL = "http://127.0.0.1:%d" % PORT
 ROOT = os.environ.get("GROMA_ROOT") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # set when run from a Claude extension
+sys.path.insert(0, os.path.join(ROOT, "engine"))
+import hostos  # noqa: E402  (engine/hostos.py: OS differences, standard library only)
 
 
 def log(*a):
@@ -46,17 +48,7 @@ def freecad_python():
     here = os.path.dirname(sys.executable)
     if os.path.exists(os.path.join(here, "FreeCAD.pyd")) or os.path.exists(os.path.join(here, "FreeCAD.so")):
         return sys.executable
-    cands = []
-    if os.environ.get("FREECAD_DIR"):
-        cands.append(os.environ["FREECAD_DIR"])
-    for base in (os.environ.get("ProgramFiles", r"C:\Program Files"), os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs")):
-        for v in ("FreeCAD 26.3", "FreeCAD 1.1", "FreeCAD 1.0"):
-            cands.append(os.path.join(base, v))
-    for c in cands:
-        exe = os.path.join(c, "bin", "python.exe")
-        if os.path.exists(exe):
-            return exe
-    return None
+    return hostos.find_freecad()[1]
 
 
 def start_engine():
@@ -65,10 +57,9 @@ def start_engine():
     if py is None:
         log("FreeCAD not found; starting the approximate mock engine. Install FreeCAD 1.1 for real geometry.")
         args.append("--mock")
-    flags = 0x08000000 if os.name == "nt" else 0   # CREATE_NO_WINDOW
     logf = open(os.path.join(ROOT, "engine.log"), "ab")
     subprocess.Popen(args, cwd=os.path.join(ROOT, "engine"), stdout=logf, stderr=logf, stdin=subprocess.DEVNULL,
-                     creationflags=flags, close_fds=True)
+                     close_fds=True, **hostos.no_window())
     for _ in range(60):
         if engine_up():
             log("engine started")
