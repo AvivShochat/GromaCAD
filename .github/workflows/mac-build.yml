@@ -30,6 +30,9 @@ jobs:
             plat: macos-x64
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash          # = bash -eo pipefail: a failing command before | tee fails the step
     env:
       OUT: ${{ github.workspace }}/_out
       GH_TOKEN: ${{ github.token }}
@@ -68,10 +71,14 @@ jobs:
           PY="$FCR/bin/python" FC="$FCR" TRACE=1 PORT=8799 sh .github/scripts/mac_tests.sh "$OUT/full"
 
       - name: Build the trimmed runtime
+        id: rt
         run: |
           python3 scripts/packaging/build_runtime_mac.py "$RT" --freecad "$FCR" --trace "$OUT"/full/trace-*.json \
             --sim-tools --list "$OUT/runtime-files-${{ matrix.plat }}.txt" | tee "$OUT/runtime-build.json"
           du -sh "$RT" | tee "$OUT/sizes.txt"
+          test -x "$RT/bin/python"
+          echo "== quick import from the trimmed copy"
+          PYTHONPATH="$RT/lib" "$RT/bin/python" -c "import FreeCAD, Part, Mesh, MeshPart; print(FreeCAD.Version())" 2>&1 | tee -a "$OUT/sizes.txt" || true
           # nothing may fall back to the full FreeCAD from here on
           mv "$RUNNER_TEMP/fc" "$RUNNER_TEMP/fc.off"
 
@@ -80,12 +87,14 @@ jobs:
           PY="$RT/bin/python" FC="$RT" TRACE=0 PORT=8798 sh .github/scripts/mac_tests.sh "$OUT/trim"
 
       - name: Package
+        if: ${{ !cancelled() && steps.rt.outcome == 'success' }}
         run: |
           python3 scripts/packaging/make_package.py "$RUNNER_TEMP/pkg" --platform ${{ matrix.plat }} --runtime "$RT" \
             --build "mac-ci-${{ github.run_number }}" | tee "$OUT/release.json"
           ls -l "$RUNNER_TEMP/pkg" | tee -a "$OUT/sizes.txt"
 
       - name: Install offline and start the installed engine
+        if: ${{ !cancelled() && steps.rt.outcome == 'success' }}
         run: |
           full=$(ls "$RUNNER_TEMP"/pkg/GromaCAD-*-${{ matrix.plat }}.tar.gz)
           mkdir -p "$RUNNER_TEMP/unpack" "$RUNNER_TEMP/home"
@@ -112,7 +121,7 @@ jobs:
       - name: Summary
         if: always()
         run: |
-          for p in full trim; do echo "== $p"; grep -h "^=== \(PASS\|FAIL\)" "$OUT/$p/tests.txt" 2>/dev/null; done | tee "$OUT/summary.txt"
+          for p in full trim; do echo "== $p"; grep -h "^=== \(PASS\|FAIL\)" "$OUT/$p/tests.txt" 2>/dev/null || true; done | tee "$OUT/summary.txt"
           cat "$OUT/sizes.txt" 2>/dev/null | tee -a "$OUT/summary.txt"
 
       - uses: actions/upload-artifact@v4
@@ -124,7 +133,7 @@ jobs:
 
       # the whole package holds the runtime too; the runtime tar.gz alone is not uploaded (artifact storage)
       - uses: actions/upload-artifact@v4
-        if: success()
+        if: ${{ !cancelled() && steps.rt.outcome == 'success' }}
         with:
           name: mac-package-${{ matrix.plat }}
           path: ${{ runner.temp }}/pkg/GromaCAD-*-${{ matrix.plat }}.tar.gz

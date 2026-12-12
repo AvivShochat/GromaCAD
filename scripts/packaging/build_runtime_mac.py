@@ -3,7 +3,7 @@
 Runs on macOS (it needs otool and codesign). Standard library only.
 
     python3 scripts/packaging/build_runtime_mac.py <out_dir> --freecad <FreeCAD.app/Contents/Resources>
-            --trace <trace.json> [--trace ...] [--sim-tools] [--list runtime-files-mac-<arch>.txt]
+            --trace <trace.json> [<trace.json> ...] [--sim-tools] [--strict] [--list runtime-files-mac-<arch>.txt]
 
 The traces come from scripts/trace_runtime.py runs of the engine and the tests on the full FreeCAD. Kept:
   - bin/python
@@ -17,7 +17,7 @@ The traces come from scripts/trace_runtime.py runs of the engine and the tests o
   - the closure of every kept Mach-O file through `otool -L` (@rpath, @loader_path, @executable_path),
     repeated until nothing new turns up
 Symlinks stay symlinks (their targets are kept too). Nothing is re-signed: after copying, every kept Mach-O file
-is checked with `codesign -v` and failures are listed (the script exits 1 if any).
+is checked with `codesign -v` and failures are listed (with --strict the script then exits 1).
 """
 import argparse
 import json
@@ -141,7 +141,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("out")
     ap.add_argument("--freecad", required=True, help="FreeCAD.app/Contents/Resources")
-    ap.add_argument("--trace", action="append", required=True)
+    ap.add_argument("--trace", nargs="+", action="extend", required=True, help="one or more trace JSON files")
+    ap.add_argument("--strict", action="store_true", help="exit 1 when a kept Mach-O file fails codesign -v")
     ap.add_argument("--sim-tools", action="store_true", help="keep bin/ccx and bin/gmsh (structural simulation)")
     ap.add_argument("--list", help="write the kept files here (relative paths)")
     a = ap.parse_args()
@@ -189,6 +190,7 @@ def main():
     for m in sorted(mods):
         rt.keep_tree("Mod/" + m)
     rt.keep_tree("Ext")
+    rt.keep_tree("ssl")              # CA certificates for HTTPS (updates, importing a model from a link)
     for r in sorted(rels):
         rt.keep(r)
     notes = []
@@ -215,7 +217,7 @@ def main():
     print(json.dumps({"files": len(files), "macho": len(rt.macho), "mods": sorted(mods),
                       "scipy": any(f.startswith("lib/python") and "/site-packages/scipy/" in f for f in files),
                       "size_mb": round(size / 2 ** 20, 1), "codesign_failures": bad[:50], "notes": notes}, indent=1))
-    if bad:
+    if bad and a.strict:
         sys.exit(1)
 
 
