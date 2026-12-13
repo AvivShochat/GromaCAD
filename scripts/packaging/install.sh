@@ -8,14 +8,14 @@
 # `gromacad` command in ~/.local/bin and, on Linux, an app-menu entry, then starts GromaCAD. After this,
 # GromaCAD updates itself (engine/updater.py). An existing install keeps its documents, exports and settings.
 #
-# Environment: GROMA_REPO (default AvivShochat/GromaCAD-releases, public: releases only), GROMA_TOKEN (only for a private
+# Environment: GROMA_REPO (default AvivShochat/GromaCAD, public), GROMA_TOKEN (only for a private
 # release repo; saved for updates), GROMA_DEST (install folder), GROMA_NO_LAUNCH=1 (don't start it).
 set -eu
 
-REPO=${GROMA_REPO:-AvivShochat/GromaCAD-releases}
+REPO=${GROMA_REPO:-AvivShochat/GromaCAD}
 API=${GROMA_UPDATE_API:-https://api.github.com}
-# online install (curl ... | sh) needs public releases; off for now, as are automatic updates (engine/updater.py)
-ONLINE=${GROMA_ONLINE_INSTALL:-0}
+# online install (curl ... | sh) from the public releases; GROMA_ONLINE_INSTALL=0 turns it off
+ONLINE=${GROMA_ONLINE_INSTALL:-1}
 say() { printf '  %s\n' "$*"; }
 die() { printf '  GromaCAD setup failed: %s\n' "$*" >&2; exit 1; }
 printf '\nGromaCAD setup\n'

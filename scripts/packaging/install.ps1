@@ -7,7 +7,7 @@
 # Your documents are never replaced: an existing install keeps its documents, exports and settings.
 param(
   [string]$Dest = (Join-Path $env:LOCALAPPDATA 'GromaCAD'),
-  [string]$Repo = 'AvivShochat/GromaCAD-releases',      # public: releases only, no source code
+  [string]$Repo = 'AvivShochat/GromaCAD',               # public repo: source and releases
   [string]$Token = '',
   [switch]$NoLaunch
 )
@@ -38,8 +38,8 @@ if ($src) {
     }
   }
 } else {
-  # Online install (iex (irm ...)) needs public releases; off for now, as are automatic updates
-  if ($env:GROMA_ONLINE_INSTALL -ne '1') {
+  # Online install (iex (irm ...)) from the public releases; GROMA_ONLINE_INSTALL=0 turns it off
+  if ($env:GROMA_ONLINE_INSTALL -eq '0') {
     Write-Host "  Online install isn't available yet. Download GromaCAD-<version>-windows-x64.zip, unzip it," -ForegroundColor Yellow
     Write-Host "  and double-click 'Install GromaCAD.cmd'." -ForegroundColor Yellow
     exit 1

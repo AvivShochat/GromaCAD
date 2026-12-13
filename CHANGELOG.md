@@ -1,13 +1,16 @@
 # Changelog
 
 ## v0.27.1 — 2026-12-12 (unreleased)
-- **Automatic updates are off for now**, while GromaCAD's releases aren't public. Installed copies don't check for
-  updates at launch or while running, show no update button, and make no network requests for updates; install a new
-  version from a downloaded package. One switch turns it all back on: `UPDATES_ENABLED` in engine/updater.py (the
-  Windows launch-time updater, scripts/update.ps1, reads the same line). The updater itself is unchanged and its
-  tests still run, with the switch on.
-- **Installing needs a downloaded package.** `install.sh` and `install.ps1` install from an unpacked package as
-  before; started online (`curl … | sh`, `iex (irm …)`) they now say to download the package instead of failing.
+- **GromaCAD is open source.** The code is public at github.com/AvivShochat/GromaCAD under GPL-3.0-or-later, and
+  releases are published there.
+- **Automatic updates are on again**, from GromaCAD's public releases: no key needed. `UPDATES_ENABLED` in
+  engine/updater.py is the one switch (scripts/update.ps1 reads the same line). New packages point at
+  AvivShochat/GromaCAD; copies installed from v0.27 or earlier looked at the old private release repo, so install
+  this version once by hand.
+- **Online install works again** (`curl … | sh`, `iex (irm …)`), from the public releases. GROMA_ONLINE_INSTALL=0
+  turns it off.
+- Legal cleanup: SciPy added to the third-party notices; release source archives (FreeCAD, gmsh, CalculiX) are
+  attached to each release.
 
 ## v0.27 — 2026-12-12 (pre-release)
 - **Runs on Linux.** The engine starts and works on Linux (tested on Ubuntu 24.04, GNOME on X11, with FreeCAD 1.1.4):

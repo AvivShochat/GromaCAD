@@ -102,7 +102,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("out")
     ap.add_argument("--runtime", help="a folder built by build_runtime.py")
-    ap.add_argument("--repo", default="AvivShochat/GromaCAD-releases", help="public GitHub repo that holds the releases")
+    ap.add_argument("--repo", default="AvivShochat/GromaCAD", help="public GitHub repo that holds the releases")
     ap.add_argument("--build", help="build id (default: last tag + date)")
     ap.add_argument("--platform", default=this_platform(), choices=["windows-x64", "linux-x64", "macos-arm64", "macos-x64"])
     ap.add_argument("--known-runtime", action="append", default=[], metavar="PLATFORM=ID",

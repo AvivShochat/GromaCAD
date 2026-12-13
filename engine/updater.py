@@ -5,7 +5,7 @@ Release feed (update.json in the package root):
                              never reach installed copies), the same rule as scripts/update.ps1.
     {"folder": "<path>"}     a folder holding release.json and the files make_package.py writes.
 version.json (package root) says what is installed: {"build", "runtime" | "runtimes": {platform: id}, ...}.
-Releases live in a public repo (AvivShochat/GromaCAD-releases), so no key is needed. Optional: a read-only GitHub
+Releases live in the public GromaCAD repo (AvivShochat/GromaCAD), so no key is needed. Optional: a read-only GitHub
 token in <config dir>/update-token.txt (hostos.config_dir()) for a private release repo.
 
 Release files:
@@ -47,10 +47,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import hostos  # noqa: E402
 
-# The one switch for automatic updates. Off while releases aren't public: no update checks at launch or while
-# running, no update button, nothing sent over the network. scripts/update.ps1 (Windows) reads this line too.
+# The one switch for automatic updates. On: releases are public, no key needed. False means no update checks at
+# launch or while running, no update button, nothing sent over the network. scripts/update.ps1 (Windows) reads this line too.
 # GROMA_UPDATES=1 turns it on for one run (the updater tests do).
-UPDATES_ENABLED = False
+UPDATES_ENABLED = True
 API = os.environ.get("GROMA_UPDATE_API", "https://api.github.com")   # tests point this at a local fake
 PROGRAM_DIRS = ("engine", "ui", "mcp", "scripts", "docs", "licenses")
 KEEP_FILES = {"version.json", "update.json"}
