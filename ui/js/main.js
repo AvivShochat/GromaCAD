@@ -16,6 +16,7 @@ import { clearFlow } from './flowviz.js';
 import { addImportFile, libraryResult, loadStandards, previewId, runLibraryAction } from './library.js';
 import { runCheck } from './checks.js';
 import { startUpdateChecks } from './updates.js';
+import { initEngineControls } from './enginectl.js';
 import { exitSection, sectionDialog, sectionFromSpec, sectionOf, startSection, syncSection } from './section.js';
 import { adoptSimJobs, setSimView, loadSimCatalog, newSimTab, refreshSimViewport, simAction, simHover } from './simulation.js';
 import { activeMateDialog, assemblyHandlers, bakePlacements, connectorFromHit, drawConnectors, flatInstances, nodeOf, solveAssembly, startMate, startRelation, studioPoseMats } from './assembly.js';
@@ -898,6 +899,7 @@ async function boot() {
   app.switchTab = switchTab;
   window.groma = { app, vp, run, sketch }; // handy for debugging in the console
   blockBrowserChrome();
+  initEngineControls();
   // Live sync with AI agents (also the heartbeat: the engine stops itself when nothing talks to it)
   app.isEditing = () => !!activeDialog() || !!sketchState();
   app.on('external', () => toast('Updated by an AI agent — Ctrl+Z to undo'));

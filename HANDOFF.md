@@ -136,6 +136,9 @@ requests with status and time, agent tool calls, simulation jobs, tracebacks, sl
 with thread stacks, and the window's own reports ("window <id>: ..." from ui/js/log.js: Engine offline, failed
 or slow rebuilds, uncaught JS errors). Native crashes: `logs/crash.log` (faulthandler). MCP bridge: `logs/mcp.log`.
 Agents read it with the `read_log` tool; `GET /api/log?n=200&level=warn`. Code: engine/logs.py.
+Restart engine button (ui/js/enginectl.js): click the engine pill, or the button on a "Rebuilding..." over 20 s or
+on the "Engine offline" banner. POST /api/engine/restart stops simulations, spawns a fresh engine on the same port
+and exits; no engine lock needed, so it works when the engine is stuck. GET /api/status shows what holds the lock.
 Stress tests: tests/stress_engine.py, tests/stress_sim_race.py (run against a dev engine with its own GROMA_ROOT).
 
 ## Running

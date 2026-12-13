@@ -469,7 +469,7 @@ def dev_allowed():
     return bool(os.environ.get("GROMA_DEV")) or any(os.path.exists(os.path.join(ROOT, n)) for n in (".groma-dev", ".strata-dev"))
 
 
-def spawn_dev_engine(port, replacing=False):
+def spawn_dev_engine(port, replacing=False, idle=True):
     import subprocess
     if port == PORT and not replacing:
         return {"error": "That is this engine's port"}
@@ -481,10 +481,35 @@ def spawn_dev_engine(port, replacing=False):
         log = open(os.path.join(ROOT, name), "a")
     except OSError:      # the launcher keeps engine.log open while its engine runs
         log = open(os.path.join(ROOT, name.replace(".log", "-%d.log" % (int(time.time()) % 100000))), "a")
-    p = subprocess.Popen([sys.executable, os.path.abspath(__file__), "--idle-exit"] + (["--mock"] if MOCK else []),
+    p = subprocess.Popen([sys.executable, os.path.abspath(__file__)] + (["--idle-exit"] if idle else []) + (["--mock"] if MOCK else []),
                          env=env, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                          close_fds=True, **hostos.detached())
     return {"ok": True, "pid": p.pid, "port": port}
+
+
+RESTARTING = [False]
+
+
+def restart_engine(why):
+    """The window's "Restart engine" button: stop every simulation (and its gmsh / CalculiX / OpenFOAM process),
+    start a fresh engine on this port and exit. Needs no engine lock, so it also works when the engine is stuck.
+    Open windows see the new engine's boot id and reload; documents are files, so nothing is lost."""
+    if RESTARTING[0]:
+        return {"ok": True, "already": True}
+    RESTARTING[0] = True
+    running = [j for j in list(sim.JOBS.values()) if j.state == "running"]
+    for j in running:
+        try:
+            j.cancel()
+        except Exception:
+            pass
+    holder = ENGINE_LOCK.what if ENGINE_LOCK.since else None
+    logs.warn("restart asked from the window (%s): %d simulation(s) stopped%s", why or "button",
+              len(running), "; the engine lock was held for %.0fs by %s" % (time.time() - ENGINE_LOCK.since, holder) if holder else "")
+    logs.stopped("restart from the window")
+    info = spawn_dev_engine(PORT, replacing=True, idle=IDLE_EXIT)
+    threading.Timer(0.4, lambda: os._exit(0)).start()
+    return dict(info, stopped_simulations=len(running))
 
 
 def write_shape(shape, fmt, path):
@@ -1163,7 +1188,11 @@ class Handler(BaseHTTPRequestHandler):
         q = parse_qs(u.query)
         try:
             if u.path == "/api/status":
-                return self.send_json({"engine": ENGINE_NAME, "version": ENGINE_VERSION})
+                since = ENGINE_LOCK.since
+                return self.send_json({"engine": ENGINE_NAME, "version": ENGINE_VERSION, "boot": BOOT_ID,
+                                       "busy": (ENGINE_LOCK.what or ENGINE_LOCK.owner) if since else None,
+                                       "busy_s": round(time.time() - since, 1) if since else 0,
+                                       "simulations": sum(1 for j in list(sim.JOBS.values()) if j.state == "running")})
             if u.path == "/api/log":         # recent engine log lines: ?n=200&level=warn|error&contains=text
                 return self.send_json({"file": logs._state.get("path"),
                                        "lines": logs.tail((q.get("n") or [200])[0], (q.get("level") or [None])[0],
@@ -1392,6 +1421,9 @@ class Handler(BaseHTTPRequestHandler):
                     rev = write_doc(name, doc, client)
                     self._note = " [%s] rev %d by %s (base %s)" % (name, rev, client, base[0] if base else "none")
                 return self.send_json({"ok": True, "rev": rev})
+            if u.path == "/api/engine/restart":
+                req = self.read_json()
+                return self.send_json(restart_engine(str(req.get("why") or "")[:200]))
             if u.path == "/api/dev/spawn" and dev_allowed():
                 return self.send_json(spawn_dev_engine(int((q.get("port") or ["8766"])[0])))
             if u.path == "/api/dev/restart" and dev_allowed():

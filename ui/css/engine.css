@@ -1,0 +1,9 @@
+/* Restart-engine controls (ui/js/enginectl.js). Colours come from app.css :root. */
+#engineStatus { cursor: pointer; }
+#engineStatus:hover { filter: brightness(0.96); border-color: var(--border); }
+.engine-pill.restarting { color: var(--text-dim); background: var(--bg-chrome); }
+.chip-restart, .banner-restart {
+  margin-left: 8px; font: inherit; font-size: 11px; padding: 1px 8px; border-radius: 9px; cursor: pointer;
+  border: 1px solid currentColor; background: transparent; color: inherit;
+}
+.chip-restart:hover, .banner-restart:hover { background: rgba(0, 0, 0, 0.06); }
