@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Groma</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="stylesheet" href="css/mobile.css">
+<link rel="icon" href="groma.png">
+</head>
+<body>
+<!-- Phone viewer (view only): document list, then one document's Part Designs and Assemblies.
+     Same engine and the same document model as the desktop window (js/state.js); nothing here saves. -->
+<div id="m-app">
+  <section id="m-docs" class="m-screen">
+    <header class="m-bar">
+      <div class="m-logo"></div>
+      <div class="m-title">Documents</div>
+      <button class="m-btn m-txt" id="m-desktop" title="Open the full desktop window">Desktop</button>
+    </header>
+    <div class="m-search"><input id="m-filter" type="search" placeholder="Search documents" autocomplete="off"></div>
+    <ul id="m-doclist" class="m-list"></ul>
+    <p class="m-foot">View only. Edit on a computer.</p>
+  </section>
+
+  <section id="m-doc" class="m-screen" hidden>
+    <header class="m-bar">
+      <button class="m-btn" id="m-back" title="Documents" aria-label="Documents"></button>
+      <button class="m-tabpick" id="m-tabpick"><span class="m-docname" id="m-docname"></span><span class="m-tabname" id="m-tabname"></span></button>
+      <span class="m-busy" id="m-busy" hidden></span>
+    </header>
+    <section id="viewport">
+      <canvas id="gl"></canvas>
+      <div id="labels"></div>
+      <div id="m-chip" hidden></div>
+      <div id="m-errors" hidden></div>
+    </section>
+    <nav class="m-tools">
+      <button class="m-tool" data-act="tree"><span class="i" data-icon="list"></span><span>Tree</span></button>
+      <button class="m-tool" data-act="views"><span class="i" data-icon="normal"></span><span>Views</span></button>
+      <button class="m-tool" data-act="fit"><span class="i" data-icon="fit"></span><span>Fit</span></button>
+      <button class="m-tool" data-act="section"><span class="i" data-icon="section"></span><span>Section</span></button>
+    </nav>
+  </section>
+
+  <div id="m-sheet" class="m-sheet" hidden>
+    <div class="m-grip"></div>
+    <div class="m-sheet-head"><span id="m-sheet-title"></span><button class="m-btn" id="m-sheet-close" aria-label="Close"></button></div>
+    <div id="m-sheet-body" class="m-sheet-body"></div>
+  </div>
+  <div id="m-full" class="m-full" hidden>
+    <header class="m-bar"><button class="m-btn" id="m-full-close" aria-label="Close"></button><div class="m-title" id="m-full-title"></div>
+      <button class="m-btn m-txt" id="m-full-out">−</button><button class="m-btn m-txt" id="m-full-in">+</button></header>
+    <div id="m-full-body" class="m-full-body"></div>
+  </div>
+  <div id="m-toast" hidden></div>
+</div>
+<script type="importmap">{ "imports": { "three": "./vendor/three/three.module.js" } }</script>
+<script type="module" src="js/mobile.js"></script>
+</body>
+</html>
