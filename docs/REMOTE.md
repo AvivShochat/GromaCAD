@@ -58,6 +58,14 @@ never for a web site, so installing it doesn't let anyone pretend to be your ban
 when its addresses change, signed by the same CA, so other computers don't install anything again. Delete the
 `tls` folder to start over (then install the new certificate everywhere). `--http` serves plain HTTP as before.
 
+## Phones
+
+A phone that opens the server address gets a touch viewer after the access code: the document list, then the
+Part Designs and Assemblies in 3D (one finger turns, two fingers pan and pinch, double tap fits), the feature and
+part tree with show/hide, standard views, section view and sheet metal flat patterns. It is view only: nothing is
+changed or saved from the phone. **Desktop** at the top of the document list opens the full window in that tab;
+`/mobile.html` opens the viewer on any device. Install the certificate first (above) so the phone trusts the server.
+
 ## Security
 
 - **Off unless you start it.** A normal start listens on 127.0.0.1 only, exactly as before.

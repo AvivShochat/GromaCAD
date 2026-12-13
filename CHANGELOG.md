@@ -1,6 +1,14 @@
 # Changelog
 
 ## v0.27.1 — 2026-12-12 (unreleased)
+- **Phone viewer for server mode** (view only). A phone that opens a GromaCAD server gets a touch viewer
+  (ui/mobile.html) instead of the desktop window, after the same access code: the document list, then each Part
+  Design or Assembly in 3D. One finger turns the model about the point under it, two fingers pan and pinch to zoom,
+  double tap fits, tap a part to highlight it. Tree sheet with features (failed ones in red with the reason, rolled-back
+  ones dimmed), parts and assembly instances with show/hide, mates; standard views; section view (Top / Front / Right,
+  offset slider, flip); sheet metal flat patterns. Changes made on the computer show up within a few seconds.
+  Nothing is edited or saved from the phone. "Desktop" opens the full window for that browser tab; tablets keep the
+  desktop window.
 - **Sheet metal and foam board in Part Design** (toolbar group next to Hole).
   - **Base flange**: a sketch region becomes a flat sheet, or a chain of sketch lines becomes a bent profile (U
     channels, brackets) with bends at the corners. Thickness (with material presets), inside bend radius, K-factor.

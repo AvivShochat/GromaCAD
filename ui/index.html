@@ -7,6 +7,11 @@
 <link rel="stylesheet" href="css/app.css">
 <link rel="stylesheet" href="css/engine.css">
 <link rel="icon" href="groma.png">
+<script>
+// A phone gets the touch viewer (mobile.html, view only) unless it chose the desktop window in this tab.
+if (matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) <= 600
+    && !sessionStorage.getItem('groma.desktop') && !/[?&]desktop\b/.test(location.search)) location.replace('mobile.html' + location.hash);
+</script>
 </head>
 <body>
 <div id="app">
