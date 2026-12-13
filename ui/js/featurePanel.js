@@ -91,7 +91,7 @@ function renderStudio(st, p) {
         el('span', { class: 'name' }, f.name, f.type === 'variable' ? el('span', { class: 'varval' }, ` = ${f.expr}${(() => { const v = variablesBefore(st.features, i + 1)[f.varName]; return v === undefined || String(+v) === String(f.expr).trim() ? '' : ` (${+(+v).toFixed(4)}${isQ(v) ? ' ' + v.units() : ''})`; })()}`) : null),
         f.suppressedWhen ? el('span', { class: 'cfg-when', title: `Suppressed when ${f.suppressedWhen}` }, 'ƒ') : null,
         (app.featureTimes?.[f.id] ?? 0) >= 0.3 && i < rb ? el('span', { class: 'ftime' + (app.featureTimes[f.id] >= 2 ? ' slow' : ''), title: 'Time this feature takes to rebuild' }, `${app.featureTimes[f.id] < 10 ? app.featureTimes[f.id].toFixed(1) : Math.round(app.featureTimes[f.id])} s`) : null,
-        f.type === 'sketch' || f.type === 'plane' ? eye(f.visible === false, () => commit(() => { tabById(st.id).features[i].visible = f.visible === false; }, { regen: false })) : null);
+        f.type === 'sketch' || f.type === 'plane' || f.type === 'helix' ? eye(f.visible === false, () => commit(() => { tabById(st.id).features[i].visible = f.visible === false; }, { regen: false })) : null);
       row.dataset.index = i;
       row.addEventListener('click', (e) => selectRow(e, { kind: 'feature', id: f.id, key: 'F|' + f.id, label: f.name }));
       row.addEventListener('dblclick', () => editFeature(st, i));
@@ -113,7 +113,7 @@ function renderStudio(st, p) {
     const hidden = !!st.hidden[part.id];
     const key = 'P|' + part.id;
     const row = el('div', { class: 'row' + (app.selection.some((s) => s.key === key) ? ' selected' : '') },
-      ico('part'), el('span', { class: 'name' }, partName(st, part.id, res)),
+      ico(part.surface ? 'fillSurface' : 'part'), el('span', { class: 'name' }, partName(st, part.id, res)),
       eye(hidden, () => commit(() => { tabById(st.id).hidden[part.id] = !hidden; }, { regen: false })));
     row.addEventListener('click', (e) => selectRow(e, { kind: 'part', part: part.id, key, label: partName(st, part.id, res) }));
     row.addEventListener('contextmenu', (e) => { e.preventDefault(); partMenu(e, st, part.id); });

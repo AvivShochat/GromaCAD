@@ -61,7 +61,8 @@ function refreshViewport() {
   const res = displayResult(t.id);
   const d = activeDialog();
   const ents = (f) => (f.sketch ? toEngineEntities(f.sketch) : f.entities || []);
-  const sketches = t.features.filter((f) => f.type === 'sketch').map((f) => ({ id: f.id, name: f.name, entities: ents(f), visible: f.visible !== false }));
+  const sketches = t.features.filter((f) => f.type === 'sketch' || f.type === 'helix').map((f) => ({ id: f.id, name: f.name, entities: f.type === 'helix' ? [] : ents(f), visible: f.visible !== false }));
+  if (d && d.f.type === 'helix' && !sketches.some((x) => x.id === d.f.id)) sketches.push({ id: d.f.id, name: d.f.name, entities: [], visible: true });
   if (d && d.f.type === 'sketch') {
     const s = sketches.find((x) => x.id === d.f.id);
     const entry = { id: d.f.id, name: d.f.name, entities: sketch.active ? [] : ents(d.f), visible: true };

@@ -18,6 +18,12 @@
     "summary": "Sweep a ring along a path to make a pipe or duct."
   },
   {
+    "id": "springs-surfaces",
+    "group": "Modelling",
+    "title": "Springs, threads and surfaces",
+    "summary": "Helix and sweep for coils and threads; surfaces you thicken or knit into solids."
+  },
+  {
     "id": "import-model",
     "group": "Modelling",
     "title": "Import a 3D model",

@@ -6,6 +6,7 @@ import { sketch } from './sketch.js';
 import { vp } from './viewport.js';
 import { api, el, toast } from './util.js';
 import { runTour, tourRunning } from './tour.js';
+import { activeDialog } from './dialogs.js';
 
 export const DEMO_DOC = 'GromaCAD demo';
 
@@ -302,6 +303,57 @@ const library = {
   },
 };
 
+const spring = {
+  id: 'spring', title: 'Make a spring (helix and sweep)', guide: 'springs-surfaces', steps: 10,
+  summary: 'A helix around a circle, then a wire swept along it.',
+  after,
+  async run(t) {
+    await openDemoDoc(t);
+    t.text = 'Setting up a circle for the coil and a small circle for the wire…'; t.renderCard();
+    await agent('create_sketch', { plane: 'Top', name: 'Coil', entities: [{ type: 'circle', cx: 0, cy: 0, r: 12 }] });
+    await agent('create_sketch', { plane: 'Front', name: 'Wire', entities: [{ type: 'circle', cx: 12, cy: 0, r: 1.5 }] });
+    await synced(t, 2);
+    vp.setView('iso', false); vp.fit(false);
+    await t.say('Two sketches: the <b>Coil</b> circle on Top sets the spring\'s size, the small <b>Wire</b> circle on Front sits where the coil starts.', { at: '#viewport', spot: false });
+    await t.say('Click <b>Helix</b> in the toolbar.', { at: tool('tool.helix') });
+    await t.click(tool('tool.helix'));
+    await t.until(dialog, { what: 'the Helix dialog' });
+    const on = vp.project(new vp.target.constructor(-8.49, 8.49, 0));
+    await t.say('Click the Coil circle: the helix goes around it, with its radius.', { at: '#viewport', spot: false, wait: 1500 });
+    await t.hoverView(on);
+    const coil = activeTab().features.find((f) => f.name === 'Coil');
+    const circ = coil?.sketch?.curves?.find((c) => c.type === 'circle');
+    if (coil && circ) activeDialog()?.acceptRef({ kind: 'skcurve', sketch: coil.id, entity: circ.id, key: `l|${coil.id}|${circ.id}`, label: 'Circle of Coil' });
+    await t.until(() => activeDialog()?.f.base, { what: 'the circle to be picked' });
+    await t.say('<b>Pitch</b> is the distance from one coil to the next.', { at: field('Pitch') });
+    await t.type(field('Pitch'), '6');
+    await t.say('<b>Height</b> is the length of the spring.', { at: field('Height') });
+    await t.type(field('Height'), '40');
+    await t.sleep(800);
+    await t.say('Click ✓. The helix is a curve you can sweep along.', { at: okBtn });
+    await t.click(okBtn);
+    await t.until(() => !dialog(), { what: 'the dialog to close' });
+    await t.sleep(800);
+    vp.fit();
+    await t.say('Now click <b>Sweep</b>.', { at: tool('tool.sweep') });
+    await t.click(tool('tool.sweep'));
+    await t.until(dialog, { what: 'the Sweep dialog' });
+    const d = activeDialog();
+    const res = displayResult(activeTab().id);
+    const wire = res?.sketches?.find((x) => activeTab().features.find((f) => f.id === x.id)?.name === 'Wire')?.regions?.[0];
+    const helix = activeTab().features.find((f) => f.type === 'helix');
+    if (wire) d.acceptRef({ kind: 'region', sketch: res.sketches.find((x) => x.regions?.[0] === wire).id, c: wire.c, a: wire.a, key: 'demo-wire', label: 'Wire region' });
+    await t.say('The profile is the Wire circle…', { at: '#dialogHost .fdialog .selbox', wait: 1600 });
+    d.activeField = d.fields.find((f) => f.key === 'path'); d.paintFields();
+    if (helix) d.acceptRef({ kind: 'skcurve', sketch: helix.id, entity: 'helix', key: `l|${helix.id}|helix`, label: helix.name });
+    await t.say('…and the path is the helix.', { at: () => document.querySelectorAll('#dialogHost .fdialog .selbox')[1], wait: 1600 });
+    await t.say('Click ✓ and there is the spring. Edit the Helix later to change its pitch or height and the spring follows.', { at: okBtn });
+    await t.click(okBtn);
+    await t.until(() => (displayResult(activeTab().id)?.parts || []).length, { what: 'the spring', timeout: 30000 });
+    vp.fit();
+  },
+};
+
 // ---- AI demo: the same tool calls an AI agent sends, run on the demo document, so you can see
 // how an agent's work shows up live in the window. Then prompts to try with your own agent.
 const PROMPTS = [
@@ -347,7 +399,7 @@ const aiDemo = {
   },
 };
 
-export const DEMOS = [basics, firstPart, library, checkDesign];
+export const DEMOS = [basics, firstPart, library, checkDesign, spring];
 export { aiDemo };
 
 // AI demo only when an AI app has Groma added on this computer

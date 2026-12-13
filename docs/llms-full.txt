@@ -151,6 +151,8 @@ Extrude sketch regions into a solid (or add/cut/intersect).
 - `end`: (string, one of "blind" | "symmetric" | "through_all")
 - `reverse`: (boolean) Extrude against the sketch normal. Default false, except remove/intersect from a face sketch, which default to cutting into the part.
 - `operation`: (string, one of "new" | "add" | "remove" | "intersect") new = separate part, add = merge into touching parts, remove = cut, intersect = keep overlap. Default new (add when sketching on a part face).
+- `body`: (string, one of "solid" | "surface") surface: make an open surface body (no volume) instead of a solid; operation is ignored. Thicken or knit it later.
+- `curves`: Surface mode only: the sketch's curves to use instead of regions: 'all' or a list of curve ids (open curves are fine).
 - `name`: (string)
 
 ### revolve
@@ -161,6 +163,8 @@ Revolve sketch regions around an axis line given in the same sketch's coordinate
 - `axis`*: (array of array) [[x1,y1],[x2,y2]] two points on the axis, sketch coordinates
 - `angle`: (number) Degrees, default 360
 - `operation`: (string, one of "new" | "add" | "remove" | "intersect") new = separate part, add = merge into touching parts, remove = cut, intersect = keep overlap. Default new (add when sketching on a part face).
+- `body`: (string, one of "solid" | "surface") surface: make an open surface body (no volume) instead of a solid; operation is ignored. Thicken or knit it later.
+- `curves`: Surface mode only: the sketch's curves to use instead of regions: 'all' or a list of curve ids (open curves are fine).
 - `name`: (string)
 
 ### fillet
@@ -288,21 +292,87 @@ Split parts with a plane or planar face.
 - `name`: (string)
 
 ### sweep
-Sweep sketch regions along a path made of another sketch's curves (all of them, in order).
+Sweep sketch regions along a path made of another sketch's curves (all of them, in order), or along a Helix feature (path_sketch = the helix's name) for springs and threads: sketch the profile on a plane through the helix axis, at the helix start (radius away from the axis, at the base).
 
 - `profile_sketch`*: (string)
 - `regions`: 'all' | 'largest' | region index | [x,y] point inside the region (sketch coordinates) | a list of these. A point inside a hole selects the hole.
-- `path_sketch`*: (string)
+- `path_sketch`*: (string) Sketch or Helix name/id
 - `operation`: (string, one of "new" | "add" | "remove" | "intersect") new = separate part, add = merge into touching parts, remove = cut, intersect = keep overlap. Default new (add when sketching on a part face).
 - `keep_orientation`: (boolean)
+- `body`: (string, one of "solid" | "surface") surface: make an open surface body (no volume) instead of a solid; operation is ignored. Thicken or knit it later.
+- `curves`: Surface mode only: the sketch's curves to use instead of regions: 'all' or a list of curve ids (open curves are fine).
 - `name`: (string)
 
 ### loft
-Loft through profiles in order. Each profile is {sketch, region} (region selector as in extrude, default 'largest').
+Loft through profiles in order. Each profile is {sketch, region} (region selector as in extrude, default 'largest'), or in surface mode {sketch, curve: curve id} for an open curve.
 
 - `profiles`*: (array of object)
 - `ruled`: (boolean)
 - `operation`: (string, one of "new" | "add" | "remove" | "intersect") new = separate part, add = merge into touching parts, remove = cut, intersect = keep overlap. Default new (add when sketching on a part face).
+- `body`: (string, one of "solid" | "surface") surface: make an open surface body (no volume) instead of a solid; operation is ignored. Thicken or knit it later.
+- `name`: (string)
+
+### helix
+A helix curve (a sweep path for springs, coils and threads). around: {'sketch':..., 'curve': circle id} (its centre, normal and radius), a plane name (axis = its normal through its origin), {'part':..., 'edge': ...} (circular or straight edge), {'part':..., 'face': ...} (cylindrical face: starts at its end) or 'x'|'y'|'z'. Give two of pitch, height, turns. radius overrides the circle's (required for planes/axes). Then sweep a profile along it (sweep path_sketch = the helix name).
+
+- `around`*: see above
+- `pitch`: (number)
+- `height`: (number)
+- `turns`: (number)
+- `radius`: (number)
+- `left_handed`: (boolean)
+- `start_angle`: (number)
+- `reverse`: (boolean) grow the other way along the axis
+- `name`: (string)
+
+### thicken
+Turn surfaces (or faces of a part) into a solid of the given thickness. side 'one' (default, along the face normal; reverse flips it) or 'both'. A surface body used whole is consumed unless keep_surface.
+
+- `surfaces`*: Surfaces: part ids/names (a surface body, or a solid's whole skin), or {'part':..., 'faces': face selector} for faces of a part, or a list of these.
+- `thickness`*: (number)
+- `side`: (string, one of "one" | "both")
+- `reverse`: (boolean)
+- `operation`: (string, one of "new" | "add" | "remove" | "intersect") new = separate part, add = merge into touching parts, remove = cut, intersect = keep overlap. Default new (add when sketching on a part face).
+- `keep_surface`: (boolean)
+- `name`: (string)
+
+### offset_surface
+A new surface body at a distance from surfaces or faces (along their normals; reverse for the other side).
+
+- `surfaces`*: Surfaces: part ids/names (a surface body, or a solid's whole skin), or {'part':..., 'faces': face selector} for faces of a part, or a list of these.
+- `distance`*: (number)
+- `reverse`: (boolean)
+- `name`: (string)
+
+### fill_surface
+A surface across a closed loop: part edges ({'part':..., 'edges': selector}) and/or sketch curves ({'sketch':..., 'curves': 'all' | [ids]}), as a list. tangent: blend smoothly into the faces next to the picked part edges.
+
+- `boundary`*: (array of object)
+- `tangent`: (boolean)
+- `name`: (string)
+
+### knit
+Join surface bodies along shared edges (gaps up to tolerance mm). If they close up, the result is a solid (unless make_solid false).
+
+- `parts`*: List of parts (ids/names), or 'all'.
+- `tolerance`: (number)
+- `make_solid`: (boolean)
+- `name`: (string)
+
+### delete_face
+Remove faces from a part. heal (default true) closes the gap from the neighbouring faces so the part stays solid (removes holes, fillets, bosses); heal false leaves an open surface body.
+
+- `part`: Part id, part name, index, or 'last'. Default 'last'.
+- `faces`*: Face selector: 'top'|'bottom'|'front'|'back'|'left'|'right' (outermost planar face facing that way) | 'largest' | [x,y,z] nearest face centre | {'index': n} | a list of these.
+- `heal`: (boolean)
+- `name`: (string)
+
+### trim_surface
+Cut surface bodies with a plane, a face or a solid part and keep one side (flip keeps the other side: for a plane, the default keeps the side its normal points to; for a solid, the outside).
+
+- `parts`*: List of parts (ids/names), or 'all'.
+- `tool`*: A plane (as in PLANE), {'part':..., 'face': selector}, or a solid part id/name
+- `flip`: (boolean)
 - `name`: (string)
 
 ### update_feature
@@ -791,6 +861,19 @@ Sweep: profile sketch on one plane (e.g. a circle on "Right"), path sketch on an
 arcs that start at the profile), then sweep profile_sketch / path_sketch.
 
 Loft: two or more sketches on parallel planes (create_plane offsets), then loft profiles in order.
+
+Springs and threads: helix around a sketch circle ({sketch, curve}) or a plane (with radius), two of
+pitch/height/turns; then a profile sketch on a plane through the axis, at the helix start (for a
+helix around Top at radius R: a circle or triangle at x = R on "Front"), and sweep with
+path_sketch = the helix name. A thread: helix on the rod's cylindrical face ({part, face}), a
+triangle profile, sweep with operation "add" (or "remove" for a nut).
+
+Surfaces: extrude / revolve / sweep / loft take body "surface" (with curves: 'all' or curve ids for
+open curves) and make a surface body (no volume; volume_mm3 is 0). Booleans refuse surfaces. Turn
+them into solids with thicken (thickness, side one/both, operation) or knit (joins surfaces; closed
+ones become a solid). Also: offset_surface, fill_surface (closed loop of edges/curves, tangent
+option), trim_surface (keep one side of a plane, face or solid), delete_face (heal: true removes a
+hole/fillet/boss and keeps the part solid; false leaves an open surface).
 
 Importing a 3D model: import_model with `path` (a file on the computer running Groma), `url`, or
 `data_base64` plus `filename`. STEP/IGES/BREP keep exact faces and edges, so sketches, fillets,

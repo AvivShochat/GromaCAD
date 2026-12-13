@@ -4,6 +4,7 @@ import { app } from './state.js';
 
 export const THEME = {
   part: 0xd3d9df,
+  surface: 0xe8c98a,     // surface bodies (no volume): a warm tint so they read apart from solids
   edge: 0x2e3338,
   hover: 0x9cc2ff,
   select: 0x3d7fff,
@@ -322,7 +323,7 @@ class Viewport {
     setPartNormals(all, p);
     const nrmAttr = all.getAttribute('normal');
     const idxArr = p.idx.length > 65535 * 3 || p.verts.length / 3 > 65535 ? Uint32Array : Uint16Array;
-    const baseColor = color != null ? new THREE.Color(color) : new THREE.Color(THEME.part);
+    const baseColor = color != null ? new THREE.Color(color) : new THREE.Color(p.surface ? THEME.surface : THEME.part);
     for (const [start, count, fi] of p.groups) {
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', posAttr);
@@ -496,6 +497,14 @@ class Viewport {
       g.add(m);
     });
     g.add(this.entityLines(sk.frame, feat.entities, feat.editing ? THEME.sketch : THEME.sketchDone, sk.id, feat.name));
+    for (const c of sk.curves || []) {      // 3D curves (a helix), already in world space
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(c.p), 3));
+      const l = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: THEME.sketchDone, depthTest: false, transparent: true }));
+      l.renderOrder = 5;
+      l.userData = { kind: 'skcurve', sketch: sk.id, entity: c.entity, key: `l|${sk.id}|${c.entity}`, baseColor: THEME.sketchDone, label: feat.name };
+      g.add(l);
+    }
     return g;
   }
 

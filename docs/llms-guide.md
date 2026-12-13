@@ -140,6 +140,19 @@ arcs that start at the profile), then sweep profile_sketch / path_sketch.
 
 Loft: two or more sketches on parallel planes (create_plane offsets), then loft profiles in order.
 
+Springs and threads: helix around a sketch circle ({sketch, curve}) or a plane (with radius), two of
+pitch/height/turns; then a profile sketch on a plane through the axis, at the helix start (for a
+helix around Top at radius R: a circle or triangle at x = R on "Front"), and sweep with
+path_sketch = the helix name. A thread: helix on the rod's cylindrical face ({part, face}), a
+triangle profile, sweep with operation "add" (or "remove" for a nut).
+
+Surfaces: extrude / revolve / sweep / loft take body "surface" (with curves: 'all' or curve ids for
+open curves) and make a surface body (no volume; volume_mm3 is 0). Booleans refuse surfaces. Turn
+them into solids with thicken (thickness, side one/both, operation) or knit (joins surfaces; closed
+ones become a solid). Also: offset_surface, fill_surface (closed loop of edges/curves, tangent
+option), trim_surface (keep one side of a plane, face or solid), delete_face (heal: true removes a
+hole/fillet/boss and keeps the part solid; false leaves an open surface).
+
 Importing a 3D model: import_model with `path` (a file on the computer running Groma), `url`, or
 `data_base64` plus `filename`. STEP/IGES/BREP keep exact faces and edges, so sketches, fillets,
 shells and cuts work on them; STL/OBJ/3MF/PLY become solids made of triangles (up to

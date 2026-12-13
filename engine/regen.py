@@ -172,7 +172,7 @@ def offset_thicken(shape, t):
     for fc in shape.Faces:
         r = fc.makeOffsetShape(t, 1e-6, False, False, 0, 0, True)
         if not r.Solids:
-            raise FeatureError("Thicken failed on a face of the surface")
+            raise FeatureError("Thicken failed on a face of the surface (a surface that closes to a point, such as a revolve touching its axis, cannot be thickened there)")
         sols.extend(r.Solids)
     return sols[0] if len(sols) == 1 else sols[0].fuse(sols[1:]).removeSplitter()
 
@@ -2138,6 +2138,9 @@ class Studio:
                     out.append((sh.Shells[0] if len(sh.Shells) == 1 else Part.makeCompound(sh.Shells), pid))
                 else:
                     out.append((sh, pid))
+            elif k == "face" and is_surface(self.parts.get(r.get("part"))):
+                if not any(pid == r.get("part") for _, pid in out):     # a face of a surface body: the whole body
+                    out.append((self.parts[r["part"]], r["part"]))
             elif k == "face":
                 fc = self.resolve_face(r)
                 lst = faces.setdefault(r.get("part"), [])

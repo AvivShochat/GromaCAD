@@ -1,6 +1,21 @@
 # Changelog
 
 ## v0.27.1 — 2026-12-12 (unreleased)
+- **Helix, Thicken and surface modelling in Part Design.**
+  - **Helix** (toolbar): a coil curve around a sketch circle, a cylindrical face, a straight or round edge, or a plane;
+    sized by pitch and height, turns and height, or pitch and turns; left-handed, start angle, set radius. Sweep a
+    profile along it for springs and threads (helical paths sweep with a frame that follows them exactly).
+  - **Surface** tab on Extrude, Revolve, Sweep and Loft: makes a surface body (no volume, drawn in a warm colour)
+    and also takes open sketch curves and part edges; surface extrudes take an optional direction.
+  - **Thicken**: surfaces or faces of a part into a solid, one side or both, as a new part or add / remove / intersect.
+  - **Offset surface**, **Fill** (a surface across a closed loop, optionally tangent to the neighbouring faces),
+    **Knit** (joins surfaces; a closed set becomes a solid), **Trim surface** (keep one side of a plane, face or solid)
+    and **Delete face** (heal the gap so the part stays solid, or leave it open as a surface).
+  - Solid features never merge into surface bodies, booleans refuse them with a hint, patterns, mirror and transform
+    copy them, and Check design lists them as information instead of a warning.
+  - AI agents: new tools helix, thicken, offset_surface, fill_surface, knit, delete_face, trim_surface; extrude,
+    revolve, sweep and loft take `body: "surface"` (and `curves`); sweep takes a helix as its path.
+  - Guide: Help › Springs, threads and surfaces. Engine test: tests/surface_features_engine.py (run with freecadcmd).
 - **Server mode: use GromaCAD from another computer.** Start GromaCAD as a server (`gromacad --server`, **GromaCAD
   Server** in the Linux app menu or Windows Start menu, `scripts\server.bat`, or `engine/server.py --remote`) and
   any browser on the same network opens it at the address it prints, while the engine and documents stay on that

@@ -427,26 +427,39 @@ export class FeatureDialog {
 
 // ------------------------------------------------------------------ feature specs
 const planarFace = (r) => r.kind !== 'face' || r.planar !== false;
+const isSurf = (d) => d.f.body === 'surface';
+// Solid / Surface tabs (and the boolean row for solids). A surface feature makes a new surface body.
+function bodyTabs(d) {
+  d.seg('body', [['solid', 'Solid'], ['surface', 'Surface'], ['thin', 'Thin']], { disabled: ['thin'], cls: 'tabs' });
+  if (!isSurf(d)) d.seg('op', [['new', 'New'], ['add', 'Add'], ['remove', 'Remove'], ['intersect', 'Intersect']]);
+}
+const CURVES = ['skline', 'skcurve', 'edge'];
 
 FEATURES.extrude = {
   label: 'Extrude', icon: icons.extrude,
   defaults: () => ({ op: 'new', endType: 'blind', depth: 25, flip: false, regions: [], mergeAll: true, targets: [] }),
   build(d) {
-    d.seg('body', [['solid', 'Solid'], ['surface', 'Surface'], ['thin', 'Thin']], { disabled: ['surface', 'thin'], cls: 'tabs' });
-    d.seg('op', [['new', 'New'], ['add', 'Add'], ['remove', 'Remove'], ['intersect', 'Intersect']]);
-    d.selField('Faces and sketch regions to extrude', 'regions', ['region', 'face'], { filter: planarFace });
-    d.select('End type', 'endType', [['blind', 'Blind'], ['symmetric', 'Symmetric'], ['throughAll', 'Through all']]);
+    bodyTabs(d);
+    if (isSurf(d)) {
+      d.selField('Curves, edges or regions to extrude', 'regions', ['region', 'face', ...CURVES], { filter: planarFace, placeholder: 'Select sketch curves, edges or regions…' });
+      d.selField('Direction (optional)', 'direction', ['edge', 'face', 'plane'], { single: true, placeholder: 'Sketch normal' });
+      d.select('End type', 'endType', [['blind', 'Blind'], ['symmetric', 'Symmetric']]);
+    } else {
+      d.selField('Faces and sketch regions to extrude', 'regions', ['region', 'face'], { filter: planarFace });
+      d.select('End type', 'endType', [['blind', 'Blind'], ['symmetric', 'Symmetric'], ['throughAll', 'Through all']]);
+    }
+    if (isSurf(d) && d.f.endType === 'throughAll') d.f.endType = 'blind';
     if (d.f.endType !== 'throughAll') d.number('Depth', 'depth', { flipKey: 'flip' });
     else d.body.append(el('div', { class: 'field' }, el('label', {}, 'Direction'),
       el('button', { class: 'flip' + (d.f.flip ? ' on' : ''), html: icons.flip, onclick: () => d.set('flip', !d.f.flip, { rebuild: true }) })));
-    if (d.f.op !== 'new') {
+    if (d.f.op !== 'new' && !isSurf(d)) {
       d.checkbox('Merge with all', 'mergeAll');
       if (!d.f.mergeAll) d.selField('Merge scope', 'targets', ['face', 'edge'], { placeholder: 'Select parts…' });
     }
   },
   onChange(d, key, ref) {
     // extruding a face or a sketch on a face defaults to Add
-    if (key === 'regions' && !d.touched.has('op') && ref) {
+    if (key === 'regions' && !d.touched.has('op') && ref && !isSurf(d)) {
       const onFace = ref.kind === 'face' || d.studio.features.find((f) => f.id === ref.sketch)?.plane?.kind === 'face';
       if (onFace && d.f.op === 'new') { d.f.op = 'add'; d.rebuild(); }
     }
@@ -454,7 +467,7 @@ FEATURES.extrude = {
   beforeOk(d) { d.f.targets = (d.f.targets || []).map((r) => r.part || r); },
   manipulators(d, res) {
     const ref = (d.f.regions || [])[0];
-    if (!ref || d.f.endType === 'throughAll') return [];
+    if (!ref || d.f.endType === 'throughAll' || !['region', 'face'].includes(ref.kind)) return [];
     let c = ref.c, n = ref.n;
     if (ref.kind === 'region') {
       const sk = res.sketches?.find((s) => s.id === ref.sketch);
@@ -487,13 +500,13 @@ FEATURES.revolve = {
   label: 'Revolve', icon: icons.revolve,
   defaults: () => ({ op: 'new', revType: 'full', angle: 360, flip: false, regions: [], axis: null, mergeAll: true }),
   build(d) {
-    d.seg('body', [['solid', 'Solid'], ['surface', 'Surface'], ['thin', 'Thin']], { disabled: ['surface', 'thin'], cls: 'tabs' });
-    d.seg('op', [['new', 'New'], ['add', 'Add'], ['remove', 'Remove'], ['intersect', 'Intersect']]);
-    d.selField('Faces and sketch regions to revolve', 'regions', ['region']);
+    bodyTabs(d);
+    if (isSurf(d)) d.selField('Sketch curves or regions to revolve', 'regions', ['region', ...CURVES], { placeholder: 'Select sketch curves or regions…' });
+    else d.selField('Faces and sketch regions to revolve', 'regions', ['region']);
     d.selField('Revolve axis', 'axis', ['skline'], { single: true, placeholder: 'Select a sketch line…' });
     d.select('Revolve type', 'revType', [['full', 'Full'], ['one', 'One direction']]);
     if (d.f.revType === 'one') d.number('Angle', 'angle', { flipKey: 'flip', unit: 'deg' });
-    if (d.f.op !== 'new') d.checkbox('Merge with all', 'mergeAll');
+    if (d.f.op !== 'new' && !isSurf(d)) d.checkbox('Merge with all', 'mergeAll');
   },
   manipulators(d, res) {
     const ax = d.f.axis, reg = (d.f.regions || [])[0];
@@ -994,12 +1007,12 @@ FEATURES.sweep = {
   label: 'Sweep', icon: icons.sweep,
   defaults: () => ({ op: 'new', regions: [], path: [], profileControl: 'frenet', mergeAll: true }),
   build(d) {
-    d.seg('body', [['solid', 'Solid'], ['surface', 'Surface'], ['thin', 'Thin']], { disabled: ['surface', 'thin'], cls: 'tabs' });
-    d.seg('op', [['new', 'New'], ['add', 'Add'], ['remove', 'Remove'], ['intersect', 'Intersect']]);
-    d.selField('Faces and sketch regions to sweep', 'regions', ['region', 'face'], { filter: planarFace });
-    d.selField('Sweep path', 'path', ['skline', 'skcurve', 'edge'], { placeholder: 'Select sketch curves or edges…' });
+    bodyTabs(d);
+    if (isSurf(d)) d.selField('Profile curves or regions to sweep', 'regions', ['region', 'face', ...CURVES], { filter: planarFace, placeholder: 'Select sketch curves or regions…' });
+    else d.selField('Faces and sketch regions to sweep', 'regions', ['region', 'face'], { filter: planarFace });
+    d.selField('Sweep path', 'path', ['skline', 'skcurve', 'edge'], { placeholder: 'Select sketch curves, edges or a helix…' });
     d.select('Profile control', 'profileControl', [['frenet', 'Follow path (Frenet)'], ['fixed', 'Keep orientation']]);
-    if (d.f.op !== 'new') d.checkbox('Merge with all', 'mergeAll');
+    if (d.f.op !== 'new' && !isSurf(d)) d.checkbox('Merge with all', 'mergeAll');
   },
 };
 
@@ -1007,12 +1020,104 @@ FEATURES.loft = {
   label: 'Loft', icon: icons.loft,
   defaults: () => ({ op: 'new', profiles: [], ruled: false, closed: false, mergeAll: true }),
   build(d) {
-    d.seg('body', [['solid', 'Solid'], ['surface', 'Surface'], ['thin', 'Thin']], { disabled: ['surface', 'thin'], cls: 'tabs' });
-    d.seg('op', [['new', 'New'], ['add', 'Add'], ['remove', 'Remove'], ['intersect', 'Intersect']]);
-    d.selField('Profiles (in order)', 'profiles', ['region', 'face'], { filter: planarFace, placeholder: 'Select at least two profiles…' });
+    bodyTabs(d);
+    d.selField('Profiles (in order)', 'profiles', isSurf(d) ? ['region', 'face', 'skline', 'skcurve'] : ['region', 'face'], { filter: planarFace, placeholder: 'Select at least two profiles…' });
     d.checkbox('Ruled (straight sections)', 'ruled');
     d.checkbox('Close loft back to the first profile', 'closed');
-    if (d.f.op !== 'new') d.checkbox('Merge with all', 'mergeAll');
+    if (d.f.op !== 'new' && !isSurf(d)) d.checkbox('Merge with all', 'mergeAll');
+  },
+};
+
+// ---------------------------------------------------------------- helix and surface features
+const surfField = (d, label = 'Surfaces or faces') =>
+  d.selField(label, 'surfaces', ['face', 'part'], { placeholder: 'Select a surface, or faces of a part…' });
+
+FEATURES.helix = {
+  label: 'Helix', icon: icons.helix,
+  defaults: () => ({ base: null, mode: 'pitchHeight', pitch: 5, height: 30, turns: 6, radius: 10, setRadius: false, leftHanded: false, flip: false, startAngle: 0 }),
+  build(d) {
+    d.selField('Around', 'base', ['skcurve', 'skline', 'edge', 'face', 'plane'], { single: true, placeholder: 'Select a circle, cylinder, axis edge or plane…' });
+    d.select('Size by', 'mode', [['pitchHeight', 'Pitch and height'], ['turnsHeight', 'Turns and height'], ['pitchTurns', 'Pitch and turns']]);
+    if (d.f.mode !== 'turnsHeight') d.number('Pitch', 'pitch');
+    if (d.f.mode !== 'pitchTurns') d.number('Height', 'height', { flipKey: 'flip' });
+    if (d.f.mode !== 'pitchHeight') d.number('Turns', 'turns', { unit: '' });
+    const b = d.f.base;
+    const hasR = b && (b.kind === 'face' ? b.planar === false : b.kind === 'skcurve' || b.kind === 'edge');
+    if (hasR) d.checkbox('Set the radius (instead of the picked circle\'s)', 'setRadius');
+    if (!hasR || d.f.setRadius) d.number('Radius', 'radius');
+    d.number('Start angle', 'startAngle', { unit: 'deg' });
+    d.checkbox('Left-handed', 'leftHanded');
+    d.note('Sweep a profile along the helix for a spring or thread: sketch it on a plane through the axis, at the helix start.');
+  },
+};
+
+FEATURES.thicken = {
+  label: 'Thicken', icon: icons.thicken,
+  defaults: () => ({ surfaces: [], thickness: 2, side: 'one', flip: false, op: 'new', keepSurface: false, mergeAll: true }),
+  build(d) {
+    d.seg('op', [['new', 'New'], ['add', 'Add'], ['remove', 'Remove'], ['intersect', 'Intersect']]);
+    surfField(d, 'Surfaces or faces to thicken');
+    d.seg('side', [['one', 'One side'], ['both', 'Both sides']]);
+    d.number('Thickness', 'thickness', d.f.side === 'one' ? { flipKey: 'flip' } : {});
+    d.checkbox('Keep the surface', 'keepSurface');
+  },
+  manipulators(d) {
+    const f = (d.f.surfaces || []).find((r) => r.kind === 'face');
+    if (!f?.c || !f?.n || d.f.side !== 'one') return [];
+    return [linearManip(d, 'thickness', f.c, f.n, { flipKey: 'flip' })];
+  },
+};
+
+FEATURES.offsetSurface = {
+  label: 'Offset surface', icon: icons.offsetSurface,
+  defaults: () => ({ surfaces: [], distance: 5, flip: false }),
+  build(d) {
+    surfField(d, 'Surfaces or faces to offset');
+    d.number('Distance', 'distance', { flipKey: 'flip' });
+  },
+  manipulators(d) {
+    const f = (d.f.surfaces || []).find((r) => r.kind === 'face');
+    return f?.c && f?.n ? [linearManip(d, 'distance', f.c, f.n, { flipKey: 'flip', min: 0 })] : [];
+  },
+};
+
+FEATURES.fillSurface = {
+  label: 'Fill', icon: icons.fillSurface,
+  defaults: () => ({ edges: [], tangent: false }),
+  build(d) {
+    d.selField('Boundary (a closed loop)', 'edges', ['edge', 'skline', 'skcurve'], { placeholder: 'Select edges or sketch curves…' });
+    d.checkbox('Tangent to the faces next to picked edges', 'tangent');
+  },
+};
+
+FEATURES.knit = {
+  label: 'Knit', icon: icons.knit,
+  defaults: () => ({ parts: [], tolerance: 0.01, makeSolid: true }),
+  build(d) {
+    d.selField('Surfaces to join', 'parts', ['part', 'face', 'edge'], { asPart: true, placeholder: 'Select surfaces…' });
+    d.number('Gap tolerance', 'tolerance');
+    d.checkbox('Make a solid when they close up', 'makeSolid');
+  },
+};
+
+FEATURES.deleteFace = {
+  label: 'Delete face', icon: icons.deleteFace,
+  defaults: () => ({ faces: [], heal: true }),
+  build(d) {
+    d.selField('Faces to delete', 'faces', ['face']);
+    d.checkbox('Heal (close the gap so the part stays solid)', 'heal');
+    if (!d.f.heal) d.note('Without healing, the part becomes an open surface.');
+  },
+};
+
+FEATURES.trimSurface = {
+  label: 'Trim surface', icon: icons.trimSurface,
+  defaults: () => ({ parts: [], tool: null, flip: false }),
+  build(d) {
+    d.selField('Surfaces to trim', 'parts', ['part', 'face', 'edge'], { asPart: true, placeholder: 'Select surfaces…' });
+    d.selField('Trim with', 'tool', ['plane', 'face', 'part'], { single: true, placeholder: 'Select a plane, face or solid…' });
+    d.body.append(el('div', { class: 'field' }, el('label', {}, 'Keep the other side'),
+      el('button', { class: 'flip' + (d.f.flip ? ' on' : ''), html: icons.flip, onclick: () => d.set('flip', !d.f.flip, { rebuild: true }) })));
   },
 };
 

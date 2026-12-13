@@ -1159,17 +1159,42 @@ def t_upsketch(host, a):
 
 
 REGIONS = {"description": "'all' | 'largest' | region index | [x,y] point inside the region (sketch coordinates) | a list of these. A point inside a hole selects the hole."}
+BODY = {"type": "string", "enum": ["solid", "surface"],
+        "description": "surface: make an open surface body (no volume) instead of a solid; operation is ignored. Thicken or knit it later."}
+CURVES = {"description": "Surface mode only: the sketch's curves to use instead of regions: 'all' or a list of curve ids (open curves are fine)."}
+
+
+def curve_refs(sk, sel):
+    """Sketch curve refs (as the app makes them) for a sketch feature, or a Helix feature's curve."""
+    if sk.get("type") == "helix":
+        return [{"kind": "skcurve", "sketch": sk["id"], "entity": "helix", "key": "l|%s|helix" % sk["id"], "label": sk["name"]}]
+    curves = [c for c in sk["sketch"]["curves"] if not c.get("construction")]
+    if sel not in (None, "all"):
+        ids = sel if isinstance(sel, list) else [sel]
+        curves = [c for c in curves if c["id"] in ids]
+        if len(curves) != len(ids):
+            raise AgentError("Unknown curve id in %r (see get_feature on the sketch)" % (sel,))
+    if not curves:
+        raise AgentError("No curves selected")
+    return [{"kind": "skline" if c["type"] == "line" else "skcurve", "sketch": sk["id"], "entity": c["id"],
+             "key": "l|%s|%s" % (sk["id"], c["id"]), "label": "Curve of " + sk["name"]} for c in curves]
+
+
+def _surface_inputs(s, sk, a):
+    return curve_refs(sk, a["curves"]) if a.get("curves") is not None else s.region_refs(sk, a.get("regions", "all"))
 
 
 @tool("extrude", "Extrude sketch regions into a solid (or add/cut/intersect).",
       {"sketch": {"type": "string", "description": "Sketch name or id"}, "regions": REGIONS,
        "depth": {"type": "number", "description": "mm"}, "end": {"type": "string", "enum": ["blind", "symmetric", "through_all"]},
-       "reverse": {"type": "boolean", "description": "Extrude against the sketch normal. Default false, except remove/intersect from a face sketch, which default to cutting into the part."}, "operation": OP, "name": {"type": "string"}},
+       "reverse": {"type": "boolean", "description": "Extrude against the sketch normal. Default false, except remove/intersect from a face sketch, which default to cutting into the part."}, "operation": OP,
+       "body": BODY, "curves": CURVES, "name": {"type": "string"}},
       ["sketch"])
 def t_extrude(host, a):
     s = Session(host, a)
     sk = s.find_feature(a["sketch"])
-    regs = s.region_refs(sk, a.get("regions", "all"))
+    surf = a.get("body") == "surface"
+    regs = _surface_inputs(s, sk, a) if surf else s.region_refs(sk, a.get("regions", "all"))
     end = {"through_all": "throughAll", "symmetric": "symmetric"}.get(a.get("end", "blind"), "blind")
     on_face = isinstance(sk.get("plane"), dict) and sk["plane"].get("kind") == "face"
     op = a.get("operation") or ("add" if on_face else "new")
@@ -1180,20 +1205,24 @@ def t_extrude(host, a):
     f = {"id": uid("F"), "type": "extrude", "name": a.get("name") or next_name(s.studio, "Extrude"), "op": op,
          "endType": end, "depth": float(a.get("depth") or 25), "flip": bool(reverse), "regions": regs,
          "mergeAll": True, "targets": []}
+    if surf:
+        if end == "throughAll":
+            raise AgentError("A surface extrude needs a depth")
+        f["body"] = "surface"
     return s.add_feature(f)
 
 
 @tool("revolve", "Revolve sketch regions around an axis line given in the same sketch's coordinates.",
       {"sketch": {"type": "string"}, "regions": REGIONS,
        "axis": {"type": "array", "items": {"type": "array"}, "description": "[[x1,y1],[x2,y2]] two points on the axis, sketch coordinates"},
-       "angle": {"type": "number", "description": "Degrees, default 360"}, "operation": OP, "name": {"type": "string"}},
+       "angle": {"type": "number", "description": "Degrees, default 360"}, "operation": OP, "body": BODY, "curves": CURVES, "name": {"type": "string"}},
       ["sketch", "axis"])
 def t_revolve(host, a):
     s = Session(host, a)
     sk = s.find_feature(a["sketch"])
     (x1, y1), (x2, y2) = [[float(v) for v in p] for p in a["axis"]]
     ang = float(a.get("angle", 360))
-    regions = s.region_refs(sk, a.get("regions", "all"))
+    regions = None if a.get("body") == "surface" and a.get("curves") is not None else s.region_refs(sk, a.get("regions", "all"))
     # the axis is a real sketch line, as in the app: reuse a line on it, else add a construction line
     pts = sk["sketch"]["points"]
     P = lambda i: (pts[i]["x"], pts[i]["y"])
@@ -1215,7 +1244,8 @@ def t_revolve(host, a):
     pa, pb = sk["sketch"]["points"][line["p1"]], sk["sketch"]["points"][line["p2"]]
     f = {"id": uid("F"), "type": "revolve", "name": a.get("name") or next_name(s.studio, "Revolve"), "op": a.get("operation", "new"),
          "revType": "full" if abs(abs(ang) - 360) < 1e-9 else "one", "angle": abs(ang), "flip": ang < 0,
-         "regions": regions, "mergeAll": True,
+         "regions": regions if regions is not None else [r for r in curve_refs(sk, a["curves"]) if r["entity"] != line["id"]],
+         "mergeAll": True, **({"body": "surface"} if a.get("body") == "surface" else {}),
          "axis": {"kind": "skline", "sketch": sk["id"], "entity": line["id"], "a": [pa["x"], pa["y"]], "b": [pb["x"], pb["y"]],
                   "key": "l|%s|%s" % (sk["id"], line["id"]), "label": "Line of " + sk["name"]}}
     return s.add_feature(f)
@@ -1479,32 +1509,155 @@ def t_split(host, a):
     return s.add_feature(f)
 
 
-@tool("sweep", "Sweep sketch regions along a path made of another sketch's curves (all of them, in order).",
-      {"profile_sketch": {"type": "string"}, "regions": REGIONS, "path_sketch": {"type": "string"},
-       "operation": OP, "keep_orientation": {"type": "boolean"}, "name": {"type": "string"}}, ["profile_sketch", "path_sketch"])
+@tool("sweep", "Sweep sketch regions along a path made of another sketch's curves (all of them, in order), or along a Helix "
+      "feature (path_sketch = the helix's name) for springs and threads: sketch the profile on a plane through the helix axis, "
+      "at the helix start (radius away from the axis, at the base).",
+      {"profile_sketch": {"type": "string"}, "regions": REGIONS, "path_sketch": {"type": "string", "description": "Sketch or Helix name/id"},
+       "operation": OP, "keep_orientation": {"type": "boolean"}, "body": BODY, "curves": CURVES, "name": {"type": "string"}}, ["profile_sketch", "path_sketch"])
 def t_sweep(host, a):
     s = Session(host, a)
     prof = s.find_feature(a["profile_sketch"])
     path = s.find_feature(a["path_sketch"])
-    refs = [{"kind": "skline" if c["type"] == "line" else "skcurve", "sketch": path["id"], "entity": c["id"],
-             "key": "l|%s|%s" % (path["id"], c["id"]), "label": "Curve of " + path["name"]}
-            for c in path["sketch"]["curves"] if not c.get("construction")]
+    refs = curve_refs(path, "all")
+    surf = a.get("body") == "surface"
     f = {"id": uid("F"), "type": "sweep", "name": a.get("name") or next_name(s.studio, "Sweep"), "op": a.get("operation", "new"),
-         "regions": s.region_refs(prof, a.get("regions", "all")), "path": refs,
+         "regions": _surface_inputs(s, prof, a) if surf else s.region_refs(prof, a.get("regions", "all")), "path": refs,
          "profileControl": "fixed" if a.get("keep_orientation") else "frenet", "mergeAll": True}
+    if surf:
+        f["body"] = "surface"
     return s.add_feature(f)
 
 
-@tool("loft", "Loft through profiles in order. Each profile is {sketch, region} (region selector as in extrude, default 'largest').",
-      {"profiles": {"type": "array", "items": {"type": "object"}}, "ruled": {"type": "boolean"}, "operation": OP, "name": {"type": "string"}}, ["profiles"])
+@tool("loft", "Loft through profiles in order. Each profile is {sketch, region} (region selector as in extrude, default 'largest'), "
+      "or in surface mode {sketch, curve: curve id} for an open curve.",
+      {"profiles": {"type": "array", "items": {"type": "object"}}, "ruled": {"type": "boolean"}, "operation": OP, "body": BODY,
+       "name": {"type": "string"}}, ["profiles"])
 def t_loft(host, a):
     s = Session(host, a)
     refs = []
     for p in a["profiles"]:
         sk = s.find_feature(p["sketch"])
-        refs += s.region_refs(sk, p.get("region", "largest"))[:1]
+        refs += curve_refs(sk, [p["curve"]]) if p.get("curve") else s.region_refs(sk, p.get("region", "largest"))[:1]
     f = {"id": uid("F"), "type": "loft", "name": a.get("name") or next_name(s.studio, "Loft"), "op": a.get("operation", "new"),
          "profiles": refs, "ruled": bool(a.get("ruled")), "closed": False, "mergeAll": True}
+    if a.get("body") == "surface":
+        f["body"] = "surface"
+    return s.add_feature(f)
+
+
+SURFACES = {"description": "Surfaces: part ids/names (a surface body, or a solid's whole skin), or {'part':..., 'faces': face selector} for faces of a part, or a list of these."}
+
+
+def _surface_refs(s, spec):
+    out = []
+    for it in spec if isinstance(spec, list) else [spec]:
+        if isinstance(it, dict) and "faces" in it:
+            out += s.face_refs(it.get("part"), it["faces"])
+        else:
+            out.append(s.part_ref(it))
+    return out
+
+
+@tool("helix", "A helix curve (a sweep path for springs, coils and threads). around: {'sketch':..., 'curve': circle id} (its centre, "
+      "normal and radius), a plane name (axis = its normal through its origin), {'part':..., 'edge': ...} (circular or straight edge), "
+      "{'part':..., 'face': ...} (cylindrical face: starts at its end) or 'x'|'y'|'z'. Give two of pitch, height, turns. radius "
+      "overrides the circle's (required for planes/axes). Then sweep a profile along it (sweep path_sketch = the helix name).",
+      {"around": {"description": "see above"}, "pitch": {"type": "number"}, "height": {"type": "number"}, "turns": {"type": "number"},
+       "radius": {"type": "number"}, "left_handed": {"type": "boolean"}, "start_angle": {"type": "number"},
+       "reverse": {"type": "boolean", "description": "grow the other way along the axis"}, "name": {"type": "string"}}, ["around"])
+def t_helix(host, a):
+    s = Session(host, a)
+    sp = a["around"]
+    if isinstance(sp, dict) and "curve" in sp:
+        base = curve_refs(s.find_feature(sp["sketch"]), [sp["curve"]])[0]
+    elif isinstance(sp, str) and sp.lower() in AXES:
+        base = s.direction_ref(sp)
+    elif isinstance(sp, dict) and ("edge" in sp or ("face" in sp and "plane" not in sp)):
+        base = s.direction_ref(sp)
+    else:
+        base = s.plane_ref(sp)[1]
+    given = [k for k in ("pitch", "height", "turns") if a.get(k) is not None]
+    if len(given) != 2:
+        raise AgentError("Give exactly two of pitch, height and turns")
+    mode = {"pitch,height": "pitchHeight", "height,turns": "turnsHeight", "pitch,turns": "pitchTurns"}[",".join(given)]
+    f = {"id": uid("F"), "type": "helix", "name": a.get("name") or next_name(s.studio, "Helix"), "base": base, "mode": mode,
+         "pitch": float(a.get("pitch") or 5), "height": float(a.get("height") or 20), "turns": float(a.get("turns") or 4),
+         "radius": float(a.get("radius") or 10), "setRadius": a.get("radius") is not None,
+         "leftHanded": bool(a.get("left_handed")), "flip": bool(a.get("reverse")), "startAngle": float(a.get("start_angle") or 0)}
+    return s.add_feature(f)
+
+
+@tool("thicken", "Turn surfaces (or faces of a part) into a solid of the given thickness. side 'one' (default, along the face "
+      "normal; reverse flips it) or 'both'. A surface body used whole is consumed unless keep_surface.",
+      {"surfaces": SURFACES, "thickness": {"type": "number"}, "side": {"type": "string", "enum": ["one", "both"]}, "reverse": {"type": "boolean"},
+       "operation": OP, "keep_surface": {"type": "boolean"}, "name": {"type": "string"}}, ["surfaces", "thickness"])
+def t_thicken(host, a):
+    s = Session(host, a)
+    f = {"id": uid("F"), "type": "thicken", "name": a.get("name") or next_name(s.studio, "Thicken"), "surfaces": _surface_refs(s, a["surfaces"]),
+         "thickness": float(a["thickness"]), "side": a.get("side") or "one", "flip": bool(a.get("reverse")),
+         "op": a.get("operation", "new"), "keepSurface": bool(a.get("keep_surface")), "mergeAll": True}
+    return s.add_feature(f)
+
+
+@tool("offset_surface", "A new surface body at a distance from surfaces or faces (along their normals; reverse for the other side).",
+      {"surfaces": SURFACES, "distance": {"type": "number"}, "reverse": {"type": "boolean"}, "name": {"type": "string"}}, ["surfaces", "distance"])
+def t_offset_surface(host, a):
+    s = Session(host, a)
+    f = {"id": uid("F"), "type": "offsetSurface", "name": a.get("name") or next_name(s.studio, "Offset surface"),
+         "surfaces": _surface_refs(s, a["surfaces"]), "distance": float(a["distance"]), "flip": bool(a.get("reverse"))}
+    return s.add_feature(f)
+
+
+@tool("fill_surface", "A surface across a closed loop: part edges ({'part':..., 'edges': selector}) and/or sketch curves "
+      "({'sketch':..., 'curves': 'all' | [ids]}), as a list. tangent: blend smoothly into the faces next to the picked part edges.",
+      {"boundary": {"type": "array", "items": {"type": "object"}}, "tangent": {"type": "boolean"}, "name": {"type": "string"}}, ["boundary"])
+def t_fill_surface(host, a):
+    s = Session(host, a)
+    refs = []
+    for b in a["boundary"]:
+        if "sketch" in b:
+            refs += curve_refs(s.find_feature(b["sketch"]), b.get("curves", "all"))
+        else:
+            refs += s.edge_refs(b.get("part"), b.get("edges", b.get("edge")))
+    f = {"id": uid("F"), "type": "fillSurface", "name": a.get("name") or next_name(s.studio, "Fill"), "edges": refs, "tangent": bool(a.get("tangent"))}
+    return s.add_feature(f)
+
+
+@tool("knit", "Join surface bodies along shared edges (gaps up to tolerance mm). If they close up, the result is a solid (unless make_solid false).",
+      {"parts": PARTS, "tolerance": {"type": "number"}, "make_solid": {"type": "boolean"}, "name": {"type": "string"}}, ["parts"])
+def t_knit(host, a):
+    s = Session(host, a)
+    f = {"id": uid("F"), "type": "knit", "name": a.get("name") or next_name(s.studio, "Knit"), "parts": s.parts_refs(a["parts"]),
+         "tolerance": float(a.get("tolerance") or 0.01), "makeSolid": a.get("make_solid", True) is not False}
+    return s.add_feature(f)
+
+
+@tool("delete_face", "Remove faces from a part. heal (default true) closes the gap from the neighbouring faces so the part stays "
+      "solid (removes holes, fillets, bosses); heal false leaves an open surface body.",
+      {"part": PART, "faces": FACES, "heal": {"type": "boolean"}, "name": {"type": "string"}}, ["faces"])
+def t_delete_face(host, a):
+    s = Session(host, a)
+    f = {"id": uid("F"), "type": "deleteFace", "name": a.get("name") or next_name(s.studio, "Delete face"),
+         "faces": s.face_refs(a.get("part"), a["faces"]), "heal": a.get("heal", True) is not False}
+    return s.add_feature(f)
+
+
+@tool("trim_surface", "Cut surface bodies with a plane, a face or a solid part and keep one side (flip keeps the other side: for a "
+      "plane, the default keeps the side its normal points to; for a solid, the outside).",
+      {"parts": PARTS, "tool": {"description": "A plane (as in PLANE), {'part':..., 'face': selector}, or a solid part id/name"},
+       "flip": {"type": "boolean"}, "name": {"type": "string"}}, ["parts", "tool"])
+def t_trim_surface(host, a):
+    s = Session(host, a)
+    t = a["tool"]
+    if isinstance(t, dict) and "face" in t:
+        tool = s.face_refs(t.get("part"), t["face"])[0]
+    else:
+        try:
+            tool = s.plane_ref(t)[1]
+        except AgentError:
+            tool = s.part_ref(t)
+    f = {"id": uid("F"), "type": "trimSurface", "name": a.get("name") or next_name(s.studio, "Trim surface"),
+         "parts": s.parts_refs(a["parts"]), "tool": tool, "flip": bool(a.get("flip"))}
     return s.add_feature(f)
 
 
