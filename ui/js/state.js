@@ -316,21 +316,33 @@ function setEngineState(state, msg) {
 }
 
 // ---- persistence
+// Revisions belong to one document. The window can switch documents while a save or a read is on its way (it
+// follows an AI agent into another document): an answer for the old document must not touch the new one, or the
+// window keeps the old document's revision, skips the agent's newer edits and its next save overwrites them.
+let docSeq = 0;           // bumped whenever another document is opened in this window
+const sameDoc = (name, seq) => name === app.docName && seq === docSeq;
+
 export const scheduleSave = debounce(async () => {
   app.emit('save', 'saving');
+  const name = app.docName, seq = docSeq;
   try {
-    const r = await api(`/api/doc?name=${encodeURIComponent(app.docName)}&client=${app.clientId}&base=${app.rev}`, app.doc);
+    const r = await api(`/api/doc?name=${encodeURIComponent(name)}&client=${app.clientId}&base=${app.rev}`, app.doc);
+    if (!sameDoc(name, seq)) { log('info', `save of "${name}" finished after another document was opened; its revision is not used`); app.emit('save', 'saved'); return; }
     if (r.rev) app.rev = r.rev;
-    localStorage.setItem('groma.lastDoc', app.docName);
+    localStorage.setItem('groma.lastDoc', name);
     app.emit('save', 'saved');
   } catch (e) {
-    if (e.message === 'conflict') { await pullExternal(); app.emit('save', 'saved'); return; }
+    if (!sameDoc(name, seq)) return;
+    if (e.message === 'conflict') { log('info', `"${name}" changed on the engine since this window's copy: loading it instead of saving`); await pullExternal(); app.emit('save', 'saved'); return; }
     app.emit('save', 'error');
   }
 }, 800);
 
+let loadSeq = 0;
 export async function loadDoc(name) {
+  const my = ++loadSeq;
   const d = await api(`/api/doc?name=${encodeURIComponent(name)}`);
+  if (my !== loadSeq) return;          // a newer loadDoc call won
   const rev = d._rev || 0;
   delete d._rev;
   setDoc(d, name);
@@ -341,7 +353,9 @@ export async function loadDoc(name) {
 // An AI agent (or another window) changed the open document: take its version as one undoable step,
 // keeping the camera, the active tab and everything else about the session.
 export async function pullExternal() {
-  const d = await api(`/api/doc?name=${encodeURIComponent(app.docName)}`);
+  const name = app.docName, seq = docSeq;
+  const d = await api(`/api/doc?name=${encodeURIComponent(name)}`);
+  if (!sameDoc(name, seq)) return;     // another document was opened meanwhile
   const rev = d._rev || 0;
   delete d._rev;
   for (const t of d.tabs) for (const f of [...(t.features || []), ...(t.items || []).flatMap((i) => i.features || [])]) if (f.type === 'sketch') migrate(f);
@@ -364,6 +378,7 @@ export async function pullExternal() {
 
 export function setDoc(d, name) {
   for (const t of d.tabs) for (const f of [...(t.features || []), ...(t.items || []).flatMap((i) => i.features || [])]) if (f.type === 'sketch') migrate(f);
+  docSeq++;
   app.doc = d;
   app.docName = name;
   app.rev = 0;
