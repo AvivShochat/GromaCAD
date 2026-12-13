@@ -548,10 +548,13 @@ def flat_faces(m):
 
 
 def flat_shape(m):
-    """the unfolded sheet as a solid, lying where the first flange is"""
-    region, _ = flat_faces(m)
+    """the unfolded sheet as a solid, lying where its largest flange is"""
+    region, flats = flat_faces(m)
     sol = region.extrude(Z * m["t"])
-    return xf(sol, m["root"])
+    # lie flat where the largest flange is (it stays put; the rest unfolds around it)
+    places, _ = layout(m)
+    big = max((i for i, f in enumerate(m["flanges"]) if f is not None), key=lambda i: m["flanges"][i].Area)
+    return xf(sol, places[big].multiply(flats[big].inverse()))
 
 
 def _curves(edge):

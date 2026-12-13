@@ -1329,6 +1329,10 @@ FEATURES.sheetBase = {
     }
   },
   onChange(d, key) {
+    if (key === 'regions') {
+      const lines = (d.f.regions || []).some((r) => r.kind === 'skline');
+      if (lines !== !!d.hadLines) { d.hadLines = lines; setTimeout(() => d.rebuild(), 0); }
+    }
     if (key !== 'material') return;
     const foam = d.f.material === 'foam';
     d.f.thickness = foam ? 5 : 1;
