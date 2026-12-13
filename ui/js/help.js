@@ -1,6 +1,7 @@
 // Help: step-by-step guides in a side panel (Markdown files in ui/guides), plus the keyboard shortcuts.
 import { el } from './util.js';
 import { SHORTCUT_HELP } from './shortcuts.js';
+import { aiConnected, availableDemos, demoFor, startDemo } from './demos.js';
 
 let index = null;
 let panel = null;
@@ -95,6 +96,13 @@ export async function openHelp() {
   history.length = 0;
   const list = await loadIndex();
   const body = el('div', { class: 'hp-body' });
+  // live demos: the app shows each one itself, step by step
+  body.append(el('div', { class: 'hp-group' }, 'Live demos'),
+    el('div', { class: 'hp-note' }, 'Watch Groma do it: the demo clicks the real buttons, highlighted, in a separate demo document.'));
+  for (const d of await availableDemos()) {
+    body.append(el('button', { class: 'hp-item hp-demo' + (d.ai ? ' ai' : ''), onclick: () => { closeHelp(); startDemo(d.id); } },
+      el('b', {}, '▶ ', d.title, d.ai ? el('span', { class: 'hp-tag' }, 'AI') : ''), el('span', {}, d.summary)));
+  }
   const groups = [...new Set(list.map((g) => g.group))];
   for (const gname of groups) {
     body.append(el('div', { class: 'hp-group' }, gname));
@@ -115,6 +123,11 @@ export async function openGuide(id) {
   body.innerHTML = md ? renderMarkdown(md) : '<p>This guide could not be loaded.</p>';
   const h1 = body.querySelector('h1');
   if (h1) h1.remove();
+  const demo = demoFor(id);
+  if (demo && (!demo.ai || await aiConnected())) {
+    body.prepend(el('button', { class: 'btn primary hp-showme', title: 'The app does it step by step, in a separate demo document',
+      onclick: () => { closeHelp(); startDemo(demo.id); } }, '▶ Show me in the app'));
+  }
   frame(g?.title || 'Help', body, () => openHelp());
 }
 

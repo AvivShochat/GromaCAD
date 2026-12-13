@@ -2,6 +2,8 @@
 
 A Groma **document** holds everything for one project: the parts, how they fit together and the simulations. It saves itself as you work.
 
+> Rather watch? **Help (?) › Live demos** shows Groma doing it step by step: the demo moves the mouse, clicks the real buttons (highlighted) and types, in a separate *GromaCAD demo* document. **Space** pauses, **→** skips ahead, **Esc** stops.
+
 ## The window
 
 - **Document menu** (☰, top left): create, rename or open documents, make a version, connect an AI agent.
