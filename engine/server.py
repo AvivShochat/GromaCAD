@@ -48,11 +48,14 @@ MOCK = "--mock" in sys.argv or os.environ.get("GROMA_MOCK") == "1"
 IDLE_EXIT = "--idle-exit" in sys.argv   # used by Groma.vbs: stop when no window has pinged for a while
 IDLE_SECONDS = 75
 last_ping = [time.time()]
+sys.path.insert(0, os.path.join(ROOT, "engine"))
+import logs  # noqa: E402
+
+logs.setup(ROOT, PORT, "mock" if MOCK else None)
 # OCCT is not thread-safe: every geometry call and every agent edit runs under this lock,
 # while the HTTP server itself is threaded so a waiting screenshot never blocks the UI.
-ENGINE_LOCK = threading.RLock()
-
-sys.path.insert(0, os.path.join(ROOT, "engine"))
+# It logs long waits and long holds (logs/engine.log), so a stuck "Rebuilding..." names what holds it.
+ENGINE_LOCK = logs.WatchedLock()
 
 
 def load_freecad():
@@ -197,7 +200,8 @@ class Host:
 
     def save_document(self, name, doc):
         doc["name"] = name
-        write_doc(name, doc, "agent")
+        rev = write_doc(name, doc, "agent")
+        logs.log("debug", "agent saved [%s] rev %d", name, rev)
         FOLLOW.update(doc=name, t=time.time())
 
     def set_default_document(self, name):
@@ -262,6 +266,9 @@ class Host:
                         pass
                     out["note"] = "Touching" if not out.get("overlap_volume_mm3") else "Overlapping"
         return out
+
+    def read_log(self, n, level, contains):
+        return {"file": logs._state.get("path"), "lines": logs.tail(n, level, contains)}
 
     def standards(self):
         import standards
@@ -452,7 +459,8 @@ def update_apply():
                       "--wait-port", str(PORT), "--restart"], cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT,
                      stdin=subprocess.DEVNULL, close_fds=True, **hostos.detached())
     UPDATE["applying"] = True
-    threading.Timer(0.5, lambda: os._exit(0)).start()
+    logs.info("installing an update: the updater restarts the engine")
+    threading.Timer(0.5, lambda: logs.exit_now("restart for an update")).start()
     return {"ok": True}
 
 
@@ -494,16 +502,34 @@ BUSY = [0]   # agent calls in progress
 def agent_call(name, args):
     """Run one tool. Returns (ok, result_or_error)."""
     BUSY[0] += 1
+    t0 = time.time()
+    inner = (args or {}).get("name") if name == "call_tool" else None
+    what = "agent %s%s" % (name, " -> %s" % inner if inner else "")
+    doc = (args or {}).get("document") or ((args or {}).get("arguments") or {}).get("document") if isinstance(args, dict) else None
+    ok, res = False, "not run"
     try:
-        return _agent_call(name, args)
+        ENGINE_LOCK.label(what)
+        ok, res = _agent_call(name, args)
+        return ok, res
     finally:
         BUSY[0] -= 1
         last_ping[0] = time.time()
+        dt = time.time() - t0
+        if ok:
+            logs.log("warn" if dt > 60 else "info", "%s%s ok in %.2fs", what, " [%s]" % doc if doc else "", dt)
+        else:
+            logs.warn("%s%s failed in %.2fs: %s", what, " [%s]" % doc if doc else "", dt, str(res)[:500])
+
+
+UNLOCKED_TOOLS = ("screenshot", "run_simulation", "build_propeller", "run_generative_part", "check_design", "read_log")
 
 
 def _agent_call(name, args):
     try:
-        if name in ("screenshot", "run_simulation", "build_propeller", "run_generative_part", "check_design"):  # long waits: must not hold the engine lock
+        # long waits must not hold the engine lock: they wait for another thread (a simulation, the window) that needs it.
+        # call_tool runs another tool, so it counts as the tool it runs (holding the lock there deadlocked the engine).
+        inner = (args or {}).get("name") if name == "call_tool" and isinstance(args, dict) else None
+        if name in UNLOCKED_TOOLS or inner in UNLOCKED_TOOLS:
             return True, agent.call(HOST, name, args)
         with ENGINE_LOCK:
             return True, agent.call(HOST, name, args)
@@ -775,6 +801,7 @@ def start_sim(req):
         sig = ui_sim_sig(doc, tab)
 
     def run_and_store(job, eng, r):
+        ENGINE_LOCK.label("simulation %s %s" % (kind, job.id))
         res = fn(job, eng, r)
         try:
             os.makedirs(SIM_DIR, exist_ok=True)
@@ -812,6 +839,7 @@ def start_gen(req):
     gen = gen_mod()
 
     def run_and_store(job, eng, r):
+        ENGINE_LOCK.label("generative part %s" % job.id)
         res = gen.run(job, eng, r)
         res["sig"] = r.get("sig")
         res["checkLevel"] = res["summary"].get("level")
@@ -1089,13 +1117,57 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("Bad document name")
         return os.path.join(DOC_DIR, name + ".json")
 
+    # ---- request log: every API call with its status and time; polls and files only when slow or failing
+    QUIET = ("/api/ui/poll", "/api/status", "/api/ping", "/api/sim/job", "/api/gen/result", "/api/gen/preview",
+             "/api/update/status", "/api/ui/log", "/api/log")
+
+    def send_response(self, code, message=None):
+        self._status = code
+        super().send_response(code, message)
+
+    def _logged(self, fn):
+        t0 = time.time()
+        self._status = None
+        path = urlparse(self.path).path
+        th = threading.current_thread()
+        if th.name.startswith("Thread-"):
+            th.name = "http-" + th.name.split("-")[1].split(" ")[0]
+        ENGINE_LOCK.label("%s %s" % (self.command, path))
+        try:
+            return fn()
+        except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError) as e:
+            # the window reloaded or gave up before the answer was sent: nothing is broken in the engine
+            logs.warn("%s %s: client closed the connection after %.1fs (%s)", self.command, path, time.time() - t0, type(e).__name__)
+        except Exception:
+            logs.error("%s %s crashed the request handler:\n%s", self.command, path, traceback.format_exc().rstrip())
+        finally:
+            dt = time.time() - t0
+            st = self._status
+            quiet = (self.command == "GET" and not path.startswith(("/api/", "/mcp"))) or path in self.QUIET
+            if st is None or st >= 500:
+                logs.error("%s %s -> %s in %.2fs", self.command, path, st or "no answer", dt)
+            elif not quiet or dt > 2 or (st >= 400 and path.startswith("/api/")):
+                logs.log("warn" if st >= 400 and st != 409 else "info", "%s %s -> %s in %.2fs%s", self.command, path, st, dt,
+                         getattr(self, "_note", ""))
+            ENGINE_LOCK.label(None)
+
     def do_GET(self):
+        return self._logged(self._do_GET)
+
+    def do_POST(self):
+        return self._logged(self._do_POST)
+
+    def _do_GET(self):
         last_ping[0] = time.time()   # any client (window or agent) keeps the engine alive
         u = urlparse(self.path)
         q = parse_qs(u.query)
         try:
             if u.path == "/api/status":
                 return self.send_json({"engine": ENGINE_NAME, "version": ENGINE_VERSION})
+            if u.path == "/api/log":         # recent engine log lines: ?n=200&level=warn|error&contains=text
+                return self.send_json({"file": logs._state.get("path"),
+                                       "lines": logs.tail((q.get("n") or [200])[0], (q.get("level") or [None])[0],
+                                                          (q.get("contains") or [None])[0])})
             if u.path == "/api/ping":
                 return self.send_json({"ok": True})
             if u.path == "/api/update/status":
@@ -1190,6 +1262,10 @@ class Handler(BaseHTTPRequestHandler):
             prev = UI_CLIENTS.get(cid, {}).get("doc")
             if prev and prev != name and name != DEFAULT_DOC[0]:
                 DEFAULT_DOC[0] = None      # the user opened another document: agents follow the window again
+            if cid not in UI_CLIENTS:
+                logs.info("window %s connected (document %r)", cid, name)
+            elif prev != name:
+                logs.info("window %s opened document %r", cid, name)
             UI_CLIENTS[cid] = {"doc": name, "seen": time.time()}
         shot = None
         with SHOT_LOCK:
@@ -1235,7 +1311,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def do_POST(self):
+    def _do_POST(self):
         last_ping[0] = time.time()
         u = urlparse(self.path)
         q = parse_qs(u.query)
@@ -1310,15 +1386,17 @@ class Handler(BaseHTTPRequestHandler):
                     cur = DOC_REV.get(name) if os.path.exists(doc_file(name)) else None
                     # the window was editing an older copy than an agent just wrote: don't clobber it
                     if base is not None and cur and cur["writer"] != client and int(base[0]) < cur["rev"]:
+                        self._note = " [%s] %s had rev %s, %s wrote rev %s: not saved" % (name, client, base[0], cur["writer"], cur["rev"])
                         return self.send_json({"error": "conflict", "rev": cur["rev"]}, 409)
                     doc.pop("_rev", None)
                     rev = write_doc(name, doc, client)
+                    self._note = " [%s] rev %d by %s (base %s)" % (name, rev, client, base[0] if base else "none")
                 return self.send_json({"ok": True, "rev": rev})
             if u.path == "/api/dev/spawn" and dev_allowed():
                 return self.send_json(spawn_dev_engine(int((q.get("port") or ["8766"])[0])))
             if u.path == "/api/dev/restart" and dev_allowed():
                 info = spawn_dev_engine(PORT, replacing=True)
-                threading.Timer(0.4, lambda: os._exit(0)).start()
+                threading.Timer(0.4, lambda: logs.exit_now("restart asked over /api/dev/restart")).start()
                 return self.send_json(info)
             if u.path == "/api/dev/reload" and os.environ.get("GROMA_DEV"):
                 import importlib
@@ -1396,6 +1474,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"ok": False, "error": res}, 400)
             if u.path == "/mcp":
                 return self.mcp()
+            if u.path == "/api/ui/log":      # the window's log lines (ui/js/log.js)
+                req = self.read_json()
+                cid = str(req.get("client") or "ui")[:20]
+                for l in (req.get("lines") or [])[:60]:
+                    lvl = l.get("level") if l.get("level") in ("info", "warn", "error") else "info"
+                    t = l.get("t")
+                    lag = " (%.0fs ago)" % (time.time() - t / 1000.0) if isinstance(t, (int, float)) and time.time() - t / 1000.0 > 5 else ""
+                    logs.log(lvl, "window %s: %s%s", cid, str(l.get("msg", ""))[:1500], lag)
+                return self.send_json({"ok": True})
             if u.path == "/api/ui/shot":
                 req = self.read_json()
                 with SHOT_LOCK:
@@ -1510,8 +1597,10 @@ def main():
         try:
             srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)   # geometry is serialised by ENGINE_LOCK
             break
-        except OSError:
+        except OSError as e:
             if attempt == 39 or not (os.environ.get("GROMA_DEV") or os.environ.get("GROMA_RESTARTED")):
+                logs.error("port %d is taken (%s): another engine is probably running", PORT, e)
+                logs.stopped("could not open port %d" % PORT)
                 raise
             time.sleep(0.25)
     srv.daemon_threads = True
@@ -1520,16 +1609,36 @@ def main():
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     if PORT == 8765 and not os.environ.get("GROMA_DEV"):
         threading.Thread(target=update_loop, daemon=True).start()
+    ENGINE_LOCK.watch()
+    try:
+        import signal
+        signal.signal(signal.SIGTERM, lambda *a: logs.exit_now("stopped by SIGTERM (killed by another program or the system)", 0))
+    except Exception:
+        pass
+    why = "Ctrl+C"
+    next_beat = time.time() + 600
     try:
         while True:
             time.sleep(2)
+            now = time.time()
+            for cid, c in list(UI_CLIENTS.items()):     # a window that stopped polling: closed, reloading or asleep
+                if now - c["seen"] > 15 and not c.get("gone"):
+                    c["gone"] = True
+                    logs.info("window %s stopped polling (closed, reloaded or asleep)", cid)
+            if now > next_beat:                          # a heartbeat so a gap in the log means the engine was frozen or gone
+                next_beat = now + 600
+                logs.info("alive: memory %s MB, %d threads, %d windows, %d agent calls running, %d simulations running",
+                          logs.rss_mb(), threading.active_count(), sum(1 for c in UI_CLIENTS.values() if not c.get("gone")),
+                          BUSY[0], sum(1 for j in list(sim.JOBS.values()) if j.state == "running"))
             if BUSY[0] > 0 or any(j.state == "running" for j in list(sim.JOBS.values())):
                 last_ping[0] = time.time()      # an agent call or a simulation is still working
             if IDLE_EXIT and time.time() - last_ping[0] > IDLE_SECONDS:
+                why = "no Groma window or agent for %ds" % IDLE_SECONDS
                 print("No Groma window or agent for %ds, stopping." % IDLE_SECONDS, flush=True)
                 break
     except KeyboardInterrupt:
         pass
+    logs.stopped(why)
     srv.shutdown()
     srv.server_close()
 

@@ -129,6 +129,15 @@ Known gaps / next steps (priority order):
 7. Performance for big models: tessellation is a Python loop in engine/regen.py
    (`tessellate_part`). If it gets slow, batch per shape or cache per feature.
 
+## Logs (2026-12-13)
+`logs/engine.log` (test engines: `logs/engine-<port>.log`) has every line with a time stamp: START/STOP markers
+(a START after a missing STOP = the previous engine crashed, froze and was killed, or the PC shut down), API
+requests with status and time, agent tool calls, simulation jobs, tracebacks, slow/stuck ENGINE_LOCK reports
+with thread stacks, and the window's own reports ("window <id>: ..." from ui/js/log.js: Engine offline, failed
+or slow rebuilds, uncaught JS errors). Native crashes: `logs/crash.log` (faulthandler). MCP bridge: `logs/mcp.log`.
+Agents read it with the `read_log` tool; `GET /api/log?n=200&level=warn`. Code: engine/logs.py.
+Stress tests: tests/stress_engine.py, tests/stress_sim_race.py (run against a dev engine with its own GROMA_ROOT).
+
 ## Running
 
 - **On Aviv's PC:** double-click `Strata.vbs` once. It creates Desktop + Start menu shortcuts

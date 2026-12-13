@@ -31,8 +31,20 @@ import hostos  # noqa: E402  (engine/hostos.py: OS differences, standard library
 
 
 def log(*a):
-    sys.stderr.write("[groma-mcp] " + " ".join(str(x) for x in a) + "\n")
+    """Time stamped, to stderr (the AI app's own MCP log) and to logs/mcp.log next to the engine's log."""
+    line = "%s [groma-mcp %d] %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), os.getpid(), " ".join(str(x) for x in a))
+    sys.stderr.write(line)
     sys.stderr.flush()
+    try:
+        d = os.path.join(ROOT, "logs")
+        os.makedirs(d, exist_ok=True)
+        p = os.path.join(d, "mcp.log")
+        if os.path.exists(p) and os.path.getsize(p) > 1024 * 1024:
+            os.replace(p, p + ".1")
+        with open(p, "a", encoding="utf-8") as fh:
+            fh.write(line)
+    except OSError:
+        pass
 
 
 def engine_up():
@@ -83,10 +95,13 @@ def forward(msg):
                 return json.loads(body)
             except ValueError:
                 raise
-        except (urllib.error.URLError, ConnectionError, OSError):
+        except (urllib.error.URLError, ConnectionError, OSError) as e:
+            what = msg.get("params", {}).get("name") or msg.get("method") if isinstance(msg, dict) else "?"
             if attempt == 0 and not engine_up():
+                log("engine not answering (%s: %s); starting it" % (what, e))
                 start_engine()
                 continue
+            log("engine call %s failed: %s (the engine answers /api/status, so it is running but this call did not finish)" % (what, e))
             raise
 
 

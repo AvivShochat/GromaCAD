@@ -133,26 +133,38 @@ class Job:
                 pass
 
 
+def _log(level, msg, *a):
+    try:
+        import logs
+        logs.log(level, msg, *a)
+    except Exception:
+        pass
+
+
 def start(kind, fn, *args):
     job = Job(kind)
 
     def runner():
+        _log("info", "%s job %s started (%d jobs running)", kind, job.id, sum(1 for j in list(JOBS.values()) if j.state == "running"))
         try:
             job.result = fn(job, *args)
             job.progress = 1.0
             job.stage = "Done"
             job.state = "done"
             job.say("Done")
+            _log("info", "%s job %s done in %.1fs", kind, job.id, time.time() - job.t0)
         except Cancelled:
             job.state = "cancelled"
             job.stage = "Cancelled"
+            _log("info", "%s job %s cancelled after %.1fs", kind, job.id, time.time() - job.t0)
         except Exception as e:
             traceback.print_exc()
             job.state = "error"
             job.error = str(e)
             job.stage = "Failed"
             job.say("Error: %s" % e)
-    threading.Thread(target=runner, daemon=True).start()
+            _log("warn", "%s job %s failed after %.1fs: %s", kind, job.id, time.time() - job.t0, str(e)[:400])
+    threading.Thread(target=runner, name="%s-%s" % (kind, job.id), daemon=True).start()
     return job
 
 
@@ -3605,7 +3617,14 @@ def dev_jobs(q):
 
 def dev_exit(q):
     """Stop this engine process (dev engines on a test port)."""
-    threading.Timer(0.5, lambda: os._exit(0)).start()
+    def stop():
+        try:
+            import logs
+            logs.stopped("stopped over /api/dev/call?fn=exit")
+        except Exception:
+            pass
+        os._exit(0)
+    threading.Timer(0.5, stop).start()
     return "stopping"
 
 

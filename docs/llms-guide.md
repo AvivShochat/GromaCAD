@@ -166,6 +166,11 @@ parts or instances (0 = touching or overlapping) with the closest points, plus v
 centre of mass. Overlaps inside a Part Design are sometimes intended (before a boolean); in an assembly
 they almost always mean a part is in the wrong place.
 
+When the user says Groma is stuck ("Rebuilding..." that never ends), slow, or shows "Engine offline", or when
+a call of yours failed or timed out unexpectedly, call read_log {"level": "warn"} before saying everything is
+fine: the engine log has timed requests, your own calls, simulations, errors, slow or stuck engine-lock reports,
+and what the window itself reported (lines starting "window <id>:").
+
 Libraries: a Library tab holds reusable models with parameters. list_library shows them and the
 standard catalogue (socket_screw, button_screw, countersunk_screw, hex_bolt, hex_nut, nylock_nut, washer,
 heat_insert, standoff, bearing, dowel_pin, pin_header, pcb, led, box_component; ISO sizes M2-M12, threads

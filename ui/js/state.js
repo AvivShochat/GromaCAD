@@ -1,5 +1,6 @@
 // Central app state, document model, undo/redo, regeneration and autosave.
 import { api, clone, debounce, uid } from './util.js';
+import { log, setLogClient } from './log.js';
 import { solve, toEngineEntities } from './solver.js';
 import { configEnv, evaluateAny, refreshDimValues, variablesBefore } from './mathx.js';
 
@@ -21,6 +22,8 @@ export const app = {
   on(evt, fn) { (this._ls[evt] ||= []).push(fn); },
   emit(evt, ...a) { (this._ls[evt] || []).forEach((f) => f(...a)); },
 };
+setLogClient(app.clientId);
+const loggedErrors = {};   // studio id -> failed features last logged (log a change, not every rebuild)
 
 export function newDoc(name = 'Untitled document') {
   const ps = { id: uid('T'), type: 'partStudio', name: 'Part Design 1', features: [], rollback: null,
@@ -249,7 +252,18 @@ export async function regenStudio(st, { features, rollback, preview = false, unc
   let res;
   try {
     // 1. fast: a light display mesh, so the model responds right away
+    const t0 = performance.now();
     res = await api('/api/regen', { ...body, detail: 'coarse' });
+    const dt = (performance.now() - t0) / 1000;
+    if (dt > 10) log('warn', `rebuild of "${st.name}" took ${dt.toFixed(1)} s${res.stale ? ' (replaced by a newer one)' : ''}`);
+    if (!res.stale && !preview) {
+      const errs = JSON.stringify(res.errors || {});
+      if (errs !== (loggedErrors[st.id] ?? '{}')) {
+        const n = Object.keys(res.errors || {}).length;
+        log('info', n ? `"${st.name}": ${n} feature(s) failed: ${Object.values(res.errors).slice(0, 3).join(' | ')}` : `"${st.name}": all features build again`);
+      }
+      loggedErrors[st.id] = errs;
+    }
     if (latest[lk] !== my || res.stale) return null; // a newer rebuild replaced this one
     apply(res);
     setEngineState(res.engine === 'mock' ? 'mock' : 'freecad');
@@ -294,7 +308,11 @@ export function displayResult(stId) {
 }
 
 function setEngineState(state, msg) {
-  if (app.engine !== state) { app.engine = state; app.emit('engine', msg); }
+  if (app.engine !== state) {
+    if (state === 'down') log('error', `window shows "Engine offline": ${msg || 'no answer'}`);
+    else if (app.engine === 'down') log('info', `engine back (${state}); offline banner cleared`);
+    app.engine = state; app.emit('engine', msg);
+  }
 }
 
 // ---- persistence
@@ -317,6 +335,7 @@ export async function loadDoc(name) {
   delete d._rev;
   setDoc(d, name);
   app.rev = rev;
+  log('info', `opened document "${name}" (${d.tabs.length} tabs, rev ${rev})`);
 }
 
 // An AI agent (or another window) changed the open document: take its version as one undoable step,
@@ -337,6 +356,7 @@ export async function pullExternal() {
     app.emit('doc');
     app.rev = rev;
     app.emit('external');
+    log('info', `loaded an AI agent's changes to "${app.docName}" (rev ${rev})`);
     await regenAll();
   }
   app.rev = rev;

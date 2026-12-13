@@ -1,5 +1,6 @@
 import { parseValue } from './mathx.js';
 import { icons } from './icons.js';
+import { log } from './log.js';
 
 export function el(tag, attrs = {}, ...children) {
   const e = document.createElement(tag);
@@ -32,14 +33,34 @@ export const uid = (p = 'F') => p + Math.random().toString(36).slice(2, 9);
 
 export const clone = (o) => JSON.parse(JSON.stringify(o));
 
+// Engine calls are logged (ui/js/log.js -> logs/engine.log) when they fail or take long; polls only when they fail.
+const QUIET = ['/api/ui/poll', '/api/sim/job', '/api/gen/result', '/api/gen/preview'];
 export async function api(path, body) {
   const opt = body === undefined ? {} :
     { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
-  const r = await fetch(path, opt);
+  const t0 = performance.now();
+  const short = String(path).split('?')[0];
+  const slow = setTimeout(() => log('warn', `${short} still waiting for the engine after 15 s`), 15000);
+  let r;
+  try {
+    r = await fetch(path, opt);
+  } catch (e) {
+    if (!QUIET.includes(short) || !api.offline) log('error', `${short} could not reach the engine after ${((performance.now() - t0) / 1000).toFixed(1)} s: ${e.message}`);
+    if (QUIET.includes(short)) api.offline = true;
+    throw e;
+  } finally {
+    clearTimeout(slow);
+  }
+  if (QUIET.includes(short) && api.offline) { api.offline = false; log('info', 'engine reachable again'); }
+  const dt = (performance.now() - t0) / 1000;
+  if (dt > 15) log('warn', `${short} took ${dt.toFixed(1)} s`);
   const ct = r.headers.get('Content-Type') || '';
   if (!ct.includes('json')) return r;
   const j = await r.json();
-  if (!r.ok) throw new Error(j.error || r.statusText);
+  if (!r.ok) {
+    if (r.status !== 409) log(r.status >= 500 ? 'error' : 'warn', `${short} -> ${r.status}: ${j.error || r.statusText}`);
+    throw new Error(j.error || r.statusText);
+  }
   return j;
 }
 

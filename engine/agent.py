@@ -4214,6 +4214,19 @@ def t_measure(host, a):
     return host.measure(sel)
 
 
+# ---------------------------------------------------------------- engine log
+@tool("read_log", "Recent lines of the Groma engine log (logs/engine.log): requests with their times, your own tool calls, "
+      "simulations, errors with tracebacks, and what the Groma window reported (lines 'window <id>: ...', e.g. a failed "
+      "rebuild, 'Engine offline', a slow rebuild). Use it when the user says the app is stuck, slow or shows an error, "
+      "or when one of your calls failed unexpectedly. level 'warn' gives warnings and errors only.",
+      {"lines": {"type": "integer", "description": "How many of the newest lines (default 100, max 2000)"},
+       "level": {"type": "string", "enum": ["all", "warn", "error"]},
+       "contains": {"type": "string", "description": "Only lines containing this text (case-insensitive)"}})
+def t_read_log(host, a):
+    lvl = a.get("level")
+    return host.read_log(a.get("lines") or 100, None if lvl in (None, "all") else lvl, a.get("contains"))
+
+
 # ---------------------------------------------------------------- reaching tools the client has not loaded yet
 @tool("list_tools", "Every Groma tool with a one-line description. Your app may load Groma's tool list only when it starts, "
       "so tools added in a Groma update can be missing from your list: use call_tool to run them.", {})

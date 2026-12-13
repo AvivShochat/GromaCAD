@@ -9,3 +9,4 @@ sim-results/
 .strata-dev
 engine-*.log
 documents/_files/
+logs/

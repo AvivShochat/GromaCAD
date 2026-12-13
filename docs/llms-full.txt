@@ -737,6 +737,13 @@ Exact measurements between parts or assembly instances: minimum distance (cleara
 - `b`: (string) Optional second part/instance
 - `assembly`: (string)
 
+### read_log
+Recent lines of the Groma engine log (logs/engine.log): requests with their times, your own tool calls, simulations, errors with tracebacks, and what the Groma window reported (lines 'window <id>: ...', e.g. a failed rebuild, 'Engine offline', a slow rebuild). Use it when the user says the app is stuck, slow or shows an error, or when one of your calls failed unexpectedly. level 'warn' gives warnings and errors only.
+
+- `lines`: (integer) How many of the newest lines (default 100, max 2000)
+- `level`: (string, one of "all" | "warn" | "error")
+- `contains`: (string) Only lines containing this text (case-insensitive)
+
 ### list_tools
 Every Groma tool with a one-line description. Your app may load Groma's tool list only when it starts, so tools added in a Groma update can be missing from your list: use call_tool to run them.
 
@@ -810,6 +817,11 @@ get_assembly / add_instance add flags for interference. measure gives the exact 
 parts or instances (0 = touching or overlapping) with the closest points, plus volume, area, size and
 centre of mass. Overlaps inside a Part Design are sometimes intended (before a boolean); in an assembly
 they almost always mean a part is in the wrong place.
+
+When the user says Groma is stuck ("Rebuilding..." that never ends), slow, or shows "Engine offline", or when
+a call of yours failed or timed out unexpectedly, call read_log {"level": "warn"} before saying everything is
+fine: the engine log has timed requests, your own calls, simulations, errors, slow or stuck engine-lock reports,
+and what the window itself reported (lines starting "window <id>:").
 
 Libraries: a Library tab holds reusable models with parameters. list_library shows them and the
 standard catalogue (socket_screw, button_screw, countersunk_screw, hex_bolt, hex_nut, nylock_nut, washer,
