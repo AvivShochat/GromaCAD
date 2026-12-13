@@ -2619,7 +2619,7 @@ class Studio:
         return m
 
     def _sheet_params(self, f):
-        foam = bool(f.get("foam"))
+        foam = bool(f.get("foam")) or f.get("material") == "foam"
         t = float(f.get("thickness", 5.0 if foam else 1.0))
         r = float(f.get("radius", 0.0 if foam else t))
         k = float(f.get("kFactor", 1.0 if foam else 0.44))

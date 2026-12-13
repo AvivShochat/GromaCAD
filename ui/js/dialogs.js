@@ -1,6 +1,6 @@
 // Feature dialogs: float top-left over the graphics area, live preview,
 // green check / red X, selection boxes that take picks from the viewport.
-import { app, clearPreview, commit, dropPendingPreviews, engineFeatures, nextName, partName, regenStudio, rollbackIndex } from './state.js';
+import { app, clearPreview, commit, displayResult, dropPendingPreviews, engineFeatures, nextName, partName, regenStudio, rollbackIndex } from './state.js';
 import { api, clone, debounce, el, ico, parseLength, toast, uid } from './util.js';
 import { CATALOG } from './library.js';
 import { icons } from './icons.js';
@@ -1279,6 +1279,109 @@ FEATURES.sketch = {
   },
   beforeOk(d) { delete d.f.planeRef; delete d.f.editing; },
   onClose(d) { app.emit('sketch:exit', d); },
+};
+
+// ---------------------------------------------------------------- sheet metal and foam board
+const SHEET_PRESETS = {
+  metal: [['0.5', '0.5 mm sheet'], ['0.8', '0.8 mm sheet'], ['1', '1 mm sheet'], ['1.5', '1.5 mm sheet'], ['2', '2 mm sheet'], ['3', '3 mm plate']],
+  foam: [['5', 'Foam board 5 mm (paper faced)'], ['3', 'Foam board 3 mm (paper faced)'], ['6', 'Bare foam sheet 6 mm'], ['10', 'Foam board 10 mm']],
+};
+const FOLD_STYLES = [['bfold', 'B-fold: strip one thickness wide, square corner'], ['afold', 'A-fold: one cut through the foam'],
+  ['vgroove', 'V-groove: two bevel cuts, mitred corner'], ['cfold', 'C-fold: strip two thicknesses wide, folds flat (180°)'],
+  ['round', 'Round fold: score lines on the inside, set the radius']];
+const isFoam = (f) => f.material === 'foam' || f.foam === true;
+// the sheet a flange or fold acts on (its foam setting decides which fold choices make sense)
+const sheetOfRef = (d, ref) => (ref?.part ? displayResult(d.studio.id)?.parts?.find((p) => p.id === ref.part)?.sheet : null);
+
+function foldFields(d, foam, { radius = true } = {}) {
+  if (foam) {
+    d.select('Fold', 'foldStyle', [['', 'Same as the sheet'], ...FOLD_STYLES]);
+    if (d.f.foldStyle === 'round') d.number('Inside radius', 'radius');
+  } else if (radius) {
+    d.number('Bend radius (inside)', 'radius');
+    d.number('K-factor', 'kFactor', { unit: '' });
+  }
+}
+
+FEATURES.sheetBase = {
+  label: 'Base flange', icon: icons.sheetBase,
+  defaults: () => ({ material: 'metal', regions: [], thickness: 1, radius: 1, kFactor: 0.44, foldStyle: 'bend', depth: 30, flip: false }),
+  build(d) {
+    d.seg('material', [['metal', 'Sheet metal'], ['foam', 'Foam board']], { cls: 'tabs' });
+    d.selField('Sketch region (flat sheet) or sketch lines (bent profile)', 'regions', ['region', 'face', 'skline'],
+      { filter: planarFace, placeholder: 'Select a closed region, or a chain of lines…' });
+    const foam = isFoam(d.f);
+    const presets = SHEET_PRESETS[foam ? 'foam' : 'metal'];
+    const cur = presets.find(([v]) => +v === +d.f.thickness);
+    d.body.append(el('div', { class: 'field' }, el('label', {}, 'Material'), el('div', { class: 'grow' },
+      el('select', { onchange: (e) => { if (e.target.value) d.set('thickness', +e.target.value, { rebuild: true }); } },
+        [el('option', { value: '', selected: !cur }, 'Custom thickness'), ...presets.map(([v, l]) => el('option', { value: v, selected: cur?.[0] === v }, l))]))));
+    d.number('Thickness', 'thickness', { flipKey: 'flip' });
+    if ((d.f.regions || []).some((r) => r.kind === 'skline')) d.number('Depth', 'depth');
+    if (foam) {
+      d.select('Folds', 'foldStyle', FOLD_STYLES);
+      if (d.f.foldStyle === 'round') d.number('Inside radius', 'radius');
+      d.note('Foam board folds hinge on the outside paper. Flat pattern marks show where to cut through the foam, take out a strip, bevel or score.');
+    } else {
+      d.number('Bend radius (inside)', 'radius');
+      d.number('K-factor', 'kFactor', { unit: '' });
+      d.note('K-factor: where the neutral line sits in the thickness (0 = inside face, 0.5 = middle). About 0.33 to 0.5 for steel and aluminium.');
+    }
+  },
+  onChange(d, key) {
+    if (key !== 'material') return;
+    const foam = d.f.material === 'foam';
+    d.f.thickness = foam ? 5 : 1;
+    d.f.radius = foam ? 0 : 1;
+    d.f.kFactor = foam ? 1 : 0.44;
+    d.f.foldStyle = foam ? 'bfold' : 'bend';
+  },
+  beforeOk(d) { d.f.foam = isFoam(d.f); },
+};
+
+FEATURES.sheetFlange = {
+  label: 'Edge flange', icon: icons.sheetFlange,
+  defaults: () => ({ edges: [], length: 20, angle: 90, lengthType: 'outside', position: 'edge', flip: false,
+    startOffset: 0, endOffset: 0, relief: 'rect' }),
+  build(d) {
+    d.selField('Edges of the sheet', 'edges', ['edge', 'face'], { placeholder: 'Select straight edges of the sheet…' });
+    const sh = sheetOfRef(d, (d.f.edges || [])[0]);
+    d.number('Length', 'length', { flipKey: 'flip' });
+    d.number('Angle', 'angle', { unit: 'deg' });
+    d.select('Length measured', 'lengthType', [['outside', 'To the outside corner'], ['tangent', 'From the end of the bend']]);
+    d.select('Position', 'position', [['edge', 'Bend starts at the edge (adds to the sheet)'], ['flush', 'Outside flush with the edge']]);
+    foldFields(d, sh?.foam);
+    d.number('Start offset', 'startOffset');
+    d.number('End offset', 'endOffset');
+    if (+d.f.startOffset > 0 || +d.f.endOffset > 0) {
+      d.select('Bend relief', 'relief', [['rect', 'Rectangular'], ['round', 'Rounded'], ['none', 'None']]);
+      if (d.f.relief !== 'none') { d.number('Relief width', 'reliefWidth'); d.number('Relief depth', 'reliefDepth'); }
+    }
+    d.note('An edge picked on the top face bends up, on the bottom face down. The arrow button flips it.');
+  },
+  onChange(d, key) { if (key === 'edges') d.rebuild(); },
+};
+
+FEATURES.sheetBend = {
+  label: 'Fold', icon: icons.sheetBend,
+  defaults: () => ({ line: null, angle: 90, flip: false, otherSide: false }),
+  build(d) {
+    d.selField('Fold line (a sketch line on the sheet)', 'line', ['skline'], { single: true, placeholder: 'Select a sketch line…' });
+    d.number('Angle', 'angle', { unit: 'deg', flipKey: 'flip' });
+    const foam = (displayResult(d.studio.id)?.parts || []).some((p) => p.sheet?.foam);
+    foldFields(d, foam);
+    d.checkbox('Move the other side', 'otherSide');
+    d.note('The line is the middle of the fold. The side joined to the rest of the sheet stays put.');
+  },
+};
+
+FEATURES.flatPattern = {
+  label: 'Flat pattern', icon: icons.flatPattern,
+  defaults: () => ({ parts: [] }),
+  build(d) {
+    d.selField('Sheet parts (empty: all)', 'parts', ['part', 'face', 'edge'], { asPart: true, placeholder: 'All sheet metal parts' });
+    d.note('Shows the parts unfolded. Suppress it or move the rollback bar above it to see them folded. Export the cutting template from the part\'s right-click menu.');
+  },
 };
 
 export function startFeature(type, studio, preset = {}) {

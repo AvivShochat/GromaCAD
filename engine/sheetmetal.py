@@ -538,8 +538,13 @@ def flat_faces(m):
         raise SheetError("The sheet has no material left")
     if len(faces) == 1:
         return faces[0], flats
-    res = faces[0].fuse(faces[1:]).removeSplitter()
-    return res, flats
+    # fuse as thin solids (faces sharing edges don't merge reliably as faces), then keep the bottom: one outline, no seams
+    sols = [fc.extrude(Z) for fc in faces]
+    fused = sols[0].multiFuse(sols[1:]).removeSplitter()
+    bottom = [fc for fc in fused.Faces if abs(fc.BoundBox.ZMax) < 1e-6 and abs(fc.BoundBox.ZMin) < 1e-6]
+    if not bottom:
+        raise SheetError("Could not unfold this sheet")
+    return (bottom[0] if len(bottom) == 1 else Part.makeCompound(bottom)), flats
 
 
 def flat_shape(m):

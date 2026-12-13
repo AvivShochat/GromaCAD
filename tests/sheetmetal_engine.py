@@ -101,6 +101,7 @@ check("foam wall height 50 (up) and 45 below (down, picked on the bottom face)",
 d = flat(ff, "FB.0")
 print("   foam flat", d["size"], [(b["style"], b["allowance"], b["side"]) for b in d["bends"]])
 check("foam flat length = sum of outside dims (110 + 50 + 50)", abs(d["size"][1] - 210) < 1e-3, d["size"])
+check("foam flat outline is one closed loop of 12 lines (no seams)", len(d["cut"]) == 12, len(d["cut"]))
 print("   marks", sorted({m["kind"] for m in d["marks"]}), "grooves", len(d["grooves"]))
 c180 = [fplate, fbase, {"id": "E5", "type": "sheetFlange", "edges": [{"kind": "edge", "part": "FB.0", "c": [100, 100, 5]}], "length": 30, "angle": 180, "foldStyle": "cfold", "lengthType": "tangent"}]
 run("foam C-fold", c180)

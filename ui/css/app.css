@@ -613,3 +613,6 @@ body.rebuilding #viewport::after { content: ""; position: absolute; left: 0; rig
 #tourCard .tc-prompt { display: flex; gap: 8px; align-items: flex-start; font-style: italic; background: #f7f4fd; border-radius: 6px; padding: 6px 8px; }
 #tourCard .tc-prompt span { flex: 1; }
 #tourCard .tc-prompt .btn { font-style: normal; }
+.modal:has(.flat-preview) { width: min(900px, 92vw); }
+.flat-preview { background: #fff; border: 1px solid var(--border-soft); padding: 6px; }
+.flat-preview svg { width: 100%; height: auto; max-height: 62vh; display: block; }

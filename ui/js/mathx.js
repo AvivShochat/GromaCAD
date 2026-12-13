@@ -277,7 +277,7 @@ export function fieldNumber(v, kind = null, what = 'value') {
 }
 // keys of feature fields that are angles or plain numbers (twin of engine/mathx.py)
 const ANGLE_FIELDS = new Set(['angle', 'angle2', 'twist', 'draftAngle', 'taper']);
-const NUMBER_FIELDS = new Set(['count', 'count2', 'position', 'maxTriangles', 'samples', 'scale']);
+const NUMBER_FIELDS = new Set(['count', 'count2', 'position', 'maxTriangles', 'samples', 'scale', 'kFactor']);
 export const fieldKind = (key) => (ANGLE_FIELDS.has(key) ? 'angle' : NUMBER_FIELDS.has(key) ? 'number' : null);
 /** the field kind for a dialog unit label */
 export const kindOfUnit = (unit) => (unit === 'mm' ? 'length' : unit === 'deg' ? 'angle' : 'number');
