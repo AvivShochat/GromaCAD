@@ -685,18 +685,22 @@ async function showRemoteAgentSetup() {
     } }, 'Copy');
     return el('div', { class: 'agent-client' }, el('div', { class: 'ac-head' }, el('b', {}, name), el('span', {}, where), btn), el('pre', {}, text));
   };
-  const desktop = JSON.stringify({ mcpServers: { groma: { command: 'python3', args: ['<full path of the downloaded groma_mcp.py>'],
-    env: { GROMA_URL: location.origin, GROMA_ACCESS_CODE: code } } } }, null, 2);
+  const tls = location.protocol === 'https:' && r.ca;
+  const env = { GROMA_URL: location.origin, GROMA_ACCESS_CODE: code };
+  if (tls) env.GROMA_CA = '<full path of the downloaded GromaCAD .crt file>';
+  const desktop = JSON.stringify({ mcpServers: { groma: { command: 'python3', args: ['<full path of the downloaded groma_mcp.py>'], env } } }, null, 2);
+  const cc = `claude mcp add groma ${Object.entries(env).map(([k, v]) => `-e ${k}="${v}"`).join(' ')} -- python3 "<full path of groma_mcp.py>"`;
   const body = el('div', { class: 'agent-setup' },
     el('p', {}, 'This window runs GromaCAD from another computer. An AI app on this computer can use it too: it connects over the network with the access code, and everything it makes shows up live here.'),
-    el('div', { class: 'sim-sec' }, 'Claude Code, Cursor and other apps that take an MCP address'),
-    block('Claude Code', 'Run in a terminal on this computer', `claude mcp add --transport http groma ${url} --header "Authorization: Bearer ${code}"`),
-    block('By address', 'Any app that takes an MCP server URL and a header', `URL:    ${url}\nHeader: Authorization: Bearer ${code}`),
-    el('div', { class: 'sim-sec' }, 'Claude Desktop and other apps that start a local MCP program'),
-    el('p', {}, '1. ', el('a', { href: '/api/agent/bridge', download: 'groma_mcp.py' }, 'Download groma_mcp.py'),
-      ' (needs Python 3 on this computer; on Windows write ', el('code', {}, 'python'), ' instead of ', el('code', {}, 'python3'), ').'),
-    el('p', {}, '2. Add this to the app’s MCP settings (Claude Desktop: Settings › Developer › Edit Config, then quit and reopen Claude), with the real path of the file:'),
-    block('Claude Desktop', 'claude_desktop_config.json', desktop),
+    el('div', { class: 'sim-sec' }, '1. Download'),
+    el('p', {}, el('a', { href: '/api/agent/bridge', download: 'groma_mcp.py' }, 'groma_mcp.py'), ' (the connector; it needs Python 3 on this computer, and on Windows write ', el('code', {}, 'python'), ' instead of ', el('code', {}, 'python3'), ')',
+      tls ? [' and ', el('a', { href: r.ca }, 'the server’s certificate'), ' (a .crt file)'] : '', '. Put them in a folder that stays, not Downloads.'),
+    el('div', { class: 'sim-sec' }, '2. Add it to your AI app, with the real file paths'),
+    block('Claude Code', 'Run in a terminal on this computer', cc),
+    block('Claude Desktop', 'Settings › Developer › Edit Config (claude_desktop_config.json), then quit and reopen Claude', desktop),
+    el('details', { class: 'sim-adv' }, el('summary', {}, 'Apps that take an MCP address directly'),
+      el('p', { class: 'muted' }, tls ? 'They must trust the server’s certificate (installed in this computer’s system or in the app).' : ''),
+      block('By address', 'MCP server URL and header', `URL:    ${url}\nHeader: Authorization: Bearer ${code}`)),
     el('p', { class: 'muted' }, 'Anyone with the access code can change your documents: keep it to yourself. Docs for the AI: ',
       el('a', { href: '/llms-full.txt', target: '_blank' }, 'llms-full.txt'), ' (agents calling the HTTP API send the same Authorization header).'));
   modal('Connect an AI agent', body);

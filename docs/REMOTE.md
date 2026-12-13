@@ -21,13 +21,42 @@ It prints where to connect and the access code:
 ```
  GromaCAD server mode: other computers can open GromaCAD in a browser.
 
-   http://192.168.1.20:8765/
+   https://192.168.1.20:8765/
 
    Access code:  k7mq-3vxe-p9ta-c2hn
 ```
 
 On the other computer open that address and type the code (dashes, spaces and capitals don't matter). The
 browser stays signed in for 30 days. On the server computer itself http://127.0.0.1:8765/ works without a code.
+Typing `http://` on the other computer is fine too: it is sent on to `https://`.
+
+## HTTPS: install the server's certificate once on each other computer
+
+The server makes its own certificate the first time (it needs `openssl`, which Linux and macOS have; on Windows
+it comes with Git for Windows). Until the other computer trusts it, the browser says the connection isn't
+private. Install it once and that goes away; it also lets full screen keep Esc for GromaCAD (hold Esc to leave).
+
+1. On the other computer open `https://<address>:8765/groma-ca.crt` (the browser warns once: Advanced ›
+   Proceed), or use the link on the sign-in page. The server's terminal prints the certificate's SHA-256
+   fingerprint if you want to compare.
+2. Install it as a trusted root:
+   - **Windows** (Chrome, Edge): double-click the file › Install Certificate › Current User › "Place all
+     certificates in the following store" › Browse › **Trusted Root Certification Authorities** › Finish › Yes.
+   - **macOS** (Chrome, Safari): double-click it (Keychain Access adds it to "login"), double-click
+     "GromaCAD on …" in the list › Trust › When using this certificate: **Always Trust**.
+   - **Linux Chrome**: Settings › Privacy and security › Security › Manage certificates › Local certificates ›
+     Import (older Chrome: Authorities › Import, tick "Trust this certificate for identifying websites").
+   - **Firefox**: Settings › Privacy & Security › Certificates › View Certificates › Authorities › Import, tick
+     "identify websites".
+   - **iPad / iPhone**: open the link in Safari › Allow, then Settings › Profile Downloaded › Install, then
+     Settings › General › About › Certificate Trust Settings › turn it on.
+3. Close the browser completely and open it again.
+
+The certificate can only vouch for private network addresses (10.x, 172.16–31.x, 192.168.x, …) and local names,
+never for a web site, so installing it doesn't let anyone pretend to be your bank. It is kept in
+`<settings folder>/tls/` (the CA's key readable by you only); the computer's own certificate is made again
+when its addresses change, signed by the same CA, so other computers don't install anything again. Delete the
+`tls` folder to start over (then install the new certificate everywhere). `--http` serves plain HTTP as before.
 
 ## Security
 
@@ -44,9 +73,8 @@ browser stays signed in for 30 days. On the server computer itself http://127.0.
   same browser can't act on your documents.
 - **Anyone with the code can do what you can in GromaCAD**: open, change and delete documents, export, run
   simulations, install an update. Give it only to people you trust.
-- **Plain HTTP**: the code and your designs cross the network unencrypted. That is fine on your own home
-  network; don't use it on public Wi-Fi, and don't forward the port on your router to the internet. For HTTPS
-  give a certificate: `--tls-cert cert.pem --tls-key key.pem` (or `GROMA_TLS_CERT` / `GROMA_TLS_KEY`).
+- **HTTPS** (see above): the code and your designs are encrypted on the network. Other computers never get
+  plain HTTP, only a redirect to HTTPS. Still: don't forward the port on your router to the internet.
 
 ## Options
 
@@ -56,7 +84,8 @@ browser stays signed in for 30 days. On the server computer itself http://127.0.
 | `--host <address>` / `GROMA_HOST` | listen on one address only, for example the Wi-Fi one. Then 127.0.0.1 is not served, so the window on the server computer uses that address and the code too |
 | `GROMA_PORT=<port>` | another port (default 8765) |
 | `--new-code` | make a new access code |
-| `--tls-cert`, `--tls-key` | serve HTTPS with this certificate |
+| `--tls-cert`, `--tls-key` | serve HTTPS with your own certificate instead of the one GromaCAD makes |
+| `--http` / `GROMA_HTTP=1` | plain HTTP only (no certificate; the code crosses the network unencrypted) |
 
 ## If the other computer can't connect
 
@@ -73,10 +102,13 @@ browser stays signed in for 30 days. On the server computer itself http://127.0.
 An AI app on the other computer can use the GromaCAD server too. In GromaCAD's window on that computer open
 **☰ › Connect an AI agent…**: it shows the exact commands with the address and code filled in.
 
-- **Claude Code** (and any app that takes an MCP address and a header):
-  `claude mcp add --transport http groma http://<address>:8765/mcp --header "Authorization: Bearer <code>"`
-- **Claude Desktop** (apps that start a local MCP program): download `groma_mcp.py` from that dialog (or
-  `/api/agent/bridge`), then add to `claude_desktop_config.json`:
-  `"groma": {"command": "python3", "args": ["<path>/groma_mcp.py"], "env": {"GROMA_URL": "http://<address>:8765", "GROMA_ACCESS_CODE": "<code>"}}`.
-  It needs only Python 3 on that computer (`python` on Windows).
-- **HTTP API**: `http://<address>:8765/api/agent/call` with the same `Authorization` header.
+Both use the small connector `groma_mcp.py` (download it from that dialog, or `/api/agent/bridge`; it needs only
+Python 3, `python` on Windows) and the server's certificate file (`groma-ca.crt`):
+
+- **Claude Code**: `claude mcp add groma -e GROMA_URL="https://<address>:8765" -e GROMA_ACCESS_CODE="<code>"
+  -e GROMA_CA="<path>/groma-ca.crt" -- python3 "<path>/groma_mcp.py"`
+- **Claude Desktop**: in `claude_desktop_config.json`:
+  `"groma": {"command": "python3", "args": ["<path>/groma_mcp.py"], "env": {"GROMA_URL": "https://<address>:8765", "GROMA_ACCESS_CODE": "<code>", "GROMA_CA": "<path>/groma-ca.crt"}}`
+- Apps that take an MCP address directly: `https://<address>:8765/mcp` with the header
+  `Authorization: Bearer <code>`, if the app trusts the certificate.
+- **HTTP API**: `https://<address>:8765/api/agent/call` with the same `Authorization` header.

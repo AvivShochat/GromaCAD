@@ -30,6 +30,12 @@
   computer or over HTTPS) Esc stays with the app and holding Esc leaves full screen; elsewhere the Esc that leaves
   full screen also stops the sketch tool in use, and F11 (browser full screen) keeps Esc for the app.
 - **Enter finishes a spline**, like Esc or a double-click.
+- **Server mode uses HTTPS.** The server makes its own certificate (a small local CA that can only vouch for
+  private addresses and local names, kept in the settings folder, plus a certificate for this computer's addresses,
+  remade when they change). Other computers install it once from /groma-ca.crt (steps for Windows, macOS, Linux,
+  Firefox and iPad in docs/REMOTE.md); plain HTTP from them is redirected to HTTPS, and the local window keeps
+  http://127.0.0.1. With HTTPS, full screen keeps Esc for the app there too. `--http` serves plain HTTP as before.
+  Needs openssl (Linux, macOS; Git for Windows); without it the server falls back to plain HTTP and says so.
 - **AI agents on another computer** use a GromaCAD server: ☰ › Connect an AI agent… in a window on that computer
   shows the Claude Code command and a Claude Desktop config with the address and access code filled in (instead of
   the Add buttons, which change the AI apps of the computer running GromaCAD). The stdio bridge mcp/groma_mcp.py

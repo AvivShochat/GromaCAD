@@ -17,8 +17,12 @@ The code is made once and kept in <config dir>/remote.json (owner-only file); GR
 (at least 8 characters) and --new-code makes a new one, which signs every browser out. After 10 wrong codes
 from one address in 5 minutes that address is refused for 5 minutes.
 
-Plain HTTP is fine on a home network you trust; the code and the designs cross the network unencrypted.
---tls-cert / --tls-key (GROMA_TLS_CERT / GROMA_TLS_KEY) serve HTTPS with your own certificate instead.
+HTTPS by default: the server makes its own small certificate authority once (<config dir>/tls/, kept for 10 years,
+limited by name constraints to private network addresses and local names, so it can't vouch for any web site) and
+a certificate for this computer's addresses, renewed when they change. Other computers trust it by installing
+/groma-ca.crt once (docs/REMOTE.md). The same port also answers plain HTTP: from this computer as before, from
+other computers only with a redirect to HTTPS. --tls-cert / --tls-key (GROMA_TLS_CERT / GROMA_TLS_KEY) use your own
+certificate; --http (GROMA_HTTP=1) serves plain HTTP only, as before.
 """
 import hashlib
 import hmac
@@ -27,6 +31,7 @@ import ipaddress
 import json
 import os
 import secrets
+import shutil
 import socket
 import sys
 import threading
@@ -68,7 +73,11 @@ if not HOST:
 ENABLED = not is_loopback(HOST)
 TLS_CERT = _arg("--tls-cert") or os.environ.get("GROMA_TLS_CERT") or ""
 TLS_KEY = _arg("--tls-key") or os.environ.get("GROMA_TLS_KEY") or ""
-SCHEME = "https" if TLS_CERT else "http"
+PLAIN = "--http" in sys.argv or os.environ.get("GROMA_HTTP") == "1"
+AUTO_TLS = ENABLED and not TLS_CERT and not PLAIN       # make our own certificates (make_server)
+SCHEME = "https" if ENABLED and not PLAIN else "http"
+CA_FILE = ""          # the certificate other computers install (auto TLS only)
+CA_SHA256 = ""
 
 if ENABLED:
     # a restarted engine (update, dev restart) is started from this environment: keep the same mode
@@ -76,6 +85,8 @@ if ENABLED:
     if TLS_CERT:
         os.environ["GROMA_TLS_CERT"] = TLS_CERT
         os.environ["GROMA_TLS_KEY"] = TLS_KEY
+    if PLAIN:
+        os.environ["GROMA_HTTP"] = "1"
 
 
 def _code_file():
@@ -133,6 +144,11 @@ def _blocked(ip):
 def _fail(ip):
     with _fails_lock:
         _fails.setdefault(ip, []).append(time.time())
+
+
+def over_tls(handler):
+    import ssl
+    return isinstance(handler.connection, ssl.SSLSocket)
 
 
 def _same(a, b):
@@ -236,10 +252,13 @@ button{width:100%%;padding:9px;border:0;border-radius:6px;background:#3d7bfd;col
 <button type="submit">Open GromaCAD</button></form></body></html>"""
 
 HINT = "This GromaCAD runs on another computer. Enter the access code it shows when it starts."
+CA_HINT = ('<br><br><span style="font-size:12px">Browser warns that the connection isn\'t private? Install '
+           '<a href="/groma-ca.crt" style="color:#8fb4ff">this server\'s certificate</a> once (see the GromaCAD guide '
+           '"Use GromaCAD from another computer").</span>')
 
 
 def _login_page(handler, nxt, msg=HINT, code=200):
-    body = (LOGIN_PAGE % (msg, html.escape(_safe_next(nxt), quote=True))).encode()
+    body = (LOGIN_PAGE % (msg + (CA_HINT if CA_FILE else ""), html.escape(_safe_next(nxt), quote=True))).encode()
     _send(handler, code, body)
 
 
@@ -248,6 +267,16 @@ def gate(handler):
     if not ENABLED:
         return False
     u = urlparse(handler.path)
+    if u.path == "/groma-ca.crt" and CA_FILE:     # public: the certificate other computers install to trust this server
+        with open(CA_FILE, "rb") as fh:
+            _send(handler, 200, fh.read(), "application/x-x509-ca-cert",
+                  headers=(("Content-Disposition", 'attachment; filename="GromaCAD-%s.crt"' % socket.gethostname()),))
+        return True
+    if SCHEME == "https" and not over_tls(handler) and not is_local(handler):
+        # plain HTTP from another computer: never take the code over it, send the browser to HTTPS
+        host = handler.headers.get("Host") or ""
+        _send(handler, 308, b"", headers=(("Location", "https://%s%s" % (host, handler.path)),))
+        return True
     if u.path == "/login":
         return _login(handler, u)
     if authorized(handler):
@@ -316,17 +345,121 @@ def lan_addresses():
     return out
 
 
+def _openssl(*args):
+    import subprocess
+    exe = shutil.which("openssl")
+    if not exe and os.name == "nt":      # Git for Windows carries one
+        for c in (r"C:\Program Files\Git\usr\bin\openssl.exe", r"C:\Program Files\Git\mingw64\bin\openssl.exe"):
+            if os.path.exists(c):
+                exe = c
+    if not exe:
+        raise RuntimeError("openssl was not found")
+    r = subprocess.run([exe] + list(args), capture_output=True, text=True, **hostos.no_window())
+    if r.returncode:
+        raise RuntimeError("openssl %s failed: %s" % (args[0], (r.stderr or r.stdout).strip()[-400:]))
+    return r.stdout
+
+
+def _private(path):
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
+def ensure_certs():
+    """Our own CA (made once) and a certificate for this computer's names and addresses (made again when they
+    change). Returns (cert, key, ca)."""
+    d = os.path.join(hostos.config_dir(), "tls")
+    os.makedirs(d, exist_ok=True)
+    ca, ca_key = os.path.join(d, "ca.pem"), os.path.join(d, "ca.key")
+    cert, key, names_file = os.path.join(d, "server.pem"), os.path.join(d, "server.key"), os.path.join(d, "server-names.txt")
+    host = socket.gethostname()
+    if not (os.path.exists(ca) and os.path.exists(ca_key)):
+        # name constraints: this CA can only vouch for private addresses and local names, never a web site
+        ips = ["10.0.0.0/255.0.0.0", "172.16.0.0/255.240.0.0", "192.168.0.0/255.255.0.0", "127.0.0.0/255.0.0.0",
+               "169.254.0.0/255.255.0.0", "100.64.0.0/255.192.0.0"]
+        dns = ["localhost", host, ".local", ".lan", ".home.arpa", ".internal"]
+        nc = ",".join(["permitted;IP:" + i for i in ips] + ["permitted;DNS:" + n for n in dns])
+        _openssl("req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
+                 "-keyout", ca_key, "-out", ca, "-days", "3650", "-subj", "/CN=GromaCAD on %s (local CA)" % host,
+                 "-addext", "basicConstraints=critical,CA:TRUE,pathlen:0",
+                 "-addext", "keyUsage=critical,keyCertSign,cRLSign",
+                 "-addext", "nameConstraints=critical," + nc)
+        _private(ca_key)
+        for f in (cert, names_file):
+            if os.path.exists(f):
+                os.remove(f)
+    want = ["IP:127.0.0.1", "DNS:localhost", "DNS:" + host, "DNS:%s.local" % host]
+    want += ["IP:" + a for a in lan_addresses()]
+    if HOST not in ("0.0.0.0", "::") and not is_loopback(HOST):
+        want.append(("IP:" if HOST.replace(".", "").isdigit() else "DNS:") + HOST)
+    want = sorted(set(want))
+    try:
+        have = open(names_file).read().split()
+    except OSError:
+        have = []
+    if not (os.path.exists(cert) and os.path.exists(key)) or not set(want) <= set(have):
+        csr, ext = os.path.join(d, "server.csr"), os.path.join(d, "server.ext")
+        with open(ext, "w") as fh:
+            fh.write("basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\n"
+                     "subjectAltName=%s\n" % ",".join(want))
+        _openssl("req", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-keyout", key,
+                 "-out", csr, "-subj", "/CN=GromaCAD on %s" % host)
+        _private(key)
+        _openssl("x509", "-req", "-in", csr, "-CA", ca, "-CAkey", ca_key, "-CAcreateserial", "-out", cert,
+                 "-days", "825", "-sha256", "-extfile", ext)
+        for f in (csr, ext):
+            os.remove(f)
+        with open(names_file, "w") as fh:
+            fh.write("\n".join(want))
+    return cert, key, ca
+
+
+def _ca_fingerprint(path):
+    import ssl
+    with open(path) as fh:
+        der = ssl.PEM_cert_to_DER_cert(fh.read())
+    h = hashlib.sha256(der).hexdigest().upper()
+    return ":".join(h[i:i + 2] for i in range(0, len(h), 2))
+
+
 def make_server(server_cls, handler_cls, port):
-    """The HTTP server for HOST:port (IPv6 when HOST is one), wrapped in TLS when a certificate is set."""
+    """The HTTP server for HOST:port (IPv6 when HOST is one). With TLS one port answers both: each connection
+    whose first byte starts a TLS handshake is wrapped (in its own thread, so a slow client blocks nobody), the rest
+    stay plain HTTP, which gate() allows from this computer only."""
+    global SCHEME, CA_FILE, CA_SHA256, TLS_CERT, TLS_KEY
     family = socket.AF_INET6 if ":" in HOST else socket.AF_INET
-    cls = type("GromaServer", (server_cls,), {"address_family": family})
-    srv = cls((HOST, port), handler_cls)
-    if TLS_CERT:
+    ctx = None
+    if SCHEME == "https":
         import ssl
-        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        ctx.load_cert_chain(TLS_CERT, TLS_KEY or None)
-        srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
-    return srv
+        cert, key = TLS_CERT, TLS_KEY
+        if AUTO_TLS:
+            try:
+                cert, key, CA_FILE = ensure_certs()
+                CA_SHA256 = _ca_fingerprint(CA_FILE)
+            except Exception as e:      # no openssl: still serve, but say so
+                print("GromaCAD: could not make an HTTPS certificate (%s). Serving plain HTTP; give one with "
+                      "--tls-cert/--tls-key, or install openssl." % e, flush=True)
+                SCHEME = "http"
+        if SCHEME == "https":
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.load_cert_chain(cert, key or None)
+
+    def finish_request(self, request, client_address):
+        if ctx is not None:
+            try:
+                request.settimeout(10)
+                first = request.recv(1, socket.MSG_PEEK)
+                if first == b"\x16":
+                    request = ctx.wrap_socket(request, server_side=True)
+                request.settimeout(None)
+            except (OSError, ValueError):
+                return
+        self.RequestHandlerClass(request, client_address, self)
+
+    cls = type("GromaServer", (server_cls,), {"address_family": family, "finish_request": finish_request})
+    return cls((HOST, port), handler_cls)
 
 
 def banner(port):
@@ -347,6 +480,10 @@ def banner(port):
               " A new code: start again with --new-code (signs every browser out)."]
     if SCHEME == "http":
         lines.append(" Plain HTTP: use it on a network you trust (see docs/REMOTE.md).")
+    elif CA_FILE:
+        lines += ["", " HTTPS with this server's own certificate. On each other computer, install it once:",
+                  "   %s://%s:%d/groma-ca.crt   (steps: docs/REMOTE.md)" % (SCHEME, addrs[0] if addrs else "<address>", port),
+                  "   its SHA-256 fingerprint: %s" % CA_SHA256]
     lines.append("=" * 66)
     return "\n".join(lines)
 
@@ -354,4 +491,4 @@ def banner(port):
 def info():
     """For /api/remote (local requests only): whether server mode is on, its addresses and code."""
     return {"enabled": ENABLED, "host": HOST, "scheme": SCHEME, "addresses": lan_addresses() if ENABLED else [],
-            "code": CODE if ENABLED else None}
+            "code": CODE if ENABLED else None, "ca": "/groma-ca.crt" if CA_FILE else None, "ca_sha256": CA_SHA256 or None}

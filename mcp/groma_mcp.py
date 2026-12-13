@@ -9,7 +9,8 @@ Standard library only, so FreeCAD's bundled python.exe can run it:
 Environment: GROMA_PORT (default 8765), FREECAD_DIR (if FreeCAD is installed somewhere unusual).
 
 GromaCAD on another computer (server mode, docs/REMOTE.md): set GROMA_URL to its address and GROMA_ACCESS_CODE to
-its access code. The bridge then needs only Python 3 (no GromaCAD or FreeCAD on this computer) and never starts an
+its access code, and GROMA_CA to the server's certificate (groma-ca.crt, for its HTTPS address) unless this
+computer already trusts it. The bridge then needs only Python 3 (no GromaCAD or FreeCAD on this computer) and never starts an
 engine here. Download it from the server's window: menu > Connect an AI agent.
 """
 import json
@@ -34,6 +35,10 @@ if REMOTE_URL.endswith("/mcp"):
 URL = REMOTE_URL or "http://127.0.0.1:%d" % PORT
 CODE = (os.environ.get("GROMA_ACCESS_CODE") or "").strip()
 HEADERS = {"Authorization": "Bearer " + CODE} if CODE else {}
+CTX = None
+if URL.startswith("https:"):
+    import ssl
+    CTX = ssl.create_default_context(cafile=os.path.expanduser(os.environ["GROMA_CA"]) if os.environ.get("GROMA_CA") else None)
 ROOT = os.environ.get("GROMA_ROOT") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # set when run from a Claude extension
 sys.path.insert(0, os.path.join(ROOT, "engine"))
 try:
@@ -43,7 +48,7 @@ except ImportError:    # the bridge alone, for GromaCAD on another computer
 
 
 def get(path, timeout):
-    return urllib.request.urlopen(urllib.request.Request(URL + path, headers=HEADERS), timeout=timeout).read()
+    return urllib.request.urlopen(urllib.request.Request(URL + path, headers=HEADERS), timeout=timeout, context=CTX).read()
 
 
 def log(*a):
@@ -109,7 +114,7 @@ def forward(msg):
         try:
             req = urllib.request.Request(URL + "/mcp", data, dict(HEADERS, **{"Content-Type": "application/json",
                                                                              "Accept": "application/json, text/event-stream"}))
-            with urllib.request.urlopen(req, timeout=300) as r:
+            with urllib.request.urlopen(req, timeout=300, context=CTX) as r:
                 body = r.read()
                 return json.loads(body) if body.strip() else None
         except urllib.error.HTTPError as e:
@@ -121,6 +126,9 @@ def forward(msg):
             except ValueError:
                 raise
         except (urllib.error.URLError, ConnectionError, OSError) as e:
+            if "CERTIFICATE_VERIFY_FAILED" in str(e):
+                raise RuntimeError("this computer doesn't trust the HTTPS certificate of GromaCAD at %s: set GROMA_CA to "
+                                   "the downloaded groma-ca.crt (from Connect an AI agent in its window)" % URL)
             what = msg.get("params", {}).get("name") or msg.get("method") if isinstance(msg, dict) else "?"
             if attempt == 0 and not engine_up():
                 log("engine not answering (%s: %s); starting it" % (what, e))
