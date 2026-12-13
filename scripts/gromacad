@@ -5,7 +5,13 @@
 #
 #   scripts/gromacad            start GromaCAD
 #   GROMA_PORT=8766 scripts/gromacad   another port (test engines)
+#   scripts/gromacad --server   server mode: other computers on the network open GromaCAD in a browser, with the
+#                               access code this prints. Runs in this terminal until Ctrl+C (docs/REMOTE.md).
+#                               Extra options go to the engine: --host <address>, --new-code, --tls-cert/--tls-key
 set -u
+
+SERVER=0
+case "${1:-}" in --server|--remote) SERVER=1; shift ;; esac
 
 # ---- where this copy lives (the script may be reached through a symlink, e.g. ~/.local/bin/gromacad)
 self=$0
@@ -62,6 +68,24 @@ engine_up() {
 
 PY=; FC_DIR=
 find_python || fail "FreeCAD 1.1 was not found. Install GromaCAD again, or set FREECAD_DIR to a FreeCAD folder."
+
+if [ $SERVER = 1 ]; then
+  if engine_up; then
+    if curl -fsS -m 2 "${URL}api/status" 2>/dev/null | grep -q '"remote":true'; then
+      say "GromaCAD is already running in server mode on port $PORT; its address and access code:"
+      curl -fsS -m 2 "${URL}api/remote" >&2; echo >&2
+      exit 0
+    fi
+    fail "GromaCAD is already running on this computer. Close its windows (the engine stops about a minute later), then start the server again."
+  fi
+  if [ -f "$ROOT/update.json" ] && [ ! -e "$ROOT/.git" ]; then
+    "$PY" "$ROOT/engine/updater.py" --root "$ROOT" apply >/dev/null 2>&1
+    find_python || fail "The FreeCAD part of GromaCAD is missing; see $ROOT/update.log"
+  fi
+  say "starting the engine in server mode (Ctrl+C stops it)"
+  cd "$ROOT" && FREECAD_DIR="$FC_DIR" GROMA_ROOT="$ROOT" GROMA_PORT="$PORT" \
+    exec "$PY" "$ROOT/engine/server.py" --remote "$@"
+fi
 
 if ! engine_up; then
   # an installed copy (update.json, no .git) takes the newest release first; offline it gives up in seconds

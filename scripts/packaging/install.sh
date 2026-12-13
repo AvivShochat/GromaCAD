@@ -104,6 +104,17 @@ Terminal=false
 Categories=Graphics;Engineering;3DGraphics;
 StartupWMClass=GromaCAD
 EOF
+  # server mode: runs in a terminal that shows the address and access code for other computers
+  cat > "$apps/gromacad-server.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=GromaCAD Server
+Comment=Let other computers on your network use GromaCAD from a browser
+Exec="$DEST/scripts/gromacad" --server
+Icon=$DEST/ui/groma.png
+Terminal=true
+Categories=Graphics;Engineering;3DGraphics;
+EOF
   command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$apps" >/dev/null 2>&1 || true
 fi
 # MAC: the macOS thread adds the GromaCAD.app wrapper in ~/Applications here

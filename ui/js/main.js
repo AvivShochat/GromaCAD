@@ -761,6 +761,30 @@ function renderVersions() {
   }
 }
 
+// Full screen toggle in the top bar: the whole page fills the screen (handy in a browser on another computer
+// or a tablet; the app window on this computer has it too). Hidden where the browser can't do it.
+function setupFullscreen() {
+  const b = document.getElementById('fullscreenBtn');
+  const root = document.documentElement;
+  const current = () => document.fullscreenElement || document.webkitFullscreenElement;
+  const enter = root.requestFullscreen || root.webkitRequestFullscreen;
+  const exit = document.exitFullscreen || document.webkitExitFullscreen;
+  if (!enter || !exit) return;
+  const show = () => {
+    const on = !!current();
+    b.innerHTML = on ? icons.exitFullscreen : icons.fullscreen;
+    b.title = on ? 'Exit full screen (Esc)' : 'Full screen';
+  };
+  b.hidden = false;
+  b.addEventListener('click', () => {
+    const p = current() ? exit.call(document) : enter.call(root);
+    if (p && p.catch) p.catch(() => {});
+  });
+  document.addEventListener('fullscreenchange', show);
+  document.addEventListener('webkitfullscreenchange', show);
+  show();
+}
+
 function setupTopbar() {
   const btn = (id, icon) => { document.getElementById(id).innerHTML = icons[icon]; };
   btn('docMenuBtn', 'menu'); btn('helpBtn', 'help'); btn('addTabBtn', 'plus'); btn('tabListBtn', 'list');
@@ -769,6 +793,7 @@ function setupTopbar() {
   document.getElementById('docMenuBtn').addEventListener('click', docMenu);
   document.getElementById('helpBtn').addEventListener('click', () => (helpOpen() ? closeHelp() : openHelp()));
   document.getElementById('versionsBtn').addEventListener('click', toggleVersions);
+  setupFullscreen();
   document.getElementById('addTabBtn').addEventListener('click', addTabMenu);
   setupTabScroll();
   document.getElementById('tabListBtn').addEventListener('click', (e) => {

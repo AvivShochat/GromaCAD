@@ -1,6 +1,7 @@
 """Groma engine server.
 
 Serves the UI and a small JSON API on http://127.0.0.1:8765
+(or, in server mode with --remote, to other computers behind an access code: see engine/remote.py)
 
   POST /api/regen    {"features": [...], "rollback": n|null} -> regen result
   GET  /api/docs                    -> list of saved documents
@@ -46,6 +47,7 @@ SIM_DIR = os.path.join(ROOT, "sim-results")
 PORT = int(os.environ.get("GROMA_PORT", "8765"))
 MOCK = "--mock" in sys.argv or os.environ.get("GROMA_MOCK") == "1"
 IDLE_EXIT = "--idle-exit" in sys.argv   # used by Groma.vbs: stop when no window has pinged for a while
+                                        # (never in server mode, see main())
 IDLE_SECONDS = 75
 last_ping = [time.time()]
 sys.path.insert(0, os.path.join(ROOT, "engine"))
@@ -83,6 +85,7 @@ def load_freecad():
 
 import agent  # noqa: E402
 import hostos  # noqa: E402
+import remote  # noqa: E402   server mode (--remote): other computers on the network, behind an access code
 import sim  # noqa: E402
 
 if MOCK:
@@ -476,6 +479,9 @@ def spawn_dev_engine(port, replacing=False, idle=True):
     env = dict(os.environ, GROMA_PORT=str(port), GROMA_ROOT=ROOT, GROMA_RESTARTED="1")
     if port != PORT or os.environ.get("GROMA_DEV"):
         env["GROMA_DEV"] = "1"       # test engines; a restarted main engine stays a normal engine
+    if port != PORT:                 # a test engine listens on this computer only, even next to a server-mode engine
+        for k in ("GROMA_HOST", "GROMA_REMOTE", "GROMA_TLS_CERT", "GROMA_TLS_KEY"):
+            env.pop(k, None)
     name = "engine.log" if port == 8765 else "engine-test.log"
     try:
         log = open(os.path.join(ROOT, name), "a")
@@ -1183,6 +1189,8 @@ class Handler(BaseHTTPRequestHandler):
         return self._logged(self._do_POST)
 
     def _do_GET(self):
+        if remote.gate(self):        # server mode: sign-in page / refusal for requests without the access code
+            return
         last_ping[0] = time.time()   # any client (window or agent) keeps the engine alive
         u = urlparse(self.path)
         q = parse_qs(u.query)
@@ -1192,11 +1200,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"engine": ENGINE_NAME, "version": ENGINE_VERSION, "boot": BOOT_ID,
                                        "busy": (ENGINE_LOCK.what or ENGINE_LOCK.owner) if since else None,
                                        "busy_s": round(time.time() - since, 1) if since else 0,
-                                       "simulations": sum(1 for j in list(sim.JOBS.values()) if j.state == "running")})
+                                       "simulations": sum(1 for j in list(sim.JOBS.values()) if j.state == "running"),
+                                       "remote": remote.ENABLED})
             if u.path == "/api/log":         # recent engine log lines: ?n=200&level=warn|error&contains=text
                 return self.send_json({"file": logs._state.get("path"),
                                        "lines": logs.tail((q.get("n") or [200])[0], (q.get("level") or [None])[0],
                                                           (q.get("contains") or [None])[0])})
+            if u.path == "/api/remote":    # the access code is shown to this computer only
+                if not remote.is_local(self):
+                    return self.send_json({"enabled": remote.ENABLED})
+                return self.send_json(dict(remote.info(), port=PORT))
             if u.path == "/api/ping":
                 return self.send_json({"ok": True})
             if u.path == "/api/update/status":
@@ -1341,6 +1354,8 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _do_POST(self):
+        if remote.gate(self):
+            return
         last_ping[0] = time.time()
         u = urlparse(self.path)
         q = parse_qs(u.query)
@@ -1543,7 +1558,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def mcp(self):
         origin = self.headers.get("Origin")
-        if origin and not re.match(r"^https?://(127\.0\.0\.1|localhost)(:\d+)?$", origin):
+        if origin and not re.match(r"^https?://(127\.0\.0\.1|localhost)(:\d+)?$", origin) and not remote.origin_allowed(self, origin):
             return self.send_json({"error": "forbidden origin"}, 403)   # DNS-rebinding guard
         try:
             msg = self.read_json()
@@ -1627,7 +1642,7 @@ def main():
             pass
     for attempt in range(40):    # a restarting dev engine may still hold the port for a moment
         try:
-            srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)   # geometry is serialised by ENGINE_LOCK
+            srv = remote.make_server(ThreadingHTTPServer, Handler, PORT)   # geometry is serialised by ENGINE_LOCK
             break
         except OSError as e:
             if attempt == 39 or not (os.environ.get("GROMA_DEV") or os.environ.get("GROMA_RESTARTED")):
@@ -1636,7 +1651,9 @@ def main():
                 raise
             time.sleep(0.25)
     srv.daemon_threads = True
-    print("Groma engine (%s %s) on http://127.0.0.1:%d" % (ENGINE_NAME, ENGINE_VERSION, PORT), flush=True)
+    print("Groma engine (%s %s) on %s://%s:%d" % (ENGINE_NAME, ENGINE_VERSION, remote.SCHEME, remote.HOST, PORT), flush=True)
+    if remote.ENABLED:
+        print(remote.banner(PORT), flush=True)
     restore_sim_runs()
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     if PORT == 8765 and not os.environ.get("GROMA_DEV"):
@@ -1664,7 +1681,7 @@ def main():
                           BUSY[0], sum(1 for j in list(sim.JOBS.values()) if j.state == "running"))
             if BUSY[0] > 0 or any(j.state == "running" for j in list(sim.JOBS.values())):
                 last_ping[0] = time.time()      # an agent call or a simulation is still working
-            if IDLE_EXIT and time.time() - last_ping[0] > IDLE_SECONDS:
+            if IDLE_EXIT and not remote.ENABLED and time.time() - last_ping[0] > IDLE_SECONDS:
                 why = "no Groma window or agent for %ds" % IDLE_SECONDS
                 print("No Groma window or agent for %ds, stopping." % IDLE_SECONDS, flush=True)
                 break

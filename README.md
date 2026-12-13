@@ -19,6 +19,11 @@ then unzip again (or create the launcher locally, as done on Aviv's PC: `Start G
 No FreeCAD yet? `scripts\run-preview.bat` runs the interface with a simple stand-in engine
 (needs Python 3). Shapes are approximate and Remove / Fillet / Chamfer are off in that mode.
 
+## Use it from another computer
+
+Start **GromaCAD Server** (`gromacad --server` on Linux / macOS, `scripts\server.bat` on Windows) and open the
+address it prints from any browser on your network, with the access code it shows. See [docs/REMOTE.md](docs/REMOTE.md).
+
 ## Using it
 
 Part Designs and Assemblies are tabs at the bottom, the feature list on the

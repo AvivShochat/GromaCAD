@@ -27,6 +27,8 @@ export const icons = {
   plane: wrap(`<path d="M3 16l6-9h12l-6 9z" fill="#f6e6c6" stroke="#b9822a"/>`),
   undo: wrap(`<path d="M9 5L4 10l5 5"/><path d="M4 10h11a5 5 0 0 1 0 10h-4"/>`),
   redo: wrap(`<path d="M15 5l5 5-5 5"/><path d="M20 10H9a5 5 0 0 0 0 10h4"/>`),
+  fullscreen: wrap(`<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/>`),
+  exitFullscreen: wrap(`<path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/>`),
   menu: wrap(`<path d="M4 7h16M4 12h16M4 17h16"/>`),
   help: wrap(`<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.7"/><circle cx="12" cy="17" r=".6" fill="${S}"/>`),
   simulation: wrap(`<path d="M4 18c2-1 3-6 5-6s3 4 5 4 3-9 6-10" stroke="${A}"/><path d="M3 21h18M3 3v18"/>`),
