@@ -127,6 +127,56 @@ def touches(a, b):
         return False
 
 
+def is_surface(shape):
+    """A surface body: faces but no solid (made by the surface features, Delete face or Trim)."""
+    return shape is not None and not shape.Solids and bool(shape.Faces)
+
+
+def solid_touches(tool, part):
+    """Solid features merge only with solid parts: a surface body next to them is left alone."""
+    return bool(part.Solids) and touches(tool, part)
+
+
+def sew_faces(faces, tol=1e-3):
+    """Faces joined into as few shells as they make (one shell when they share edges), else a compound."""
+    faces = list(faces)
+    if not faces:
+        return None
+    if len(faces) == 1:
+        return faces[0]
+    try:
+        sh = Part.makeCompound(faces)
+        sh = sh.copy()
+        sh.sewShape(tol)
+        shells = list(sh.Shells)
+        loose = [x for x in sh.Faces if not any(x.isSame(y) for s2 in shells for y in s2.Faces)]
+        if len(shells) == 1 and not loose:
+            return shells[0]
+        return Part.makeCompound(shells + loose)
+    except Exception:
+        return Part.makeCompound(faces)
+
+
+def offset_thicken(shape, t):
+    """A solid t thick grown from a surface (negative t grows to the other side). Tries the kernel's offset
+    with rounded then sharp joins, then thickens face by face and fuses (sharp-cornered shells)."""
+    errs = []
+    for inter, join in ((False, 0), (True, 2)):
+        try:
+            res = shape.makeOffsetShape(t, 1e-6, inter, False, 0, join, True)
+            if res.Solids and res.isValid():
+                return res
+        except Exception as e:
+            errs.append(str(e))
+    sols = []
+    for fc in shape.Faces:
+        r = fc.makeOffsetShape(t, 1e-6, False, False, 0, 0, True)
+        if not r.Solids:
+            raise FeatureError("Thicken failed on a face of the surface")
+        sols.extend(r.Solids)
+    return sols[0] if len(sols) == 1 else sols[0].fuse(sols[1:]).removeSplitter()
+
+
 def spline_derivs(pts, closed):
     """Twin of ui/js/viewport.js splineDerivs: C2 cubic spline, chord-length parameters, natural or periodic."""
     n = len(pts)
@@ -994,7 +1044,7 @@ class Studio:
             out = []
             for pid in self.part_order:
                 sh = self.parts[pid]
-                t = touches(tool, sh)
+                t = solid_touches(tool, sh)
                 if rec is not None:
                     rec.touch(pid, sh, tool, t)
                 if t:
@@ -1097,7 +1147,7 @@ class Studio:
                 if t:
                     return False
                 continue
-            if touches(tool, cur) != t:
+            if solid_touches(tool, cur) != t:
                 return False
         return True
 
@@ -1260,6 +1310,8 @@ class Studio:
         }
 
     def f_extrude(self, f):
+        if f.get("body") == "surface":
+            return self._surface_extrude(f)
         sel = f.get("regions") or []
         if not sel:
             raise FeatureError("Select faces or sketch regions to extrude")
@@ -1293,7 +1345,7 @@ class Studio:
     def f_revolve(self, f):
         sel = f.get("regions") or []
         if not sel:
-            raise FeatureError("Select sketch regions to revolve")
+            raise FeatureError("Select sketch %s to revolve" % ("curves or regions" if f.get("body") == "surface" else "regions"))
         axis = f.get("axis")
         if not axis:
             raise FeatureError("Select a revolve axis")
@@ -1305,12 +1357,83 @@ class Studio:
         ang = float(f.get("angle", 360))
         if f.get("flip"):
             ang = -ang
+        if f.get("body") == "surface":
+            shapes = [w.revolve(a, b - a, ang) for w, _ in self.curve_inputs(sel)]
+            return self.add_surface(f, shapes)
         tools = []
         for ref in sel:
             face, _ = self.resolve_region(ref)
             tools.append(face.revolve(a, b - a, ang))
         tool = tools[0] if len(tools) == 1 else tools[0].fuse(tools[1:]).removeSplitter()
         self.apply_boolean(f, tool)
+
+    def add_surface(self, f, shapes, k=0):
+        """A new surface body from the faces of shapes (joined into a shell where they meet)."""
+        faces = [fc for sh in shapes for fc in sh.Faces]
+        if not faces:
+            raise FeatureError("No surface was made")
+        pid = "%s.%d" % (f["id"], k)
+        self.add_part(pid, sew_faces(faces))
+        return pid
+
+    def curve_inputs(self, refs):
+        """Wires for the surface features: a sketch region or planar face gives its boundary (outline and holes),
+        sketch curves and part edges are chained into wires. -> [(wire, normal of its sketch or plane, or None)]"""
+        out, loose, loose_n = [], [], None
+        for r in refs or []:
+            k = r.get("kind")
+            if k == "region":
+                face, n = self.resolve_region(r)
+                out += [(w, V(n)) for w in face.Wires]
+            elif k == "face":
+                face = self.resolve_face(r)
+                n = face_normal(face) if is_planar(face) else None
+                out += [(w, n and V(n.x, n.y, n.z)) for w in face.Wires]
+            elif k in ("skline", "skcurve"):
+                sk = self.sketches.get(r.get("sketch"))
+                e = sk and sk["curves"].get(r.get("entity"))
+                if e is None:
+                    raise FeatureError("Missing reference: sketch curve")
+                loose.extend(e.Edges)
+                if loose_n is None and not sk.get("helix"):
+                    loose_n = V(sk["frame"][3])
+            elif k == "edge":
+                for es in self.resolve_edges([r]).values():
+                    loose.extend(es)
+        if loose:
+            for grp in Part.sortEdges(loose):
+                w = Part.Wire(grp)
+                n = loose_n
+                if n is None:
+                    try:
+                        pl = w.findPlane()
+                        n = V(pl.Axis) if pl is not None else None
+                    except Exception:
+                        n = None
+                out.append((w, n))
+        return out
+
+    def _surface_extrude(self, f):
+        sel = f.get("regions") or []
+        if not sel:
+            raise FeatureError("Select sketch curves, regions or edges to extrude")
+        depth = float(f.get("depth", 25))
+        if depth <= 0:
+            raise FeatureError("Depth must be greater than zero")
+        over = self._transform_dir(f["direction"]) if f.get("direction") else None
+        flip = -1.0 if f.get("flip") else 1.0
+        shapes = []
+        for w, n in self.curve_inputs(sel):
+            d = V(over) if over is not None else n
+            if d is None:
+                raise FeatureError("These edges do not lie in one plane: pick a direction")
+            d.normalize()
+            d = d * (depth * flip)
+            if f.get("endType") == "symmetric":
+                w = w.copy()
+                w.translate(d * -0.5)
+            shapes.append(w.extrude(d))
+        self.add_surface(f, shapes)
 
     def apply_boolean(self, f, tool):
         op = f.get("op", "new")
@@ -1322,7 +1445,7 @@ class Studio:
             targets = self.touching(tool)
         else:
             ids = [t if isinstance(t, str) else t.get("part") for t in f["targets"]]
-            targets = [pid for pid in dict.fromkeys(ids) if pid in self.parts]
+            targets = [pid for pid in dict.fromkeys(ids) if pid in self.parts and self.parts[pid].Solids]
         if op == "add":
             if not targets:
                 for k, s in enumerate(solids_of(tool)):
@@ -1815,11 +1938,16 @@ class Studio:
     def apply_copies(self, f, pids, copies):
         if f.get("op", "new") == "add":
             for p in pids:
-                touching = [c for c in copies if touches(c, self.parts[p])]
+                if not self.parts[p].Solids:
+                    continue
+                touching = [c for c in copies if c.Solids and touches(c, self.parts[p])]
                 if touching:
                     self.set_part_result(p, self.parts[p].fuse(touching).removeSplitter())
                     copies = [c for c in copies if c not in touching]
         for k, c in enumerate(copies):
+            if is_surface(c):
+                self.add_part("%s.%d" % (f["id"], k * 100), c)
+                continue
             for j, s in enumerate(solids_of(c)):
                 self.add_part("%s.%d" % (f["id"], k * 100 + j), s)
 
@@ -1829,6 +1957,8 @@ class Studio:
         tools = self.resolve_parts(f.get("tools"))
         if not tools:
             raise FeatureError("Select tool parts")
+        if any(is_surface(self.parts[p]) for p in tools + self.resolve_parts(f.get("targets"))):
+            raise FeatureError("Booleans work on solid parts: thicken the surface or knit it into a solid first")
         if op == "union":
             if len(tools) < 2:
                 raise FeatureError("Select at least two parts to union")
@@ -1868,7 +1998,7 @@ class Studio:
                 e = sk and sk["curves"].get(r.get("entity"))
                 if e is None:
                     raise FeatureError("Missing reference: sketch curve")
-                edges.append(e)
+                edges.extend(e.Edges)
             else:
                 for es in self.resolve_edges([r]).values():
                     edges.extend(es)
@@ -1880,11 +2010,31 @@ class Studio:
         return Part.Wire(groups[0])
 
     # -- sweep
+    def _helical(self, refs):
+        """Is the path a helix (from a Helix feature)? It is swept with the true Frenet frame, which follows a
+        helix exactly; the corrected frame used for other paths lets a thread profile drift."""
+        return any((self.sketches.get(r.get("sketch")) or {}).get("helix") for r in refs or [])
+
     def f_sweep(self, f):
         profiles = f.get("regions") or []
         if not profiles:
             raise FeatureError("Select profiles to sweep")
         path = self.resolve_path_edges(f.get("path"))
+        helical = self._helical(f.get("path"))
+        if f.get("body") == "surface":
+            shapes = []
+            for w, n in self.curve_inputs(profiles):
+                ps = Part.BRepOffsetAPI.MakePipeShell(path)
+                if f.get("profileControl") == "fixed" and n is not None:
+                    ps.setTrihedronMode(path.Vertexes[0].Point, n)
+                else:
+                    ps.setFrenetMode(helical)
+                ps.add(w, False, False)
+                if not ps.isReady():
+                    raise FeatureError("Sweep could not be built for this profile and path")
+                ps.build()
+                shapes.append(ps.shape())
+            return self.add_surface(f, shapes)
         # tightest bend of the path: a profile wider than that would sweep through itself, and the
         # kernel can spin for a very long time on such a shape, so refuse it up front
         kmax = 0.0
@@ -1922,8 +2072,9 @@ class Studio:
                     ps.setTrihedronMode(p0, pn)          # keep the profile's orientation
                 else:
                     # "follow path": corrected Frenet. Pure Frenet flips the profile at every inflection of
-                    # the path (an S-curve came out as separate twisted segments).
-                    ps.setFrenetMode(False)
+                    # the path (an S-curve came out as separate twisted segments). A helix has none, and only
+                    # the pure frame keeps a thread profile in place along it.
+                    ps.setFrenetMode(helical)
                 ps.add(wire, False, False)
                 if not ps.isReady():
                     raise FeatureError("Sweep could not be built for this profile and path")
@@ -1950,6 +2101,18 @@ class Studio:
         refs = f.get("profiles") or []
         if len(refs) < 2:
             raise FeatureError("Select at least two profiles, in order")
+        if f.get("body") == "surface":
+            wires = []
+            for r in refs:
+                ws = self.curve_inputs([r])
+                if not ws:
+                    raise FeatureError("A profile gave no curve")
+                wires.append(ws[0][0])     # a region's outline (its holes are not lofted)
+            try:
+                tool = Part.makeLoft(wires, False, bool(f.get("ruled")), bool(f.get("closed")))
+            except Exception as e:
+                raise FeatureError("Loft failed: profiles may be twisted or self-intersecting (%s)" % e)
+            return self.add_surface(f, [tool])
         wires = [self.resolve_profile(r).OuterWire for r in refs]
         try:
             tool = Part.makeLoft(wires, True, bool(f.get("ruled")), bool(f.get("closed")))
@@ -1958,6 +2121,337 @@ class Studio:
         if not solids_of(tool):
             raise FeatureError("Loft did not produce a solid")
         self.apply_boolean(f, tool)
+
+    # ---------------------------------------------------------------- helix and surface features
+    def surface_sources(self, refs, whole_solids=False):
+        """Picked surfaces -> [(shape, part id when a whole part was picked, else None)]. A surface part gives
+        itself; faces picked on one part are joined into one shell; a whole solid part gives its outer skin."""
+        out, faces = [], {}
+        for r in refs or []:
+            k = r.get("kind")
+            if k == "part" or (k is None and r.get("part")):
+                pid = r.get("part")
+                sh = self.parts.get(pid)
+                if sh is None:
+                    raise FeatureError("Missing reference: part was deleted")
+                if sh.Solids and not whole_solids:
+                    out.append((sh.Shells[0] if len(sh.Shells) == 1 else Part.makeCompound(sh.Shells), pid))
+                else:
+                    out.append((sh, pid))
+            elif k == "face":
+                fc = self.resolve_face(r)
+                lst = faces.setdefault(r.get("part"), [])
+                if not any(fc.isSame(x) for x in lst):
+                    lst.append(fc)
+        for pid, lst in faces.items():
+            out.append((sew_faces(lst), None))
+        return out
+
+    def f_helix(self, f):
+        """A helix curve (a sweep path for springs, coils and threads), around a circular edge or sketch circle,
+        a cylindrical face, a straight edge or the normal of a plane."""
+        base = f.get("base")
+        if not base:
+            raise FeatureError("Select a circle, cylindrical face, axis edge or plane to put the helix on")
+        k = base.get("kind")
+        r0, o, axis, xd = None, None, None, None
+        if k in ("skline", "skcurve"):
+            sk = self.sketches.get(base.get("sketch"))
+            e = sk and sk["curves"].get(base.get("entity"))
+            if e is None:
+                raise FeatureError("Missing reference: sketch curve")
+            if e.Curve.TypeId == "Part::GeomCircle":
+                o, axis, r0 = V(e.Curve.Center), V(sk["frame"][3]), float(e.Curve.Radius)
+                xd = V(sk["frame"][1])
+            elif e.Curve.TypeId in ("Part::GeomLine", "Part::GeomLineSegment"):
+                o, b = e.Vertexes[0].Point, e.Vertexes[-1].Point
+                axis = b - o
+            else:
+                raise FeatureError("Pick a sketch circle or line")
+        elif k == "plane":
+            o, xd, _, axis = self.resolve_frame(base)
+            o, xd, axis = V(o), V(xd), V(axis)
+        elif k == "face":
+            fc = self.resolve_face(base)
+            srf = fc.Surface
+            if srf.TypeId == "Part::GeomCylinder":
+                axis, r0 = V(srf.Axis), float(srf.Radius)
+                o = V(srf.Center)
+                t = min((v.Point - o).dot(axis) for v in fc.Vertexes) if fc.Vertexes else 0.0
+                o = o + axis * t           # start at the cylinder's end
+            elif is_planar(fc):
+                o, xd, _, axis = plane_frame_from_face(fc)
+                o, xd, axis = V(o), V(xd), V(axis)
+            else:
+                raise FeatureError("Pick a cylindrical or flat face")
+        elif k == "edge":
+            e = list(self.resolve_edges([base]).values())[0][0]
+            tid = e.Curve.TypeId
+            if tid == "Part::GeomCircle":
+                o, axis, r0 = V(e.Curve.Center), V(e.Curve.Axis), float(e.Curve.Radius)
+            elif tid in ("Part::GeomLine", "Part::GeomLineSegment"):
+                o = e.Vertexes[0].Point
+                axis = e.Vertexes[-1].Point - o
+            else:
+                raise FeatureError("Pick a circular or straight edge")
+        elif k == "axis":
+            o, axis = vec(base.get("o", [0, 0, 0])), vec(base["d"])
+        else:
+            raise FeatureError("Unsupported helix base")
+        if axis.Length < 1e-9:
+            raise FeatureError("The axis has no length")
+        axis.normalize()
+        if f.get("flip"):
+            axis = axis * -1.0
+        r = float(f.get("radius") or 0) if (f.get("setRadius") or r0 is None) else r0
+        if r <= 0:
+            raise FeatureError("Give the helix a radius")
+        mode = f.get("mode", "pitchHeight")
+        pitch, height, turns = float(f.get("pitch", 5) or 0), float(f.get("height", 20) or 0), float(f.get("turns", 4) or 0)
+        if mode == "turnsHeight":
+            if turns <= 0:
+                raise FeatureError("Turns must be greater than zero")
+            pitch = height / turns
+        elif mode == "pitchTurns":
+            height = pitch * turns
+        if pitch <= 0 or height <= 0:
+            raise FeatureError("Pitch and height must be greater than zero")
+        if height / pitch > 2000:
+            raise FeatureError("Too many turns (more than 2000)")
+        if xd is None or abs(xd.dot(axis)) > 0.99:
+            xd = V(1, 0, 0) if abs(axis.x) < 0.9 else V(0, 1, 0)
+        xd = xd - axis * xd.dot(axis)
+        xd.normalize()
+        yd = axis.cross(xd)
+        wire = Part.makeHelix(pitch, height, r, 0, bool(f.get("leftHanded")))
+        m = App.Matrix(xd.x, yd.x, axis.x, o.x, xd.y, yd.y, axis.y, o.y, xd.z, yd.z, axis.z, o.z, 0, 0, 0, 1)
+        start = float(f.get("startAngle", 0) or 0)
+        if start:
+            wire.rotate(V(0, 0, 0), V(0, 0, 1), start)
+        wire = wire.copy()
+        wire.transformShape(m)
+        self.sketches[f["id"]] = {"frame": (o, xd, yd, axis), "regions": [], "curves": {"helix": wire}, "helix": True}
+
+    def f_thicken(self, f):
+        """Grow surfaces (surface bodies, or faces of any part) into a solid."""
+        src = self.surface_sources(f.get("surfaces"))
+        if not src:
+            raise FeatureError("Select surfaces or faces to thicken")
+        t = float(f.get("thickness", 2))
+        if t <= 0:
+            raise FeatureError("Thickness must be greater than zero")
+        side = f.get("side", "one")
+        sign = -1.0 if f.get("flip") else 1.0
+        tools = []
+        for sh, pid in src:
+            try:
+                if side == "both":
+                    mid = sh.makeOffsetShape(-t / 2.0, 1e-6)
+                    solid = offset_thicken(mid, t)
+                else:
+                    solid = offset_thicken(sh, t * sign)
+            except FeatureError:
+                raise
+            except Exception as e:
+                raise FeatureError("Thicken failed: try a smaller thickness (%s)" % e)
+            if not solid.Solids:
+                raise FeatureError("Thicken did not make a solid")
+            tools.append(solid)
+        tool = tools[0] if len(tools) == 1 else tools[0].fuse(tools[1:]).removeSplitter()
+        if not f.get("keepSurface"):
+            for sh, pid in src:
+                if pid and is_surface(self.parts.get(pid)):
+                    self.remove_part(pid)
+        self.apply_boolean(f, tool)
+
+    def f_offsetSurface(self, f):
+        src = self.surface_sources(f.get("surfaces"))
+        if not src:
+            raise FeatureError("Select surfaces or faces to offset")
+        d = float(f.get("distance", 5)) * (-1.0 if f.get("flip") else 1.0)
+        for k, (sh, _) in enumerate(src):
+            if abs(d) < 1e-9:
+                res = sh.copy()
+            else:
+                try:
+                    res = sh.makeOffsetShape(d, 1e-6, False, False, 0, 0, False)
+                except Exception as e:
+                    raise FeatureError("Offset failed: the distance may be larger than a curve's radius (%s)" % e)
+            self.add_surface(f, [res], k)
+
+    def f_fillSurface(self, f):
+        """A surface spanning a closed loop of edges and sketch curves (planar loops give a flat face)."""
+        refs = f.get("edges") or []
+        edges, supports = [], []
+        for r in refs:
+            if r.get("kind") in ("skline", "skcurve"):
+                sk = self.sketches.get(r.get("sketch"))
+                e = sk and sk["curves"].get(r.get("entity"))
+                if e is None:
+                    raise FeatureError("Missing reference: sketch curve")
+                edges.extend((x, None) for x in e.Edges)
+            elif r.get("kind") == "edge":
+                for pid, es in self.resolve_edges([r]).items():
+                    for e in es:
+                        sup = None
+                        if f.get("tangent"):
+                            fs = self.parts[pid].ancestorsOfType(e, Part.Face)
+                            sup = fs[0] if fs else None
+                        edges.append((e, sup))
+        if not edges:
+            raise FeatureError("Select edges or sketch curves that make a closed loop")
+        groups = Part.sortEdges([e for e, _ in edges])
+        if len(groups) != 1 or not Part.Wire(groups[0]).isClosed():
+            raise FeatureError("The boundary must be one closed loop of curves")
+        wire = Part.Wire(groups[0])
+        face = None
+        if not any(s for _, s in edges):
+            try:
+                if wire.findPlane() is not None:
+                    face = Part.Face(wire)
+            except Exception:
+                face = None
+        if face is None:
+            try:
+                mf = Part.BRepOffsetAPI.MakeFilling()
+                for e, sup in edges:
+                    if sup is not None:
+                        mf.add(e, sup, 1, True)
+                    else:
+                        mf.add(e, 0, True)
+                mf.build()
+                face = mf.shape()
+            except Exception as e:
+                raise FeatureError("Fill failed: %s" % e)
+        if not face.Faces:
+            raise FeatureError("Fill did not make a surface")
+        self.add_surface(f, [face])
+
+    def f_knit(self, f):
+        """Join surfaces along shared edges; a closed result becomes a solid."""
+        pids = self.resolve_parts(f.get("parts"))
+        if not pids:
+            raise FeatureError("Select surfaces to knit")
+        faces = [fc for p in pids for fc in self.parts[p].Faces]
+        tol = float(f.get("tolerance", 0.01) or 0.01)
+        sh = Part.makeCompound(faces).copy()
+        try:
+            sh.sewShape(tol)
+        except Exception as e:
+            raise FeatureError("Knit failed: %s" % e)
+        shells = list(sh.Shells)
+        res = None
+        if f.get("makeSolid", True) and shells and all(s2.isClosed() for s2 in shells):
+            try:
+                sols = []
+                for s2 in shells:
+                    so = Part.Solid(s2)
+                    if so.Volume < 0:
+                        so.reverse()
+                    sols.append(so)
+                res = sols[0] if len(sols) == 1 else Part.makeCompound(sols)
+            except Exception:
+                res = None
+        elif f.get("makeSolid", True) and f.get("requireSolid"):
+            raise FeatureError("The surfaces do not close up into a solid: look for gaps larger than the tolerance")
+        if res is None:
+            res = shells[0] if len(shells) == 1 else sew_faces(sh.Faces, tol)
+            if f.get("makeSolid", True):
+                self.notes[f["id"]] = "The surfaces do not enclose a volume, so the result is a surface"
+        for p in pids:
+            self.remove_part(p)
+        if res.Solids:
+            for k, so in enumerate(res.Solids):
+                self.add_part("%s.%d" % (f["id"], k), so)
+        else:
+            self.add_part("%s.0" % f["id"], res)
+
+    def f_deleteFace(self, f):
+        """Remove faces from a part. Heal: close the gap from the neighbouring faces so the part stays solid;
+        otherwise the part becomes an open surface."""
+        refs = f.get("faces") or []
+        if not refs:
+            raise FeatureError("Select faces to delete")
+        by_part = {}
+        for r in refs:
+            fc = self.resolve_face(r)
+            lst = by_part.setdefault(r.get("part"), [])
+            if not any(fc.isSame(x) for x in lst):
+                lst.append(fc)
+        for pid, faces in by_part.items():
+            shape = self.parts[pid]
+            if f.get("heal", True) and shape.Solids:
+                try:
+                    res = shape.defeaturing(faces)
+                except Exception as e:
+                    raise FeatureError("These faces cannot be healed over (%s). Turn off Heal to leave an opening" % e)
+                if not res.Solids or not res.isValid() or res.isSame(shape):
+                    raise FeatureError("These faces cannot be healed over. Turn off Heal to leave an opening")
+                self.set_part_result(pid, res)
+            else:
+                keep = [x for x in shape.Faces if not any(x.isSame(y) for y in faces)]
+                if not keep:
+                    self.remove_part(pid)
+                else:
+                    self.parts[pid] = sew_faces(keep)
+
+    def _trim_tool(self, ref, target):
+        """(shape, classifier point -> True on the kept side before flipping)."""
+        k = ref.get("kind")
+        if k == "plane" or (k == "face" and is_planar(self.resolve_face(ref))):
+            o, x, y, n = self.resolve_frame(ref)
+            bb = target.BoundBox
+            size = bb.DiagonalLength * 4 + 10
+            c = V((bb.XMin + bb.XMax) / 2, (bb.YMin + bb.YMax) / 2, (bb.ZMin + bb.ZMax) / 2)
+            c = c - n * (c - o).dot(n)
+            corner = c - x * (size / 2) - y * (size / 2)
+            return Part.makePlane(size, size, corner, n, x), lambda p: (p - o).dot(n) > 0
+        if k == "face":
+            fc = self.resolve_face(ref)
+
+            def side(p):
+                d, pairs, _ = fc.distToShape(Part.Vertex(p))
+                q = pairs[0][0]
+                u, v = fc.Surface.parameter(q)
+                return (p - q).dot(fc.normalAt(u, v)) > 0
+            return fc, side
+        pid = ref.get("part")
+        sh = self.parts.get(pid)
+        if sh is None:
+            raise FeatureError("Missing reference: part was deleted")
+        if sh.Solids:
+            return sh, lambda p: not sh.isInside(p, 1e-6, True)
+        raise FeatureError("Trim with a plane, a face or a solid part")
+
+    def f_trimSurface(self, f):
+        """Cut surfaces with a plane, face or solid and keep one side."""
+        pids = self.resolve_parts(f.get("parts"))
+        if not pids:
+            raise FeatureError("Select surfaces to trim")
+        tref = f.get("tool")
+        if not tref:
+            raise FeatureError("Select a plane, face or part to trim with")
+        flip = bool(f.get("flip"))
+        for pid in pids:
+            target = self.parts[pid]
+            if not is_surface(target):
+                raise FeatureError("Trim works on surfaces: use Split or Extrude remove on solids")
+            tool, side = self._trim_tool(tref, target)
+            _, mp = target.generalFuse([tool], 1e-6)
+            pieces = [fc for s2 in mp[0] for fc in s2.Faces]
+            keep = []
+            for fc in pieces:
+                try:
+                    p = fc.distToShape(Part.Vertex(fc.CenterOfMass))[1][0][0]
+                except Exception:
+                    p = face_center(fc)
+                if side(p) != flip:
+                    keep.append(fc)
+            if not keep:
+                raise FeatureError("Nothing is left on that side: flip the side")
+            if len(keep) == len(pieces):
+                raise FeatureError("The trim tool does not cut %s" % self.part_default_names.get(pid, pid))
+            self.parts[pid] = sew_faces(keep)
 
     # -- split parts with a plane or planar face
     def f_split(self, f):
@@ -2487,6 +2981,9 @@ def regenerate(features, rollback=None, detail="fine"):
             d["faceColors"] = fc
         d["id"] = pid
         d["defaultName"] = st.part_default_names[pid]
+        if is_surface(shape):
+            d["surface"] = True
+            d["volume"] = 0.0
         parts.append(d)
     sketches = []
     for sid, sk in st.sketches.items():
@@ -2501,8 +2998,19 @@ def regenerate(features, rollback=None, detail="fine"):
                 verts, idx = tessellate_face_flat(face)
                 _MESH[k] = (face, (verts, idx))
             regs.append({"c": arr(center), "a": round(area, 4), "verts": verts, "idx": idx})
-        sketches.append({"id": sid, "frame": {"o": arr(o), "x": arr(x, 6), "y": arr(y, 6), "n": arr(n, 6)},
-                         "regions": regs})
+        out = {"id": sid, "frame": {"o": arr(o), "x": arr(x, 6), "y": arr(y, 6), "n": arr(n, 6)}, "regions": regs}
+        if sk.get("helix"):       # a 3D curve (Helix feature): drawn and picked as a polyline in world space
+            out["curves"] = []
+            for ent, w in sk["curves"].items():
+                pts = []
+                for e in w.Edges:
+                    q = e.discretize(Deflection=max(0.01, w.BoundBox.DiagonalLength * 0.0005))
+                    pts.extend(q if not pts else q[1:])
+                flat = []
+                for q in pts:
+                    flat.extend((round(q.x, 4), round(q.y, 4), round(q.z, 4)))
+                out["curves"].append({"entity": ent, "p": flat, "len": round(w.Length, 4)})
+        sketches.append(out)
     planes = []
     for pid, (o, x, y, n) in st.datums.items():
         planes.append({"id": pid, "frame": {"o": arr(o), "x": arr(x, 6), "y": arr(y, 6), "n": arr(n, 6)}})

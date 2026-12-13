@@ -369,7 +369,7 @@ def shape_flags(pid, name, sh):
     except Exception:
         pass
     if not sh.Solids:
-        out.append({"severity": "warning", "code": "not_solid", "part": pid,
+        out.append({"severity": "info", "code": "not_solid", "part": pid,
                      "message": "%s is a surface, not a solid (it has no volume)" % name})
     elif len(sh.Solids) > 1:
         out.append({"severity": "info", "code": "multiple_bodies", "part": pid,
