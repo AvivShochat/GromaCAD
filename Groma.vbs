@@ -63,12 +63,25 @@ Sub MakeShortcut(folder)
   lnk.Save
 End Sub
 
+Sub MakeServerShortcut(folder)
+  ' Start menu: GromaCAD Server, for other computers on the network (scripts\server.bat, docs\REMOTE.md)
+  Dim lnk
+  If Not fso.FolderExists(folder) Or Not fso.FileExists(root & "\scripts\server.bat") Then Exit Sub
+  Set lnk = sh.CreateShortcut(folder & "\GromaCAD Server.lnk")
+  lnk.TargetPath = root & "\scripts\server.bat"
+  lnk.WorkingDirectory = root
+  lnk.IconLocation = root & "\ui\groma.ico, 0"
+  lnk.Description = "Let other computers on your network use GromaCAD from a browser"
+  lnk.Save
+End Sub
+
 ' Shortcuts (refreshed every launch so they follow the folder if it moves)
 On Error Resume Next
 RenameOldShortcut sh.SpecialFolders("Desktop")
 RenameOldShortcut sh.SpecialFolders("Programs")
 MakeShortcut sh.SpecialFolders("Desktop")
 MakeShortcut sh.SpecialFolders("Programs")
+MakeServerShortcut sh.SpecialFolders("Programs")
 On Error GoTo 0
 
 If Not EngineUp() Then

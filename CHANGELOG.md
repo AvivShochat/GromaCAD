@@ -1,6 +1,15 @@
 # Changelog
 
 ## v0.27.1 — 2026-12-12 (unreleased)
+- **Server mode: use GromaCAD from another computer.** Start GromaCAD as a server (`gromacad --server`, **GromaCAD
+  Server** in the Linux app menu or Windows Start menu, `scripts\server.bat`, or `engine/server.py --remote`) and
+  any browser on the same network opens it at the address it prints, while the engine and documents stay on that
+  computer. Every request from another computer needs the access code it prints (sign in once; agents send
+  `Authorization: Bearer <code>`); wrong codes are rate-limited; the local window needs no code. Off unless started
+  this way: a normal start still listens on 127.0.0.1 only. `--host <address>`, `--new-code` and
+  `--tls-cert/--tls-key` (HTTPS) are options. Guide: docs/REMOTE.md. Code in engine/remote.py.
+  - Custom feature packages hash in plain JS when the browser has no `crypto.subtle` (plain-HTTP pages from another
+    computer), so exporting them works there too.
 - **GromaCAD is open source.** The code is public at github.com/AvivShochat/GromaCAD under GPL-3.0-or-later, and
   releases are published there.
 - **Automatic updates are on again**, from GromaCAD's public releases: no key needed. `UPDATES_ENABLED` in
