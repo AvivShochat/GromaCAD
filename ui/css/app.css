@@ -1,4 +1,4 @@
-/* Groma — modern CAD-style theme. All colours in :root so they can be tuned in one place. */
+/* Groma theme. All colours in :root so they can be tuned in one place. */
 :root {
   --font: "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --fs: 12px;
@@ -129,7 +129,7 @@ input, select { font: inherit; color: var(--text); }
 #banner.err { background: var(--error-soft); border-color: #f2c4c1; color: var(--error); }
 #selCount { position: absolute; left: 10px; bottom: 8px; color: var(--text-dim); font-size: 11px; background: rgba(255, 255, 255, .7); padding: 1px 6px; border-radius: 2px; }
 
-/* ---------- feature dialog (floats over viewport, top-left, like modern CAD) */
+/* ---------- feature dialog (floats over viewport, top-left) */
 #dialogHost { position: absolute; left: 8px; top: 8px; z-index: 5; }
 .fdialog { width: 300px; background: var(--bg); border: 1px solid var(--border); border-radius: 3px; box-shadow: var(--shadow); }
 .fd-head { display: flex; align-items: center; height: 36px; padding: 0 6px 0 10px; border-bottom: 1px solid var(--border-soft); cursor: move; }
@@ -481,7 +481,7 @@ body.rebuilding #viewport::after { content: ""; position: absolute; left: 0; rig
 #sectionChip a:hover { text-decoration: underline; }
 .section-dialog .seg { margin: 6px 0 2px; }
 
-/* Assembly Insert dialog: collapsible folder / Part Studio / Library groups */
+/* Assembly Insert dialog: collapsible folder / Part Design / Library groups */
 .ins-tree { gap: 0; max-height: 60vh; overflow-y: auto; }
 .ins-head { display: flex; align-items: center; gap: 4px; height: 24px; cursor: pointer; font-weight: 600; user-select: none; border-radius: 3px; }
 .ins-head:hover { background: var(--bg-hover); }

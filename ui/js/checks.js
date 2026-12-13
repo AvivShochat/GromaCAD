@@ -1,4 +1,4 @@
-// Check design: overlapping parts in a Part Studio, interfering instances in an Assembly, failed features,
+// Check design: overlapping parts in a Part Design, interfering instances in an Assembly, failed features,
 // bad geometry and mate mistakes (engine/analysis.py does the geometry).
 // For people the result is a panel beside the model: every overlap is drawn as a red volume in the viewport
 // (seen through the parts), and clicking a finding zooms to it, selects the parts and fades everything else.
@@ -141,7 +141,7 @@ async function checkAssembly(as) {
   for (const m of as.mates || []) if (!m.suppressed) { mated.add(nodeOf(m.a?.inst)); mated.add(nodeOf(m.b?.inst)); }
   for (const i of as.instances) {
     if (!i.fixed && !mated.has(i.id)) flags.push({ severity: 'info', code: 'floating', message: `${i.name} is neither fixed nor mated`, insts: [i.id] });
-    if (!tabById(i.studio)) flags.push({ severity: 'error', code: 'missing_source', message: `${i.name}: its Part Studio or Library model was deleted`, insts: [i.id] });
+    if (!tabById(i.studio)) flags.push({ severity: 'error', code: 'missing_source', message: `${i.name}: its Part Design or Library model was deleted`, insts: [i.id] });
   }
   const bodies = flatInstances(as).filter((i) => !i.suppressed && tabById(i.studio)).map((i) => ({
     id: i.id, name: i.name, part: i.part, features: engineFeatures(tabById(i.studio).features),

@@ -1,4 +1,4 @@
-"""Design checks for people and AI agents: overlapping parts in a Part Studio, interfering instances in an
+"""Design checks for people and AI agents: overlapping parts in a Part Design, interfering instances in an
 Assembly, broken or suspicious geometry. Every finding is a short flag:
 {"severity": "error"|"warning"|"info", "code": ..., "message": ..., plus the parts/instances involved}.
 Kept compact on purpose: an agent reads these instead of taking screenshots."""

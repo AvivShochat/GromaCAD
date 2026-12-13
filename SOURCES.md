@@ -11,6 +11,7 @@ themselves at the links below.
 | Gmsh | 4.15.0 | https://gmsh.info/src/gmsh-4.15.0-source.tgz |
 | CalculiX CrunchiX | 2.22 | http://www.dhondt.de/ccx_2.22.src.tar.bz2 |
 | OpenFOAM (only if a release bundles it) | v2606 | https://dl.openfoam.com/source/v2606/ |
+| SciPy | as bundled | https://github.com/scipy/scipy/releases |
 | three.js | r187 | https://github.com/mrdoob/three.js/releases/tag/r187 |
 
 GromaCAD trims files it does not use out of the FreeCAD runtime but does not change FreeCAD's

@@ -15,6 +15,7 @@ and exchanges files with them; it does not link to them.
 | [Gmsh](https://gmsh.info) | 4.15.0 | GPL-2.0-or-later, with Gmsh's linking exceptions | Separate program (`gmsh.exe`) that meshes parts for structural simulation | `licenses/GPL-2.0.txt` |
 | [CalculiX CrunchiX](http://www.calculix.de) | 2.22 | GPL-2.0 | Separate program (`ccx.exe`) that solves structural simulations | `licenses/GPL-2.0.txt` |
 | [OpenFOAM](https://www.openfoam.com) (OpenCFD release) | v2606 | GPL-3.0-or-later | Separate programs for fluid simulation. Installed from openfoam.com, not shipped inside GromaCAD unless a release says so | `licenses/GPL-3.0.txt` |
+| [SciPy](https://scipy.org) | as bundled in the runtime | BSD-3-Clause | Generative design and motion checks in the engine (comes with the runtime, next to NumPy) | `licenses/BSD-3-Clause-SciPy.txt` |
 | [three.js](https://threejs.org) | r187 | MIT | 3D viewport in the browser UI (`ui/vendor/three`) | `licenses/MIT-three.js.txt` |
 
 Fonts: GromaCAD uses the fonts already installed on your computer and bundles none.
