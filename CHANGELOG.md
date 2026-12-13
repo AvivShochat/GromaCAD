@@ -1,6 +1,14 @@
 # Changelog
 
 ## v0.27.1 — 2026-12-12 (unreleased)
+- **Live demos in Help.** Help (?) › Live demos: Groma shows how it's done in the real app. A cursor moves to the
+  real buttons and clicks them, a spotlight marks each control, keys and typing show on screen, and a card explains
+  each step (Space pauses, → skips, Esc stops, 0.5×–2× speed). Demos: Getting around, Make your first part (sketch,
+  dimensions, extrude, fillet), Add a standard screw (Library → assembly) and Check your design. They run in their
+  own "GromaCAD demo" document, and "Back to …" returns to yours. Guides with a demo have a **Show me in the app** button.
+- **AI demo**, listed only when an AI app has Groma added (Connect an AI agent…): it sends the same tool calls an agent
+  sends, so you watch a part being built live, then offers prompts to copy into your own agent.
+  Code: ui/js/tour.js (the tour engine), ui/js/demos.js (the demo scripts).
 - **GromaCAD is open source.** The code is public at github.com/AvivShochat/GromaCAD under GPL-3.0-or-later, and
   releases are published there.
 - **Automatic updates are on again**, from GromaCAD's public releases: no key needed. `UPDATES_ENABLED` in

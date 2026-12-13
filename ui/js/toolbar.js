@@ -127,7 +127,7 @@ export function renderToolbar(mode, { active = new Set(), run, canUndo, canRedo,
   bar.innerHTML = '';
   const btn = (id, icon, tip, kbd) => {
     const soon = id === 'soon';
-    const b = el('button', { class: 'tool' + (active.has(id) ? ' active' : ''), disabled: soon,
+    const b = el('button', { class: 'tool' + (active.has(id) ? ' active' : ''), disabled: soon, 'data-tool': soon ? null : id,
       title: soon ? `${tip} — coming soon` : kbd ? `${tip} (${kbd})` : tip, html: icons[icon] });
     if (!soon) b.addEventListener('click', () => run(id));
     return b;

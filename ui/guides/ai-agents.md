@@ -10,3 +10,5 @@ An AI agent such as Claude can do everything you can do in Groma: sketch and mod
 If Groma doesn't show up in Claude Desktop, use **Claude Desktop extension → Download** in the same window, then in Claude: Settings › Extensions › Advanced settings › **Install Extension…** and pick the file. Other apps: **Other AI tools** shows a config to copy, or the address to connect to while Groma runs.
 
 You can watch it work in the window, and undo anything it did with **Ctrl+Z**.
+
+> Once Groma is added to an AI app, **Help (?) › Live demos** also has **What your AI agent can do here**: it sends the same tool calls an agent sends and you watch the part being built live, then copy a prompt to try with your own agent.
