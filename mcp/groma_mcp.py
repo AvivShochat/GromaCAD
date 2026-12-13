@@ -7,6 +7,10 @@ Standard library only, so FreeCAD's bundled python.exe can run it:
     "C:\\Program Files\\FreeCAD 1.1\\bin\\python.exe" C:\\path\\to\\groma\\mcp\\groma_mcp.py
 
 Environment: GROMA_PORT (default 8765), FREECAD_DIR (if FreeCAD is installed somewhere unusual).
+
+GromaCAD on another computer (server mode, docs/REMOTE.md): set GROMA_URL to its address and GROMA_ACCESS_CODE to
+its access code. The bridge then needs only Python 3 (no GromaCAD or FreeCAD on this computer) and never starts an
+engine here. Download it from the server's window: menu > Connect an AI agent.
 """
 import json
 import os
@@ -24,10 +28,22 @@ for _k, _v in list(os.environ.items()):
         os.environ.setdefault("GROMA_" + _k[7:], _v)
 
 PORT = int(os.environ.get("GROMA_PORT", "8765"))
-URL = "http://127.0.0.1:%d" % PORT
+REMOTE_URL = (os.environ.get("GROMA_URL") or "").strip().rstrip("/")
+if REMOTE_URL.endswith("/mcp"):
+    REMOTE_URL = REMOTE_URL[:-4]
+URL = REMOTE_URL or "http://127.0.0.1:%d" % PORT
+CODE = (os.environ.get("GROMA_ACCESS_CODE") or "").strip()
+HEADERS = {"Authorization": "Bearer " + CODE} if CODE else {}
 ROOT = os.environ.get("GROMA_ROOT") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # set when run from a Claude extension
 sys.path.insert(0, os.path.join(ROOT, "engine"))
-import hostos  # noqa: E402  (engine/hostos.py: OS differences, standard library only)
+try:
+    import hostos  # noqa: E402  (engine/hostos.py: OS differences, standard library only)
+except ImportError:    # the bridge alone, for GromaCAD on another computer
+    hostos = None
+
+
+def get(path, timeout):
+    return urllib.request.urlopen(urllib.request.Request(URL + path, headers=HEADERS), timeout=timeout).read()
 
 
 def log(*a):
@@ -35,6 +51,8 @@ def log(*a):
     line = "%s [groma-mcp %d] %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), os.getpid(), " ".join(str(x) for x in a))
     sys.stderr.write(line)
     sys.stderr.flush()
+    if REMOTE_URL:     # the bridge alone on another computer: the AI app's MCP log is enough
+        return
     try:
         d = os.path.join(ROOT, "logs")
         os.makedirs(d, exist_ok=True)
@@ -49,7 +67,9 @@ def log(*a):
 
 def engine_up():
     try:
-        urllib.request.urlopen(URL + "/api/status", timeout=1.5).read()
+        get("/api/status", 1.5)
+        return True
+    except urllib.error.HTTPError:    # it answered (a wrong access code is reported per call)
         return True
     except Exception:
         return False
@@ -64,6 +84,9 @@ def freecad_python():
 
 
 def start_engine():
+    if REMOTE_URL or hostos is None:
+        log("GromaCAD at %s is not answering. Start it there (gromacad --server) and check GROMA_URL." % URL)
+        return False
     py = freecad_python()
     args = [py or sys.executable, os.path.join(ROOT, "engine", "server.py"), "--idle-exit"]
     if py is None:
@@ -84,12 +107,14 @@ def forward(msg):
     data = json.dumps(msg).encode()
     for attempt in range(2):
         try:
-            req = urllib.request.Request(URL + "/mcp", data, {"Content-Type": "application/json",
-                                                              "Accept": "application/json, text/event-stream"})
+            req = urllib.request.Request(URL + "/mcp", data, dict(HEADERS, **{"Content-Type": "application/json",
+                                                                             "Accept": "application/json, text/event-stream"}))
             with urllib.request.urlopen(req, timeout=300) as r:
                 body = r.read()
                 return json.loads(body) if body.strip() else None
         except urllib.error.HTTPError as e:
+            if e.code in (401, 429):
+                raise RuntimeError("GromaCAD at %s refused the access code (GROMA_ACCESS_CODE): %s" % (URL, e.read().decode("utf-8", "replace")))
             body = e.read()
             try:
                 return json.loads(body)
@@ -120,7 +145,7 @@ def watch_tools():
     while True:
         time.sleep(30)
         try:
-            body = urllib.request.urlopen(URL + "/api/agent/tools", timeout=5).read()
+            body = get("/api/agent/tools", 5)
         except Exception:
             continue
         h = hashlib.sha1(body).hexdigest()

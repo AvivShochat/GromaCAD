@@ -1206,10 +1206,18 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"file": logs._state.get("path"),
                                        "lines": logs.tail((q.get("n") or [200])[0], (q.get("level") or [None])[0],
                                                           (q.get("contains") or [None])[0])})
-            if u.path == "/api/remote":    # the access code is shown to this computer only
-                if not remote.is_local(self):
-                    return self.send_json({"enabled": remote.ENABLED})
+            if u.path == "/api/remote":    # server mode: addresses and access code (gate() let only signed-in clients here)
                 return self.send_json(dict(remote.info(), port=PORT))
+            if u.path == "/api/agent/bridge":   # the stdio MCP bridge, for an AI app on another computer
+                with open(os.path.join(ROOT, "mcp", "groma_mcp.py"), "rb") as fh:
+                    body = fh.read()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/x-python; charset=utf-8")
+                self.send_header("Content-Disposition", 'attachment; filename="groma_mcp.py"')
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
             if u.path == "/api/ping":
                 return self.send_json({"ok": True})
             if u.path == "/api/update/status":

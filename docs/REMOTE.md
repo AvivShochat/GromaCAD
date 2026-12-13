@@ -70,5 +70,13 @@ browser stays signed in for 30 days. On the server computer itself http://127.0.
 
 ## AI agents on another computer
 
-Point the agent at `http://<address>:8765/mcp` (MCP) or `http://<address>:8765/api/agent/call`, with the header
-`Authorization: Bearer <code>`.
+An AI app on the other computer can use the GromaCAD server too. In GromaCAD's window on that computer open
+**☰ › Connect an AI agent…**: it shows the exact commands with the address and code filled in.
+
+- **Claude Code** (and any app that takes an MCP address and a header):
+  `claude mcp add --transport http groma http://<address>:8765/mcp --header "Authorization: Bearer <code>"`
+- **Claude Desktop** (apps that start a local MCP program): download `groma_mcp.py` from that dialog (or
+  `/api/agent/bridge`), then add to `claude_desktop_config.json`:
+  `"groma": {"command": "python3", "args": ["<path>/groma_mcp.py"], "env": {"GROMA_URL": "http://<address>:8765", "GROMA_ACCESS_CODE": "<code>"}}`.
+  It needs only Python 3 on that computer (`python` on Windows).
+- **HTTP API**: `http://<address>:8765/api/agent/call` with the same `Authorization` header.

@@ -15,6 +15,10 @@
   computer or over HTTPS) Esc stays with the app and holding Esc leaves full screen; elsewhere the Esc that leaves
   full screen also stops the sketch tool in use, and F11 (browser full screen) keeps Esc for the app.
 - **Enter finishes a spline**, like Esc or a double-click.
+- **AI agents on another computer** use a GromaCAD server: ☰ › Connect an AI agent… in a window on that computer
+  shows the Claude Code command and a Claude Desktop config with the address and access code filled in (instead of
+  the Add buttons, which change the AI apps of the computer running GromaCAD). The stdio bridge mcp/groma_mcp.py
+  takes `GROMA_URL` and `GROMA_ACCESS_CODE` and then runs with plain Python 3, downloadable from /api/agent/bridge.
 - **Live demos in Help.** Help (?) › Live demos: Groma shows how it's done in the real app. A cursor moves to the
   real buttons and clicks them, a spotlight marks each control, keys and typing show on screen, and a card explains
   each step (Space pauses, → skips, Esc stops, 0.5×–2× speed). Demos: Getting around, Make your first part (sketch,
