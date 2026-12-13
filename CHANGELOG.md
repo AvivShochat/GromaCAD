@@ -11,7 +11,10 @@
   - Custom feature packages hash in plain JS when the browser has no `crypto.subtle` (plain-HTTP pages from another
     computer), so exporting them works there too.
 - **Full screen button** in the top bar (next to Help): the page fills the screen, handy in a browser on another
-  computer or a tablet. Click again or press Esc to leave.
+  computer or a tablet. Click again or press Esc to leave. Where the browser allows it (Chrome / Edge, on this
+  computer or over HTTPS) Esc stays with the app and holding Esc leaves full screen; elsewhere the Esc that leaves
+  full screen also stops the sketch tool in use, and F11 (browser full screen) keeps Esc for the app.
+- **Enter finishes a spline**, like Esc or a double-click.
 - **Live demos in Help.** Help (?) › Live demos: Groma shows how it's done in the real app. A cursor moves to the
   real buttons and clicks them, a spotlight marks each control, keys and typing show on screen, and a card explains
   each step (Space pauses, → skips, Esc stops, 0.5×–2× speed). Demos: Getting around, Make your first part (sketch,

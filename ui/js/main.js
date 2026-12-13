@@ -563,6 +563,7 @@ function run(action, e) {
       if (app.simDialog) { app.simDialog.cancel(); return true; }
       app.selection = []; app.emit('selection'); return true;
     case 'accept':
+      if (sketch.active?.tool === 'spline' && sketch.active.pts.length >= 2) { sketchTool('spline'); return true; } // Enter finishes a spline, like Esc
       if (sectionDialog()) { sectionDialog().ok(); return true; }
       if (d) { d.ok(); return true; }
       if (app.miniDialog) { app.miniDialog.ok(); return true; }
@@ -770,15 +771,34 @@ function setupFullscreen() {
   const enter = root.requestFullscreen || root.webkitRequestFullscreen;
   const exit = document.exitFullscreen || document.webkitExitFullscreen;
   if (!enter || !exit) return;
+  const kb = navigator.keyboard;   // Keyboard Lock: only in secure contexts (this computer, or HTTPS) on Chrome / Edge
+  let locked = false;
+  let byButton = false;
   const show = () => {
     const on = !!current();
     b.innerHTML = on ? icons.exitFullscreen : icons.fullscreen;
-    b.title = on ? 'Exit full screen (Esc)' : 'Full screen';
+    b.title = on ? (locked ? 'Exit full screen (or hold Esc)' : 'Exit full screen (Esc)') : 'Full screen';
+    if (!on) {
+      if (locked) kb.unlock();
+      // Without Keyboard Lock the browser takes Esc to leave full screen and the app never sees the key. The person
+      // meant Esc for the app too, so stop the sketch tool in use (a spline finishes) as Esc would have.
+      else if (!byButton && sketch.active?.tool) sketchTool(sketch.active.tool);
+      locked = false;
+      byButton = false;
+    }
   };
   b.hidden = false;
-  b.addEventListener('click', () => {
-    const p = current() ? exit.call(document) : enter.call(root);
-    if (p && p.catch) p.catch(() => {});
+  b.addEventListener('click', async () => {
+    try {
+      if (current()) { byButton = true; await exit.call(document); return; }
+      await enter.call(root);
+      if (kb?.lock) {
+        try { await kb.lock(['Escape']); locked = true; } catch { locked = false; }
+      }
+      show();
+      toast(locked ? 'Full screen: Esc works in the app. Hold Esc to leave full screen.'
+        : 'Full screen: Esc leaves full screen here (it also stops the sketch tool). F11 keeps Esc for the app.', 4500);
+    } catch { /* the browser refused full screen */ }
   });
   document.addEventListener('fullscreenchange', show);
   document.addEventListener('webkitfullscreenchange', show);
