@@ -393,6 +393,66 @@ Rename a part and/or set its colour (hex like '#d9706a').
 - `name`: (string)
 - `color`: (string)
 
+### sheet_metal_base
+Start a sheet metal or foam board part (a base flange): a closed sketch region becomes a flat sheet; a chain of sketch lines (curves) becomes a bent profile (lines are one face of the sheet, bends added at the corners) extruded by depth along the sketch normal. material 'foam' = paper-faced foam board for RC models: thickness 5, sharp folds, fold_style bfold. Then add edge_flange / fold, cut holes with extrude remove (they unfold), and get the cutting template with export_flat_pattern.
+
+- `sketch`*: (string)
+- `regions`: 'all' | 'largest' | region index | [x,y] point inside the region (sketch coordinates) | a list of these. A point inside a hole selects the hole.
+- `curves`: line ids for a bent profile instead of regions ('all' or a list)
+- `material`: (string, one of "metal" | "foam")
+- `thickness`: (number)
+- `radius`: (number) inside bend radius (metal default = thickness, foam 0)
+- `k_factor`: (number) neutral line position 0..1 from the inside (metal default 0.44)
+- `fold_style`: (string, one of "bend" | "afold" | "bfold" | "cfold" | "vgroove" | "round") bend = sheet metal (radius + K-factor). Foam board folds (the outside paper is the hinge): bfold (strip one thickness wide taken out, square corner, the default for foam), afold (one cut through the foam), vgroove (two bevel cuts, mitred corner), cfold (strip two thicknesses wide, folds flat to 180 deg), round (score lines, uses radius). Leave out to use the sheet's own.
+- `depth`: (number) bent profile only: width along the sketch normal
+- `reverse`: (boolean) thickness to the other side
+- `name`: (string)
+
+### edge_flange
+Bend a flange up from straight edges of a sheet metal / foam board part. An edge on the sheet's top face bends up (towards the top), on the bottom face down; reverse flips it. length is to the outside corner (length_type 'tangent': from the end of the bend). position 'flush' keeps the outside of the flange flush with the old edge (shortens the sheet).
+
+- `part`: Part id, part name, index, or 'last'. Default 'last'.
+- `edges`*: Edge selector: 'all' | 'vertical' | 'horizontal' | 'circular' | a face name ('top','bottom','front','back','left','right') meaning that face's edges | [x,y,z] nearest edge midpoint | {'index': n} | a list of these.
+- `length`*: (number)
+- `angle`: (number) deg, default 90
+- `length_type`: (string, one of "outside" | "tangent")
+- `position`: (string, one of "edge" | "flush")
+- `radius`: (number)
+- `k_factor`: (number)
+- `fold_style`: (string, one of "bend" | "afold" | "bfold" | "cfold" | "vgroove" | "round") bend = sheet metal (radius + K-factor). Foam board folds (the outside paper is the hinge): bfold (strip one thickness wide taken out, square corner, the default for foam), afold (one cut through the foam), vgroove (two bevel cuts, mitred corner), cfold (strip two thicknesses wide, folds flat to 180 deg), round (score lines, uses radius). Leave out to use the sheet's own.
+- `reverse`: (boolean)
+- `start_offset`: (number)
+- `end_offset`: (number)
+- `relief`: (string, one of "rect" | "round" | "none") bend relief beside a flange shorter than its edge
+- `relief_width`: (number)
+- `relief_depth`: (number)
+- `name`: (string)
+
+### fold
+Fold a sheet metal / foam board part along a sketch line drawn on one of its flat faces (the line is the middle of the fold; the side joined to the rest of the sheet stays put). reverse folds the other way, other_side moves the other half.
+
+- `sketch`*: (string)
+- `line`*: (string) line id in the sketch
+- `angle`: (number)
+- `fold_style`: (string, one of "bend" | "afold" | "bfold" | "cfold" | "vgroove" | "round") bend = sheet metal (radius + K-factor). Foam board folds (the outside paper is the hinge): bfold (strip one thickness wide taken out, square corner, the default for foam), afold (one cut through the foam), vgroove (two bevel cuts, mitred corner), cfold (strip two thicknesses wide, folds flat to 180 deg), round (score lines, uses radius). Leave out to use the sheet's own.
+- `radius`: (number)
+- `k_factor`: (number)
+- `reverse`: (boolean)
+- `other_side`: (boolean)
+- `name`: (string)
+
+### flat_pattern
+Add a Flat pattern feature: show sheet metal / foam board parts unfolded (all of them unless parts is given). Sheet features must come before it.
+
+- `parts`: List of parts (ids/names), or 'all'.
+- `name`: (string)
+
+### export_flat_pattern
+The flat pattern (cutting template) of a sheet metal / foam board part. format 'dxf' (layers CUT, BEND, FOAMCUT, BEVEL, SCORE, FOLD, GROOVE; *_BACK = on the back face) or 'svg' (1:1 in mm with a legend, printable) is written into the exports folder and the path returned; 'json' returns the drawing (cut outline, fold marks, grooves, flat size, bends).
+
+- `part`: Part id, part name, index, or 'last'. Default 'last'.
+- `format`*: (string, one of "dxf" | "svg" | "json")
+
 ### export_part
 Export a part as STEP or STL into the Groma 'exports' folder; returns the file path.
 
@@ -874,6 +934,15 @@ them into solids with thicken (thickness, side one/both, operation) or knit (joi
 ones become a solid). Also: offset_surface, fill_surface (closed loop of edges/curves, tangent
 option), trim_surface (keep one side of a plane, face or solid), delete_face (heal: true removes a
 hole/fillet/boss and keeps the part solid; false leaves an open surface).
+
+Sheet metal and foam board: sheet_metal_base from a sketch region (flat sheet) or line ids (curves:
+a bent profile, extruded by depth; lines are one face, bends added at corners). material "foam" =
+paper-faced foam board (thickness 5, sharp folds, fold_style bfold; others afold, vgroove, cfold,
+round). edge_flange on part edges (an edge of the sheet's top face bends up; length to the outside
+corner); fold along a sketch line drawn on a sheet face; holes: extrude operation "remove" (they
+unfold too). export_flat_pattern format dxf/svg writes the cutting template, json returns it (flat
+size, cut outline, fold marks). flat_pattern adds a feature that shows the parts unfolded; put sheet
+features before other features on the same part.
 
 Importing a 3D model: import_model with `path` (a file on the computer running Groma), `url`, or
 `data_base64` plus `filename`. STEP/IGES/BREP keep exact faces and edges, so sketches, fillets,

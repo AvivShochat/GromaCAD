@@ -1,6 +1,21 @@
 # Changelog
 
 ## v0.27.1 — 2026-12-12 (unreleased)
+- **Sheet metal and foam board in Part Design** (toolbar group next to Hole).
+  - **Base flange**: a sketch region becomes a flat sheet, or a chain of sketch lines becomes a bent profile (U
+    channels, brackets) with bends at the corners. Thickness (with material presets), inside bend radius, K-factor.
+  - **Edge flange**: bend flanges up or down from straight edges: angle, length to the outside corner or from the
+    bend, bend at the edge or outside flush with it, start/end offsets with rectangular or rounded bend reliefs.
+  - **Fold**: bend the sheet along a sketch line drawn on it (the drawn outline stays the flat size).
+  - Holes cut with Extrude › Remove go into the flat sheet too, also across bends.
+  - **Flat pattern** feature shows sheet parts unfolded. Right-click a sheet part › **Flat pattern…** previews the
+    cutting template with **Print** (1:1), **Export SVG** and **Export DXF** (layers per line type, mm).
+  - **Foam board mode** for paper-faced foam board builds (RC planes): 5 mm default, sharp folds hinged on the
+    outside paper, fold styles B-fold, A-fold, V-groove, C-fold and round (score lines). The template marks cuts
+    through the foam only, strips to take out, bevel cuts and score lines; folds the other way are marked on the back face.
+  - AI agents: new tools sheet_metal_base, edge_flange, fold, flat_pattern, export_flat_pattern (dxf, svg or json).
+  - Guide: Help › Sheet metal and foam board; live demo "Fold a foam board tray". Our own unfolding code (engine/sheetmetal.py);
+    engine test tests/sheetmetal_engine.py.
 - **Helix, Thicken and surface modelling in Part Design.**
   - **Helix** (toolbar): a coil curve around a sketch circle, a cylindrical face, a straight or round edge, or a plane;
     sized by pitch and height, turns and height, or pitch and turns; left-handed, start angle, set radius. Sweep a

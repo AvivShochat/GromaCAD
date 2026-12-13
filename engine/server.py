@@ -281,6 +281,17 @@ class Host:
         if MOCK:
             raise agent.AgentError("Export needs the FreeCAD engine (the server is running with --mock)")
         with ENGINE_LOCK:
+            if fmt in ("dxf", "svg", "flat"):     # flat pattern of a sheet metal / foam board part
+                out = engine.flat_pattern(to_engine(features), pid, "json" if fmt == "flat" else fmt, name)
+                if out is None:
+                    raise agent.AgentError("Not a sheet metal part (make it with sheet_metal_base)")
+                if fmt == "flat":
+                    return out
+                os.makedirs(EXPORT_DIR, exist_ok=True)
+                path = os.path.join(EXPORT_DIR, re.sub(r"[^\w\- ]", "_", name) + " flat." + fmt)
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(out)
+                return path
             shape = engine.build_part_shape(to_engine(features), pid)
             if shape is None:
                 raise agent.AgentError("Part not found")
@@ -1618,6 +1629,23 @@ class Handler(BaseHTTPRequestHandler):
         if MOCK:
             return self.send_json({"error": "Export needs the FreeCAD engine"}, 400)
         fmt = req.get("format", "step").lower()
+        if fmt in ("dxf", "svg", "flat"):     # flat pattern of a sheet metal / foam board part
+            with ENGINE_LOCK:
+                out = engine.flat_pattern(req.get("features", []), req.get("part"), "json" if fmt == "flat" else fmt,
+                                          req.get("name") or "Flat pattern")
+            if out is None:
+                return self.send_json({"error": "Not a sheet metal part"}, 404)
+            if fmt == "flat":
+                return self.send_json(out)
+            body = out.encode("utf-8")
+            name = re.sub(r"[^\w\- ]", "_", req.get("name") or "part") + " flat." + fmt
+            self.send_response(200)
+            self.send_header("Content-Type", "image/svg+xml" if fmt == "svg" else "application/dxf")
+            self.send_header("Content-Disposition", 'attachment; filename="%s"' % name)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         with ENGINE_LOCK:
             shape = engine.build_part_shape(req.get("features", []), req.get("part"))
         if shape is None:
