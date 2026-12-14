@@ -385,6 +385,29 @@ Example: a lightweight bracket
 5. add_generative_load {"type": "force", "part": "Part 3", "faces": [108, 0, 10], "value": 300, "direction": "-z"}
 6. run_generative_part -> {"summary": {"mass": 68.0, "minFos": 1.16, ...}}; then export_generative_part {"to": "part_design"}
 
+## Technical drawings
+
+A Drawing tab is a sheet (A4–A0, Letter, ANSI) with orthographic views (hidden lines dashed, centre marks), sections,
+details, dimensions, notes, balloons, a parts list and an ISO-style title block.
+
+1. `create_drawing {model: "Bracket"}` (or an assembly / library item name; `part` for one part) adds a base view, the top and
+   side views and an isometric, at a standard scale that fits. Title block fields (`title`, `number`, `material`, `author`...)
+   and `size`, `projection` (first | third angle), `scale` ('auto' or '1:2') can be given here or later with `set_drawing_sheet`.
+2. `get_drawing {points: true}` lists every view's snap points (edge ends, circle centres) and circles `[x, y, r]` in that
+   view's own coordinates: model mm, x right and y up on the paper. Sheet positions (`at` of views and notes) are mm from the
+   sheet's top-left corner, y down.
+3. `add_drawing_dimension {view, kind: "width"}` / `"height"` measures a view's overall size; `h`/`v`/`aligned` take points `a`
+   and `b`; `diameter`/`radius` take a point `a` near the circle; `angle` takes `vertex`, `a`, `b`. The result has `value`.
+   `text: "4x <> THRU"`, `tolerance: "±0.1"`.
+4. `add_drawing_view {kind: "section", parent, cut_from, cut_to}` (points in the parent view), `{kind: "detail", parent, centre,
+   radius, enlargement}`, `{kind: "projected", parent, position: "right"|"left"|"above"|"below"|"ur"...}`.
+5. Assemblies: `add_balloons {}` points a numbered balloon at each part, matching the parts list.
+6. `add_drawing_note {text}`; `move_drawing_item {id, at}`; `delete_drawing_item {id}`.
+7. `export_drawing {format: "pdf"|"dxf"|"svg"}` returns the file path.
+
+Check `problems` in the results: a view that cannot be drawn, or a dimension that lost its point (after a big model change),
+is reported there.
+
 ## Assemblies, tabs, versions, order
 
 - get_assembly; add_instance {part, part_studio, position, rotation, fixed}; transform_instance;

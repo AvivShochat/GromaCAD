@@ -814,6 +814,130 @@ Recent lines of the Groma engine log (logs/engine.log): requests with their time
 - `level`: (string, one of "all" | "warn" | "error")
 - `contains`: (string) Only lines containing this text (case-insensitive)
 
+### create_drawing
+Make a technical drawing (a Drawing tab) of a Part Design, an assembly or a library item: a sheet with a title block and a base view, by default with the two views next to it (top and side, placed by the projection method) and an isometric view, at a scale that fits. Views have hidden lines and centre marks. Add dimensions, sections, details, notes and balloons with the other drawing tools, then export_drawing (PDF, DXF, SVG). An assembly gets a parts list.
+
+- `model`: (string) Part Design, Assembly or Library item name (default: the active Part Design)
+- `part`: (string) Only this part of the Part Design
+- `name`: (string) Tab name (default Drawing n)
+- `orientation`: (string, one of "front" | "back" | "top" | "bottom" | "left" | "right" | "iso") Base view (default front)
+- `projected_views`: (boolean) Add the top and side views (default true)
+- `isometric`: (boolean) Add an isometric view (default true)
+- `parts_list`: (boolean) Show a parts list (default: true for an assembly)
+- `size`: (string, one of "A4" | "A3" | "A2" | "A1" | "A0" | "Letter" | "Tabloid" | "ANSI C" | "ANSI D")
+- `orientation_sheet`: (string, one of "landscape" | "portrait")
+- `projection`: (string, one of "first" | "third") first angle (ISO, default) or third angle (US)
+- `scale`: (string) 'auto' (default: the largest standard scale that fits) or e.g. '1:2', '2:1'
+- `decimals`: (integer) Decimals on dimensions (default 1; trailing zeros dropped)
+- `title`: (string) Title block: title
+- `number`: (string) Drawing number
+- `revision`: (string) Revision
+- `author`: (string) Drawn by
+- `checked`: (string) Checked by
+- `date`: (string) Date (empty: today)
+- `material`: (string) Material
+- `finish`: (string) Finish
+- `weight`: (string) Weight
+- `tolerance`: (string) General tolerance (default ISO 2768-m)
+- `company`: (string) Company
+
+### get_drawing
+A drawing's sheet, views (id, kind, scale, box on the sheet), dimensions with their measured values, parts list and problems. points=true also lists each view's snap points (edge ends, circle centres), circles [x, y, r] and balloon anchors per parts-list item, in the view's own coordinates: use them for add_drawing_dimension.
+
+- `drawing`: (string)
+- `points`: (boolean)
+
+### set_drawing_sheet
+Change a drawing's sheet (size, orientation, projection method, scale, decimals) and title block fields.
+
+- `drawing`: (string)
+- `size`: (string, one of "A4" | "A3" | "A2" | "A1" | "A0" | "Letter" | "Tabloid" | "ANSI C" | "ANSI D")
+- `orientation_sheet`: (string, one of "landscape" | "portrait")
+- `projection`: (string, one of "first" | "third") first angle (ISO, default) or third angle (US)
+- `scale`: (string) 'auto' (default: the largest standard scale that fits) or e.g. '1:2', '2:1'
+- `decimals`: (integer) Decimals on dimensions (default 1; trailing zeros dropped)
+- `title`: (string) Title block: title
+- `number`: (string) Drawing number
+- `revision`: (string) Revision
+- `author`: (string) Drawn by
+- `checked`: (string) Checked by
+- `date`: (string) Date (empty: today)
+- `material`: (string) Material
+- `finish`: (string) Finish
+- `weight`: (string) Weight
+- `tolerance`: (string) General tolerance (default ISO 2768-m)
+- `company`: (string) Company
+
+### add_drawing_view
+Add a view to a drawing. kind base: another model or orientation. projected: from a parent view, at position right/left/above/below (orthographic) or ur/ul/dr/dl (pictorial corner view). section: a cut along the line cut_from -> cut_to in the parent's coordinates (get_drawing points=true), hatched; flip looks the other way. detail: the circle centre/radius of the parent enlarged (enlargement, default 2). Views are placed automatically unless at [x, y] (sheet mm) is given.
+
+- `drawing`: (string)
+- `kind`*: (string, one of "base" | "projected" | "section" | "detail")
+- `parent`: (string) Parent view id (projected, section, detail)
+- `model`: (string)
+- `part`: (string)
+- `orientation`: (string, one of "front" | "back" | "top" | "bottom" | "left" | "right" | "iso")
+- `position`: (string, one of "right" | "left" | "above" | "below" | "ur" | "ul" | "dr" | "dl")
+- `cut_from`: (array of number)
+- `cut_to`: (array of number)
+- `flip`: (boolean)
+- `centre`: (array of number)
+- `radius`: (number)
+- `enlargement`: (number)
+- `scale`: (string) Own scale, e.g. '1:1' (default: the sheet's / the parent's)
+- `hidden_lines`: (boolean)
+- `at`: (array of number)
+
+### add_drawing_dimension
+Dimension a drawing view. kind h/v/aligned: between points a and b; diameter/radius: the circle nearest point a (or give the centre in a); angle: between rays vertex->a and vertex->b; width/height: the overall size of the view (picks the outermost points). Points are in the view's coordinates and snap to the nearest edge end or circle centre, so the dimension follows the model. at: where the text goes (view coordinates; default beside the view). text: override, <> stands for the value (e.g. '4x <> THRU'); tolerance e.g. '±0.1'.
+
+- `drawing`: (string)
+- `view`*: (string)
+- `kind`*: (string, one of "h" | "v" | "aligned" | "diameter" | "radius" | "angle" | "width" | "height")
+- `a`: (array of number)
+- `b`: (array of number)
+- `vertex`: (array of number)
+- `at`: (array of number)
+- `text`: (string)
+- `tolerance`: (string)
+
+### add_drawing_note
+A text note on a drawing (several lines with \n). at: sheet mm from the top-left (default: lower left). leader_view + leader_to: an arrow to a point of a view.
+
+- `drawing`: (string)
+- `text`*: (string)
+- `at`: (array of number)
+- `size`: (number) Text height mm (default 3.5)
+- `bold`: (boolean)
+- `leader_view`: (string)
+- `leader_to`: (array of number)
+
+### add_balloons
+Balloons (item numbers) pointing at each part in a view, matching the parts list (turned on if it was off). items: only these item numbers (default all).
+
+- `drawing`: (string)
+- `view`: (string) Default: the first base view
+- `items`: (array of integer)
+
+### delete_drawing_item
+Remove a view (with the views made from it and their dimensions), a dimension, note or balloon by id.
+
+- `drawing`: (string)
+- `id`*: (string)
+
+### move_drawing_item
+Move a view (at: sheet mm, its centre), a note (sheet mm), or a dimension's text / balloon (view coordinates).
+
+- `drawing`: (string)
+- `id`*: (string)
+- `at`*: (array of number)
+
+### export_drawing
+Save a drawing as PDF (default), DXF (AutoCAD R12, mm, layers per line type) or SVG. Returns the file path.
+
+- `drawing`: (string)
+- `format`: (string, one of "pdf" | "dxf" | "svg")
+
 ### list_tools
 Every Groma tool with a one-line description. Your app may load Groma's tool list only when it starts, so tools added in a Groma update can be missing from your list: use call_tool to run them.
 
@@ -1106,6 +1230,29 @@ Example: a lightweight bracket
 4. add_generative_load {"type": "fixed", "part": "Part 2", "faces": "left"}
 5. add_generative_load {"type": "force", "part": "Part 3", "faces": [108, 0, 10], "value": 300, "direction": "-z"}
 6. run_generative_part -> {"summary": {"mass": 68.0, "minFos": 1.16, ...}}; then export_generative_part {"to": "part_design"}
+
+## Technical drawings
+
+A Drawing tab is a sheet (A4–A0, Letter, ANSI) with orthographic views (hidden lines dashed, centre marks), sections,
+details, dimensions, notes, balloons, a parts list and an ISO-style title block.
+
+1. `create_drawing {model: "Bracket"}` (or an assembly / library item name; `part` for one part) adds a base view, the top and
+   side views and an isometric, at a standard scale that fits. Title block fields (`title`, `number`, `material`, `author`...)
+   and `size`, `projection` (first | third angle), `scale` ('auto' or '1:2') can be given here or later with `set_drawing_sheet`.
+2. `get_drawing {points: true}` lists every view's snap points (edge ends, circle centres) and circles `[x, y, r]` in that
+   view's own coordinates: model mm, x right and y up on the paper. Sheet positions (`at` of views and notes) are mm from the
+   sheet's top-left corner, y down.
+3. `add_drawing_dimension {view, kind: "width"}` / `"height"` measures a view's overall size; `h`/`v`/`aligned` take points `a`
+   and `b`; `diameter`/`radius` take a point `a` near the circle; `angle` takes `vertex`, `a`, `b`. The result has `value`.
+   `text: "4x <> THRU"`, `tolerance: "±0.1"`.
+4. `add_drawing_view {kind: "section", parent, cut_from, cut_to}` (points in the parent view), `{kind: "detail", parent, centre,
+   radius, enlargement}`, `{kind: "projected", parent, position: "right"|"left"|"above"|"below"|"ur"...}`.
+5. Assemblies: `add_balloons {}` points a numbered balloon at each part, matching the parts list.
+6. `add_drawing_note {text}`; `move_drawing_item {id, at}`; `delete_drawing_item {id}`.
+7. `export_drawing {format: "pdf"|"dxf"|"svg"}` returns the file path.
+
+Check `problems` in the results: a view that cannot be drawn, or a dimension that lost its point (after a big model change),
+is reported there.
 
 ## Assemblies, tabs, versions, order
 

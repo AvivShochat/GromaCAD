@@ -573,7 +573,7 @@ def letters():
             yield c + d
 
 
-def compose(doc, tab, ctx, today=None):
+def compose(doc, tab, ctx, today=None, _scale=None):
     """the whole sheet -> {W, H, prims, views (meta), items (parts list), errors}"""
     sh_spec = tab.get("sheet") or {}
     size = sh_spec.get("size") or "A3"
@@ -673,7 +673,10 @@ def compose(doc, tab, ctx, today=None):
     # scale: 'auto' fits the base view and its neighbours in the sheet
     sheet_scale = sh_spec.get("scale", "auto")
     base0 = next((v for v in order if v.kind == "base" and not v.error), None)
-    if sheet_scale in (None, "", "auto"):
+    crowded = []
+    if _scale is not None:
+        sc = _scale
+    elif sheet_scale in (None, "", "auto"):
         sc = 1.0
         if base0 is not None:
             R, U, D = base0.frame
@@ -747,6 +750,7 @@ def compose(doc, tab, ctx, today=None):
                     q = (pref[0] + axis[0] * k * step * sg, pref[1] + axis[1] * k * step * sg)
                     if free(vbox(q, w, h)):
                         return q
+            crowded.append(1)
             return pref
         nx, ny = int((area[2] - area[0]) / step), int((area[3] - area[1]) / step)
         for i in range(nx + 1):
@@ -755,6 +759,8 @@ def compose(doc, tab, ctx, today=None):
                 d = dist2(q, pref)
                 if (best is None or d < best[0]) and free(vbox(q, w, h)):
                     best = (d, q)
+        if best is None:
+            crowded.append(1)
         return best[1] if best else pref
 
     for v in order:
@@ -895,6 +901,31 @@ def compose(doc, tab, ctx, today=None):
         S.owner = "n:" + n["id"]
         draw_note(S, n, views)
 
+    # where a balloon for each parts-list item can point in each view (agents: add_balloons)
+    for v in order:
+        v.anchors = {}
+        if v.error or v.at is None or v.kind not in ("base", "projected"):
+            continue
+        R, U, _ = v.frame
+        for it in items:
+            sh = next((shp for k, shp, _ in v.bodies if k == it["keys"][0]), None)
+            if sh is None:
+                continue
+            try:
+                c = sh.CenterOfGravity if hasattr(sh, "CenterOfGravity") else sh.CenterOfMass
+                cl = (v_dot([c.x, c.y, c.z], R), v_dot([c.x, c.y, c.z], U))
+                best = None
+                for vx in sh.Vertexes:
+                    q = vx.Point
+                    ql = (v_dot([q.x, q.y, q.z], R), v_dot([q.x, q.y, q.z], U))
+                    d = dist2(ql, cl)
+                    if best is None or d < best[0]:
+                        best = (d, ql)
+                if best:
+                    v.anchors[it["item"]] = [round(best[1][0], 4), round(best[1][1], 4)]
+            except Exception:
+                continue
+
     meta = []
     for v in order:
         m = {"id": v.id, "kind": v.kind, "error": v.error}
@@ -907,9 +938,16 @@ def compose(doc, tab, ctx, today=None):
                 w = h = 2 * rr
             m.update(at=[round(v.at[0], 4), round(v.at[1], 4)], scale=v.scale, c=[v.cx, v.cy],
                      box=[v.at[0] - w / 2, v.at[1] - h / 2, v.at[0] + w / 2, v.at[1] + h / 2],
-                     frame=[[round(x, 9) for x in a] for a in v.frame], snaps=v.snaps, circles=v.circs, lines=v.lines)
+                     frame=[[round(x, 9) for x in a] for a in v.frame], snaps=v.snaps, circles=v.circs, lines=v.lines,
+                     anchors=getattr(v, "anchors", {}))
         meta.append(m)
-    return {"W": W, "H": H, "size": size, "scale": sc, "angle": angle, "prims": S.prims, "views": meta,
+    if crowded and _scale is None and sheet_scale in (None, "", "auto"):
+        # the views did not all fit: the next smaller standard scales
+        for s2 in [x for x in SCALES if x < sc - 1e-12][:4]:
+            r2 = compose(doc, tab, ctx, today, s2)
+            if not r2["crowded"]:
+                return r2
+    return {"crowded": bool(crowded), "W": W, "H": H, "size": size, "scale": sc, "angle": angle, "prims": S.prims, "views": meta,
             "items": items, "errors": errors, "dims": dim_vals, "tb": list(tb),
             "plAt": list((tab.get("partsList") or {}).get("at") or (tb[2], tb[1]))}
 
@@ -976,7 +1014,13 @@ def draw_view(S, v, views, dec):
     v.circs = []
     seen = []
     for (cx, cy, r, full, vis) in pr["circles"]:
-        v.circs.append([round(cx, 5), round(cy, 5), round(r, 5), 1 if full else 0])
+        c4 = [round(cx, 4), round(cy, 4), round(r, 4), 1 if full else 0]
+        if not any(abs(c4[0] - q[0]) < 1e-3 and abs(c4[1] - q[1]) < 1e-3 and abs(c4[2] - q[2]) < 1e-3 for q in v.circs):
+            v.circs.append(c4)
+        elif full:
+            for q in v.circs:
+                if abs(c4[0] - q[0]) < 1e-3 and abs(c4[1] - q[1]) < 1e-3 and abs(c4[2] - q[2]) < 1e-3:
+                    q[3] = 1
         if not full or s.get("centerMarks") is False or not ortho:
             continue
         if any(dist2((cx, cy), q) < 1e-6 for q in seen):
@@ -1027,6 +1071,18 @@ def draw_view(S, v, views, dec):
         if p.at is not None:
             S.owner = "v:" + v.id
             a, b = s["cut"]["a"], s["cut"]["b"]
+            bb = p.proj.get("bbox") if p.proj else None
+            if bb:        # draw the line across the parent's geometry only, however long it was given
+                m = 6.0 / p.scale
+                dx0, dy0 = b[0] - a[0], b[1] - a[1]
+                t0, t1 = -1e18, 1e18
+                for (o, dd, lo, hi) in ((a[0], dx0, bb[0] - m, bb[2] + m), (a[1], dy0, bb[1] - m, bb[3] + m)):
+                    if abs(dd) < 1e-12:
+                        continue
+                    u0, u1 = (lo - o) / dd, (hi - o) / dd
+                    t0, t1 = max(t0, min(u0, u1)), min(t1, max(u0, u1))
+                if t0 < t1 and t0 > -1e17:
+                    a, b = (a[0] + dx0 * t0, a[1] + dy0 * t0), (a[0] + dx0 * t1, a[1] + dy0 * t1)
             A, B = p.to_sheet(a), p.to_sheet(b)
             dx, dy = B[0] - A[0], B[1] - A[1]
             n = math.hypot(dx, dy) or 1.0
