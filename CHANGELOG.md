@@ -120,6 +120,32 @@
   `ui/groma.ico` by `scripts/packaging/make_icns.py`, which runs on any OS.
   Not yet tried on a real Mac by a person.
 
+- **Project files (.groma): save anywhere, send to another computer.** A document can be saved as one `.groma`
+  file anywhere on disk (Document menu › **Save as project file…**, Ctrl+Shift+S) and opened from anywhere
+  (**Open project file…**, Ctrl+O), with the system's own file dialog on Windows, Linux and macOS. The file holds
+  the whole document (Part Designs, assemblies, configurations, variables, custom features, Library, versions), the
+  model files it imports, documents its Derived parts use and a thumbnail; no paths of this computer. An opened or
+  saved project file stays linked: every change is written back to it a moment later (the top bar says where), and
+  if the file was changed elsewhere meanwhile your version is saved beside it as a "(conflict …)" copy instead of
+  overwriting, and the top bar says "Saved to conflict copy <file>". **Send a copy** / **Import a copy** do the same
+  without linking. Recent project files are listed in the Document menu. Files from a newer GromaCAD are refused,
+  or, when this version can still read them, opened as an unlinked copy with a warning (saving never writes them
+  back in the older format). Format: docs/PROJECT_FORMAT.md.
+  - **Simulation results are left out** of project files unless you tick **Include simulation results** (Save as /
+    Send a copy ask when the document has results). They can travel on their own: Document menu › **Export
+    simulation results…** writes a `.gromaresults` file, **Import simulation results…** loads one into the same
+    document (or, after asking, another one with the same simulation tabs).
+  - **Double-click a .groma file to open it** in GromaCAD: in the open window, or GromaCAD starts with it. Windows:
+    registered for your user by the launcher (no admin rights). Linux: file type, icon and default app installed by
+    install.sh / the first start of an installed copy. macOS: docs/MAC_FILE_ASSOCIATION.md lists what the app bundle
+    needs.
+  - **AI agents** can save, open and send project files and export / import simulation results (save_project_file,
+    open_project_file, export_simulation_results, import_simulation_results, project_file_status). They only use a
+    path you gave them; otherwise you choose the file in the system's file dialog.
+  - Document names can't start with "_" any more (new documents and renames say why); GromaCAD keeps those names for
+    its own files in the documents folder.
+  - Menus taller than the window (the Document menu on a short window) scroll instead of running off the screen.
+
 ## v0.27 — 2026-12-12 (pre-release)
 - **Runs on Linux.** The engine starts and works on Linux (tested on Ubuntu 24.04, GNOME on X11, with FreeCAD 1.1.4):
   sketches, extrude, revolve, fillet, chamfer, shell, patterns, mirror, boolean, loft, sweep, design checks,

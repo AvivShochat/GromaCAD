@@ -17,6 +17,7 @@ export const app = {
   redoStack: [],
   clientId: uid('w'),    // identifies this window to the engine (live sync with AI agents)
   rev: 0,                // server revision of the open document we last saw
+  link: null,            // {path, exists, pending, error}: the .groma project file this document saves to
   isEditing: () => false, // set by main.js: true while a dialog or sketch is open
   _ls: {},
   on(evt, fn) { (this._ls[evt] ||= []).push(fn); },
@@ -329,6 +330,7 @@ export const scheduleSave = debounce(async () => {
     const r = await api(`/api/doc?name=${encodeURIComponent(name)}&client=${app.clientId}&base=${app.rev}`, app.doc);
     if (!sameDoc(name, seq)) { log('info', `save of "${name}" finished after another document was opened; its revision is not used`); app.emit('save', 'saved'); return; }
     if (r.rev) app.rev = r.rev;
+    setLink(r.link);
     localStorage.setItem('groma.lastDoc', name);
     app.emit('save', 'saved');
   } catch (e) {
@@ -344,10 +346,19 @@ export async function loadDoc(name) {
   const d = await api(`/api/doc?name=${encodeURIComponent(name)}`);
   if (my !== loadSeq) return;          // a newer loadDoc call won
   const rev = d._rev || 0;
-  delete d._rev;
+  const link = d._link;
+  delete d._rev; delete d._link;
   setDoc(d, name);
   app.rev = rev;
   log('info', `opened document "${name}" (${d.tabs.length} tabs, rev ${rev})`);
+  setLink(link);
+}
+
+// The project file this document is linked to changed state (newly linked, unlinked, a write-back problem).
+export function setLink(link) {
+  const was = JSON.stringify(app.link);
+  app.link = link || null;
+  if (JSON.stringify(app.link) !== was) app.emit('link', app.link);
 }
 
 // An AI agent (or another window) changed the open document: take its version as one undoable step,
@@ -357,7 +368,8 @@ export async function pullExternal() {
   const d = await api(`/api/doc?name=${encodeURIComponent(name)}`);
   if (!sameDoc(name, seq)) return;     // another document was opened meanwhile
   const rev = d._rev || 0;
-  delete d._rev;
+  setLink(d._link);
+  delete d._rev; delete d._link;
   for (const t of d.tabs) for (const f of [...(t.features || []), ...(t.items || []).flatMap((i) => i.features || [])]) if (f.type === 'sketch') migrate(f);
   if (JSON.stringify(d) !== JSON.stringify(app.doc)) {
     app.undoStack.push(JSON.stringify(app.doc));

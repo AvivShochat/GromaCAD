@@ -10,3 +10,5 @@ sim-results/
 engine-*.log
 documents/_files/
 logs/
+documents/_thumbs/
+*.groma

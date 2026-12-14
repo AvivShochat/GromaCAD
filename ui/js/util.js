@@ -88,10 +88,13 @@ export function contextMenu(x, y, items) {
     if (!it.disabled) row.addEventListener('mousedown', (e) => { e.stopPropagation(); e.preventDefault(); closeMenu(); it.action(); });
     m.append(row);
   }
+  // a menu taller than the window scrolls inside it instead of running off the top or bottom
+  m.style.maxHeight = (innerHeight - 8) + 'px';
+  m.style.overflowY = 'auto';
   document.getElementById('menuHost').append(m);
   const r = m.getBoundingClientRect();
-  m.style.left = Math.min(x, innerWidth - r.width - 4) + 'px';
-  m.style.top = Math.min(y, innerHeight - r.height - 4) + 'px';
+  m.style.left = Math.max(4, Math.min(x, innerWidth - r.width - 4)) + 'px';
+  m.style.top = Math.max(4, Math.min(y, innerHeight - r.height - 4)) + 'px';
   openMenu = m;
   return m;
 }

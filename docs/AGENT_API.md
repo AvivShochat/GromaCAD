@@ -78,6 +78,10 @@ take a "Suppress when" expression; instances pick a configuration or bind it to 
 Assemblies and document: get_assembly, add_instance, transform_instance, add_mate, add_mate_relation,
 edit_assembly, add_joint, edit_joint, set_joint_value, create_tab, edit_tab, versions, open_in_slicer.
 
+Project files (docs/PROJECT_FORMAT.md): project_file_status, save_project_file, open_project_file,
+export_simulation_results, import_simulation_results. Paths only as the user gave them; without a path the user
+picks the file in the system's dialog.
+
 Simulation: create_simulation, get_simulation, update_simulation, add_simulation_load,
 edit_simulation_load, run_simulation, simulation_status, cancel_simulation,
 get_simulation_results (stats, hotspots, probes), list_materials, set_flow_openings, set_spinning_part.

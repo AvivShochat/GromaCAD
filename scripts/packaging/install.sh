@@ -98,10 +98,11 @@ if [ "$os" = linux ]; then
 Type=Application
 Name=GromaCAD
 Comment=Parametric CAD with simulation and an AI interface
-Exec="$DEST/scripts/gromacad"
+Exec="$DEST/scripts/gromacad" %f
 Icon=$DEST/ui/groma.png
 Terminal=false
 Categories=Graphics;Engineering;3DGraphics;
+MimeType=application/vnd.gromacad.project+zip;
 StartupWMClass=GromaCAD
 EOF
   # server mode: runs in a terminal that shows the address and access code for other computers
@@ -116,6 +117,12 @@ Terminal=true
 Categories=Graphics;Engineering;3DGraphics;
 EOF
   command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$apps" >/dev/null 2>&1 || true
+  # double-clicking a .groma file opens GromaCAD: mime type, file icon, default app (engine/fileassoc.py)
+  for py in "$DEST/freecad/bin/python3" "$DEST/freecad/bin/python" python3; do
+    if [ -x "$py" ] || command -v "$py" >/dev/null 2>&1; then
+      GROMA_ROOT="$DEST" "$py" "$DEST/engine/fileassoc.py" ensure --root "$DEST" >/dev/null 2>&1 && break
+    fi
+  done
 fi
 if [ "$os" = macos ]; then
   # MAC: ~/Applications/GromaCAD.app, a small wrapper that starts the installed launcher (Dock, Launchpad, Spotlight)
