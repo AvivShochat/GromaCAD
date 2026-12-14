@@ -30,6 +30,9 @@ export const KEYMAP = {
   generative: {
     'ctrl+enter': 'gen.run',
   },
+  drawing: {
+    'd': 'dw.dim', 'b': 'dw.balloon', 'delete': 'delete', 'backspace': 'delete',
+  },
   assembly: {
     'i': 'asm.insert', 't': 'asm.transform', 'j': 'asm.fastened', 'delete': 'delete', 'backspace': 'delete',
   },

@@ -21,13 +21,15 @@ import { exitSection, sectionDialog, sectionFromSpec, sectionOf, startSection, s
 import { adoptSimJobs, setSimView, loadSimCatalog, newSimTab, refreshSimViewport, simAction, simHover } from './simulation.js';
 import { activeMateDialog, assemblyHandlers, bakePlacements, connectorFromHit, drawConnectors, flatInstances, nodeOf, solveAssembly, startMate, startRelation, studioPoseMats } from './assembly.js';
 import { activeJointDialog, animating, startAnimate, startJoint } from './motion.js';
+import { activeDrawingTool, drawingAction, newDrawingTab, refreshDrawing, runDrawingAction, setDrawingHooks, showDrawing, addBaseView } from './drawing.js';
 import { adoptGenJob, genAction, genContextMenu, genHover, genPickRef, newGenTab, refreshGenViewport } from './generative.js';
 
 // ------------------------------------------------------------ mode helpers
-const mode = () => (activeTab().type === 'generative' ? 'generative' : activeTab().type === 'library' ? 'library' : activeTab().type === 'assembly' ? 'assembly' : activeTab().type === 'simulation' ? (activeTab().kind === 'fluid' ? 'simulationFluid' : 'simulation') : sketch.active ? 'sketch' : 'partStudio');
+const mode = () => (activeTab().type === 'drawing' ? 'drawing' : activeTab().type === 'generative' ? 'generative' : activeTab().type === 'library' ? 'library' : activeTab().type === 'assembly' ? 'assembly' : activeTab().type === 'simulation' ? (activeTab().kind === 'fluid' ? 'simulationFluid' : 'simulation') : sketch.active ? 'sketch' : 'partStudio');
 
 function refreshToolbar() {
   const active = new Set();
+  if (activeDrawingTool()) active.add('dw.' + activeDrawingTool());
   const ss = sketchState();
   if (ss?.tool) active.add('sk.' + ss.tool);
   if (ss?.construction) active.add('sk.construction');
@@ -42,6 +44,8 @@ function refreshToolbar() {
 let firstFit = true;
 function refreshViewport() {
   const t = activeTab();
+  if (t.type === 'drawing') { refreshDrawing(t); return; }
+  showDrawing(false);
   syncSection(t, { rebuild: true });
   if (t.type !== 'simulation' && t.type !== 'generative') { document.getElementById('simLegend')?.remove(); clearFlow(); }
   if (t.type === 'assembly') { vp.setSimResult(null); vp.setSimGlyphs([]); refreshAssembly(t); return; }
@@ -156,8 +160,8 @@ function updateMeasure() {
 }
 
 // ------------------------------------------------------------ tabs
-const tabIcon = (t) => (t.type === 'generative' ? icons.generative : t.type === 'assembly' ? icons.assembly : t.type === 'simulation' ? icons.simulation : t.type === 'library' ? icons.library : icons.partStudio);
-const tabIconName = (t) => (t.type === 'generative' ? 'generative' : t.type === 'assembly' ? 'assembly' : t.type === 'simulation' ? 'simulation' : t.type === 'library' ? 'library' : 'partStudio');
+const tabIcon = (t) => (t.type === 'drawing' ? icons.drawing : t.type === 'generative' ? icons.generative : t.type === 'assembly' ? icons.assembly : t.type === 'simulation' ? icons.simulation : t.type === 'library' ? icons.library : icons.partStudio);
+const tabIconName = (t) => (t.type === 'drawing' ? 'drawing' : t.type === 'generative' ? 'generative' : t.type === 'assembly' ? 'assembly' : t.type === 'simulation' ? 'simulation' : t.type === 'library' ? 'library' : 'partStudio');
 const folders = () => app.doc.folders || [];
 const folderOf = (t) => folders().find((f) => f.id === t.folder) || null;
 // a Generative Part keeps its parts in a Part Design of its own, which has no chip in the tab bar
@@ -362,7 +366,7 @@ function switchTab(id) {
 
 function addTabMenu(e) {
   const r = e.currentTarget.getBoundingClientRect();
-  contextMenu(r.left, r.top - 160, [
+  contextMenu(r.left, r.top - 190, [
     { label: 'Create Part Design', icon: 'partStudio', action: () => commit((d) => {
       const n = d.tabs.filter((t) => t.type === 'partStudio').length + 1;
       const t = { id: uid('T'), type: 'partStudio', name: `Part Design ${n}`, features: [], rollback: null, partNames: {}, partColors: {}, hidden: {} };
@@ -386,6 +390,11 @@ function addTabMenu(e) {
       const [g, st] = newGenTab(d);
       d.tabs.push(g, st); app.activeTabId = g.id;
     }) },
+    { label: 'Create Drawing', icon: 'drawing', action: () => {
+      commit((d) => { const t = newDrawingTab(d); d.tabs.push(t); app.activeTabId = t.id; d.activeTab = t.id; }, { regen: false });
+      app.emit('tab');
+      setTimeout(() => addBaseView(activeTab()), 50);
+    } },
   ]);
 }
 
@@ -498,6 +507,11 @@ function onContext(e, hit) {
 function run(action, e) {
   const t = activeTab();
   const d = activeDialog();
+  if (t.type === 'drawing') {
+    if (action.startsWith('dw.')) return runDrawingAction(action, t);
+    if (['escape', 'delete', 'fit'].includes(action)) return drawingAction(action);
+    if (action.startsWith('view.') || action.startsWith('rotate.') || action.startsWith('tool.') || action.startsWith('asm.') || action === 'normalTo' || action === 'check.design') return false;
+  }
   if (action.startsWith('sk.')) {
     if (!sketch.active) return false;
     sketchTool(action.slice(3));
@@ -622,6 +636,7 @@ function run(action, e) {
 
 function contexts() {
   const m = mode();
+  if (m === 'drawing') return ['drawing', 'global'];
   return m === 'sketch' ? ['sketch', 'global'] : m === 'assembly' ? ['assembly', 'global'] : m.startsWith('simulation') ? ['simulation', 'global'] : m === 'generative' ? ['generative', 'global'] : ['partStudio', 'global'];
 }
 
@@ -916,6 +931,7 @@ async function boot() {
   vp.onPick = onPick;
   vp.onContext = onContext;
   bindShortcuts(contexts, run);
+  setDrawingHooks({ renderPanel, refreshToolbar });
 
   app.on('doc', refreshAll);
   app.on('tab', () => { firstFit = true; refreshAll(); if (activeTab().type === 'assembly') setTimeout(() => vp.fit(false), 60); });

@@ -116,6 +116,21 @@ export const TOOLSETS = {
   simulationFluid: [
     ['sim.run', 'simRun', 'Run simulation', 'Ctrl+Enter'],
   ],
+  drawing: [
+    ['dw.base', 'dwBase', 'Base view: a view of a Part Design or an assembly (with the views next to it)'],
+    ['dw.projected', 'dwProjected', 'Projected view: click a view, then where the new view goes'],
+    ['dw.section', 'dwSection', 'Section view: draw a cut line across a view'],
+    ['dw.detail', 'dwDetail', 'Detail view: an enlarged circle of a view'],
+    '|',
+    ['dw.dim', 'dimension', 'Dimension: points, edges, circles or two edges (angle)', 'D'],
+    ['dw.note', 'dwNote', 'Note'],
+    ['dw.balloon', 'dwBalloon', 'Balloon: an item number pointing at a part'],
+    ['dw.partsList', 'dwPartsList', 'Parts list (show / hide)'],
+    '|',
+    ['dw.sheet', 'drawing', 'Sheet size, scale, projection and title block'],
+    ['dw.pdf', 'dwPdf', 'Export PDF'],
+    { group: [['dw.dxf', 'export', 'Export DXF'], ['dw.svg', 'export', 'Export SVG']] },
+  ],
   generative: [
     ['gen.parts', 'partStudio', 'Edit parts: sketch, extrude or import the design space and the parts to keep'],
     ['gen.derive', 'derived', 'Bring in parts from another tab'],

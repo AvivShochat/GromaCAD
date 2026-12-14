@@ -7,6 +7,15 @@ const wrap = (body, vb = 24) =>
   `<svg viewBox="0 0 ${vb} ${vb}" fill="none" stroke="${S}" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
 
 export const icons = {
+  drawing: wrap(`<rect x="3" y="4" width="18" height="16" fill="${F}"/><path d="M13 16h8M13 16v4" /><path d="M6 8h5v5H6z" stroke="${A}"/><path d="M14 8h4v5h-4z" stroke="${A}"/>`),
+  dwBase: wrap(`<rect x="3" y="4" width="18" height="16"/><path d="M7 9h7v7H7z" fill="${F}" stroke="${A}"/><path d="M7 9l2-2h7l-2 2M16 7v7l-2 2" stroke="${A}"/>`),
+  dwProjected: wrap(`<rect x="3" y="8" width="7" height="8" fill="${F}"/><rect x="14" y="8" width="7" height="8" stroke="${A}"/><path d="M10 12h4" stroke-dasharray="1.5 1.5"/>`),
+  dwSection: wrap(`<rect x="5" y="5" width="14" height="14" fill="${F}"/><path d="M5 11l6-6M5 17l12-12M9 19l10-10M15 19l4-4" stroke="${A}" stroke-width="1"/><path d="M2 12h3M19 12h3" stroke="${A}" stroke-width="2"/>`),
+  dwDetail: wrap(`<rect x="2" y="10" width="9" height="9"/><circle cx="9" cy="17" r="2.5" stroke="${A}"/><circle cx="17" cy="8" r="5" fill="${F}" stroke="${A}"/><path d="M11 15l2-3" stroke-dasharray="1.5 1.5"/>`),
+  dwNote: wrap(`<path d="M5 4h14v12l-4 4H5z" fill="${F}"/><path d="M8 9h8M8 12h8M8 15h4" stroke="${A}"/>`),
+  dwBalloon: wrap(`<circle cx="15" cy="9" r="5" fill="${F}"/><path d="M11 12l-7 7" stroke="${A}"/><circle cx="4" cy="19" r="1" fill="${A}" stroke="${A}"/><path d="M14 7v4" stroke="${A}"/>`),
+  dwPartsList: wrap(`<rect x="3" y="5" width="18" height="14"/><path d="M3 9h18M3 13h18M8 5v14M17 5v14" stroke="${A}"/>`),
+  dwPdf: wrap(`<path d="M6 3h9l4 4v14H6z" fill="${F}"/><path d="M15 3v4h4" /><path d="M9 12h6M9 15h6M9 18h3" stroke="${A}"/>`),
   sketch: wrap(`<path d="M3 17l10-10 4 4-10 10H3z" fill="${F}"/><path d="M13 7l2-2 4 4-2 2" stroke="${A}"/><path d="M3 21h18" stroke="${A}"/>`),
   extrude: wrap(`<path d="M4 15l8 4 8-4-8-4z" fill="${F}"/><path d="M4 15V8l8-4 8 4v7M12 11V4" /><path d="M12 19v-8" stroke="${A}"/><path d="M4 8l8 4 8-4" /><path d="M12 2v5M10 4l2-2 2 2" stroke="${A}"/>`),
   revolve: wrap(`<path d="M12 3v18" stroke="${A}" stroke-dasharray="2 2"/><path d="M12 6c5 0 7 2.5 7 6s-2 6-7 6" /><path d="M12 6c-5 0-7 2.5-7 6s2 6 7 6" stroke="${A}"/><path d="M17 15l2 3 2-3" stroke="${A}"/>`),
