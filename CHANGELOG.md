@@ -1,6 +1,23 @@
 # Changelog
 
 ## v0.27.1 — 2026-12-12 (unreleased)
+- **Technical drawings** (new tab type: + › Create Drawing).
+  - Sheets A4–A0, Letter, Tabloid, ANSI C/D, landscape or portrait, with border, zones and an ISO-style title block
+    (title, number, revision, drawn/checked by, date, material, finish, weight, general tolerance, company, scale,
+    size, projection symbol). First angle (default) or third angle projection.
+  - Views of a Part Design, one of its parts, an assembly (placed by its mates) or a library item: a base view in any
+    standard orientation, projected views that stay lined up with their parent, pictorial corner views, section views
+    (cut line with arrows and letters, cut faces hatched per part) and detail views (enlarged circle). Hidden-line
+    removal by OpenCASCADE (FreeCAD TechDraw's projection); hidden edges dashed, tangent edges thin, centre marks on holes.
+    Automatic scale that fits the sheet; views without a position go to a free spot.
+  - Dimensions: horizontal, vertical, aligned, diameter, radius and angle, with text overrides (`4x <> THRU`) and
+    tolerances. They snap to the projected geometry on every rebuild, so they follow the model; a lost one turns red.
+    Notes (with optional leader), balloons that number the part they point at, and a parts list (item, part, quantity).
+  - Pan, zoom, drag views and annotations, double-click to edit, Delete to remove.
+  - Export PDF (vector, Helvetica), DXF (R12, mm, layers and line types) and SVG.
+  - AI agents: create_drawing, get_drawing, set_drawing_sheet, add_drawing_view, add_drawing_dimension,
+    add_drawing_note, add_balloons, move_drawing_item, delete_drawing_item, export_drawing.
+  - Guide: Help › Technical drawings, and the live demo "Make a technical drawing". Code: engine/drawing.py, ui/js/drawing.js.
 - **Phone viewer for server mode** (view only). A phone that opens a GromaCAD server gets a touch viewer
   (ui/mobile.html) instead of the desktop window, after the same access code: the document list, then each Part
   Design or Assembly in 3D. One finger turns the model about the point under it, two fingers pan and pinch to zoom,

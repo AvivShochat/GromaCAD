@@ -270,6 +270,17 @@ class Host:
                     out["note"] = "Touching" if not out.get("overlap_volume_mm3") else "Overlapping"
         return out
 
+    def drawing(self, doc, tab_id):
+        return drawing_result(doc, tab_id)[1]
+
+    def export_drawing(self, doc, tab_id, fmt):
+        body, name = drawing_file(doc, tab_id, fmt)
+        os.makedirs(EXPORT_DIR, exist_ok=True)
+        path = os.path.join(EXPORT_DIR, name)
+        with open(path, "wb") as fh:
+            fh.write(body)
+        return path
+
     def read_log(self, n, level, contains):
         return {"file": logs._state.get("path"), "lines": logs.tail(n, level, contains)}
 
@@ -951,6 +962,53 @@ def _check_studio_run(features, rollback=None):
     return st
 
 
+# ---- technical drawings (engine/drawing.py)
+class _DrawCtx:
+    """what drawing.compose needs from the server: rebuilt Part Designs, placements, the engine lock"""
+
+    def __init__(self):
+        self.host = Host()
+
+    def studio(self, features):
+        with ENGINE_LOCK:
+            return _check_studio_run(to_engine(features))
+
+    def place(self, shape, m):
+        return _mat(shape, m, False)
+
+    def locked(self, fn):
+        with ENGINE_LOCK:
+            return fn()
+
+
+def drawing_result(doc, tab_id):
+    if MOCK:
+        raise agent.AgentError("Drawings need the FreeCAD engine (the server is running with --mock)")
+    import drawing
+    tab = next((t for t in doc.get("tabs", []) if t.get("id") == tab_id or t.get("name") == tab_id), None)
+    if tab is None or tab.get("type") != "drawing":
+        raise agent.AgentError("Drawing %r not found" % tab_id)
+    ENGINE_LOCK.label("drawing")
+    return tab, drawing.compose(doc, tab, _DrawCtx())
+
+
+def drawing_file(doc, tab_id, fmt):
+    """-> (bytes, file name)"""
+    import drawing
+    tab, r = drawing_result(doc, tab_id)
+    fmt = (fmt or "pdf").lower()
+    title = (tab.get("title") or {}).get("title") or tab.get("name") or "Drawing"
+    if fmt == "pdf":
+        body = drawing.to_pdf(r, title)
+    elif fmt == "svg":
+        body = drawing.to_svg(r).encode("utf-8")
+    elif fmt == "dxf":
+        body = drawing.to_dxf(r)
+    else:
+        raise agent.AgentError("Unknown drawing format %r (use pdf, dxf or svg)" % fmt)
+    return body, re.sub(r"[^\w\- ]", "_", tab.get("name") or "Drawing") + "." + fmt
+
+
 def check_studio(features, rollback=None, part_names=None, feature_names=None, overlap=True, meshes=None):
     if MOCK:
         return [{"severity": "info", "code": "mock", "message": "Design checks need the FreeCAD engine"}]
@@ -1415,6 +1473,31 @@ class Handler(BaseHTTPRequestHandler):
                 if meshes is not None:
                     out["overlaps"] = meshes
                 return self.send_json(out)
+            if u.path == "/api/drawing":
+                req = self.read_json()
+                import drawing
+                try:
+                    _, r = drawing_result(req.get("doc") or {}, req.get("tab"))
+                except (agent.AgentError, drawing.DrawingError) as e:
+                    return self.send_json({"error": str(e)})
+                out = {k: r[k] for k in ("W", "H", "size", "scale", "angle", "views", "items", "errors", "dims", "tb", "plAt")}
+                out["svg"] = drawing.to_svg(r, interactive=True)
+                return self.send_json(out)
+            if u.path == "/api/drawing/export":
+                req = self.read_json()
+                import drawing
+                try:
+                    body, name = drawing_file(req.get("doc") or {}, req.get("tab"), req.get("format"))
+                except (agent.AgentError, drawing.DrawingError) as e:
+                    return self.send_json({"error": str(e)}, 400)
+                ctype = {"pdf": "application/pdf", "svg": "image/svg+xml", "dxf": "application/dxf"}.get(name.rsplit(".", 1)[-1], "application/octet-stream")
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Disposition", 'attachment; filename="%s"' % name)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
             if u.path == "/api/standards":
                 import standards
                 return self.send_json({"catalog": standards.catalog()})

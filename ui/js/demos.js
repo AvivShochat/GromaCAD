@@ -355,6 +355,46 @@ const spring = {
   },
 };
 
+const drawingDemo = {
+  id: 'drawing', title: 'Make a technical drawing', guide: 'drawings', steps: 9,
+  summary: 'A drawing sheet with three views and an isometric, dimensions and a PDF.',
+  after,
+  async run(t) {
+    await openDemoDoc(t);
+    t.text = 'Setting up a plate with four holes to draw…'; t.renderCard();
+    await seedPlate(t);
+    await t.say('Here is a plate to draw. A drawing is a tab of its own: click <b>+</b> at the bottom left.', { at: '#addTabBtn' });
+    await t.click($('#addTabBtn'));
+    await t.until(menuItem('Create Drawing'), { what: 'the menu' });
+    await t.say('Click <b>Create Drawing</b>.', { at: menuItem('Create Drawing') });
+    await t.click(menuItem('Create Drawing'));
+    await t.until($('.modal .dw-form'), { what: 'the Base view dialog' });
+    await t.say('Pick the model and how to look at it. The views next to it and an isometric view are added for you.', { at: '.modal' });
+    await t.click($('.modal .mfoot .btn.primary'));
+    await t.until(() => document.querySelector('#sheetHost .sheet-svg g[data-k^="v:"]'), { what: 'the views', timeout: 40000 });
+    await t.sleep(600);
+    await t.say('Front, top and side views with hidden lines dashed, and an isometric. The scale is picked so they fit the sheet; the title block fills in the name.', { at: '#sheetHost', spot: false });
+    await t.say('Drag a view to move it: the views projected from it follow and stay lined up. Scroll to zoom, middle-drag to pan.', { at: '#sheetHost', spot: false });
+    await t.say('<b>Dimension</b>: click two corners (or an edge, or a circle), then click where the text goes. Dimensions follow the model when it changes.', { at: tool('dw.dim') });
+    await scheduleSave.flush();
+    const d = activeTab();
+    const base = d.views?.find((v) => v.kind === 'base');
+    if (base) {
+      t.text = 'Adding dimensions…'; t.renderCard();
+      for (const kind of ['width', 'height']) await agent('add_drawing_dimension', { drawing: d.id, view: base.id, kind }).catch(() => {});
+      const top = d.views.find((v) => v.kind === 'projected' && (v.pos === 'below' || v.pos === 'above'));
+      if (top) {
+        await agent('add_drawing_dimension', { drawing: d.id, view: top.id, kind: 'width' }).catch(() => {});
+        await agent('add_drawing_dimension', { drawing: d.id, view: top.id, kind: 'diameter', a: [-38, 18], text: '4x <> THRU' }).catch(() => {});
+      }
+      await t.until(() => (activeTab().dims || []).length >= 2, { what: 'the dimensions', timeout: 20000 }).catch(() => {});
+      await t.sleep(1500);
+    }
+    await t.say('Section, detail, note, balloon and parts list tools work the same way. Double-click anything to edit it, or the title block for the sheet.', { at: tool('dw.section') });
+    await t.say('Export a <b>PDF</b> to print or send, or <b>DXF</b> for laser cutting and other CAD programs.', { at: tool('dw.pdf') });
+  },
+};
+
 const foamTray = {
   id: 'foam-tray', title: 'Fold a foam board tray (sheet metal)', guide: 'sheet-metal-foam', steps: 9,
   summary: 'A base flange in foam board mode, four folded walls, then the cutting template.',
@@ -450,7 +490,7 @@ const aiDemo = {
   },
 };
 
-export const DEMOS = [basics, firstPart, library, checkDesign, spring, foamTray];
+export const DEMOS = [basics, firstPart, library, checkDesign, spring, foamTray, drawingDemo];
 export { aiDemo };
 
 // AI demo only when an AI app has Groma added on this computer
