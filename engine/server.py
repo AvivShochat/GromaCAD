@@ -85,6 +85,7 @@ def load_freecad():
 
 import agent  # noqa: E402
 import hostos  # noqa: E402
+import report  # noqa: E402   error reports for GitHub issues (scrubbed logs)
 import remote  # noqa: E402   server mode (--remote): other computers on the network, behind an access code
 import sim  # noqa: E402
 
@@ -1270,7 +1271,8 @@ class Handler(BaseHTTPRequestHandler):
                                        "busy": (ENGINE_LOCK.what or ENGINE_LOCK.owner) if since else None,
                                        "busy_s": round(time.time() - since, 1) if since else 0,
                                        "simulations": sum(1 for j in list(sim.JOBS.values()) if j.state == "running"),
-                                       "remote": remote.ENABLED})
+                                       "remote": remote.ENABLED, "errors": logs.error_count(),
+                                       "crashed": report.previous_crashed(ROOT)})
             if u.path == "/api/log":         # recent engine log lines: ?n=200&level=warn|error&contains=text
                 return self.send_json({"file": logs._state.get("path"),
                                        "lines": logs.tail((q.get("n") or [200])[0], (q.get("level") or [None])[0],
@@ -1397,7 +1399,8 @@ class Handler(BaseHTTPRequestHandler):
         follow = FOLLOW["doc"] if FOLLOW["doc"] and FOLLOW["doc"] != name and time.time() - FOLLOW["t"] < 30 \
             and os.path.exists(doc_file(FOLLOW["doc"])) else None
         sims = {tab: jid for (doc, tab), jid in SIM_RUNS.items() if doc == name}
-        return self.send_json({"rev": r["rev"], "writer": r["writer"], "shot": shot, "open": follow, "sims": sims, "boot": BOOT_ID})
+        return self.send_json({"rev": r["rev"], "writer": r["writer"], "shot": shot, "open": follow, "sims": sims, "boot": BOOT_ID,
+                               "errors": logs.error_count(), "last_error": report.scrub(logs.last_error(), ROOT)})
 
     def serve_file(self, full, ctype):
         if not os.path.isfile(full):
@@ -1623,6 +1626,25 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"ok": False, "error": res}, 400)
             if u.path == "/mcp":
                 return self.mcp()
+            if u.path == "/api/report":      # the error report dialog (ui/js/report.js): scrubbed logs for an issue
+                req = self.read_json()
+                ver = UPDATE.get("status") or {}
+                win = [str(l) for l in (req.get("window") or [])[:100]]
+                return self.send_json({"text": report.build(ROOT, ENGINE_NAME, ENGINE_VERSION, str(req.get("why") or "")[:500],
+                                                            win, ver),
+                                       "errors": logs.error_count(), "issues": report.ISSUES_URL})
+            if u.path == "/api/report/open":  # open the new-issue page in the system browser (signed in to GitHub there)
+                url = str(self.read_json().get("url") or "")
+                if not url.startswith(report.ISSUES_URL + "?") or not remote.is_local(self):
+                    return self.send_json({"opened": False})
+                import webbrowser
+                try:
+                    ok = bool(webbrowser.open(url, new=2))
+                except Exception as e:
+                    logs.warn("could not open the browser for an error report: %s", e)
+                    ok = False
+                logs.info("error report: opened a new GitHub issue page in the browser (%s)", "ok" if ok else "failed")
+                return self.send_json({"opened": ok})
             if u.path == "/api/ui/log":      # the window's log lines (ui/js/log.js)
                 req = self.read_json()
                 cid = str(req.get("client") or "ui")[:20]

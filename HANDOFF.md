@@ -139,6 +139,12 @@ Agents read it with the `read_log` tool; `GET /api/log?n=200&level=warn`. Code: 
 Restart engine button (ui/js/enginectl.js): click the engine pill, or the button on a "Rebuilding..." over 20 s or
 on the "Engine offline" banner. POST /api/engine/restart stops simulations, spawns a fresh engine on the same port
 and exits; no engine lock needed, so it works when the engine is stuck. GET /api/status shows what holds the lock.
+Error reports (ui/js/report.js, engine/report.py): uncaught window errors, 5xx engine answers, engine errors (count
+and newest in /api/ui/poll) and a previous engine's native crash (/api/status "crashed") open a dialog that shows the
+scrubbed report (POST /api/report), copies it and opens a pre-filled issue on AvivShochat/GromaCAD in the system
+browser (POST /api/report/open, local requests and that URL only). URL capped at 7000 chars; the rest is on the
+clipboard. scrub() removes the access code (saved one too), tokens, home folder, user and computer names, addresses,
+e-mails. Auto-opens at most once a minute, once per error; red "Error" pill reopens; engine menu › Report a problem.
 Stress tests: tests/stress_engine.py, tests/stress_sim_race.py (run against a dev engine with its own GROMA_ROOT).
 
 ## Running

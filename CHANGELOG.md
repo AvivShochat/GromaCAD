@@ -1,6 +1,12 @@
 # Changelog
 
 ## v0.27.1 — 2026-12-12 (unreleased)
+- **Error reports.** When something goes wrong (an error in the window, an engine error, or an engine that crashed
+  the last time it ran) a "Something went wrong" dialog shows the logs and offers **Report on GitHub**: it copies the
+  logs and opens a new, pre-filled issue on the GromaCAD GitHub page in your browser (logs too long for the link are
+  on the clipboard to paste). User names, folders, computer names, network addresses, e-mail addresses and the
+  server-mode access code are removed from the logs first. The dialog opens by itself at most once a minute and once
+  per error; a red "Error" pill in the top bar reopens it, and the engine menu has "Report a problem…" any time.
 - **Technical drawings** (new tab type: + › Create Drawing).
   - Sheets A4–A0, Letter, Tabloid, ANSI C/D, landscape or portrait, with border, zones and an ISO-style title block
     (title, number, revision, drawn/checked by, date, material, finish, weight, general tolerance, company, scale,

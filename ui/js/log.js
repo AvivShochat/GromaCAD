@@ -9,10 +9,18 @@ let sending = false;
 let dropped = 0;
 const MAX_QUEUE = 200;
 
+// the last lines this window logged (for error reports) and who wants to hear about errors (ui/js/report.js)
+export const recent = [];
+const errorListeners = [];
+export function onLogError(fn) { errorListeners.push(fn); }
+
 export function setLogClient(id) { client = id || client; }
 
 export function log(level, msg) {
   msg = String(msg).slice(0, 1500);
+  recent.push(`${new Date().toISOString().slice(11, 23)} ${level.toUpperCase()} ${msg}`);
+  if (recent.length > 100) recent.shift();
+  if (level === 'error') for (const fn of errorListeners) { try { fn(msg); } catch { /* never let reporting throw */ } }
   if (queue.length >= MAX_QUEUE) { dropped++; return; }
   queue.push({ t: Date.now(), level, msg });
   (level === 'error' ? console.error : level === 'warn' ? console.warn : console.info).call(console, '[groma]', msg);

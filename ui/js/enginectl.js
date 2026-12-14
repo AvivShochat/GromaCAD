@@ -5,6 +5,7 @@
 import { app, scheduleSave } from './state.js';
 import { api, contextMenu, el, modal, toast } from './util.js';
 import { log } from './log.js';
+import { openReport } from './report.js';
 
 const STUCK_AFTER = 20;   // seconds of "Rebuilding…" before the chip offers a restart
 let restarting = false;
@@ -62,6 +63,7 @@ function engineMenu(e) {
   contextMenu(r.left, r.bottom + 4, [
     { header: 'Engine' },
     { label: 'Restart engine (stops simulations)', action: () => restartEngine('engine menu') },
+    { label: 'Report a problem…', action: () => openReport(true) },
   ]);
 }
 

@@ -21,7 +21,8 @@ import traceback
 MAX_BYTES = 5 * 1024 * 1024
 KEEP = 2
 _lock = threading.Lock()
-_state = {"fh": None, "path": None, "port": None, "dir": None, "marker": None, "stopped": False, "crash": None}
+_state = {"fh": None, "path": None, "port": None, "dir": None, "marker": None, "stopped": False, "crash": None,
+          "errors": 0, "last_error": None, "unclean": False}
 _orig = {"out": sys.stdout, "err": sys.stderr}
 
 
@@ -74,12 +75,39 @@ def log(level, msg, *args):
             msg = "%s %r" % (msg, args)
     line = "%s %-5s [%s] %s\n" % (_stamp(), level.upper(), threading.current_thread().name, msg)
     _write_file(line)
+    if level == "error" and not str(msg).startswith("window "):   # the window reports its own errors itself
+        _count_error(msg)
     if level in ("warn", "error") or _state["fh"] is None:
         try:
             _orig["err"].write(line)
             _orig["err"].flush()
         except Exception:
             pass
+
+
+def _count_error(msg):
+    """Engine errors the window offers to report (GET /api/ui/poll carries the count and the newest one)."""
+    msg = str(msg).strip()
+    now = time.time()
+    # "POST /api/regen -> 500" right after the traceback that caused it: the same error, and the traceback says more
+    if " -> " in msg.split("\n")[0] and now - _state.get("last_error_t", 0) < 2:
+        return
+    _state["errors"] += 1
+    _state["last_error"] = msg.splitlines()[0][:300] if msg else "error"
+    _state["last_error_t"] = now
+
+
+def error_count():
+    return _state["errors"]
+
+
+def last_error():
+    return _state["last_error"]
+
+
+def previous_unclean():
+    """True when the engine before this one on this port crashed, froze or was killed."""
+    return _state["unclean"]
 
 
 def info(msg, *a):
@@ -114,6 +142,11 @@ class _Tee:
                 lines = self.buf.split("\n")
                 self.buf = lines.pop()
             for l in lines:
+                if self.tag == "ERR" and l.startswith("Traceback (most recent call last)"):
+                    _count_error("traceback printed by the engine")
+                elif self.tag == "ERR" and _state["last_error"] == "traceback printed by the engine" and l.strip() \
+                        and not l.startswith((" ", "Traceback")):
+                    _state["last_error"] = l.strip()[:300]          # the exception line that ends the traceback
                 if l.strip():
                     _write_file("%s %-5s [%s] %s\n" % (_stamp(), self.tag, threading.current_thread().name, l))
         finally:
@@ -183,6 +216,8 @@ def setup(root, port, extra=None):
                 if alive:
                     warn("another engine (pid %s, started %s) is still running on port %d", prev.get("pid"), prev.get("started"), port)
                 else:
+                    _state["unclean"] = True
+                    _state["prev_pid"] = prev.get("pid")
                     warn("the previous engine (pid %s, started %s) did not stop cleanly: it crashed, froze and was killed, "
                          "or the computer shut down. Native crash stacks, if any, are in logs/crash.log",
                          prev.get("pid"), prev.get("started"))

@@ -17,6 +17,7 @@ import { addImportFile, libraryResult, loadStandards, previewId, runLibraryActio
 import { runCheck } from './checks.js';
 import { startUpdateChecks } from './updates.js';
 import { initEngineControls } from './enginectl.js';
+import { engineCrashed, engineErrors } from './report.js';
 import { exitSection, sectionDialog, sectionFromSpec, sectionOf, startSection, syncSection } from './section.js';
 import { adoptSimJobs, setSimView, loadSimCatalog, newSimTab, refreshSimViewport, simAction, simHover } from './simulation.js';
 import { activeMateDialog, assemblyHandlers, bakePlacements, connectorFromHit, drawConnectors, flatInstances, nodeOf, solveAssembly, startMate, startRelation, studioPoseMats } from './assembly.js';
@@ -981,6 +982,7 @@ async function boot() {
   try {
     const st = await api('/api/status');
     app.engine = st.engine; app.engineVersion = st.version;
+    if (st.crashed) engineCrashed(st.boot);
   } catch { app.engine = 'down'; }
   setEnginePill();
   startUpdateChecks();
@@ -1034,6 +1036,7 @@ async function pollEngine() {
         return;
       }
     }
+    engineErrors(r.errors, r.last_error, r.boot);
     if (r.sims) {
       adoptSimJobs(r.sims);
       for (const [tid, jid] of Object.entries(r.sims)) if (tabById(tid)?.type === 'generative') adoptGenJob(tid, jid);
