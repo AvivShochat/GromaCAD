@@ -71,6 +71,11 @@ and the Playwright UI tests (`tests/ui_smoke.py` first, then `asm_smoke.py`, `fe
 `chamfer_smoke.py`, `transform_smoke.py`, `sheetmetal_engine.py` and `surface_features_engine.py` run with FreeCAD's
 Python against the real kernel.
 
+### Branches
+
+`master` holds only approved work, `develop` holds finished features waiting for approval, and work in progress
+lives on `feature/<name>` branches that merge into `develop`. Details: [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Using it
 
 Part Designs and Assemblies are tabs at the bottom, the feature list on the
