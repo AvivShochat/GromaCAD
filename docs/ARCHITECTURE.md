@@ -1,23 +1,30 @@
 # Architecture
 
 ```
- Browser window (Edge/Chrome --app)              FreeCAD's Python
- ┌──────────────────────────────┐   HTTP/JSON   ┌───────────────────────────┐
- │ ui/  web interface           │ ────────────▶ │ engine/server.py          │
- │  - document model (tabs,     │  /api/regen   │ engine/regen.py           │
- │    features, sketches)       │ ◀──────────── │  OpenCASCADE via Part     │
- │  - sketch constraint solver  │   meshes,     │  stateless rebuild of a   │
- │  - three.js viewport         │   edges,      │  Part Design feature list │
- │  - undo, autosave, versions  │   regions     └───────────────────────────┘
- └──────────────────────────────┘
+ App window (Chrome/Edge --app, or any browser   FreeCAD's Python
+ in server mode)                                  ┌────────────────────────────────┐
+ ┌──────────────────────────────┐   HTTP/JSON    │ engine/server.py  (HTTP, docs,  │
+ │ ui/  web interface           │ ─────────────▶ │   locks, agent API, MCP)        │
+ │  - document model (tabs,     │  /api/regen    │ engine/regen.py   (features →   │
+ │    features, sketches)       │  /api/check    │   OpenCASCADE shapes → meshes)  │
+ │  - sketch constraint solver  │  /api/sim/...  │ engine/sim.py, drawing.py,      │
+ │  - three.js viewport         │ ◀───────────── │   generative.py, motion.py ...  │
+ │  - undo, autosave, versions  │ meshes, edges, └────────────────────────────────┘
+ └──────────────────────────────┘ regions, results          ▲
+                                                             │ the same tools over MCP / HTTP
+                                               AI agents ────┘ (engine/agent.py, mcp/groma_mcp.py)
 ```
 
 ## Why this split
 
 The goal is a modern, streamlined interface, not FreeCAD's. FreeCAD's Qt UI can only be restyled so far,
 so the UI is a separate web front end and FreeCAD is used purely as the geometry kernel and regeneration engine.
-Anything the engine needs that FreeCAD's Python API can't do is where the FreeCAD source fork
-comes in (see ROADMAP).
+Anything the engine needs that FreeCAD's Python API can't do would need a FreeCAD fork; nothing so far has.
+
+The UI owns the document. Geometry is rebuilt statelessly: the engine gets a Part Design's feature list, rebuilds
+it and returns the result (it caches rebuilt prefixes for speed, but the same list in always gives the same
+result out). The engine also stores documents (JSON files in `documents/`) and runs the long jobs
+(simulations, generative parts, motion checks).
 
 ## Document model (ui/js/state.js)
 
@@ -27,18 +34,26 @@ doc = { format: 'groma/1', name, activeTab, versions: [...],
     { id, type: 'partStudio', name, features: [...], rollback: null|index,
       partNames: {pid: name}, partColors: {pid: hex}, hidden: {pid: true}, hiddenPlanes },
     { id, type: 'assembly', name, instances: [{id, studio, part, name, placement:{t, r}}], mates: [] },
+    // also: 'simulation', 'drawing', 'generative', 'library', 'customFeatures'
   ] }
 ```
 
-Features:
+| Tab type | UI | Engine |
+|----------|----|--------|
+| partStudio (Part Design) | dialogs.js, featurePanel.js, sketch.js | regen.py |
+| assembly | assembly.js, motion.js | agent.py (Python port of the mate solver), motion.py, analysis.py |
+| simulation (stress, airflow) | simulation.js, flowviz.js | sim.py (Gmsh + CalculiX, OpenFOAM) |
+| drawing | drawing.js | drawing.py (TechDraw hidden-line views → SVG / PDF / DXF) |
+| generative | generative.js | generative.py, topopt.py |
+| library (standard parts) | library.js | standards.py |
+| customFeatures (Groma Script) | customFeatures.js | featlang.py (a small sandboxed language, not Python) |
 
-| type    | fields |
-|---------|--------|
-| sketch  | plane: 'Top'/'Front'/'Right' or {kind:'face', part, c, n}; sketch: {points, curves, cons}; visible |
-| extrude | regions: [ref]; op: new/add/remove/intersect; endType: blind/symmetric/throughAll; depth; flip; mergeAll; targets |
-| revolve | regions; axis: {sketch, a, b}; revType; angle; op |
-| fillet  | edges: [ref]; radius |
-| chamfer | edges: [ref]; distance |
+Part Design feature types (one `f_<type>` method each in engine/regen.py, and a `FEATURES.<type>` dialog in
+ui/js/dialogs.js): sketch, extrude, revolve, sweep, loft, helix, thicken, offsetSurface, fillSurface, knit,
+trimSurface, deleteFace, fillet, chamfer, shell, plane, mirror, linearPattern, circularPattern, transform,
+boolean, split, derived, import, standard, custom, sheetBase, sheetFlange, sheetBend, flatPattern, plus
+variable and configuration (resolved before the rebuild). The fields of each are easiest to read from its
+`defaults()` in dialogs.js.
 
 References are geometric signatures, resolved to the nearest entity on every regen:
 `{kind:'region', sketch, c}`, `{kind:'face', part, c, n}`, `{kind:'edge', part, c}`.
@@ -50,10 +65,43 @@ Points + curves + constraints, solved in the browser by a minimum-change Newton 
 (SolveSpace-style). A DOF analysis (RREF of the constraint Jacobian) colours each entity
 black (fully defined) or blue. The engine only ever sees plain curves (`toEngineEntities`).
 
+## Expressions (ui/js/mathx.js, engine/mathx.py)
+
+Variables and `=expr` number fields with units. The language is written twice, once per side, and
+tests/units_cases.json holds the cases both must pass.
+
 ## Engine API (engine/server.py)
 
+Main endpoints:
 - `POST /api/regen {features, rollback}` → `{parts:[{id, defaultName, verts, idx, groups, faces, edges}], sketches:[{id, frame, regions}], errors:{featureId: message}}`
 - `POST /api/export {features, part, format: step|stl}` → file
 - `GET/POST /api/doc?name=`, `GET /api/docs`, `POST /api/rename?from=&to=`, `GET /api/status`
+- `POST /api/check`, `/api/check/motion` (overlaps, collisions), `/api/sim/*`, `/api/gen/*`, `/api/drawing*`
+- `GET /api/ui/poll` (open windows pick up agent edits), `GET /api/log`, `GET /api/report`
+- AI agents: `POST /mcp`, `GET /api/agent/tools`, `POST /api/agent/call` (see docs/AGENT_API.md)
 
-The server is single-threaded on purpose: OpenCASCADE is not thread-safe.
+The HTTP server is threaded, but all geometry work runs under one lock (`ENGINE_LOCK`), because OpenCASCADE is
+not thread-safe. Document saves carry a revision number, so a window never overwrites a newer agent edit.
+Server mode (engine/remote.py) lets other computers use the engine with an access code (docs/REMOTE.md).
+Operating-system differences live in engine/hostos.py, self-update in engine/updater.py, logs in engine/logs.py.
+
+## Adding a Part Design feature
+
+1. engine/regen.py: add `def f_<type>(self, f)`. Raise `FeatureError("…")` for problems the user should see;
+   use `self.resolve_face / resolve_edges / resolve_parts / resolve_direction / resolve_frame` for references.
+2. engine/mock_engine.py: an approximate version, or leave it to report that it needs the FreeCAD engine.
+3. ui/js/dialogs.js: `FEATURES.<type> = { label, icon, defaults(), build(d) }` using
+   `d.seg / d.select / d.number / d.checkbox / d.selField`.
+4. ui/js/toolbar.js: `['tool.<type>', icon, 'Label', 'shortcut']`; the icon in ui/js/icons.js (and its
+   `featureIcon` map); a shortcut, if any, in ui/js/shortcuts.js.
+5. engine/agent.py: an `@tool(...)` so AI agents can make it too. Describe it in docs/llms-guide.md, then run
+   `python scripts/gen_llms.py` to regenerate docs/llms-full.txt.
+6. Tests: the mock UI (tests/*_smoke.py with Playwright) and the real kernel (like tests/chamfer_smoke.py,
+   run with FreeCAD's Python). Add a CHANGELOG.md entry.
+
+## Packaging
+
+scripts/packaging/: build_runtime.py and build_runtime_posix.py trim FreeCAD down to the files the engine loads
+(runtime-files*.txt); make_package.py builds the app zip, the runtime and the full package per platform;
+install.ps1 and install.sh install it; publish.ps1 makes a GitHub release. Installed copies update themselves
+from the newest release (engine/updater.py).

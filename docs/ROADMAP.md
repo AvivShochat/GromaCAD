@@ -23,6 +23,17 @@
   Studio edits flow into assemblies.
 - Export STEP / STL per part.
 - AI agent API (v0.8): MCP + HTTP tools, fully dimensioned sketches, live sync, LLM docs.
+- Since then (see CHANGELOG.md for details): sweep, loft, split, transform, helix, thicken, surfaces (offset,
+  fill, knit, trim, delete face), sheet metal and foam board (base flange, edge flange, fold, flat pattern),
+  derived parts, 3D model import (STEP, IGES, STL, OBJ, 3MF...), chamfer types, more plane types.
+- Sketch: slot, polygon, ellipse, spline, tangent and centre-point arcs, offset, mirror, patterns, trim, extend,
+  split, symmetric / normal / pierce constraints.
+- Variables and `=expr` fields with units, configurations, custom features (Groma Script).
+- Assemblies: joints, motion and animation, collision checks while moving, standard parts library.
+- Simulation tab (stress with Gmsh + CalculiX, airflow with OpenFOAM), generative parts (topology optimisation),
+  technical drawings (PDF, SVG, DXF), section views, open in slicer.
+- Installers for Windows, Linux and macOS with a bundled trimmed FreeCAD, self-update from GitHub releases,
+  server mode for other computers on the network, error reports that open a GitHub issue.
 
 ## Verified
 - 2026-11-22: every engine feature (sketch regions, extrude new/remove/through-all, sketch on face,
@@ -33,14 +44,13 @@
   chamfer, offset plane, revolve, circular pattern, parametric edit, STEP export, screenshot.
 
 ## Next
-- (v0.7 added sketch offset/mirror/pattern, slot/polygon/ellipse/spline/arcs, symmetric/normal/pierce,
-  sweep, loft, split, derived.)
-2. Fillet radius drag handle; more mates (cylindrical, planar, ball); mate limits.
-3. More features: hole, sweep, loft, draft, split, transform, more plane types.
-4. Sketch: trim, extend, offset, sketch fillet, slot, polygon, spline.
-6. Variables table, configurations-lite.
-7. Measure tool, mass properties.
-8. Native window (FreeCAD's Qt WebEngine) so no browser is involved.
+Part Design gaps, roughly cheapest first:
+1. Extrude end options: up to face / next, two-sided, start offset, draft angle.
+2. Sketch corner fillet and chamfer, sketch point, sketch text.
+3. Hole feature (simple, counterbore, countersink, tapped, standard sizes); draft; rib.
+4. Variable-radius fillet; 3D curves; loft guide curves, sweep twist and scale; more pattern types.
+5. Fillet radius drag handle.
+6. Mates: tangent (needs contact solving), closed loops (the mate solver is a tree).
 
 ## FreeCAD fork
 Not needed yet: everything so far is plain FreeCAD Python API. The fork starts when the

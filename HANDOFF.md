@@ -1,4 +1,8 @@
-# Handoff: continuing Strata in Claude Code
+# Handoff: continuing GromaCAD in Claude Code
+
+(GromaCAD was called Strata until 2026-11-27; older notes below still use that name.)
+For contributors, README.md and docs/ARCHITECTURE.md are the place to start; this file is the running log of
+work sessions and the owner's rules for them.
 
 Start a Claude Code session in this folder and say something like:
 "Read HANDOFF.md and CLAUDE.md, then continue with the next roadmap item."
@@ -64,7 +68,7 @@ FEATURES.standard dialog. Fix bugs, release as v0.26.1 (CHANGELOG + commit + eng
 - Restart the engine every time you change something (engine code changes need a restart).
 - Test without taking over his PC: use a separate dev engine, not the window he uses.
   Dev engine: POST http://127.0.0.1:8765/api/dev/spawn?port=8766 (or run server.py with
-  STRATA_DEV=1 --port 8766). On it: POST /api/agent/call {tool, arguments}, POST /api/dev/reload,
+  GROMA_DEV=1 --port 8766). On it: POST /api/agent/call {tool, arguments}, POST /api/dev/reload,
   /api/dev/call?fn=exit. Restart main engine: POST /api/dev/restart on 8765.
 - Move test docs to `_to_delete/` (deleting is not allowed); add a CHANGELOG entry per release.
 - Don't touch the "fixed wing aircraft" document; another chat's scheduled task edits it.
@@ -77,7 +81,7 @@ added list_changed notifications and list_tools/call_tool so this shouldn't recu
 ### Open ideas offered to the user, not yet answered
 GitHub releases + auto-update; OpenMPI multi-core sims; desktop packaging; renaming the app.
 
-## What Strata is
+## What GromaCAD is
 
 A free, local parametric CAD app (Part Designs, feature list with rollback bar, constraint sketcher,
 floating feature dialogs, assemblies with mates, right-drag rotate / middle-drag pan), running on
@@ -99,7 +103,7 @@ v0.7 (2026-11-23) added: sketch offset/mirror/linear+circular pattern, slot, pol
 spline, tangent + centre-point arcs, symmetric/normal/pierce constraints, sweep, loft, split,
 derived parts. All verified on real FreeCAD 1.1.4.
 
-v0.8 (2026-11-23) added the AI agent API (engine/agent.py, MCP at /mcp, mcp/strata_mcp.py stdio
+v0.8 (2026-11-23) added the AI agent API (engine/agent.py, MCP at /mcp, mcp/groma_mcp.py stdio
 bridge, live sync into the window, docs/llms*.txt, docs/AGENT_API.md). Verified on real FreeCAD 1.1.4.
 When adding a Part Design feature, also add an agent tool for it in engine/agent.py and rerun
 `python scripts/gen_llms.py`.
@@ -113,8 +117,8 @@ Structural: FreeCAD shape -> (print model: offset core + generalFuse) -> BREP ->
 fields. Verified on FreeCAD 1.1.4 (cantilever matches beam theory within ~2%).
 Fluid: OpenFOAM case writer + runner (native ESI Windows build, or WSL). On Aviv's PC Smart App
 Control blocks the unsigned Windows OpenFOAM build (exit 0xC0E90002), so OpenFOAM v2606 was installed in
-WSL Ubuntu (apt, dl.openfoam.com repo) and Strata runs it through `wsl -e bash -lc`.
-Dev helpers (only with STRATA_DEV=1): POST /api/dev/reload (hot-reload sim/agent), GET /api/dev/call?fn=...
+WSL Ubuntu (apt, dl.openfoam.com repo) and GromaCAD runs it through `wsl -e bash -lc`.
+Dev helpers (only with GROMA_DEV=1): POST /api/dev/reload (hot-reload sim/agent), GET /api/dev/call?fn=...
 
 Known gaps / next steps (priority order):
 1. Fillet radius drag handle (extrude already has one in dialogs.js `manipulators`).
@@ -149,9 +153,11 @@ Stress tests: tests/stress_engine.py, tests/stress_sim_race.py (run against a de
 
 ## Running
 
-- **On Aviv's PC:** double-click `Strata.vbs` once. It creates Desktop + Start menu shortcuts
-  ("Strata"), starts the engine hidden with FreeCAD's Python, opens the app window (Chrome or
-  Edge app mode). The engine logs to `engine.log` and exits ~75 s after the last window closes.
+- **Windows:** double-click `Groma.vbs` once. It creates Desktop + Start menu shortcuts
+  ("Groma"), starts the engine hidden with FreeCAD's Python, opens the app window (Chrome or
+  Edge app mode). The engine logs to `logs/engine.log` and exits ~75 s after the last window closes.
+  (`Strata.vbs` only forwards to `Groma.vbs` for old shortcuts.)
+- **Linux / macOS:** `scripts/gromacad` does the same (`--server` for server mode).
 - **Dev server with real engine:** `"C:\Program Files\FreeCAD 1.1\bin\python.exe" engine\server.py`
   then open http://127.0.0.1:8765. (Set `FREECAD_DIR` if FreeCAD is elsewhere.)
 - **Mock engine (no FreeCAD, approximate shapes):** `python engine/server.py --mock`.
@@ -162,6 +168,7 @@ Files created on the PC itself are fine. If a launcher is blocked: file Properti
 
 ## Tests
 
+The full list, including the tests that need no FreeCAD, is in README.md > Tests.
 - `node tests/solver.test.mjs` — sketch solver (fast, no browser).
 - `python tests/agent_smoke.py` — agent API + live sync + MCP (mock server on 8765).
 - `python tests/sim_smoke.py` — simulation tab, loads, run, results, airflow (mock server).
@@ -190,6 +197,9 @@ Files created on the PC itself are fine. If a launcher is blocked: file Properti
 | ui/js/featurePanel.js | Left panel: feature list, rollback bar, parts, instances, mates |
 | ui/js/toolbar.js, shortcuts.js, icons.js, viewcube.js, actions.js, util.js | as named |
 
+Newer files (simulation, drawings, generative parts, library, motion, custom features, server mode, updates,
+logs) are listed with what they do in docs/ARCHITECTURE.md.
+
 ## Adding a Part Design feature (the usual loop)
 
 1. engine/regen.py: add `def f_<type>(self, f)`; raise `FeatureError("…")` for user-facing
@@ -203,10 +213,11 @@ Files created on the PC itself are fine. If a launcher is blocked: file Properti
 
 ## Releases
 
-Versions are git tags (v0.1 … v0.12) with notes in CHANGELOG.md. Builds are published on the
-"Download Strata" page (a claude.ai artifact owned by Aviv). To release: tag, add a CHANGELOG entry,
-zip a clean clone of the repo as StrataCAD-vX.Y.zip, upload it as an asset of that artifact, and add
-an entry at the top of the page's versions.json (version, date, url, size, changes).
+Versions are git tags with notes in CHANGELOG.md. Since v0.27 releases are GitHub pre-releases on
+AvivShochat/GromaCAD, built with scripts/packaging/make_package.py (publish.ps1 builds and uploads one on
+Windows; Mac packages are built on GitHub's macOS runners); each carries the app zip, the trimmed FreeCAD runtime per platform, full packages and the
+installers. Installed copies update themselves from the newest release (engine/updater.py). Before v0.27,
+zips were posted on a "Download Strata" claude.ai page.
 
 ## Conventions
 

@@ -11,8 +11,10 @@ ui/       Web front end (vanilla ES modules + three.js, no build step).
 engine/   Python HTTP server that runs inside FreeCAD's Python. Stateless:
           receives a Part Design's feature list, rebuilds it with OpenCASCADE
           (FreeCAD's Part module) and returns tessellated parts, edges, sketch regions.
-freecad/  (later) Our fork of FreeCAD's source, for engine changes Python can't reach.
-scripts/  Windows setup/run helpers.
+mcp/      stdio bridge for AI tools (groma_mcp.py; strata_mcp.py is the old name, kept for old configs).
+scripts/  Launchers (Groma.vbs at the top level on Windows, scripts/gromacad on Linux/macOS) and
+          scripts/packaging/ (trimmed FreeCAD runtime, packages, installers, releases).
+freecad/  Only in installed copies: the bundled, trimmed FreeCAD (not in git).
 documents/ Saved documents (JSON).
 ```
 
@@ -44,12 +46,13 @@ Read HANDOFF.md first when picking this project up.
 
 - Windows: double-click `Groma.vbs` (creates Desktop/Start menu shortcuts, starts the engine hidden,
   opens the app window). `scripts\run.bat` is the older console-window launcher.
+- Linux / macOS: `scripts/gromacad` (`--server` for server mode, docs/REMOTE.md).
 - Dev without FreeCAD: `python engine/server.py --mock` uses engine/mock_engine.py
   (boxes/prisms only, no booleans) so the UI can be worked on anywhere.
 - UI smoke test: `python tests/ui_smoke.py` (headless Chrome screenshots, needs --mock server).
-- Solver tests: `node tests/solver.test.mjs`.
+- Solver tests: `node tests/solver.test.mjs`. The full list of tests is in README.md > Tests.
 
 ## Status
 
-See docs/ROADMAP.md and HANDOFF.md. Every engine feature was verified against real FreeCAD 1.1.4
-on Windows (2026-11-22). Owner's preference: work autonomously, check in only when blocked.
+See docs/ROADMAP.md, CHANGELOG.md and HANDOFF.md. The first engine features were verified against real
+FreeCAD 1.1.4 on Windows (2026-11-22); later ones have their own tests in tests/. Owner's preference: work autonomously, check in only when blocked.

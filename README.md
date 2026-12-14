@@ -6,27 +6,70 @@ Groma for short: a free, open-source CAD app with built-in stress and airflow an
 > missing features and changes to the document format between versions. Keep backups of designs you care about,
 > and don't rely on its simulation results for anything safety-critical. Bug reports are welcome.
 
-A free, local, parametric CAD app with FreeCAD's geometry engine underneath.
+A free, local, parametric CAD app for Windows, Linux and macOS, with FreeCAD's geometry engine underneath.
 
-## Run it (Windows)
+## Install
 
-1. Install **FreeCAD 1.1** (or newer) from https://www.freecad.org/downloads.php using the normal installer.
-2. Unzip this folder anywhere, e.g. `C:\Groma`.
-3. Double-click `scripts\run.bat`.
+GromaCAD comes with its own trimmed copy of FreeCAD, so there is nothing else to install. It installs for your
+user only (no admin rights) and then updates itself from this repository's releases.
 
-Groma opens in its own window.
+**Windows** (PowerShell):
 
-If Windows says "An Application Control policy has blocked this file", that's Smart App Control
-blocking scripts downloaded from the web. Right-click the zip → Properties → tick **Unblock** → OK,
-then unzip again (or create the launcher locally, as done on Aviv's PC: `Start Groma.bat`). Your documents are saved automatically in the `documents` folder.
+```powershell
+iex (irm https://raw.githubusercontent.com/AvivShochat/GromaCAD/master/scripts/packaging/install.ps1)
+```
 
-No FreeCAD yet? `scripts\run-preview.bat` runs the interface with a simple stand-in engine
-(needs Python 3). Shapes are approximate and Remove / Fillet / Chamfer are off in that mode.
+**Linux and macOS** (terminal):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/AvivShochat/GromaCAD/master/scripts/packaging/install.sh | sh
+```
+
+Or download the package for your computer from the [Releases](https://github.com/AvivShochat/GromaCAD/releases)
+page (`GromaCAD-<version>-windows-x64.zip`, `-linux-x64.tar.gz`, `-macos-arm64.tar.gz` or `-macos-x64.tar.gz`),
+unpack it and run `Install GromaCAD.cmd` (Windows) or `sh install.sh` (Linux, macOS).
+
+Where it goes: `%LOCALAPPDATA%\GromaCAD` on Windows (Desktop and Start menu shortcuts),
+`~/.local/share/gromacad` on Linux (app menu entry and a `gromacad` command),
+`~/Library/Application Support/GromaCAD` on macOS (`~/Applications/GromaCAD.app`). Your designs are saved
+automatically in its `documents` folder, and installing again or updating never replaces them.
 
 ## Use it from another computer
 
 Start **GromaCAD Server** (`gromacad --server` on Linux / macOS, `scripts\server.bat` on Windows) and open the
 address it prints from any browser on your network, with the access code it shows. See [docs/REMOTE.md](docs/REMOTE.md).
+
+## Run it from source
+
+You need FreeCAD 1.1 (its Python runs the engine) and Chrome, Chromium or Edge for the app window.
+
+| System | Start |
+|--------|-------|
+| Windows | double-click `Groma.vbs` (finds FreeCAD in Program Files, or set `FREECAD_DIR`) |
+| Linux / macOS | `scripts/gromacad` (finds FreeCAD's AppImage under `~/Applications`, `FreeCAD.app`, `/usr/lib/freecad`, or `FREECAD_DIR`) |
+| Any, without FreeCAD | `python engine/server.py --mock`, then open http://127.0.0.1:8765. A stand-in engine with approximate shapes (Remove, Fillet and Chamfer are off), good for UI work. |
+
+After changing `engine/*.py`, restart the engine; after changing `ui/`, reload the window (Ctrl+R).
+How the code fits together: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+### Tests
+
+These run with plain Python 3 and Node, no FreeCAD needed:
+
+```sh
+node tests/solver.test.mjs          # sketch constraint solver
+node tests/units_test.mjs           # units and expressions (UI)
+python tests/units_test.py          # the same cases in the engine
+python tests/updater_test.py        # self-update against a fake release feed
+python tests/openfoam_linux_test.py
+python tests/custom_features_smoke.py   # Groma Script language (its geometry part needs FreeCAD's Python)
+```
+
+With `python engine/server.py --mock` running: `tests/math_smoke.py`, `tests/agent_smoke.py`, `tests/sim_smoke.py`,
+and the Playwright UI tests (`tests/ui_smoke.py` first, then `asm_smoke.py`, `features_smoke.py`, `derived_smoke.py`,
+`sketch_tools_smoke.py`, `sketch_trim_smoke.py`; set `CHROME` to your Chrome if it isn't `/usr/bin/google-chrome`).
+`chamfer_smoke.py`, `transform_smoke.py`, `sheetmetal_engine.py` and `surface_features_engine.py` run with FreeCAD's
+Python against the real kernel.
 
 ## Using it
 
@@ -42,7 +85,8 @@ expression) into a number field of a feature; change the variable and the model 
 
 ## Status
 
-See `docs/ROADMAP.md`.
+What's done and what's next: [docs/ROADMAP.md](docs/ROADMAP.md). Changes per release: [CHANGELOG.md](CHANGELOG.md).
+Found a bug? In the app, the engine menu > **Report a problem** fills in a GitHub issue for you.
 
 ## AI agents
 

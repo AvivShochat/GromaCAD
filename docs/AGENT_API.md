@@ -16,7 +16,8 @@ configs with the paths on your computer already filled in, each with a Copy butt
 
 The stdio bridge `mcp/groma_mcp.py` needs only the Python that ships with FreeCAD, and starts the
 Groma engine in the background if it isn't running. Replace the paths below with yours
-(`FREECAD` = e.g. `C:\Program Files\FreeCAD 1.1`, `GROMA` = the Groma folder).
+(`GROMA` = the GromaCAD folder, `FREECAD` = its `freecad` subfolder in an installed copy, or your FreeCAD
+install such as `C:\Program Files\FreeCAD 1.1` when running from source; on Linux and macOS `bin/python3` or `bin/python`).
 
 **Claude Desktop** — Settings > Developer > Edit Config, add, restart Claude:
 ```json
@@ -50,16 +51,21 @@ Or, while Groma is running: `{ "mcpServers": { "groma": { "url": "http://127.0.0
 | `GET /llms.txt`, `/llms-full.txt` | documentation written for language models (index / complete guide) |
 | `GET /api/agent/setup` | the configs shown in the "Connect an AI agent" dialog |
 
-The engine only listens on 127.0.0.1 and rejects MCP requests from web pages on other origins.
+The engine only listens on 127.0.0.1 (unless you start server mode, see docs/REMOTE.md, where everything but
+local requests needs the access code) and rejects MCP requests from web pages on other origins.
 
 ## Tools
 
 Modelling: list_documents, create_document, get_document, get_part_geometry, get_feature,
-create_sketch, update_sketch, extrude, revolve, fillet, chamfer, shell, create_plane (6 types),
+create_sketch, update_sketch, extrude, revolve, fillet, chamfer, max_edge_size, shell, transform, import_model, create_plane (6 types),
 linear_pattern, circular_pattern, mirror, boolean, split, sweep, loft, helix, thicken, offset_surface,
 fill_surface, knit, delete_face, trim_surface (extrude/revolve/sweep/loft also take body "surface"),
 sheet_metal_base, edge_flange, fold, flat_pattern, export_flat_pattern (sheet metal and foam board), update_feature,
 delete_feature, move_feature, set_rollback, set_part_properties, export_part, screenshot (any tab).
+
+Checks: check_design (overlaps, collisions while moving), measure, read_log.
+
+Library (standard parts): list_library, create_library_item, set_library_parameters.
 
 Math: compute (sandboxed calculations), set_variable (#variables usable as "=expr" in any number
 field), math sketch curves (airfoil, parametric, function), design_propeller (Adkins-Liebeck
@@ -69,12 +75,20 @@ Configurations: set_configuration_inputs (List / Number / Checkbox inputs of a P
 assembly), set_configuration (pick the values), get_configurations. Features, instances and mates
 take a "Suppress when" expression; instances pick a configuration or bind it to the assembly's inputs.
 
-Assemblies and document: get_assembly, add_instance, transform_instance, add_mate, edit_assembly,
-create_tab, edit_tab, versions, open_in_slicer.
+Assemblies and document: get_assembly, add_instance, transform_instance, add_mate, add_mate_relation,
+edit_assembly, add_joint, edit_joint, set_joint_value, create_tab, edit_tab, versions, open_in_slicer.
 
 Simulation: create_simulation, get_simulation, update_simulation, add_simulation_load,
 edit_simulation_load, run_simulation, simulation_status, cancel_simulation,
-get_simulation_results (stats, hotspots, probes), list_materials.
+get_simulation_results (stats, hotspots, probes), list_materials, set_flow_openings, set_spinning_part.
+
+Generative parts: create_generative_part, set_generative_part, add_generative_load, run_generative_part,
+get_generative_part, export_generative_part.
+
+Drawings: create_drawing, get_drawing, set_drawing_sheet, add_drawing_view, add_drawing_dimension,
+add_drawing_note, add_balloons, delete_drawing_item, move_drawing_item, export_drawing.
+
+For clients that cache the tool list: list_tools, call_tool.
 
 Arguments and conventions: `docs/llms-full.txt`.
 
