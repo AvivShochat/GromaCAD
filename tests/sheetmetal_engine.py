@@ -71,6 +71,36 @@ holes = [c for c in d["cut"] if c["type"] == "poly" or c["type"] == "line"]
 bandarea = sum(f.Area for f in m2["bends"][0]["band"].Faces)
 check("bend hole unfolds", abs(bandarea - (100 * m["bends"][0]["ba"] - math.pi * 0.8 ** 2)) < 0.1, (bandarea, 100 * m["bends"][0]["ba"]))
 check("bend hole cut in 3D", sheetmetal.build3d(m2).Volume < sheetmetal.build3d(m).Volume - 2)
+# a slanted trim across the bend (a swept wing tip): the bent strip in 3D loses the same corner as the flat band
+wedge = Part.Face(Part.makePolygon([App.Vector(-10, -10, -10), App.Vector(-10, 130, -10), App.Vector(90, 130, -10), App.Vector(-10, -10, -10)])).extrude(App.Vector(0, 0, 60))
+m3 = sheetmetal.cut(m, wedge)
+b3 = m3["bends"][0]
+full = sheetmetal.bend_solid(m, m["bends"][0]).Volume
+check("slanted trim cuts the band", b3["band"].Area < 100 * m["bends"][0]["ba"] - 1, b3["band"].Area)
+check("slanted trim cuts the 3D bend", sheetmetal.bend_solid(m3, b3).Volume < full * b3["band"].Area / (100 * m["bends"][0]["ba"]) + 1,
+      (sheetmetal.bend_solid(m3, b3).Volume, full))
+# the same trim across square foam folds (bfold, vgroove, afold, cfold)
+for sty in ("bfold", "vgroove", "afold", "cfold"):
+    stf = regen.Studio([plate, dict(base, material="foam", thickness=5, radius=0, foldStyle=sty), dict(fl, length=40, edges=[{"kind": "edge", "part": "B1.0", "c": [50, 60, 5]}])]).run()
+    mf = stf.sheets.get("B1.0")
+    if mf is None or not mf["bends"]:
+        check("foam trim " + sty + " model", False, stf.errors)
+        continue
+    bf = mf["bends"][0]
+    mf3 = sheetmetal.cut(mf, wedge)
+    v0 = sheetmetal.build3d(mf).Volume
+    v1 = sheetmetal.build3d(mf3).Volume
+    full_b = sheetmetal.bend_solid(mf, bf).Volume
+    cut_b = sheetmetal.bend_solid(mf3, mf3["bends"][0]).Volume
+    check("foam trim " + sty + " cuts the 3D fold", cut_b < full_b * 0.8 if full_b > 1 else True, (cut_b, full_b))
+    if sty == "bfold":
+        # the fold marks run the full length of what is left of the fold, even when the cut took the end near its origin
+        bb3 = mf3["bends"][0]["band"].BoundBox
+        mk = [k for k in sheetmetal.flat_data(mf3)["marks"] if k["bend"] == 0]
+        span = max(abs(k["a"][0] - k["b"][0]) + abs(k["a"][1] - k["b"][1]) for k in mk) if mk else 0
+        check("foam trim marks span the fold", span > max(bb3.XLength, bb3.YLength) - 25, (span, bb3))
+    if bf["ba"] > 1e-6:
+        check("foam trim " + sty + " cuts the fold band", mf3["bends"][0]["band"].Area < bf["band"].Area - 1, (mf3["bends"][0]["band"].Area, bf["band"].Area))
 # then a feature after a hole still works
 run("flange after hole", feats3 + [dict(fl, id="F3", edges=[{"kind": "edge", "part": "B1.0", "c": [0, 30, 1]}])])
 # open profile: U channel
