@@ -90,6 +90,9 @@
   Code: ui/js/tour.js (the tour engine), ui/js/demos.js (the demo scripts).
 - **GromaCAD is open source.** The code is public at github.com/AvivShochat/GromaCAD under GPL-3.0-or-later, and
   releases are published there.
+- **Marked experimental.** Every release is a pre-release for now; the README and the About window say GromaCAD is
+  experimental software. The updater and online install take the newest release, pre-releases included
+  (`PRERELEASES` in engine/updater.py; scripts/update.ps1 reads the same line).
 - **Automatic updates are on again**, from GromaCAD's public releases: no key needed. `UPDATES_ENABLED` in
   engine/updater.py is the one switch (scripts/update.ps1 reads the same line). New packages point at
   AvivShochat/GromaCAD; copies installed from v0.27 or earlier looked at the old private release repo, so install

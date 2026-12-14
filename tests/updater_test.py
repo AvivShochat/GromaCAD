@@ -50,7 +50,8 @@ class Api(http.server.BaseHTTPRequestHandler):
             full = [r for r in RELEASES if not r.get("prerelease") and not r.get("draft")]
             return self.send(json.dumps(full[0]).encode() if full else b'{"message":"Not Found"}', 200 if full else 404)
         if "/releases?" in self.path:
-            return self.send(json.dumps(RELEASES).encode())
+            n = int(self.path.split("per_page=")[1].split("&")[0]) if "per_page=" in self.path else 30
+            return self.send(json.dumps(RELEASES[:n]).encode())
         if self.path.startswith("/assets/"):            # the API answers asset downloads with a redirect
             self.send_response(302)
             self.send_header("Location", "http://127.0.0.1:%d/blob/%s" % (STORE.server_port, self.path[8:]))
@@ -157,6 +158,10 @@ open(os.path.join(hostos.config_dir(), "update-token.txt"), "w").write("tok123\n
 release("v2", {"GromaCAD-app-v2.zip": app_zip("v2", "fc-a", "engine v2")})
 release("v3-beta", {"GromaCAD-app-v3-beta.zip": app_zip("v3-beta", "fc-z", "beta")}, prerelease=True)
 
+updater.PRERELEASES = True
+st = updater.check(root)
+check("experimental: check takes the newest pre-release", st["available"] and st["latest"] == "v3-beta", st)
+updater.PRERELEASES = False
 st = updater.check(root)
 check("check finds v2 (pre-release ignored)", st["available"] and st["latest"] == "v2", st)
 SEEN.clear()

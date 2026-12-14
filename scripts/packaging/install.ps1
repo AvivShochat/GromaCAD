@@ -52,7 +52,10 @@ if ($src) {
   $headers = @{ 'User-Agent' = 'GromaCAD-installer'; 'Accept' = 'application/vnd.github+json' }
   if (Test-Path $tokFile) { $headers['Authorization'] = 'Bearer ' + (Get-Content $tokFile -Raw).Trim() }
   try {
-    $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -Headers $headers
+    # the newest release, pre-releases included: every GromaCAD release is experimental for now
+    $rel = @(Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases?per_page=20" -Headers $headers) |
+      Where-Object { -not $_.draft } | Select-Object -First 1
+    if (-not $rel) { throw "no release yet" }
   } catch {
     throw "Can't read the newest release of $Repo (no release yet, or no internet connection): $_"
   }

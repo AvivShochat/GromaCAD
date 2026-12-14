@@ -1,8 +1,9 @@
 """GromaCAD updater: finds a newer release and installs it. Standard library only.
 
 Release feed (update.json in the package root):
-    {"repo": "owner/name"}   GitHub releases. Only the latest full release counts (drafts and pre-releases
-                             never reach installed copies), the same rule as scripts/update.ps1.
+    {"repo": "owner/name"}   GitHub releases. The newest release counts, pre-releases included while
+                             PRERELEASES is True (every release is marked experimental for now); drafts never.
+                             scripts/update.ps1 follows the same rule.
     {"folder": "<path>"}     a folder holding release.json and the files make_package.py writes.
 version.json (package root) says what is installed: {"build", "runtime" | "runtimes": {platform: id}, ...}.
 Releases live in the public GromaCAD repo (AvivShochat/GromaCAD), so no key is needed. Optional: a read-only GitHub
@@ -51,6 +52,9 @@ import hostos  # noqa: E402
 # launch or while running, no update button, nothing sent over the network. scripts/update.ps1 (Windows) reads this line too.
 # GROMA_UPDATES=1 turns it on for one run (the updater tests do).
 UPDATES_ENABLED = True
+# Every GromaCAD release is a pre-release (experimental) for now, so the updater takes pre-releases too.
+# False: only the latest full release counts. scripts/update.ps1 reads this line too.
+PRERELEASES = True
 API = os.environ.get("GROMA_UPDATE_API", "https://api.github.com")   # tests point this at a local fake
 PROGRAM_DIRS = ("engine", "ui", "mcp", "scripts", "docs", "licenses")
 KEEP_FILES = {"version.json", "update.json"}
@@ -143,7 +147,7 @@ class Feed:
         return self.opener.open(req, timeout=timeout or self.timeout)
 
     def latest(self):
-        """{'build', 'assets': [{'name', 'url'}]} of the newest full release."""
+        """{'build', 'assets': [{'name', 'url'}]} of the newest release (see PRERELEASES)."""
         if self.folder:
             rj = read_json(os.path.join(self.folder, "release.json"))
             if not rj:
@@ -152,8 +156,14 @@ class Feed:
             names += list((rj.get("runtime_zips") or {}).values()) + list((rj.get("full_zips") or {}).values())
             return {"build": rj["build"], "assets": [{"name": n, "url": os.path.join(self.folder, n)} for n in names]}
         try:
-            with self._get("%s/repos/%s/releases/latest" % (API, self.repo)) as r:
-                rel = json.load(r)
+            if PRERELEASES:
+                with self._get("%s/repos/%s/releases?per_page=20" % (API, self.repo)) as r:
+                    rel = next((x for x in json.load(r) if not x.get("draft")), None)
+                if rel is None:
+                    raise UpdateError("no release found at %s yet" % self.repo)
+            else:
+                with self._get("%s/repos/%s/releases/latest" % (API, self.repo)) as r:
+                    rel = json.load(r)
         except urllib.error.HTTPError as e:
             if e.code == 404:
                 raise UpdateError("no release found at %s yet" % self.repo)

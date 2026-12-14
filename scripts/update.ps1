@@ -44,7 +44,14 @@ try {
     $rel = [pscustomobject]@{ tag_name = $rj.build; assets = @(
       foreach ($n in @($rj.app_zip, $rj.runtime_zip)) { if ($n) { [pscustomobject]@{ name = $n; url = (Join-Path $folder $n) } } }) }
   } else {
-    $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/$($cfg.repo)/releases/latest" -Headers $headers -TimeoutSec $TimeoutSec
+    # PRERELEASES in engine\updater.py: take the newest release, pre-releases (experimental) included
+    if (Select-String -Path (Join-Path $Root 'engine\updater.py') -Pattern '^PRERELEASES = True' -Quiet) {
+      $rel = @(Invoke-RestMethod -Uri "https://api.github.com/repos/$($cfg.repo)/releases?per_page=20" -Headers $headers -TimeoutSec $TimeoutSec) |
+        Where-Object { -not $_.draft } | Select-Object -First 1
+      if (-not $rel) { exit 0 }
+    } else {
+      $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/$($cfg.repo)/releases/latest" -Headers $headers -TimeoutSec $TimeoutSec
+    }
   }
   $build = $rel.tag_name
   if (-not $Force -and $cur -and $cur.build -eq $build) { exit 0 }

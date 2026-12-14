@@ -52,7 +52,7 @@ else
   trap 'rm -rf "$tmp"' EXIT
   auth=
   [ -s "$TOKFILE" ] && auth="Authorization: Bearer $(cat "$TOKFILE")"
-  get_release() { curl -fsSL -H "Accept: application/vnd.github+json" ${auth:+-H "$auth"} "$API/repos/$REPO/releases/latest" -o "$tmp/release.json"; }
+  get_release() { curl -fsSL -H "Accept: application/vnd.github+json" ${auth:+-H "$auth"} "$API/repos/$REPO/releases?per_page=1" -o "$tmp/release.json"; }   # newest, pre-releases (experimental) included
   get_release || die "can't read the newest release of $REPO (no release yet, or no internet connection)"
   # the asset API url that comes just before the whole-package name for this platform
   url=$(tr ',{}' '\n\n\n' < "$tmp/release.json" | awk -v plat="-$PLAT.tar.gz\"" '
