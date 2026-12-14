@@ -392,6 +392,9 @@ const drawingDemo = {
     }
     await t.say('Section, detail, note, balloon and parts list tools work the same way. Double-click anything to edit it, or the title block for the sheet.', { at: tool('dw.section') });
     await t.say('Export a <b>PDF</b> to print or send, or <b>DXF</b> for laser cutting and other CAD programs.', { at: tool('dw.pdf') });
+  },
+};
+
 const foamTray = {
   id: 'foam-tray', title: 'Fold a foam board tray (sheet metal)', guide: 'sheet-metal-foam', steps: 9,
   summary: 'A base flange in foam board mode, four folded walls, then the cutting template.',
