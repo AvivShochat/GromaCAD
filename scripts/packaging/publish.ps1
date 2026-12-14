@@ -73,7 +73,8 @@ try {
       $readme = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("# GromaCAD releases`n`nBuilds of GromaCAD for Windows. Installed copies update themselves from here.`n"))
       Invoke-RestMethod -Method Put -Uri "$api/contents/README.md" -Headers $h -Body (@{ message = 'Releases'; content = $readme } | ConvertTo-Json) -ContentType 'application/json' | Out-Null
     }
-    $body = @{ tag_name = $rel.build; name = "GromaCAD $($rel.build)"; body = "Automatic build from $($rel.build).`n`nInstall: download the -windows zip, unzip it, double-click Install GromaCAD.cmd."; make_latest = 'true' } | ConvertTo-Json
+    # Every release is a pre-release (experimental) for now; installed copies still take it (PRERELEASES in engine\updater.py)
+    $body = @{ tag_name = $rel.build; name = "GromaCAD $($rel.build) (experimental)"; prerelease = $true; body = "Experimental pre-release, automatic build from $($rel.build).`n`nInstall: download the -windows zip, unzip it, double-click Install GromaCAD.cmd."; make_latest = 'true' } | ConvertTo-Json
     $r = Invoke-RestMethod -Method Post -Uri "$api/releases" -Headers $h -Body $body -ContentType 'application/json'
     $up = $r.upload_url -replace '\{.*\}', ''
     # The 120 MB runtime is uploaded only when it changed; the updater finds it in an older release otherwise
