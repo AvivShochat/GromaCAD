@@ -112,25 +112,26 @@ jobs:
       - name: Point the tests at FreeCAD's Python
         run: |
           FC="$PWD/runtime/freecad"
-          test -x "$FC/bin/python" || { ls -R runtime | head -50; exit 1; }
-          echo "FC=$FC" >> "$GITHUB_ENV"
+          PY="$FC/bin/python"; [ -x "$PY" ] || PY="$FC/bin/python3"
+          test -x "$PY" || { ls runtime runtime/freecad runtime/freecad/bin | head -50; exit 1; }
+          echo "PY=$PY" >> "$GITHUB_ENV"
           echo "FREECAD_DIR=$FC" >> "$GITHUB_ENV"
           echo "PYTHONPATH=$FC/lib" >> "$GITHUB_ENV"
-          "$FC/bin/python" -c "import FreeCAD, Part; print('FreeCAD', '.'.join(FreeCAD.Version()[:3]))"
+          "$PY" -c "import FreeCAD, Part; print('FreeCAD', '.'.join(FreeCAD.Version()[:3]))"
       - name: Chamfer types
-        run: $FC/bin/python tests/chamfer_smoke.py
+        run: $PY tests/chamfer_smoke.py
       - name: Transform (move, rotate, copy)
-        run: $FC/bin/python tests/transform_smoke.py
+        run: $PY tests/transform_smoke.py
       - name: Sheet metal and foam board
-        run: $FC/bin/python tests/sheetmetal_engine.py
+        run: $PY tests/sheetmetal_engine.py
       - name: Groma Script language and geometry
-        run: $FC/bin/python tests/custom_features_smoke.py
+        run: $PY tests/custom_features_smoke.py
       - name: Stress the engine for a minute (it must not crash or hang)
         run: |
           mkdir -p "$RUNNER_TEMP/gs/documents"
           for x in engine ui docs mcp licenses CHANGELOG.md; do ln -s "$PWD/$x" "$RUNNER_TEMP/gs/$x"; done
           GROMA_ROOT="$RUNNER_TEMP/gs" GROMA_DEV=1 GROMA_PORT=8767 PYTHONFAULTHANDLER=1 \
-            nohup "$FC/bin/python" "$RUNNER_TEMP/gs/engine/server.py" > engine.log 2>&1 &
+            nohup "$PY" "$RUNNER_TEMP/gs/engine/server.py" > engine.log 2>&1 &
           pid=$!
           for i in $(seq 60); do curl -fsS http://127.0.0.1:8767/api/status >/dev/null && break; sleep 1; done
           python3 tests/stress_engine.py --port 8767 --docs 2 --mix agent,ui,check --workers 8 --seconds 60 --pid $pid | tee stress.txt
