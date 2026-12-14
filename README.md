@@ -54,7 +54,10 @@ document menu > "Connect an AI agent", or see [docs/AGENT_API.md](docs/AGENT_API
 
 ## License
 
-GromaCAD is free software under the [GNU General Public License v3.0 or later](LICENSE).
+GromaCAD is free software under the [GNU General Public License v3.0 or later](LICENSE), with one added term:
+anyone who shares GromaCAD or a program built from its code must keep it free (same license, source included) and
+credit GromaCAD ("Based on GromaCAD"). The designs you make with GromaCAD are yours: the license covers the source
+code only. See [LICENSE-TERMS.md](LICENSE-TERMS.md) for the terms in plain words.
 It uses FreeCAD (LGPL-2.1-or-later), Gmsh and CalculiX (GPL-2.0) and OpenFOAM (GPL-3.0), each
 under its own license: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), the `licenses/`
 folder, and [SOURCES.md](SOURCES.md) for where to get their source code.

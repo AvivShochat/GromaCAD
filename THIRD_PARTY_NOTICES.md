@@ -1,6 +1,7 @@
 # Third-party software in GromaCAD
 
-GromaCAD's own code is licensed under the GNU General Public License v3.0 or later (see `LICENSE`).
+GromaCAD's own code is licensed under the GNU General Public License v3.0 or later (see `LICENSE`), with an
+additional attribution term under its section 7(b) (see `LICENSE-TERMS.md`).
 GromaCAD also ships, or works with, the open-source programs below. Each keeps its own license.
 The full license texts are in the `licenses/` folder. Where to get the source for each bundled
 binary is listed in `SOURCES.md`.
