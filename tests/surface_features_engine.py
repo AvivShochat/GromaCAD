@@ -1,10 +1,16 @@
-# Engine check for Helix, Thicken and the surface features: run with FreeCAD's freecadcmd.
+# Engine check for Helix, Thicken and the surface features: run with FreeCAD's Python.
+#   PYTHONPATH=<FreeCAD>/lib <FreeCAD>/bin/python tests/surface_features_engine.py
 import sys, json
-sys.path.insert(0, '/home/aviv/Documents/coding/GromaCAD-surfaces/engine')
+import os
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'engine'))
 import regen
 def sk(id, plane, ents): return {"id":id,"type":"sketch","plane":plane,"entities":ents}
+EXPECT_ERRORS = {"boolean with surface"}   # the only case that must report an error
+FAIL = []
 def run(name, feats):
     r = regen.regenerate(feats)
+    if bool(r["errors"]) != (name in EXPECT_ERRORS) or not (r["parts"] or any(k.get("curves") for k in r["sketches"])):   # a part, or a curve (helix)
+        FAIL.append(name)
     print("==", name, "errors:", r["errors"], "notes:", r["notes"])
     for p in r["parts"]:
         print("   part", p["id"], "surface" if p.get("surface") else "solid", "vol", p["volume"], "faces", len(p["faces"]), "bbox", [round(x,2) for x in p["bbox"]])
@@ -59,3 +65,5 @@ run("solid extrude next to surface", [circ, {"id":"E1","type":"extrude","body":"
    {"id":"E2","type":"extrude","regions":[R("S2",[0,0,0])],"depth":5,"op":"add"}])
 run("pattern surface", [line, {"id":"E1","type":"extrude","body":"surface","regions":[C("S1","l1")],"depth":15},
    {"id":"L1","type":"linearPattern","parts":["E1.0"],"direction":{"kind":"axis","d":[0,1,0]},"count":3,"distance":5,"op":"add"}])
+print("FAILED:" if FAIL else "ALL OK", FAIL)
+sys.exit(1 if FAIL else 0)

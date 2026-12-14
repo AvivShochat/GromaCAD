@@ -118,13 +118,15 @@ jobs:
           echo "PY=$PY" >> "$GITHUB_ENV"
           echo "FREECAD_DIR=$FC" >> "$GITHUB_ENV"
           echo "PYTHONPATH=$FC/lib" >> "$GITHUB_ENV"
-          "$PY" -c "import FreeCAD, Part; print('FreeCAD', '.'.join(FreeCAD.Version()[:3]))"
+          PYTHONPATH="$FC/lib" "$PY" -c "import FreeCAD, Part; print('FreeCAD', '.'.join(FreeCAD.Version()[:3]))"
       - name: Chamfer types
         run: $PY tests/chamfer_smoke.py
       - name: Transform (move, rotate, copy)
         run: $PY tests/transform_smoke.py
       - name: Sheet metal and foam board
         run: $PY tests/sheetmetal_engine.py
+      - name: Surfaces, Helix and Thicken
+        run: $PY tests/surface_features_engine.py
       - name: Groma Script language and geometry
         run: $PY tests/custom_features_smoke.py
       - name: Stress the engine for a minute (it must not crash or hang)
