@@ -7,6 +7,7 @@ name: Tests
 
 on:
   push:
+    branches: ["**"]     # every branch, not the mac-build tags
   pull_request:
   workflow_dispatch:
 
