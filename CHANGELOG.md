@@ -47,6 +47,8 @@
   - AI agents: new tools sheet_metal_base, edge_flange, fold, flat_pattern, export_flat_pattern (dxf, svg or json).
   - Guide: Help › Sheet metal and foam board; live demo "Fold a foam board tray". Our own unfolding code (engine/sheetmetal.py);
     engine test tests/sheetmetal_engine.py.
+  - Cuts across a bend (a slanted wing tip trimmed through a rounded leading edge, a slot) now take the same piece out of
+    the bent strip in 3D, not only out of the flat pattern; such cuts are also much faster.
 - **Helix, Thicken and surface modelling in Part Design.**
   - **Helix** (toolbar): a coil curve around a sketch circle, a cylindrical face, a straight or round edge, or a plane;
     sized by pitch and height, turns and height, or pitch and turns; left-handed, start angle, set radius. Sweep a

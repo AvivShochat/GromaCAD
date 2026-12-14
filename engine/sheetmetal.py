@@ -73,8 +73,8 @@ def as_region(shape):
 
 
 def cut2d(region, tool):
-    if region is None:
-        return None
+    if region is None or tool is None:
+        return None if region is None else region
     return as_region(region.cut(tool))
 
 
@@ -200,25 +200,12 @@ def bend_solid(m, b):
         return Part.Face(w0).extrude(d * (u1 - u0))
     sec = Part.Face(Part.makePolygon([p + d * u0, p + d * u1, p + d * u1 + Z * t, p + d * u0 + Z * t, p + d * u0]))
     sol = sec.revolve(axis_pt, d if alpha > 0 else d * -1.0, abs(alpha))
-    # parts of the band's bounding strip that aren't sheet (a slanted outline, a hole): cut them out bent
-    band = b.get("band")
-    if band is not None and b["ba"] > EPS:
-        box = rect_face(p, d, o, u0, u1, 0.0, b["ba"])
-        voids = box.cut(band)
-        for vf in voids.Faces:
-            if vf.Area < 1e-4:
-                continue
-            try:
-                pts = vf.OuterWire.discretize(Distance=max(0.2, min(2.0, b["ba"] / 8.0)))
-                ins, outs = [], []
-                for q in pts:
-                    u, s = (q - p).dot(d), (q - p).dot(o)
-                    ins.append(bend_point(m, b, u, s, -0.05 * t - 0.01))
-                    outs.append(bend_point(m, b, u, s, 1.05 * t + 0.01))
-                cutter = Part.makeLoft([Part.makePolygon(ins + [ins[0]]), Part.makePolygon(outs + [outs[0]])], True, True)
-                sol = sol.cut(cutter)
-            except Exception:
-                pass
+    # what cuts took out of the bent strip (solids in parent local coordinates, kept by cut())
+    for c in b.get("cuts", ()):
+        try:
+            sol = sol.cut(c)
+        except Exception:
+            pass
     return sol
 
 
@@ -468,38 +455,58 @@ def cut(m, tool):
         if hitp.Volume < 1e-6:
             continue
         loc = xf(hitp, places[b["parent"]].inverse())
-        turn, axis_pt, d, alpha = bend_turn(m, b)
-        p = v2(b["p"])
-        rr = b["r"]
-        rad = rr + t / 2.0
-        h0, h1 = b["u0"] - 1, b["u1"] + 1
-        cyl = Part.makeCylinder(rad, h1 - h0, axis_pt + d * ((p - axis_pt).dot(d) + h0), d).Faces[0]
-        sec = loc.common(cyl)
-        start = p + Z * (t / 2.0) - axis_pt
-        start = start - d * start.dot(d)
-        start.normalize()
-        sgn = 1.0 if alpha > 0 else -1.0
+        b["band"] = cut2d(b["band"], _band_cut(m, b, loc))
+        b["cuts"] = list(b.get("cuts", ())) + [loc]
+    return m
+
+
+def _band_cut(m, b, loc):
+    """the flat (band) region of a bend that the solid loc (parent local coordinates) takes away. The bent strip is
+    split into thin slices; each is nearly flat, so the tool's section with the slice's middle plane maps straight
+    back to the band (u along the bend line, s across it)."""
+    t = m["t"]
+    turn, axis_pt, d, alpha = bend_turn(m, b)
+    p, o = v2(b["p"]), v2(b["o"])
+    ba = b["ba"]
+    n = max(4, int(math.ceil(abs(alpha) / 4.0)))
+    u0, u1 = b["u0"] - 2.0, b["u1"] + 2.0
+    pieces = []
+    for k in range(n):
+        s0, s1 = ba * k / n, ba * (k + 1) / n
+        a0 = bend_point(m, b, 0.0, s0, t / 2.0)
+        a1 = bend_point(m, b, 0.0, s1, t / 2.0)
+        ch = a1 - a0
+        L = ch.Length
+        if L < 1e-9:
+            continue
+        ch.normalize()
+        # the slice's middle plane, a little wider than the slice so neighbouring slices overlap
+        e = 0.02 * L
+        q0, q1 = a0 - ch * e, a1 + ch * e
+        poly = [q0 + d * u0, q0 + d * u1, q1 + d * u1, q1 + d * u0]
+        try:
+            sec = loc.common(Part.Face(Part.makePolygon(poly + [poly[0]])))
+        except Exception:
+            continue
         for fc in sec.Faces:
-            pts2 = []
-            for q in fc.OuterWire.discretize(Distance=max(0.2, b["ba"] / 20.0)):
-                rq = q - axis_pt
+            pts = []
+            w = fc.OuterWire
+            if all(e.Curve.TypeId == "Part::GeomLine" for e in w.Edges):
+                qs = [v.Point for v in w.OrderedVertexes]   # straight-sided section: its corners are enough
+            else:
+                qs = w.discretize(Deflection=0.02)
+            for q in qs:
                 u = (q - p).dot(d)
-                rq = rq - d * rq.dot(d)
-                if rq.Length < EPS:
-                    continue
-                rq.normalize()
-                ang = math.degrees(math.atan2(start.cross(rq).dot(d), start.dot(rq))) * sgn
-                if ang < -90:
-                    ang += 360
-                s = ang / abs(alpha) * b["ba"] if abs(alpha) > EPS else 0.0
-                pts2.append(p + d * u + v2(b["o"]) * s)
-            if len(pts2) >= 3:
+                s = s0 + (q - a0).dot(ch) / L * (s1 - s0)
+                pts.append(p + d * u + o * s)
+            if len(pts) >= 3:
                 try:
-                    hole = Part.Face(Part.makePolygon(pts2 + [pts2[0]]))
-                    b["band"] = cut2d(b["band"], hole)
+                    pieces.append(Part.Face(Part.makePolygon(pts + [pts[0]])))
                 except Exception:
                     pass
-    return m
+    if not pieces:
+        return None
+    return pieces[0] if len(pieces) == 1 else pieces[0].fuse(pieces[1:])
 
 
 # ---------------------------------------------------------------- flat pattern

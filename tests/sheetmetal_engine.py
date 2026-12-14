@@ -71,6 +71,14 @@ holes = [c for c in d["cut"] if c["type"] == "poly" or c["type"] == "line"]
 bandarea = sum(f.Area for f in m2["bends"][0]["band"].Faces)
 check("bend hole unfolds", abs(bandarea - (100 * m["bends"][0]["ba"] - math.pi * 0.8 ** 2)) < 0.1, (bandarea, 100 * m["bends"][0]["ba"]))
 check("bend hole cut in 3D", sheetmetal.build3d(m2).Volume < sheetmetal.build3d(m).Volume - 2)
+# a slanted trim across the bend (a swept wing tip): the bent strip in 3D loses the same corner as the flat band
+wedge = Part.Face(Part.makePolygon([App.Vector(-10, -10, -10), App.Vector(-10, 130, -10), App.Vector(90, 130, -10), App.Vector(-10, -10, -10)])).extrude(App.Vector(0, 0, 60))
+m3 = sheetmetal.cut(m, wedge)
+b3 = m3["bends"][0]
+full = sheetmetal.bend_solid(m, m["bends"][0]).Volume
+check("slanted trim cuts the band", b3["band"].Area < 100 * m["bends"][0]["ba"] - 1, b3["band"].Area)
+check("slanted trim cuts the 3D bend", sheetmetal.bend_solid(m3, b3).Volume < full * b3["band"].Area / (100 * m["bends"][0]["ba"]) + 1,
+      (sheetmetal.bend_solid(m3, b3).Volume, full))
 # then a feature after a hole still works
 run("flange after hole", feats3 + [dict(fl, id="F3", edges=[{"kind": "edge", "part": "B1.0", "c": [0, 30, 1]}])])
 # open profile: U channel
