@@ -57,7 +57,8 @@ The engine only listens on 127.0.0.1 and rejects MCP requests from web pages on 
 Modelling: list_documents, create_document, get_document, get_part_geometry, get_feature,
 create_sketch, update_sketch, extrude, revolve, fillet, chamfer, shell, create_plane (6 types),
 linear_pattern, circular_pattern, mirror, boolean, split, sweep, loft, helix, thicken, offset_surface,
-fill_surface, knit, delete_face, trim_surface (extrude/revolve/sweep/loft also take body "surface"), update_feature,
+fill_surface, knit, delete_face, trim_surface (extrude/revolve/sweep/loft also take body "surface"),
+sheet_metal_base, edge_flange, fold, flat_pattern, export_flat_pattern (sheet metal and foam board), update_feature,
 delete_feature, move_feature, set_rollback, set_part_properties, export_part, screenshot (any tab).
 
 Math: compute (sandboxed calculations), set_variable (#variables usable as "=expr" in any number

@@ -1,6 +1,6 @@
 // Assembly dialogs (Insert, Transform) and part export.
 import { activeTab, app, baseId, commit, configuredId, displayResult, engineFeatures, partName, studios, tabById } from './state.js';
-import { clone, el, ico, parseAngle, parseLength, toast, uid } from './util.js';
+import { clone, el, ico, modal, parseAngle, parseLength, toast, uid } from './util.js';
 import { icons } from './icons.js';
 import { flatInstances, liveJoints, nodeOf } from './assembly.js';
 
@@ -10,10 +10,36 @@ export async function exportPart(st, pid, format) {
       body: JSON.stringify({ features: engineFeatures(st.features), part: pid, format, name: partName(st, pid) }) });
     if (!r.ok) { const j = await r.json().catch(() => ({})); toast(j.error || 'Export failed'); return; }
     const blob = await r.blob();
-    const a = el('a', { href: URL.createObjectURL(blob), download: `${partName(st, pid)}.${format === 'step' ? 'step' : 'stl'}` });
+    const ext = { step: 'step', stl: 'stl', dxf: 'dxf', svg: 'svg' }[format] || 'stl';
+    const a = el('a', { href: URL.createObjectURL(blob), download: `${partName(st, pid)}${format === 'dxf' || format === 'svg' ? ' flat' : ''}.${ext}` });
     document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   } catch (e) { toast('Export failed: ' + e.message); }
+}
+
+// ---- flat pattern of a sheet metal / foam board part: a 1:1 drawing with the fold marks, to print or cut
+export async function showFlatPattern(st, pid) {
+  let svg;
+  try {
+    const r = await fetch('/api/export', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ features: engineFeatures(st.features), part: pid, format: 'svg', name: partName(st, pid) }) });
+    if (!r.ok) { const j = await r.json().catch(() => ({})); toast(j.error || 'No flat pattern'); return; }
+    svg = await r.text();
+  } catch (e) { toast('Flat pattern failed: ' + e.message); return; }
+  const box = el('div', { class: 'flat-preview', html: svg });
+  const s = box.querySelector('svg');
+  if (s) { s.removeAttribute('width'); s.removeAttribute('height'); }
+  const pick = await modal(`Flat pattern: ${partName(st, pid)}`, box, [
+    { label: 'Print…', value: 'print' }, { label: 'Export SVG', value: 'svg' }, { label: 'Export DXF', value: 'dxf' }, { label: 'Close', primary: true, value: null }]);
+  if (pick === 'svg' || pick === 'dxf') exportPart(st, pid, pick);
+  if (pick === 'print') {
+    // print at 1:1: the SVG carries its size in mm
+    const w = window.open('', '_blank');
+    if (!w) { toast('Allow pop-ups to print'); return; }
+    w.document.write(`<!DOCTYPE html><title>${partName(st, pid)} flat pattern</title><style>@page{margin:5mm}body{margin:0}</style>${svg}`);
+    w.document.close();
+    setTimeout(() => { try { w.print(); } catch { /* closed */ } }, 400);
+  }
 }
 
 // ---- slicers: export STL and open it in an installed slicer (Bambu Studio, Orca, Prusa, Cura...)

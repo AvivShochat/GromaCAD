@@ -141,6 +141,10 @@ export const icons = {
   animate: wrap(`<circle cx="12" cy="12" r="8" fill="${F}"/><path d="M10 8.5v7l6-3.5z" fill="${A}" stroke="${A}"/><path d="M4 12h1.5M18.5 12H20" />`),
   pause: wrap(`<path d="M8 5v14M16 5v14" stroke="${A}" stroke-width="2.6"/>`),
   measure: wrap(`<path d="M3 17L17 3l4 4L7 21z" fill="${F}"/><path d="M7 13l2 2M10 10l2 2M13 7l2 2" stroke="${A}"/>`),
+  sheetBase: wrap(`<path d="M3 13l9-5 9 5-9 5z" fill="${F}"/><path d="M3 13v2.5l9 5 9-5V13" /><path d="M12 18v2.5" stroke="${A}"/>`),
+  sheetFlange: wrap(`<path d="M3 15l7 4 6-3.5-7-4z" fill="${F}"/><path d="M16 15.5c2 0 3-1 3-3V5l-7-3.5v7.5" stroke="${A}"/><path d="M3 15v1.5l7 4 6-3.5" />`),
+  sheetBend: wrap(`<path d="M3 16l8 4 0-8-8-4z" fill="${F}"/><path d="M11 20l9-5v-8l-9 5" stroke="${A}"/><path d="M11 12v8" stroke="${A}" stroke-dasharray="2 1.6"/>`),
+  flatPattern: wrap(`<path d="M8 3h8v5h5v8h-5v5H8v-5H3V8h5z" fill="${F}"/><path d="M8 8h8M8 16h8M8 8v8M16 8v8" stroke="${A}" stroke-dasharray="2 1.6"/>`),
 };
 
 export const featureIcon = (type) => ({
@@ -149,4 +153,5 @@ export const featureIcon = (type) => ({
   linearPattern: icons.pattern, circularPattern: icons.circularPattern, boolean: icons.boolean,
   sweep: icons.sweep, loft: icons.loft, helix: icons.helix, thicken: icons.thicken, offsetSurface: icons.offsetSurface,
   fillSurface: icons.fillSurface, knit: icons.knit, deleteFace: icons.deleteFace, trimSurface: icons.trimSurface, split: icons.split, derived: icons.derived, variable: icons.variable, import: icons.importModel, standard: icons.library, transform: icons.transform,
+  sheetBase: icons.sheetBase, sheetFlange: icons.sheetFlange, sheetBend: icons.sheetBend, flatPattern: icons.flatPattern,
 }[type] || icons.part);

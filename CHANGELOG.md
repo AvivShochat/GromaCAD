@@ -18,6 +18,29 @@
   - AI agents: create_drawing, get_drawing, set_drawing_sheet, add_drawing_view, add_drawing_dimension,
     add_drawing_note, add_balloons, move_drawing_item, delete_drawing_item, export_drawing.
   - Guide: Help › Technical drawings, and the live demo "Make a technical drawing". Code: engine/drawing.py, ui/js/drawing.js.
+- **Phone viewer for server mode** (view only). A phone that opens a GromaCAD server gets a touch viewer
+  (ui/mobile.html) instead of the desktop window, after the same access code: the document list, then each Part
+  Design or Assembly in 3D. One finger turns the model about the point under it, two fingers pan and pinch to zoom,
+  double tap fits, tap a part to highlight it. Tree sheet with features (failed ones in red with the reason, rolled-back
+  ones dimmed), parts and assembly instances with show/hide, mates; standard views; section view (Top / Front / Right,
+  offset slider, flip); sheet metal flat patterns. Changes made on the computer show up within a few seconds.
+  Nothing is edited or saved from the phone. "Desktop" opens the full window for that browser tab; tablets keep the
+  desktop window.
+- **Sheet metal and foam board in Part Design** (toolbar group next to Hole).
+  - **Base flange**: a sketch region becomes a flat sheet, or a chain of sketch lines becomes a bent profile (U
+    channels, brackets) with bends at the corners. Thickness (with material presets), inside bend radius, K-factor.
+  - **Edge flange**: bend flanges up or down from straight edges: angle, length to the outside corner or from the
+    bend, bend at the edge or outside flush with it, start/end offsets with rectangular or rounded bend reliefs.
+  - **Fold**: bend the sheet along a sketch line drawn on it (the drawn outline stays the flat size).
+  - Holes cut with Extrude › Remove go into the flat sheet too, also across bends.
+  - **Flat pattern** feature shows sheet parts unfolded. Right-click a sheet part › **Flat pattern…** previews the
+    cutting template with **Print** (1:1), **Export SVG** and **Export DXF** (layers per line type, mm).
+  - **Foam board mode** for paper-faced foam board builds (RC planes): 5 mm default, sharp folds hinged on the
+    outside paper, fold styles B-fold, A-fold, V-groove, C-fold and round (score lines). The template marks cuts
+    through the foam only, strips to take out, bevel cuts and score lines; folds the other way are marked on the back face.
+  - AI agents: new tools sheet_metal_base, edge_flange, fold, flat_pattern, export_flat_pattern (dxf, svg or json).
+  - Guide: Help › Sheet metal and foam board; live demo "Fold a foam board tray". Our own unfolding code (engine/sheetmetal.py);
+    engine test tests/sheetmetal_engine.py.
 - **Helix, Thicken and surface modelling in Part Design.**
   - **Helix** (toolbar): a coil curve around a sketch circle, a cylindrical face, a straight or round edge, or a plane;
     sized by pitch and height, turns and height, or pitch and turns; left-handed, start angle, set radius. Sweep a
@@ -47,6 +70,12 @@
   computer or over HTTPS) Esc stays with the app and holding Esc leaves full screen; elsewhere the Esc that leaves
   full screen also stops the sketch tool in use, and F11 (browser full screen) keeps Esc for the app.
 - **Enter finishes a spline**, like Esc or a double-click.
+- **Server mode uses HTTPS.** The server makes its own certificate (a small local CA that can only vouch for
+  private addresses and local names, kept in the settings folder, plus a certificate for this computer's addresses,
+  remade when they change). Other computers install it once from /groma-ca.crt (steps for Windows, macOS, Linux,
+  Firefox and iPad in docs/REMOTE.md); plain HTTP from them is redirected to HTTPS, and the local window keeps
+  http://127.0.0.1. With HTTPS, full screen keeps Esc for the app there too. `--http` serves plain HTTP as before.
+  Needs openssl (Linux, macOS; Git for Windows); without it the server falls back to plain HTTP and says so.
 - **AI agents on another computer** use a GromaCAD server: ☰ › Connect an AI agent… in a window on that computer
   shows the Claude Code command and a Claude Desktop config with the address and access code filled in (instead of
   the Add buttons, which change the AI apps of the computer running GromaCAD). The stdio bridge mcp/groma_mcp.py

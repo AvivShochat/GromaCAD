@@ -3,7 +3,7 @@ import { activeTab, app, commit, displayResult, partName, regenStudio, rollbackI
 import { activeDialog, editFeature } from './dialogs.js';
 import { featureIcon, icons } from './icons.js';
 import { contextMenu, el, ico, prompt, toast } from './util.js';
-import { exportPart, slicerMenuForAssembly, slicerMenuForPart, startTransform } from './actions.js';
+import { exportPart, showFlatPattern, slicerMenuForAssembly, slicerMenuForPart, startTransform } from './actions.js';
 import { renderSimPanel } from './simulation.js';
 import { renderDrawingPanel } from './drawing.js';
 import { renderGenPanel } from './generative.js';
@@ -115,7 +115,7 @@ function renderStudio(st, p) {
     const hidden = !!st.hidden[part.id];
     const key = 'P|' + part.id;
     const row = el('div', { class: 'row' + (app.selection.some((s) => s.key === key) ? ' selected' : '') },
-      ico(part.surface ? 'fillSurface' : 'part'), el('span', { class: 'name' }, partName(st, part.id, res)),
+      ico(part.surface ? 'fillSurface' : part.sheet ? (part.sheet.flat ? 'flatPattern' : 'sheetBase') : 'part'), el('span', { class: 'name' }, partName(st, part.id, res)),
       eye(hidden, () => commit(() => { tabById(st.id).hidden[part.id] = !hidden; }, { regen: false })));
     row.addEventListener('click', (e) => selectRow(e, { kind: 'part', part: part.id, key, label: partName(st, part.id, res) }));
     row.addEventListener('contextmenu', (e) => { e.preventDefault(); partMenu(e, st, part.id); });
@@ -308,6 +308,11 @@ export function partMenu(e, st, pid) {
     '-',
     { label: 'Export STEP…', icon: 'export', action: () => exportPart(st, pid, 'step') },
     { label: 'Export STL…', icon: 'export', action: () => exportPart(st, pid, 'stl') },
+    ...(displayResult(st.id)?.parts?.find((p) => p.id === pid)?.sheet ? [
+      { label: 'Flat pattern…', icon: 'flatPattern', action: () => showFlatPattern(st, pid) },
+      { label: 'Export flat pattern DXF…', icon: 'export', action: () => exportPart(st, pid, 'dxf') },
+      { label: 'Export flat pattern SVG…', icon: 'export', action: () => exportPart(st, pid, 'svg') },
+    ] : []),
     ...slicerMenuForPart(st, pid),
   ]);
 }

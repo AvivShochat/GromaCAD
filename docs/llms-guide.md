@@ -153,6 +153,15 @@ ones become a solid). Also: offset_surface, fill_surface (closed loop of edges/c
 option), trim_surface (keep one side of a plane, face or solid), delete_face (heal: true removes a
 hole/fillet/boss and keeps the part solid; false leaves an open surface).
 
+Sheet metal and foam board: sheet_metal_base from a sketch region (flat sheet) or line ids (curves:
+a bent profile, extruded by depth; lines are one face, bends added at corners). material "foam" =
+paper-faced foam board (thickness 5, sharp folds, fold_style bfold; others afold, vgroove, cfold,
+round). edge_flange on part edges (an edge of the sheet's top face bends up; length to the outside
+corner); fold along a sketch line drawn on a sheet face; holes: extrude operation "remove" (they
+unfold too). export_flat_pattern format dxf/svg writes the cutting template, json returns it (flat
+size, cut outline, fold marks). flat_pattern adds a feature that shows the parts unfolded; put sheet
+features before other features on the same part.
+
 Importing a 3D model: import_model with `path` (a file on the computer running Groma), `url`, or
 `data_base64` plus `filename`. STEP/IGES/BREP keep exact faces and edges, so sketches, fillets,
 shells and cuts work on them; STL/OBJ/3MF/PLY become solids made of triangles (up to

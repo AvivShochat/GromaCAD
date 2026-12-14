@@ -24,6 +24,12 @@
     "summary": "Helix and sweep for coils and threads; surfaces you thicken or knit into solids."
   },
   {
+    "id": "sheet-metal-foam",
+    "group": "Modelling",
+    "title": "Sheet metal and foam board",
+    "summary": "Flanges, folds and bends; unfold to a cutting template (DXF, SVG) for metal or foam board builds."
+  },
+  {
     "id": "import-model",
     "group": "Modelling",
     "title": "Import a 3D model",

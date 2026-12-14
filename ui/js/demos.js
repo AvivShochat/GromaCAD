@@ -6,7 +6,8 @@ import { sketch } from './sketch.js';
 import { vp } from './viewport.js';
 import { api, el, toast } from './util.js';
 import { runTour, tourRunning } from './tour.js';
-import { activeDialog } from './dialogs.js';
+import { activeDialog, startFeature } from './dialogs.js';
+import { showFlatPattern } from './actions.js';
 
 export const DEMO_DOC = 'GromaCAD demo';
 
@@ -391,6 +392,53 @@ const drawingDemo = {
     }
     await t.say('Section, detail, note, balloon and parts list tools work the same way. Double-click anything to edit it, or the title block for the sheet.', { at: tool('dw.section') });
     await t.say('Export a <b>PDF</b> to print or send, or <b>DXF</b> for laser cutting and other CAD programs.', { at: tool('dw.pdf') });
+const foamTray = {
+  id: 'foam-tray', title: 'Fold a foam board tray (sheet metal)', guide: 'sheet-metal-foam', steps: 9,
+  summary: 'A base flange in foam board mode, four folded walls, then the cutting template.',
+  after,
+  async run(t) {
+    await openDemoDoc(t);
+    t.text = 'Setting up a sketch of the tray floor…'; t.renderCard();
+    await agent('create_sketch', { plane: 'Top', name: 'Floor', entities: [{ type: 'rect', x: 0, y: 0, w: 160, h: 100 }] });
+    await synced(t, 1);
+    vp.setView('iso', false); vp.fit(false);
+    await t.say('The <b>Floor</b> sketch is the bottom of the tray: 160 × 100 mm.', { at: '#viewport', spot: false });
+    await t.say('Click <b>Base flange</b>: it starts a sheet metal or foam board part.', { at: tool('tool.sheetBase') });
+    await t.click(tool('tool.sheetBase'));
+    await t.until(dialog, { what: 'the Base flange dialog' });
+    const foamTab = () => [...document.querySelectorAll('#dialogHost .fdialog .seg button')].find((b) => b.textContent.trim() === 'Foam board');
+    await t.say('Switch to <b>Foam board</b>: 5 mm paper-faced board, folded with the outside paper as the hinge.', { at: foamTab });
+    await t.click(foamTab);
+    const res = displayResult(activeTab().id);
+    const sk = res?.sketches?.find((x) => activeTab().features.find((f) => f.id === x.id)?.name === 'Floor');
+    const reg = sk?.regions?.[0];
+    if (reg) activeDialog()?.acceptRef({ kind: 'region', sketch: sk.id, c: reg.c, a: reg.a, key: 'demo-floor', label: 'Floor region' });
+    await t.until(() => (activeDialog()?.f.regions || []).length, { what: 'the region to be picked' });
+    await t.say('The floor region is picked. <b>Folds</b> sets how walls are folded; B-fold takes out a strip of foam one thickness wide.', { at: field('Folds') });
+    await t.click(okBtn);
+    await t.until(() => !dialog() && parts().length, { what: 'the sheet', timeout: 30000 });
+    await t.say('Now the walls: <b>Edge flange</b>, in the same toolbar group.', { at: tool('tool.sheetBase') });
+    startFeature('sheetFlange', activeTab());
+    await t.until(dialog, { what: 'the Edge flange dialog' });
+    const pid = parts()[0]?.id;
+    const edges = [[80, 100, 5], [80, 0, 5], [0, 50, 5], [160, 50, 5]];
+    for (const c of edges) {
+      activeDialog()?.acceptRef({ kind: 'edge', part: pid, c, key: 'demo-e' + c.join(','), label: 'Edge of Part 1' });
+      await t.sleep(250);
+    }
+    await t.say('Four top edges are picked: edges on the top face fold up.', { at: '#dialogHost .fdialog .selbox', wait: 1600 });
+    await t.say('<b>Length</b> is the wall height, to the outside corner.', { at: field('Length') });
+    await t.type(field('Length'), '40');
+    await t.sleep(800);
+    await t.click(okBtn);
+    await t.until(() => !dialog() && parts()[0]?.sheet?.bends === 4, { what: 'the walls', timeout: 30000 });
+    vp.fit();
+    await t.say('A tray, with open corners. Cut holes with Extrude › Remove and they go into the flat sheet too.', { at: '#viewport', spot: false });
+    await t.say('Right-click the part › <b>Flat pattern…</b> shows the cutting template: red lines cut the foam but not the bottom paper, shaded strips come out.', { at: panelRow('Part 1') });
+    showFlatPattern(activeTab(), pid);
+    await t.until(() => document.querySelector('.flat-preview svg'), { what: 'the template', timeout: 20000 });
+    await t.say('<b>Print</b> it at 100% to trace onto the board, or export DXF / SVG for a laser or CNC cutter.', { at: '.modal .mfoot' });
+    document.querySelector('.modal-back')?.remove();
   },
 };
 
@@ -439,7 +487,7 @@ const aiDemo = {
   },
 };
 
-export const DEMOS = [basics, firstPart, library, checkDesign, spring, drawingDemo];
+export const DEMOS = [basics, firstPart, library, checkDesign, spring, foamTray, drawingDemo];
 export { aiDemo };
 
 // AI demo only when an AI app has Groma added on this computer

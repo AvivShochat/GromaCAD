@@ -649,3 +649,6 @@ body.rebuilding #viewport::after { content: ""; position: absolute; left: 0; rig
 .dw-panel .sim-note { white-space: pre-line; }
 .dw-form .sim-field > label { flex-basis: 130px; }
 .dw-form { min-width: 360px; }
+.modal:has(.flat-preview) { width: min(900px, 92vw); }
+.flat-preview { background: #fff; border: 1px solid var(--border-soft); padding: 6px; }
+.flat-preview svg { width: 100%; height: auto; max-height: 62vh; display: block; }
