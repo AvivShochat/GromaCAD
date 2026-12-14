@@ -1,0 +1,152 @@
+# Automated tests for GromaCAD. Runs on every push and pull request, and by hand from the Actions tab.
+# Linux runners only (macOS minutes cost 10x). Three jobs run side by side:
+#   quick   - pure logic tests, no FreeCAD, no browser (about a minute)
+#   app     - the app against the mock engine: agent API math test + headless-Chrome UI tests
+#   engine  - the real FreeCAD engine, using the trimmed Linux runtime from the latest GitHub release
+name: Tests
+
+on:
+  push:
+    branches: ["**"]     # every branch, not the mac-build tags
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  quick:
+    name: Quick tests (no FreeCAD)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Sketch solver
+        run: node tests/solver.test.mjs
+      - name: Units and expressions (JavaScript)
+        run: node tests/units_test.mjs
+      - name: Units and expressions (Python)
+        run: python tests/units_test.py
+      - name: Updater against a fake release feed
+        run: python tests/updater_test.py
+      - name: OpenFOAM detection on Linux (fake OpenFOAM)
+        run: python tests/openfoam_linux_test.py
+      - name: Groma Script language
+        run: python tests/custom_features_smoke.py
+
+  app:
+    name: App tests (mock engine + headless Chrome)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      GROMA_URL: http://127.0.0.1:8765/
+      CHROME: /usr/bin/google-chrome
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install Playwright (drives the runner's Google Chrome)
+        run: pip install playwright
+      - name: Start the mock engine
+        run: |
+          nohup python engine/server.py --mock > mock-engine.log 2>&1 &
+          for i in $(seq 30); do curl -fsS "${GROMA_URL}api/status" && exit 0; sleep 1; done
+          cat mock-engine.log; exit 1
+      - name: Agent math, variables, assemblies and simulation settings
+        run: python tests/math_smoke.py
+      - name: UI - sketch and extrude with the mouse
+        run: python tests/ui_smoke.py shots
+      - name: UI - simulation tab
+        run: python tests/sim_smoke.py shots
+      - name: UI - an AI agent builds a part while the window is open
+        run: python tests/agent_smoke.py shots
+      - name: Keep screenshots and the engine log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-test-screenshots
+          path: |
+            shots/
+            mock-engine.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+  engine:
+    name: Engine tests (real FreeCAD)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Find the newest Linux runtime in the releases
+        id: rt
+        run: |
+          for tag in $(gh release list -R "$GITHUB_REPOSITORY" --limit 20 --json tagName -q '.[].tagName'); do
+            name=$(gh release view "$tag" -R "$GITHUB_REPOSITORY" --json assets \
+                   -q '.assets[].name | select(startswith("GromaCAD-runtime-linux-x64-"))' | head -1)
+            if [ -n "$name" ]; then echo "tag=$tag" >> "$GITHUB_OUTPUT"; echo "name=$name" >> "$GITHUB_OUTPUT"; exit 0; fi
+          done
+          echo "No release has a Linux runtime"; exit 1
+      - name: Cache the runtime
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: runtime
+          key: ${{ steps.rt.outputs.name }}
+      - name: Download the runtime (${{ steps.rt.outputs.name }})
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p runtime
+          gh release download "${{ steps.rt.outputs.tag }}" -R "$GITHUB_REPOSITORY" -p "${{ steps.rt.outputs.name }}" -O - | tar xz -C runtime
+      - name: Point the tests at FreeCAD's Python
+        run: |
+          FC="$PWD/runtime/freecad"
+          PY="$FC/bin/python"; [ -x "$PY" ] || PY="$FC/bin/python3"
+          test -x "$PY" || { ls runtime runtime/freecad runtime/freecad/bin | head -50; exit 1; }
+          echo "PY=$PY" >> "$GITHUB_ENV"
+          echo "FREECAD_DIR=$FC" >> "$GITHUB_ENV"
+          echo "PYTHONPATH=$FC/lib" >> "$GITHUB_ENV"
+          PYTHONPATH="$FC/lib" "$PY" -c "import FreeCAD, Part; print('FreeCAD', '.'.join(FreeCAD.Version()[:3]))"
+      - name: Chamfer types
+        run: $PY tests/chamfer_smoke.py
+      - name: Transform (move, rotate, copy)
+        run: $PY tests/transform_smoke.py
+      - name: Sheet metal and foam board
+        run: $PY tests/sheetmetal_engine.py
+      - name: Surfaces, Helix and Thicken
+        run: $PY tests/surface_features_engine.py
+      - name: Groma Script language and geometry
+        run: $PY tests/custom_features_smoke.py
+      - name: Stress the engine for a minute (it must not crash or hang)
+        run: |
+          mkdir -p "$RUNNER_TEMP/gs/documents"
+          for x in engine ui docs mcp licenses CHANGELOG.md; do ln -s "$PWD/$x" "$RUNNER_TEMP/gs/$x"; done
+          GROMA_ROOT="$RUNNER_TEMP/gs" GROMA_DEV=1 GROMA_PORT=8767 PYTHONFAULTHANDLER=1 \
+            nohup "$PY" "$RUNNER_TEMP/gs/engine/server.py" > engine.log 2>&1 &
+          pid=$!
+          for i in $(seq 60); do curl -fsS http://127.0.0.1:8767/api/status >/dev/null && break; sleep 1; done
+          python3 tests/stress_engine.py --port 8767 --docs 2 --mix agent,ui,check --workers 8 --seconds 60 --pid $pid | tee stress.txt
+          grep -q "engine alive: True" stress.txt
+          kill $pid
+      - name: Keep the engine log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: engine-test-logs
+          path: |
+            engine.log
+            stress.txt
+          if-no-files-found: ignore
+          retention-days: 14
