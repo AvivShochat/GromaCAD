@@ -197,9 +197,10 @@ def bend_solid(m, b):
             sh = po + o * sharp
             return [inner, po, sh, co, inner]
         w0 = Part.makePolygon(sec(u0))
-        return Part.Face(w0).extrude(d * (u1 - u0))
-    sec = Part.Face(Part.makePolygon([p + d * u0, p + d * u1, p + d * u1 + Z * t, p + d * u0 + Z * t, p + d * u0]))
-    sol = sec.revolve(axis_pt, d if alpha > 0 else d * -1.0, abs(alpha))
+        sol = Part.Face(w0).extrude(d * (u1 - u0))
+    else:
+        sec = Part.Face(Part.makePolygon([p + d * u0, p + d * u1, p + d * u1 + Z * t, p + d * u0 + Z * t, p + d * u0]))
+        sol = sec.revolve(axis_pt, d if alpha > 0 else d * -1.0, abs(alpha))
     # what cuts took out of the bent strip (solids in parent local coordinates, kept by cut())
     for c in b.get("cuts", ()):
         try:
@@ -443,7 +444,7 @@ def cut(m, tool):
         sec = xf(sec, App.Placement(V(0, 0, -t / 2.0), App.Rotation()))
         m["flanges"][i] = cut2d(face, sec)
     for b in m["bends"]:
-        if b.get("band") is None or b["style"] in ("afold", "bfold", "vgroove", "cfold"):
+        if b.get("band") is None:
             continue
         sol = bend_solid(m, b)
         if sol is None:
@@ -601,7 +602,8 @@ def flat_data(m):
             continue
         fl = flats[b["parent"]]
         p, d, o = v2(b["p"]), v2(b["d"]), v2(b["o"])
-        big = band.BoundBox.DiagonalLength + 10
+        # long enough to cross the whole band from p, wherever along the fold line what is left of it lies
+        big = band.BoundBox.DiagonalLength + (band.BoundBox.Center - p).Length + 10
         side = "front" if b["up"] else "back"
         ba = b["ba"]
         style = b["style"]
