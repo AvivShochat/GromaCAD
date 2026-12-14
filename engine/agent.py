@@ -4542,7 +4542,8 @@ def drawing_summary(s, d, snaps=False):
     dims = [{"id": x["id"], "view": x["view"], "kind": x["kind"], "value": r["dims"].get(x["id"])} for x in d.get("dims", [])]
     return {"drawing": d["name"], "id": d["id"], "sheet": "%s %s" % (r["size"], (d.get("sheet") or {}).get("orient", "landscape")),
             "sheet_mm": [r["W"], r["H"]], "scale": r["scale"], "projection": r["angle"], "views": views, "dimensions": dims,
-            "notes": len(d.get("notes", [])), "balloons": len(d.get("balloons", [])),
+            "notes": [{"id": x["id"], "text": x.get("text", "")} for x in d.get("notes", [])],
+            "balloons": [{"id": x["id"], "view": x["view"], "item": x.get("item")} for x in d.get("balloons", [])],
             "parts_list": [{"item": it["item"], "name": it["name"], "qty": it["qty"]} for it in r["items"]] if (d.get("partsList") or {}).get("show") else None,
             "problems": [e["message"] for e in r["errors"]],
             "coordinates": "Sheet: mm from the top-left corner, y down. View points (points, circles, a, b, at for dims): the view's own "
@@ -4813,6 +4814,9 @@ def t_add_balloons(host, a):
     added = []
     keys = sorted(anchors, key=lambda k: int(k))
     placed = []
+    # dimension text in this view: keep bubbles off it
+    busy = [x["t"] for x in d.get("dims", []) if x.get("view") == vid and x.get("t")]
+    busy += [x["t"] for x in d.get("balloons", []) if x.get("view") == vid and x.get("t")]
     for i, k in enumerate(keys):
         if want and int(k) not in want:
             continue
@@ -4832,7 +4836,8 @@ def t_add_balloons(host, a):
         # slide along the view's edge until clear of the bubbles already placed
         tx, ty = (1.0, 0.0) if abs(uy) >= abs(ux) else (0.0, 1.0)
         for step in range(1, 30):
-            if all(math.hypot(t[0] - q[0], t[1] - q[1]) * m["scale"] >= 11 for q in placed):
+            if all(math.hypot(t[0] - q[0], t[1] - q[1]) * m["scale"] >= 11 for q in placed) and \
+               all(math.hypot(t[0] - q[0], t[1] - q[1]) * m["scale"] >= 14 for q in busy):
                 break
             k2 = (step + 1) // 2 * (1 if step % 2 else -1)
             t = [cx + ux * R + tx * k2 * 11 / m["scale"], cy + uy * R + ty * k2 * 11 / m["scale"]]

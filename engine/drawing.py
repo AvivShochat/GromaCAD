@@ -24,6 +24,7 @@ Drawing tab:
   partsList: {show, view, at: [x,y] sheet bottom-right corner}}
 """
 import json
+import re
 import math
 import time
 import zlib
@@ -439,6 +440,9 @@ class Sources:
                 sh = self.ctx.place(sh, b["matrix"])
                 sid = st["id"] if st else "?"
                 pname = self.part_name(st, b["part"]) if st else b["part"]
+                if "@" in sid and b.get("name"):
+                    # a configured library item: its instance name says which size ("M3x10 button head screw")
+                    pname = re.sub(r"\s*<\d+>$", "", b["name"].split(" > ")[0]) or pname
                 out.append((b["id"], sh, {"group": "%s|%s" % (sid, b["part"]), "name": pname,
                                           "source": (st or {}).get("name", ""), "inst": b["name"]}))
         else:
@@ -689,8 +693,9 @@ def compose(doc, tab, ctx, today=None, _scale=None):
                             pts.append((x, y, z))
             ext = [max(v_dot(p, A) for p in pts) - min(v_dot(p, A) for p in pts) for A in (R, U, D)]
             kids = [x for x in order if x.kind == "projected" and x.spec.get("parent") == base0.id]
-            nx = 1 + sum(1 for x in kids if POS.get(x.spec.get("pos"), (0, 0))[0] != 0)
-            ny = 1 + sum(1 for x in kids if POS.get(x.spec.get("pos"), (0, 0))[1] != 0)
+            # columns and rows of views: a corner view shares the column and row of the side views
+            nx = len({0} | {POS.get(x.spec.get("pos"), (0, 0))[0] for x in kids})
+            ny = len({0} | {POS.get(x.spec.get("pos"), (0, 0))[1] for x in kids})
             need_w = ext[0] + ext[2] * max(0, min(2, nx - 1)) * 1.0
             need_h = ext[1] + ext[2] * max(0, min(2, ny - 1)) * 1.0
             avail_w = (area[2] - area[0]) - 25.0 * (min(nx, 3) + 1)
