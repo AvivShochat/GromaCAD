@@ -54,6 +54,10 @@ How the code fits together: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ### Tests
 
+GitHub Actions runs the test suite on every push and pull request ([.github/workflows/tests.yml](.github/workflows/tests.yml)):
+the quick tests below, the mock-engine and headless-Chrome tests, and the FreeCAD engine tests with the Linux runtime
+from the latest release.
+
 These run with plain Python 3 and Node, no FreeCAD needed:
 
 ```sh

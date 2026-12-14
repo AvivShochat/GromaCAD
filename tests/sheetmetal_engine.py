@@ -145,3 +145,4 @@ if os.path.isdir(out):
     open(out + "/foam.dxf", "w").write(flat(ff, "FB.0", "dxf"))
     open(out + "/metal.svg", "w").write(flat(feats3, "B1.0", "svg"))
 print("FAILED:" if FAIL else "ALL OK", FAIL)
+sys.exit(1 if FAIL else 0)
