@@ -107,6 +107,18 @@
   turns it off.
 - Legal cleanup: SciPy added to the third-party notices; release source archives (FreeCAD, gmsh, CalculiX) are
   attached to each release.
+- **macOS packages (Apple silicon and Intel).** A Mac package carries its own trimmed FreeCAD 1.1.4 (141 MB
+  download and 438 MB installed on Apple silicon; 163 MB and 518 MB on Intel), built from FreeCAD's macOS app by
+  `scripts/packaging/build_runtime_mac.py` from traced engine runs. On GitHub's macOS 15 machines the engine on the
+  trimmed copy passed the same checks as on the full FreeCAD: Part Design features, STEP export and import, design
+  checks, an assembly with mates and a motion check, a Library part, a strength simulation and a Generative Part.
+  `install.sh` installs it into ~/Library/Application Support/GromaCAD with no admin rights, and adds **GromaCAD**
+  to ~/Applications so it opens from Launchpad, Spotlight or the Dock. That is a small app wrapper with the GromaCAD
+  icon that starts the installed launcher, and the installer clears the download quarantine mark. On a Mac the
+  launcher (`scripts/gromacad`) finds Chrome, Chromium, Edge or Brave in /Applications or ~/Applications, and
+  otherwise opens the default browser. The Mac icon (`ui/groma.icns`) is made from the 16–256 px images in
+  `ui/groma.ico` by `scripts/packaging/make_icns.py`, which runs on any OS.
+  Not yet tried on a real Mac by a person.
 
 ## v0.27 — 2026-12-12 (pre-release)
 - **Runs on Linux.** The engine starts and works on Linux (tested on Ubuntu 24.04, GNOME on X11, with FreeCAD 1.1.4):

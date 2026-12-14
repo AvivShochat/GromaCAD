@@ -117,7 +117,42 @@ Categories=Graphics;Engineering;3DGraphics;
 EOF
   command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$apps" >/dev/null 2>&1 || true
 fi
-# MAC: the macOS thread adds the GromaCAD.app wrapper in ~/Applications here
+if [ "$os" = macos ]; then
+  # MAC: ~/Applications/GromaCAD.app, a small wrapper that starts the installed launcher (Dock, Launchpad, Spotlight)
+  APP="$HOME/Applications/GromaCAD.app"
+  mkdir -p "$HOME/Applications"
+  rm -rf "$APP.new"
+  mkdir -p "$APP.new/Contents/MacOS" "$APP.new/Contents/Resources"
+  cat > "$APP.new/Contents/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>GromaCAD</string>
+  <key>CFBundleDisplayName</key><string>GromaCAD</string>
+  <key>CFBundleIdentifier</key><string>app.gromacad.GromaCAD</string>
+  <key>CFBundleExecutable</key><string>GromaCAD</string>
+  <key>CFBundleIconFile</key><string>groma</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>1.0</string>
+  <key>LSMinimumSystemVersion</key><string>11.0</string>
+  <key>NSHighResolutionCapable</key><true/>
+</dict>
+</plist>
+EOF
+  cat > "$APP.new/Contents/MacOS/GromaCAD" <<EOF
+#!/bin/sh
+exec "$DEST/scripts/gromacad" "\$@"
+EOF
+  chmod +x "$APP.new/Contents/MacOS/GromaCAD"
+  [ -f "$DEST/ui/groma.icns" ] && cp "$DEST/ui/groma.icns" "$APP.new/Contents/Resources/groma.icns"
+  rm -rf "$APP"
+  mv "$APP.new" "$APP"
+  # downloaded files may carry the quarantine mark that makes macOS refuse to start them
+  xattr -dr com.apple.quarantine "$DEST" "$APP" 2>/dev/null || true
+  touch "$APP"
+  say "Added GromaCAD to ~/Applications (open it from Launchpad or Spotlight)"
+fi
 
 build=$(sed -n 's/.*"build": *"\([^"]*\)".*/\1/p' "$DEST/version.json" 2>/dev/null | head -n 1)
 say "Installed GromaCAD ${build:-} in $DEST"
