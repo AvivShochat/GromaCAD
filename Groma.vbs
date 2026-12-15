@@ -183,5 +183,6 @@ Next
 If browser = "" Then
   sh.Run url, 1, False
 Else
-  sh.Run Q(browser) & " --app=" & url & " --window-size=1600,960 --user-data-dir=" & Q(profile), 1, False
+  ' A new profile would show Chrome's welcome screen instead of the app: skip first-run screens
+  sh.Run Q(browser) & " --app=" & url & " --window-size=1600,960 --no-first-run --no-default-browser-check --user-data-dir=" & Q(profile), 1, False
 End If
