@@ -10,6 +10,10 @@ A free, local, parametric CAD app for Windows, Linux and macOS, with FreeCAD's g
 
 ## Install
 
+> **Releases lag behind the branches.** The installers below always install the newest **release**, which can be
+> older than the code on `master` and is always older than `develop`. To get a branch's newest code, see
+> [Install the newest master or develop](#install-the-newest-master-or-develop).
+
 GromaCAD comes with its own trimmed copy of FreeCAD, so there is nothing else to install. It installs for your
 user only (no admin rights) and then updates itself from this repository's releases.
 
@@ -33,6 +37,34 @@ Where it goes: `%LOCALAPPDATA%\GromaCAD` on Windows (Desktop and Start menu shor
 `~/.local/share/gromacad` on Linux (app menu entry and a `gromacad` command),
 `~/Library/Application Support/GromaCAD` on macOS (`~/Applications/GromaCAD.app`). Your designs are saved
 automatically in its `documents` folder, and installing again or updating never replaces them.
+
+### Install the newest master or develop
+
+There is no installer for a branch: you run it from a git checkout, with the FreeCAD that an installed GromaCAD
+already carries. Pick the branch: `master` is approved work, `develop` has finished features that are waiting for
+approval (newer, less tested). A checkout never updates itself; `git pull` brings in the branch's newest code.
+
+1. Install GromaCAD once with the installer above (that gives you its trimmed FreeCAD), or install
+   [FreeCAD 1.1](https://www.freecad.org/downloads.php).
+2. Get the branch (here `develop`; write `master` instead for approved work only):
+
+   ```sh
+   git clone -b develop https://github.com/AvivShochat/GromaCAD.git GromaCAD-develop
+   ```
+
+3. Close the installed GromaCAD if it is open (both use port 8765, and the second one would only open a window
+   on the first one's engine), then start the checkout:
+
+   | System | Start |
+   |--------|-------|
+   | Linux | `FREECAD_DIR=~/.local/share/gromacad/freecad GromaCAD-develop/scripts/gromacad` |
+   | macOS | `FREECAD_DIR="$HOME/Library/Application Support/GromaCAD/freecad" GromaCAD-develop/scripts/gromacad` |
+   | Windows | In PowerShell run `setx FREECAD_DIR "$env:LOCALAPPDATA\GromaCAD\freecad"` once, then double-click `Groma.vbs` in the `GromaCAD-develop` folder |
+
+   With FreeCAD 1.1 installed in its usual place you can leave `FREECAD_DIR` out (see [Run it from source](#run-it-from-source)).
+
+To update it later: `git -C GromaCAD-develop pull`. The checkout keeps its designs in its own `documents` folder,
+separate from the installed copy's.
 
 ## Use it from another computer
 
