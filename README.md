@@ -10,41 +10,49 @@ A free, local, parametric CAD app for Windows, Linux and macOS, with FreeCAD's g
 
 ## Install
 
-> **Releases lag behind the branches.** The installers below always install the newest **release**, which can be
-> older than the code on `master` and is always older than `develop`. To get a branch's newest code, see
-> [Install the newest master or develop](#install-the-newest-master-or-develop).
-
 GromaCAD comes with its own trimmed copy of FreeCAD, so there is nothing else to install. It installs for your
-user only (no admin rights) and then updates itself from this repository's releases.
+user only (no admin rights). When a newer release is out, a button in the top bar offers it; nothing is updated
+until you click it and confirm.
 
-**Windows** (PowerShell):
+There are two kinds of release on the [Releases](https://github.com/AvivShochat/GromaCAD/releases) page:
+
+| Release | Built from | Tag | How to install |
+|---------|-----------|-----|----------------|
+| **Release** | `master` (approved) | `v0.28`, `v0.28.1`, ... | the one-line installers below, or download its package |
+| **Develop build** | `develop` (finished features waiting for approval, less tested) | `v0.29-dev.1`, `v0.29-dev.2`, ... | download its package (the one-line installers never pick it) |
+
+To install a release, run in **Windows** PowerShell:
 
 ```powershell
 iex (irm https://raw.githubusercontent.com/AvivShochat/GromaCAD/master/scripts/packaging/install.ps1)
 ```
 
-**Linux and macOS** (terminal):
+or in a **Linux or macOS** terminal:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/AvivShochat/GromaCAD/master/scripts/packaging/install.sh | sh
 ```
 
-Or download the package for your computer from the [Releases](https://github.com/AvivShochat/GromaCAD/releases)
-page (`GromaCAD-<version>-windows-x64.zip`, `-linux-x64.tar.gz`, `-macos-arm64.tar.gz` or `-macos-x64.tar.gz`),
-unpack it and run `Install GromaCAD.cmd` (Windows) or `sh install.sh` (Linux, macOS).
+To install from a package (a release or a develop build): open it on the Releases page, download the package for
+your computer (`GromaCAD-<version>-windows-x64.zip`, `-linux-x64.tar.gz`, `-macos-arm64.tar.gz` or
+`-macos-x64.tar.gz`), unpack it and run `Install GromaCAD.cmd` (Windows) or `sh install.sh` (Linux, macOS).
+
+Updates only ever offer releases, never develop builds, and only one newer than what you have: a develop build
+`v0.29-dev.1` is offered `v0.29` when it comes out, not the older `v0.28`. To move to a newer develop build,
+install its package the same way; your designs stay.
 
 Where it goes: `%LOCALAPPDATA%\GromaCAD` on Windows (Desktop and Start menu shortcuts),
 `~/.local/share/gromacad` on Linux (app menu entry and a `gromacad` command),
 `~/Library/Application Support/GromaCAD` on macOS (`~/Applications/GromaCAD.app`). Your designs are saved
 automatically in its `documents` folder, and installing again or updating never replaces them.
 
-### Install the newest master or develop
+### Run the newest master or develop from source
 
-There is no installer for a branch: you run it from a git checkout, with the FreeCAD that an installed GromaCAD
-already carries. Pick the branch: `master` is approved work, `develop` has finished features that are waiting for
-approval (newer, less tested). A checkout never updates itself; `git pull` brings in the branch's newest code.
+Releases are snapshots, so a branch can be ahead of its newest release. To run a branch's newest code, use a git
+checkout with the FreeCAD that an installed GromaCAD already carries. A checkout never updates itself; `git pull`
+brings in the branch's newest code.
 
-1. Install GromaCAD once with the installer above (that gives you its trimmed FreeCAD), or install
+1. Install GromaCAD once (above), which gives you its trimmed FreeCAD, or install
    [FreeCAD 1.1](https://www.freecad.org/downloads.php).
 2. Get the branch (here `develop`; write `master` instead for approved work only):
 

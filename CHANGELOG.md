@@ -1,6 +1,12 @@
 # Changelog
 
-## v0.27.1 — 2026-12-12 (unreleased)
+## v0.28 — 2026-12-15
+- **Updates ask first.** Installed copies no longer update themselves when they start: a button in the top bar
+  offers a newer release, and nothing is installed until you confirm. A started update that needs a new FreeCAD
+  runtime is still finished at the next start.
+- **Develop builds.** Releases built from the `develop` branch are tagged `v<next>-dev.<n>` (for example
+  `v0.29-dev.1`). They are installed from their package on the Releases page; updates and the one-line installers
+  never pick them, and a release is offered only when it is newer than what is installed.
 - **Windows: the first start opens GromaCAD, not the browser's welcome screen.** GromaCAD's window uses its own
   Chrome / Edge profile, and a new profile could show the browser's first-run screen instead of the app; Groma.vbs
   now skips it (`--no-first-run --no-default-browser-check`, as the Linux and macOS launcher already does).

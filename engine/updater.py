@@ -2,8 +2,9 @@
 
 Release feed (update.json in the package root):
     {"repo": "owner/name"}   GitHub releases. The newest release counts, pre-releases included while
-                             PRERELEASES is True (every release is marked experimental for now); drafts never.
-                             scripts/update.ps1 follows the same rule.
+                             PRERELEASES is True (every release is marked experimental for now); drafts and
+                             develop builds (tag ending -dev.<n>, e.g. v0.29-dev.1) never.
+                             scripts/update.ps1 and the installers follow the same rule.
     {"folder": "<path>"}     a folder holding release.json and the files make_package.py writes.
 version.json (package root) says what is installed: {"build", "runtime" | "runtimes": {platform: id}, ...}.
 Releases live in the public GromaCAD repo (AvivShochat/GromaCAD), so no key is needed. Optional: a read-only GitHub
@@ -21,9 +22,12 @@ The FreeCAD runtime is downloaded only when its id changed. Program folders are 
 old ones kept until the new ones are in place, so a failed update puts everything back. A new runtime is
 unpacked next to the old one (freecad.new) and swapped in; on Windows, when this Python itself runs from that
 runtime, the swap is left to scripts/update.ps1, which runs after this process has exited.
-A development checkout (has .git) is never updated.
+A development checkout (has .git) is never updated. Nothing is installed without asking: the launchers only finish
+an update the user already accepted (finish), and the window asks before it calls apply (ui/js/updates.js).
+A release is offered only when it is newer than what is installed (version numbers compared, see newer()).
 
     python engine/updater.py [--root R] check            print what is installed and what is available
+    python engine/updater.py [--root R] finish           swap in a FreeCAD runtime staged by an accepted update
     python engine/updater.py [--root R] apply [--force]  install the newest release
         [--wait-port P]   first wait until the engine on port P has stopped
         [--restart]       then start the engine again (on the same port)
@@ -32,6 +36,7 @@ import argparse
 import json
 import os
 import platform as _platform
+import re
 import shutil
 import ssl
 import subprocess
@@ -62,6 +67,37 @@ KEEP_FILES = {"version.json", "update.json"}
 
 class UpdateError(Exception):
     pass
+
+
+_VER = re.compile(r"^v?(\d+(?:\.\d+)*)(?:-dev\.?(\d+))?$")
+
+
+def is_dev(tag):
+    """A develop build (v0.29-dev.1): downloadable from the release page, never offered as an update."""
+    return bool(re.search(r"-dev(\.?\d+)?$", tag or ""))
+
+
+def version_key(tag):
+    """v0.28 -> ((0, 28), 1, 0); v0.29-dev.2 -> ((0, 29), 0, 2) (a dev build comes before its release).
+    None for tags in another form."""
+    m = _VER.match(tag or "")
+    if not m:
+        return None
+    nums = tuple(int(x) for x in m.group(1).split("."))
+    while len(nums) > 1 and nums[-1] == 0:
+        nums = nums[:-1]
+    return (nums, 0, int(m.group(2))) if m.group(2) else (nums, 1, 0)
+
+
+def newer(latest, current):
+    """Is the release `latest` worth offering over the installed `current`? By version number when both have
+    one (so a develop build is not offered an older release), otherwise when they differ."""
+    if not latest or latest == current:
+        return False
+    a, b = version_key(latest), version_key(current)
+    if a is None or b is None:
+        return True
+    return a > b
 
 
 def platform_id():
@@ -158,7 +194,7 @@ class Feed:
         try:
             if PRERELEASES:
                 with self._get("%s/repos/%s/releases?per_page=20" % (API, self.repo)) as r:
-                    rel = next((x for x in json.load(r) if not x.get("draft")), None)
+                    rel = next((x for x in json.load(r) if not x.get("draft") and not is_dev(x.get("tag_name"))), None)
                 if rel is None:
                     raise UpdateError("no release found at %s yet" % self.repo)
             else:
@@ -251,7 +287,7 @@ def check(root, timeout=8):
         out["error"] = str(e)
         return out
     out["latest"] = rel["build"]
-    out["available"] = rel["build"] != out["current"]
+    out["available"] = newer(rel["build"], out["current"])
     return out
 
 
@@ -312,7 +348,7 @@ def apply(root, force=False, timeout=8):
     feed = Feed(cfg, timeout)
     rel = feed.latest()
     build, plat = rel["build"], platform_id()
-    if not force and cur and cur.get("build") == build:
+    if not force and cur and not newer(build, cur.get("build")):
         swap_runtime(root, log)          # a runtime left staged by an earlier run
         return {"updated": False, "build": build, "reason": "up to date"}
     log("updating %s -> %s (%s)" % ((cur or {}).get("build"), build, plat))
@@ -400,6 +436,7 @@ def main(argv=None):
     ap.add_argument("--timeout", type=int, default=8)
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("check")
+    sub.add_parser("finish")
     p = sub.add_parser("apply")
     p.add_argument("--force", action="store_true")
     p.add_argument("--wait-port", type=int)
@@ -408,6 +445,13 @@ def main(argv=None):
     root = os.path.abspath(a.root)
     if a.cmd == "check":
         print(json.dumps(check(root, a.timeout)))
+        return 0
+    if a.cmd == "finish":
+        try:
+            print(json.dumps({"swapped": swap_runtime(root, log_to(root))}))
+        except OSError as e:
+            log_to(root)("runtime swap failed: %s" % e)
+            return 1
         return 0
     if a.wait_port and not wait_port_free(a.wait_port):
         log_to(root)("engine on port %d did not stop; update skipped" % a.wait_port)

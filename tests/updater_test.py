@@ -233,6 +233,36 @@ r = updater.apply(root)
 check("whole-package release", r["updated"] and read(root, "engine", "server.py") == "engine v8" and
       read(root, "freecad", "id.txt") == "fc-d", r)
 
+# develop builds (-dev.<n>) are never offered or installed; a release is offered only when it is newer
+check("is_dev", updater.is_dev("v0.29-dev.1") and updater.is_dev("v1-dev2") and not updater.is_dev("v0.28")
+      and not updater.is_dev("v3-beta"))
+check("newer: release after its dev builds", updater.newer("v0.29", "v0.29-dev.3") and updater.newer("v0.29-dev.2", "v0.29-dev.1"))
+check("newer: an older release is not offered to a dev build", not updater.newer("v0.28", "v0.29-dev.1"))
+check("newer: same version, v0.28.0 = v0.28", not updater.newer("v0.28.0", "v0.28") and not updater.newer("v0.28", "v0.28"))
+check("newer: v0.28.1 after v0.28, v0.30 after v0.4", updater.newer("v0.28.1", "v0.28") and updater.newer("v0.30", "v0.4"))
+check("newer: other tag forms fall back to 'different'", updater.newer("v3-beta", "v1b") and not updater.newer("", "v1"))
+release("v8.1-dev.1", {"GromaCAD-app-v8.1-dev.1.zip": app_zip("v8.1-dev.1", "fc-d", "dev engine")})
+updater.PRERELEASES = True
+st = updater.check(root)
+check("dev release skipped by check", st["latest"] == "v8" and not st["available"], st)
+check("dev release not installed", updater.apply(root)["updated"] is False and read(root, "engine", "server.py") == "engine v8")
+devinst = make_install("v8.1-dev.1", "fc-d")
+st = updater.check(devinst)
+check("dev install: older release not offered", st["latest"] == "v8" and not st["available"], st)
+RELEASES.pop(0)
+updater.PRERELEASES = False
+
+# finish: swaps in a staged runtime, downloads nothing
+os.makedirs(os.path.join(root, "freecad.new"))
+open(os.path.join(root, "freecad.new", "id.txt"), "w").write("fc-staged")
+open(os.path.join(root, "freecad.new", ".complete"), "w").close()
+SEEN.clear()
+check("finish exits 0", updater.main(["--root", root, "finish"]) == 0)
+if not hostos.WINDOWS:
+    check("finish swapped the staged runtime", read(root, "freecad", "id.txt") == "fc-staged" and
+          not os.path.exists(os.path.join(root, "freecad.new")))
+check("finish: no network", not SEEN, SEEN)
+
 # a development checkout is never touched
 dev = make_install("dev", "fc-a")
 os.makedirs(os.path.join(dev, ".git"))

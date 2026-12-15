@@ -127,8 +127,8 @@ openPath = ""
 If WScript.Arguments.Count > 0 Then openPath = fso.GetAbsolutePathName(WScript.Arguments(0))
 
 If Not EngineUp() Then
-  ' Packaged installs update themselves from the release page before the engine starts. scripts\update.ps1
-  ' does nothing in a development checkout or without update.json, and gives up quickly when offline.
+  ' Packaged installs: scripts\update.ps1 finishes an update the user accepted in the window (swaps in a staged
+  ' FreeCAD runtime). It never downloads an update by itself; the window asks first. Nothing in a checkout.
   If fso.FileExists(root & "\update.json") And fso.FileExists(root & "\scripts\update.ps1") Then
     sh.Run "powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File " & Q(root & "\scripts\update.ps1") & " -Root " & Q(root), 0, True
   End If
