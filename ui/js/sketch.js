@@ -316,7 +316,7 @@ function intersectionNear(raw, tol, excludeCurves) {
 }
 
 // Snap for creation: point > intersection > midpoint > on-curve > H/V inference
-function snap(raw, fromId, excludePts, excludeCurves) {
+function snap(raw, fromId, excludePts, excludeCurves, refExclude, extraRefs) {
   const pid = hitPoint(raw, excludePts);
   if (pid) return { p: P(pid), point: pid };
   const tol = tolW(8);
@@ -337,7 +337,7 @@ function snap(raw, fromId, excludePts, excludeCurves) {
     if (Math.abs(dy) < tol * 0.6 || ang < 3 || ang > 177) out = { p: [raw[0], f[1]], hv: 'horizontal' };
     else if (Math.abs(dx) < tol * 0.6 || Math.abs(ang - 90) < 3) out = { p: [f[0], raw[1]], hv: 'vertical' };
   }
-  return refAlign(out, fromId, excludePts);
+  return refAlign(out, fromId, refExclude || excludePts, extraRefs);
 }
 
 // Points the mouse passed over (newest first) become references: moving straight across or up/down from
@@ -348,10 +348,10 @@ function noteRef(pid) {
   if (!pid) return;
   s.refs = [pid, ...(s.refs || []).filter((r) => r !== pid)].slice(0, 2);
 }
-function refAlign(out, fromId, excludePts) {
+function refAlign(out, fromId, excludePts, extraRefs) {
   const tol = tolW(6);
   let h = null, v = null;
-  for (const id of S().refs || []) {
+  for (const id of [...(S().refs || []), ...(extraRefs || [])]) {
     if (id === fromId || excludePts?.has(id) || !SK().points[id] || !pointUsed(id)) continue;
     const q = P(id);
     if (!h && out.hv !== 'horizontal' && Math.abs(out.p[1] - q[1]) < tol) h = id;
@@ -359,7 +359,18 @@ function refAlign(out, fromId, excludePts) {
   }
   if (h && h === v) return out; // on the reference point itself
   if (!h && !v) return out;
-  return { ...out, p: [v ? P(v)[0] : out.p[0], h ? P(h)[1] : out.p[1]], alignH: h || undefined, alignV: v || undefined };
+  return { ...out, p: [v ? P(v)[0] : out.p[0], h ? P(h)[1] : out.p[1]], unaligned: out.p, alignH: h || undefined, alignV: v || undefined };
+}
+const stripAlign = (sn) => (sn.alignH || sn.alignV ? { ...sn, p: sn.unaligned, alignH: undefined, alignV: undefined } : sn);
+// whether the next click of the drawing tool places a point (a radius or bulge click does not: no H / V there)
+function clickMakesPoint(s) {
+  const n = s.pts.length;
+  switch (s.tool) {
+    case 'circle': case 'polygon': return n === 0;
+    case 'slot': case 'ellipse': case 'arc': case 'centerArc': return n < 2;
+    case 'tangentArc': return n === 1;
+    default: return true;
+  }
 }
 const alignCons = (pid, sn) => [
   ...(sn.alignH ? [{ type: 'horizontal', p: pid, q: sn.alignH }] : []),
@@ -405,10 +416,21 @@ function dragSnapSetup(dr) {
   for (const k of sk.cons) if (k.pt === dr.id && (k.type === 'onLine' || k.type === 'onCircle' || k.type === 'midpoint')) dr.exCurves.add(k.l || k.c);
   dr.exPts = new Set([dr.id]);
   for (const [id, q] of Object.entries(sk.points)) if (Math.hypot(q.x - me[0], q.y - me[1]) < 1e-6) dr.exPts.add(id);
+  dr.refEx = new Set(dr.exPts);
+  // the other end of each of its lines lines it up too: dragging a line's end level with the other end makes it H / V
+  dr.refExtra = sk.curves.filter((c) => c.type === 'line' && (c.p1 === dr.id || c.p2 === dr.id)).map((c) => (c.p1 === dr.id ? c.p2 : c.p1))
+    .filter((id) => !dr.refEx.has(id));
   for (const c of sk.curves) if (dr.exCurves.has(c.id)) curvePts(c).forEach((id) => dr.exPts.add(id));
 }
+// is there already an H / V constraint between points a and b (directly, or on the line joining them)?
+function hasHV(type, a, b) {
+  const pair = (x, y) => (x === a && y === b) || (x === b && y === a);
+  return SK().cons.some((k) => k.type === type && (pair(k.p, k.q) || (k.l && ((c) => c && pair(c.p1, c.p2))(curveById(SK(), k.l)))));
+}
 function dragSnap(dr, raw) {
-  const sn = autoSnap(snap(raw, null, dr.exPts, dr.exCurves));
+  let sn = autoSnap(snap(raw, null, dr.exPts, dr.exCurves, dr.refEx, dr.refExtra));
+  if (sn.alignH && hasHV('horizontal', dr.id, sn.alignH)) sn = { ...sn, alignH: undefined };
+  if (sn.alignV && hasHV('vertical', dr.id, sn.alignV)) sn = { ...sn, alignV: undefined };
   if (sn.point) noteRef(sn.point);
   return sn.point || sn.midOf || sn.onCurve || sn.intersection || sn.alignH || sn.alignV ? sn : null;
 }
@@ -495,6 +517,7 @@ const handlers = {
     if (DRAW_TOOLS.includes(s.tool)) {
       const from = s.tool === 'line' ? s.pts[s.pts.length - 1]?.id : null;
       s.cursor = snap(raw, from);
+      if (!clickMakesPoint(s)) s.cursor = stripAlign(s.cursor);
       if (s.cursor.point) noteRef(s.cursor.point);
       s.hover = null;
     } else if (s.tool === 'use' || (s.tool === 'pierce' && s.pts.length)) {
@@ -509,6 +532,7 @@ const handlers = {
     } else {
       s.cursor = { p: raw };
       s.hover = itemAt(raw);
+      if (s.hover?.startsWith('pt:')) noteRef(s.hover.slice(3)); // a reference for H / V when a point is dragged next
     }
     vp.canvas.style.cursor = DRAW_TOOLS.includes(s.tool) ? 'crosshair' : s.hover ? 'pointer' : 'default';
     draw();
@@ -562,7 +586,7 @@ function toolClick(raw) {
   const s = S();
   const sk = SK();
   const fromId = s.tool === 'line' ? s.pts[s.pts.length - 1]?.id : null;
-  const sn = snap(raw, fromId);
+  const sn = clickMakesPoint(s) ? snap(raw, fromId) : stripAlign(snap(raw, fromId));
   const c = s.construction || undefined;
   if (!s.pts.length) snapshot();
   switch (s.tool) {
@@ -625,6 +649,7 @@ function toolClick(raw) {
       const ang = Math.atan2(pe.p[1] - pc.p[1], pe.p[0] - pc.p[0]);
       const endSn = { ...pe.sn, p: [pc.p[0] + r * Math.cos(ang), pc.p[1] + r * Math.sin(ang)] };
       if (pe.sn.point) delete endSn.point;
+      delete endSn.alignH; delete endSn.alignV; // the end lies on the radius, not where it was clicked
       const cId = pointFromSnap(pc.sn), sId = pointFromSnap(ps.sn), eId = pointFromSnap(endSn);
       sk.curves.push({ id: uid('c'), type: 'arc', c: cId, s: sId, e: eId, construction: c });
       resolveAndDraw(); s.d.preview();

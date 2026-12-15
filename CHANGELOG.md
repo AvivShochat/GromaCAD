@@ -10,6 +10,9 @@
   - Automatic horizontal / vertical: move the mouse over a point, then straight across or straight up / down from
     it, and the point you place (any drawing tool) or the point you drag gets a horizontal or vertical constraint to
     it (dashed guide and H / V shown). Away from the line-up nothing is added. The last two points passed over count.
+    This works for every point a drawing tool places (line ends, rectangle corners, circle and arc centres, ...) and
+    for any vertex you drag. Dragging a line's end level with or straight above its other end makes them H / V too.
+    Clicks that only set a size (a circle's radius, an arc's bulge) are not lined up.
   - Points of their own are shown while editing the sketch; they are not sent to the engine.
   - Test: tests/sketch_points_smoke.py (also in CI).
 - **Show or hide sketch constraints and dimensions.** Two new buttons at the end of the sketch toolbar,

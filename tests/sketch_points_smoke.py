@@ -133,6 +133,26 @@ with sync_playwright() as p:
     check("vertically constrained points line up", d < 1e-6, d)
     m0 = {"free": st()["free"]}
 
+    # vertices of other geometry, dragged or drawn, get the same automatic constraints
+    hvp = lambda: pg.evaluate("""() => { const c = window.__skf.sketch.cons;
+      return [c.filter((k) => k.type === 'horizontal' && k.p).length, c.filter((k) => k.type === 'vertical' && k.p).length,
+              c.filter((k) => k.type === 'midpoint').length]; }""")
+    run("sk.line"); clicks((-300, 250), (-150, 280)); pg.keyboard.press("Escape"); pg.wait_for_timeout(100)
+    h, v, m = hvp()
+    drag((-150, 280), (-90, 251))
+    check("dragging a line's end level with its other end makes them horizontal", hvp() == [h + 1, v, m], hvp())
+    run("sk.line"); clicks((100, 300), (300, 300)); pg.keyboard.press("Escape"); pg.wait_for_timeout(100)
+    h, v, m = hvp()
+    run("sk.circle"); clicks((200, 300), (230, 330)); run("sk.circle"); pg.wait_for_timeout(100)
+    check("a circle centred on a line's middle gets a midpoint constraint", hvp() == [h, v, m + 1], hvp())
+    run("sk.rect")
+    pg.mouse.move(cx + 300, cy + 300); pg.wait_for_timeout(80)        # over the line's end
+    clicks((350, 200)); pg.mouse.move(cx + 420, cy + 260, steps=4); clicks((420, 302))
+    run("sk.rect"); pg.wait_for_timeout(100)
+    check("a rectangle corner level with a hovered point gets a horizontal constraint", hvp() == [h + 1, v, m + 1], hvp())
+    pg.screenshot(path=os.path.join(OUT, "points_other_geometry.png"))
+    m0 = {"free": st()["free"]}
+
     pg.keyboard.press("Enter"); pg.wait_for_timeout(800)
     check("points are kept after the sketch is accepted", st()["free"] == m0["free"])
     b.close()
