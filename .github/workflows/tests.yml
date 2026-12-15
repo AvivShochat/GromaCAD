@@ -67,6 +67,8 @@ jobs:
         run: python tests/math_smoke.py
       - name: UI - sketch and extrude with the mouse
         run: python tests/ui_smoke.py shots
+      - name: UI - show / hide sketch constraints and dimensions
+        run: python tests/sketch_visibility_smoke.py
       - name: UI - simulation tab
         run: python tests/sim_smoke.py shots
       - name: UI - an AI agent builds a part while the window is open

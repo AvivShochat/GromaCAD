@@ -22,7 +22,7 @@ export const KEYMAP = {
     'i': 'sk.coincident', 'h': 'sk.horizontal', 'v': 'sk.vertical', 'e': 'sk.equal', 't': 'sk.tangentArc',
     'l': 'sk.line', 'r': 'sk.rect', 'c': 'sk.circle', 'a': 'sk.arc', 'd': 'sk.dimension',
     'q': 'sk.construction', 'u': 'sk.use', 'o': 'sk.offset', 'delete': 'sk.delete', 'backspace': 'sk.delete',
-    'shift+r': 'sk.centerRect',
+    'shift+r': 'sk.centerRect', 'shift+k': 'sk.toggleConstraints', 'shift+d': 'sk.toggleDimensions',
   },
   simulation: {
     'ctrl+enter': 'sim.run', 'delete': 'delete',
@@ -48,7 +48,7 @@ export const SHORTCUT_HELP = [
   ['Sketch', [['Line', 'L'], ['Corner rectangle', 'R'], ['Center rectangle', 'Shift+R'], ['Circle', 'C'],
     ['Arc (3-point)', 'A'], ['Dimension', 'D'], ['Construction', 'Q'], ['Use (project part edges)', 'U'], ['Coincident', 'I'], ['Horizontal / Vertical', 'H / V'],
     ['Equal', 'E'], ['Tangent arc', 'T'], ['Offset', 'O'], ['Polygon sides', '3–9 while drawing'], ['Dimension a line / circle', 'D, then click it once'],
-    ['Dimension between two items', 'D, then Shift+click, click'], ['Edit a dimension', 'Double-click it'], ['Finish tool', 'Esc'], ['Accept sketch', 'Enter']]],
+    ['Dimension between two items', 'D, then Shift+click, click'], ['Edit a dimension', 'Double-click it'], ['Show / hide constraints', 'Shift+K'], ['Show / hide dimensions', 'Shift+D'], ['Finish tool', 'Esc'], ['Accept sketch', 'Enter']]],
   ['Assembly', [['Insert', 'I'], ['Fastened mate', 'J'], ['Transform', 'T'], ['Move a part', 'Left drag it'],
     ['Rotate / slide a mated part', 'Left drag it']]],
   ['Document', [['Undo / Redo', 'Ctrl+Z / Ctrl+Y'], ['Save now', 'Ctrl+S'], ['Save as project file', 'Ctrl+Shift+S'], ['Open project file', 'Ctrl+O']]],

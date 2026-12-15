@@ -1,6 +1,14 @@
 # Changelog
 
 ## v0.27.1 — 2026-12-12 (unreleased)
+- **Show or hide sketch constraints and dimensions.** Two new buttons at the end of the sketch toolbar,
+  Show / hide constraints (Shift+K) and Show / hide dimensions (Shift+D). The choice is remembered across sketches
+  and sessions and only changes what is drawn, never the sketch. Adding a dimension shows dimensions again, and
+  hidden constraints or dimensions are dropped from the selection so they can't be deleted unseen.
+  - Constraint markers are now drawn with the constraint icons from the toolbar instead of letters (the hints while
+    drawing too).
+  - Hovering a point or a curve shows its constraints, highlighted, even while constraints are hidden: a point brings
+    the constraints of the curves through it, a curve those of its end points. Test: tests/sketch_visibility_smoke.py.
 - **Error reports.** When something goes wrong (an error in the window, an engine error, or an engine that crashed
   the last time it ran) a "Something went wrong" dialog shows the logs and offers **Report on GitHub**: it copies the
   logs and opens a new, pre-filled issue on the GromaCAD GitHub page in your browser (logs too long for the link are
