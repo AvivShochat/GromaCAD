@@ -53,6 +53,7 @@ export const TOOLSETS = {
     ['soon', 'measure', 'Measure'],
   ],
   sketch: [
+    ['sk.point', 'skPoint', 'Point', 'P'],
     ['sk.line', 'line', 'Line', 'L'],
     { group: [['sk.rect', 'rect', 'Corner rectangle', 'R'], ['sk.centerRect', 'centerRect', 'Center point rectangle', 'Shift+R']] },
     { group: [['sk.circle', 'circle', 'Center point circle', 'C'], ['sk.ellipse', 'ellipse', 'Ellipse']] },

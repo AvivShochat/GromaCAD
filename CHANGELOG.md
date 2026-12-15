@@ -1,6 +1,17 @@
 # Changelog
 
 ## v0.27.1 — 2026-12-12 (unreleased)
+- **Sketch points and automatic constraints.**
+  - **Point** tool (P, first in the sketch toolbar): click to place a point of its own. On a line's middle it gets a
+    midpoint constraint, on a line, circle or arc a point-on-curve constraint, at a crossing of two curves both.
+    Points can be selected, dragged, constrained, dimensioned and deleted like any other.
+  - Dragging a point onto another point, a line's middle or a curve snaps it there and adds the constraint when you
+    let go (coincident, midpoint, point on curve). Hold **Shift** while dragging to place it freely.
+  - Automatic horizontal / vertical: move the mouse over a point, then straight across or straight up / down from
+    it, and the point you place (any drawing tool) or the point you drag gets a horizontal or vertical constraint to
+    it (dashed guide and H / V shown). Away from the line-up nothing is added. The last two points passed over count.
+  - Points of their own are shown while editing the sketch; they are not sent to the engine.
+  - Test: tests/sketch_points_smoke.py (also in CI).
 - **Show or hide sketch constraints and dimensions.** Two new buttons at the end of the sketch toolbar,
   Show / hide constraints (Shift+K) and Show / hide dimensions (Shift+D). The choice is remembered across sketches
   and sessions and only changes what is drawn, never the sketch. Adding a dimension shows dimensions again, and

@@ -73,6 +73,8 @@ jobs:
         run: python tests/sim_smoke.py shots
       - name: UI - an AI agent builds a part while the window is open
         run: python tests/agent_smoke.py shots
+      - name: UI - sketch points and automatic constraints
+        run: python tests/sketch_points_smoke.py shots
       - name: Keep screenshots and the engine log
         if: always()
         uses: actions/upload-artifact@v4
