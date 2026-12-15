@@ -3,8 +3,11 @@
 Needs a server (python engine/server.py --mock) at GROMA_URL (default http://127.0.0.1:8765/).
 Exits 1 on any failure.
 """
+import json
 import os
 import sys
+import time
+import urllib.request
 from playwright.sync_api import sync_playwright
 
 URL = os.environ.get("GROMA_URL", "http://127.0.0.1:8765/")
@@ -17,12 +20,19 @@ def check(name, ok, info=""):
         fails.append(name)
 
 
+# a fresh document of its own, so earlier tests' documents don't matter
+DOC = "Sketch visibility %d" % int(time.time())
+req = urllib.request.Request(URL + "api/agent/call", json.dumps({"tool": "create_document", "arguments": {"name": DOC}}).encode(),
+                             {"Content-Type": "application/json"})
+assert json.load(urllib.request.urlopen(req, timeout=60)).get("ok"), "create_document failed"
+
 with sync_playwright() as p:
     b = p.chromium.launch(executable_path=os.environ.get("CHROME", "/usr/bin/google-chrome"), args=["--use-gl=swiftshader", "--enable-unsafe-swiftshader"])
     pg = b.new_page(viewport={"width": 1500, "height": 900})
     pg.on("pageerror", lambda e: errors.append(str(e)))
-    pg.goto(URL); pg.wait_for_timeout(1500)
-    pg.evaluate("() => localStorage.removeItem('groma.sketch.visibility')")
+    pg.goto(URL); pg.wait_for_timeout(500)
+    pg.evaluate("(d) => { localStorage.removeItem('groma.sketch.visibility'); localStorage.setItem('groma.lastDoc', d); }", DOC)
+    pg.reload(); pg.wait_for_timeout(1500)
     n_feat0 = pg.evaluate("() => window.groma.app.doc.tabs[0].features.length")
     run = lambda a: pg.evaluate(f"() => window.groma.run('{a}')")
     glyphs = lambda: pg.locator("#labels .cons-glyph:not(.infer)").count()
