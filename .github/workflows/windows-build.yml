@@ -1,0 +1,209 @@
+# Build and check the Windows package and Setup.exe: run the engine and its tests on the full FreeCAD under the
+# tracer, trim FreeCAD to what was loaded, rerun the tests on the trimmed copy, package it, build GromaCAD Setup
+# (scripts/packaging/GromaCAD.iss), install it silently, run the engine checks on the installed copy, uninstall.
+# No release is created here. Started by hand:
+#   tag win-build-<n>          a check; the build is named win-ci-<run number>
+#   tag win-release-<build>    the same, built as <build> (e.g. win-release-v0.29-dev.2 -> v0.29-dev.2); the Setup
+#                              exe, runtime zip, app zip and package are kept as artifacts for 30 days, for the release
+# The first step also runs the tests with the runtime of the release named in OLD_RELEASE (what users have now), to
+# show what is broken there; that step never fails the run.
+name: windows-build
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["win-build-*", "win-release-*"]
+
+permissions:
+  contents: read
+
+env:
+  FC_VERSION: "1.1.4"
+  OLD_RELEASE: "v0.28"
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+      MSYS_NO_PATHCONV: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Prepare
+        run: |
+          T=$(cygpath -m "$RUNNER_TEMP")
+          mkdir -p _out "$T/fc"
+          echo "_out/" >> .git/info/exclude
+          echo "T=$T" >> "$GITHUB_ENV"
+          echo "OUT=$(cygpath -m "$PWD/_out")" >> "$GITHUB_ENV"
+          echo "RT=$T/rt/freecad" >> "$GITHUB_ENV"
+          case "$GITHUB_REF_NAME" in
+            win-release-?*) build=${GITHUB_REF_NAME#win-release-} ;;
+            *) build=win-ci-${{ github.run_number }} ;;
+          esac
+          echo "BUILD=$build" >> "$GITHUB_ENV"; echo "Build: $build"
+
+      - name: Download, verify and unpack FreeCAD
+        run: |
+          base="https://github.com/FreeCAD/FreeCAD/releases/download/$FC_VERSION"
+          name="FreeCAD_${FC_VERSION}-Windows-x86_64-py311.7z"
+          curl -fL --retry 3 -o "$T/fc.7z" "$base/$name"
+          curl -fsSL --retry 3 -o "$T/fc.sha" "$base/$name-SHA256.txt"
+          want=$(awk '{print tolower($1)}' "$T/fc.sha" | head -1)
+          got=$(sha256sum "$T/fc.7z" | awk '{print $1}')
+          echo "sha256 want $want"; echo "sha256 got  $got"
+          [ "$want" = "$got" ] || { echo "SHA-256 mismatch"; exit 1; }
+          7z x -y -o"$T/fc" "$T/fc.7z" > /dev/null
+          rm -f "$T/fc.7z"
+          py=$(find "$T/fc" -maxdepth 3 -path "*/bin/python.exe" | head -1)
+          FC=$(cygpath -m "$(dirname "$(dirname "$py")")")
+          echo "FC=$FC" >> "$GITHUB_ENV"; echo "FreeCAD: $FC"
+          "$FC/bin/python.exe" -c "import sys; sys.path[:0] = [r'$FC/bin', r'$FC/lib']; import FreeCAD, Part; print(FreeCAD.Version())"
+
+      - name: What is broken now (the ${{ env.OLD_RELEASE }} runtime with this code)
+        continue-on-error: true
+        run: |
+          gh release download "$OLD_RELEASE" -R "$GITHUB_REPOSITORY" -p "GromaCAD-$OLD_RELEASE-windows-x64.zip" -D "$T/old"
+          (cd "$T/old" && 7z x -y "GromaCAD-$OLD_RELEASE-windows-x64.zip" > /dev/null)
+          OFC="$T/old/GromaCAD/freecad"
+          PY="$OFC/bin/python.exe" FC="$OFC" PYPATH="$OFC/bin;$OFC/lib" TRACE=0 PORT=8796 sh .github/scripts/mac_tests.sh "$OUT/old"
+
+      - name: Full FreeCAD - engine under the tracer + tests
+        run: |
+          PY="$FC/bin/python.exe" FC="$FC" PYPATH="$FC/bin;$FC/lib" TRACE=1 TRACE_EVERY=5 PORT=8799 \
+            sh .github/scripts/mac_tests.sh "$OUT/full"
+
+      - name: Build the trimmed runtime
+        id: rt
+        run: |
+          python scripts/packaging/build_runtime.py "$T/rt/freecad" --freecad "$FC" --trace "$OUT"/full/trace-*.json \
+            --list "$OUT/runtime-files.txt" | tee "$OUT/runtime-build.json"
+          du -sh "$RT" | tee "$OUT/sizes.txt"
+          "$RT/bin/python.exe" -c "import sys; sys.path[:0] = [r'$RT/bin', r'$RT/lib']; import FreeCAD, Part, Mesh, MeshPart, TechDraw; print(FreeCAD.Version())"
+          # nothing may fall back to the full FreeCAD from here on
+          mv "$FC" "$FC.off"
+
+      - name: Trimmed FreeCAD - engine + the same tests
+        run: |
+          PY="$RT/bin/python.exe" FC="$RT" PYPATH="$RT/bin;$RT/lib" TRACE=0 PORT=8798 sh .github/scripts/mac_tests.sh "$OUT/trim"
+
+      - name: Package
+        id: pkg
+        run: |
+          # the other platforms' runtime ids, from the current release's app zip, so version.json lists them too
+          gh release download "$OLD_RELEASE" -R "$GITHUB_REPOSITORY" -p "GromaCAD-app-$OLD_RELEASE.zip" -D "$T/prev"
+          known=$(python - "$T/prev/GromaCAD-app-$OLD_RELEASE.zip" <<'EOF'
+          import json, sys, zipfile
+          rts = json.loads(zipfile.ZipFile(sys.argv[1]).read("version.json")).get("runtimes") or {}
+          print(" ".join("--known-runtime %s=%s" % kv for kv in sorted(rts.items()) if kv[0] != "windows-x64"))
+          EOF
+          )
+          echo "known runtimes: $known"
+          python scripts/packaging/make_package.py "$T/pkg" --platform windows-x64 --runtime "$RT" --build "$BUILD" $known \
+            | tee "$OUT/release.json"
+          python - "$OUT/release.json" >> "$GITHUB_ENV" <<'EOF'
+          import json, sys
+          r = json.load(open(sys.argv[1]))
+          print("RTID=%s" % r["runtime"]); print("RTZIP=%s" % r["runtime_zip"]); print("APPZIP=%s" % r["app_zip"])
+          EOF
+          ls -l "$T/pkg" | tee -a "$OUT/sizes.txt"
+
+      - name: Build GromaCAD Setup
+        id: setup
+        run: |
+          iscc="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
+          [ -x "$iscc" ] || { choco install innosetup -y --no-progress > /dev/null; }
+          [ -x "$iscc" ] || { echo "Inno Setup not found"; exit 1; }
+          mkdir -p "$T/appdir"
+          (cd "$T/appdir" && 7z x -y "$T/pkg/$APPZIP" > /dev/null)
+          sha=$(sha256sum "$T/pkg/$RTZIP" | awk '{print $1}')
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$BUILD/$RTZIP"
+          "$iscc" /Q "/DBuild=$BUILD" "/DAppDir=$(cygpath -w "$T/appdir")" "/DRuntimeId=$RTID" "/DRuntimeSha256=$sha" \
+            "/DRuntimeUrl=$url" "/DOutDir=$(cygpath -w "$T/pkg")" scripts/packaging/GromaCAD.iss
+          ls -l "$T"/pkg/GromaCAD-Setup-*.exe | tee -a "$OUT/sizes.txt"
+          echo "SETUP=$T/pkg/GromaCAD-Setup-$BUILD.exe" >> "$GITHUB_ENV"
+
+      - name: Install with Setup, check the installed copy, uninstall
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dest = Join-Path $env:LOCALAPPDATA 'GromaCAD'
+          $p = Start-Process -FilePath $env:SETUP -Wait -PassThru -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART',
+            '/TASKS=enginedl,desktopicon,fileassoc', "/RUNTIMEZIP=$env:T\pkg\$env:RTZIP", "/LOG=$env:OUT\setup.log")
+          "setup exit code: $($p.ExitCode)" | Tee-Object -Append "$env:OUT\install.txt"
+          if ($p.ExitCode -ne 0) { throw "Setup failed" }
+          $checks = [ordered]@{
+            'engine'           = Test-Path "$dest\engine\server.py"
+            'freecad'          = Test-Path "$dest\freecad\bin\python.exe"
+            'runtime id'       = ((Get-Content "$dest\freecad\runtime-id.txt" -Raw).Trim() -eq $env:RTID)
+            'setup.json'       = Test-Path "$dest\setup.json"
+            'version.json'     = ((Get-Content "$dest\version.json" -Raw | ConvertFrom-Json).build -eq $env:BUILD)
+            'desktop shortcut' = Test-Path ([Environment]::GetFolderPath('Desktop') + '\GromaCAD.lnk')
+            'start menu'       = Test-Path ([Environment]::GetFolderPath('Programs') + '\GromaCAD\GromaCAD.lnk')
+            'file type'        = Test-Path 'HKCU:\Software\Classes\GromaCAD.Project\shell\open\command'
+            'uninstaller'      = Test-Path "$dest\unins000.exe"
+          }
+          $checks.GetEnumerator() | ForEach-Object { "{0,-17} {1}" -f $_.Key, $_.Value } | Tee-Object -Append "$env:OUT\install.txt"
+          if ($checks.Values -contains $false) { throw "installed copy incomplete" }
+          Get-Content "$dest\setup.json" | Tee-Object -Append "$env:OUT\install.txt"
+          # the engine command Groma.vbs runs (Groma.vbs itself would also open a browser window)
+          $env:FREECAD_DIR = "$dest\freecad"; $env:GROMA_ROOT = $dest; $env:GROMA_PORT = '8797'
+          $eng = Start-Process -FilePath "$dest\freecad\bin\python.exe" -ArgumentList "`"$dest\engine\server.py`"" -PassThru `
+            -RedirectStandardOutput "$env:OUT\installed-engine.log" -RedirectStandardError "$env:OUT\installed-engine.err" -WindowStyle Hidden
+          $ok = $false
+          for ($i = 0; $i -lt 120 -and -not $ok; $i++) { try { Invoke-RestMethod http://127.0.0.1:8797/api/status | Out-Null; $ok = $true } catch { Start-Sleep -Milliseconds 500 } }
+          "installed engine up: $ok" | Tee-Object -Append "$env:OUT\install.txt"
+          $env:GROMA_URL = 'http://127.0.0.1:8797/'
+          & "$dest\freecad\bin\python.exe" .github/scripts/engine_exercise.py --no-generative *>&1 | Tee-Object "$env:OUT\installed-exercise.txt"
+          $fails = $LASTEXITCODE
+          Stop-Process -Id $eng.Id -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 2
+          # uninstall: program and engine go, documents stay
+          New-Item -ItemType File -Force "$dest\documents\keep-me.json" | Out-Null
+          $u = Start-Process -FilePath "$dest\unins000.exe" -Wait -PassThru -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
+          Start-Sleep -Seconds 3
+          $after = [ordered]@{
+            'uninstall exit'   = $u.ExitCode
+            'engine removed'   = -not (Test-Path "$dest\engine")
+            'freecad removed'  = -not (Test-Path "$dest\freecad")
+            'documents kept'   = Test-Path "$dest\documents\keep-me.json"
+            'desktop removed'  = -not (Test-Path ([Environment]::GetFolderPath('Desktop') + '\GromaCAD.lnk'))
+          }
+          $after.GetEnumerator() | ForEach-Object { "{0,-17} {1}" -f $_.Key, $_.Value } | Tee-Object -Append "$env:OUT\install.txt"
+          if (-not $ok) { throw "installed engine did not start" }
+          if ($fails -ne 0) { throw "engine checks on the installed copy failed: $fails" }
+          if ($u.ExitCode -ne 0 -or $after.Values -contains $false) { throw "uninstall check failed" }
+
+      - name: Summary
+        if: always()
+        run: |
+          for p in old full trim; do echo "== $p"; grep -h "^=== \(PASS\|FAIL\)" "$OUT/$p/tests.txt" 2>/dev/null || true; done | tee "$OUT/summary.txt"
+          cat "$OUT/sizes.txt" "$OUT/install.txt" 2>/dev/null | tee -a "$OUT/summary.txt"
+          cat "$OUT/summary.txt" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-build-logs
+          path: _out/
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        with:
+          name: windows-release
+          path: |
+            ${{ runner.temp }}/pkg/GromaCAD-Setup-*.exe
+            ${{ runner.temp }}/pkg/GromaCAD-*-windows-x64.zip
+            ${{ runner.temp }}/pkg/GromaCAD-runtime-*.zip
+            ${{ runner.temp }}/pkg/GromaCAD-app-*.zip
+            ${{ runner.temp }}/pkg/release.json
+          compression-level: 0
+          retention-days: ${{ startsWith(github.ref_name, 'win-release-') && 30 || 7 }}

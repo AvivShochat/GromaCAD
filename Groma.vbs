@@ -114,12 +114,15 @@ End Function
 
 ' Shortcuts and the .groma file type (refreshed every launch so they follow the folder if it moves)
 On Error Resume Next
-RenameOldShortcut sh.SpecialFolders("Desktop")
-RenameOldShortcut sh.SpecialFolders("Programs")
-MakeShortcut sh.SpecialFolders("Desktop")
-MakeShortcut sh.SpecialFolders("Programs")
-MakeServerShortcut sh.SpecialFolders("Programs")
-RegisterFileType
+' Installed with Setup (setup.json): Setup made the shortcuts and the file type the user asked for
+If Not fso.FileExists(root & "\setup.json") Then
+  RenameOldShortcut sh.SpecialFolders("Desktop")
+  RenameOldShortcut sh.SpecialFolders("Programs")
+  MakeShortcut sh.SpecialFolders("Desktop")
+  MakeShortcut sh.SpecialFolders("Programs")
+  MakeServerShortcut sh.SpecialFolders("Programs")
+  RegisterFileType
+End If
 On Error GoTo 0
 
 Dim openPath

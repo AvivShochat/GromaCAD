@@ -368,7 +368,9 @@ def apply(root, force=False, timeout=8):
         new_ver = read_json(os.path.join(app_dir, "version.json")) or {}
         rid = runtime_of(new_ver, plat)
         have_rt = os.path.exists(hostos.freecad_python_in(os.path.join(root, "freecad")) or os.path.join(root, "-none-"))
-        if rid and (runtime_of(cur, plat) != rid or not have_rt or force):
+        # Setup (GromaCAD.iss) with "use the FreeCAD already installed": no runtime of our own
+        system_fc = (read_json(os.path.join(root, "setup.json")) or {}).get("engine") == "system" and not have_rt
+        if rid and not system_fc and (runtime_of(cur, plat) != rid or not have_rt or force):
             if full:
                 rt_dir = os.path.join(app_dir, "freecad")
             else:

@@ -1,14 +1,15 @@
 #!/bin/sh
-# CI only: start the engine with a given FreeCAD Python (optionally under scripts/trace_runtime.py), run the
+# CI only (macOS and Windows builds): start the engine with a given FreeCAD Python (optionally under scripts/trace_runtime.py), run the
 # tests that work without a browser against it, stop it. Results go to <out>/tests.txt; the browser tests
 # (Playwright + Chrome) are not run here.
-#   PY=<FreeCAD python> FC=<FreeCAD folder> PORT=<port> TRACE=0|1 sh .github/scripts/mac_tests.sh <out dir>
+#   PY=<FreeCAD python> FC=<FreeCAD folder> PORT=<port> TRACE=0|1 [PYPATH=<PYTHONPATH for kernel tests>] sh .github/scripts/mac_tests.sh <out dir>
 # Exits 1 when the engine doesn't start or a test fails, except math_smoke (written for the mock engine, it
 # stops at build_blade on the real one): a file missing from a trimmed runtime fails the step.
 set -u
 OUTD=$1
 mkdir -p "$OUTD"
 T="$OUTD/tests.txt"; : > "$T"
+PYPATH=${PYPATH:-$FC/lib}   # Windows: "$FC/bin;$FC/lib"
 export FREECAD_DIR="$FC" GROMA_ROOT="$PWD" GROMA_PORT="$PORT" GROMA_URL="http://127.0.0.1:$PORT/"
 if [ "$TRACE" = 1 ]; then
   "$PY" scripts/trace_runtime.py "$OUTD/trace-engine.json" > "$OUTD/engine.log" 2>&1 &
@@ -29,9 +30,9 @@ run() {
 }
 kernel() {   # a test that imports FreeCAD itself (no server); traced too when TRACE=1
   if [ "$TRACE" = 1 ]; then
-    run env PYTHONPATH="$FC/lib" "$PY" scripts/trace_runtime.py "$OUTD/trace-$1.json" --script "tests/$1.py"
+    run env PYTHONPATH="$PYPATH" "$PY" scripts/trace_runtime.py "$OUTD/trace-$1.json" --script "tests/$1.py"
   else
-    run env PYTHONPATH="$FC/lib" "$PY" "tests/$1.py"
+    run env PYTHONPATH="$PYPATH" "$PY" "tests/$1.py"
   fi
 }
 
@@ -39,9 +40,14 @@ run "$PY" .github/scripts/engine_exercise.py
 kernel chamfer_smoke
 kernel transform_smoke
 kernel custom_features_smoke
+kernel sheetmetal_engine
+kernel surface_features_engine
+run "$PY" tests/measure_engine.py --port "$PORT"
 run "$PY" tests/units_test.py
 run "$PY" tests/math_smoke.py          # known to stop at build_blade on the real engine (written for --mock)
 
+# Windows can't send the engine a signal it can catch: the tracer writes every TRACE_EVERY seconds, so wait one round
+[ "$TRACE" = 1 ] && [ -n "${TRACE_EVERY:-}" ] && sleep $(( ${TRACE_EVERY%.*} + 3 ))
 kill -TERM $ENG
 for i in $(seq 40); do kill -0 $ENG 2>/dev/null || break; sleep 0.5; done
 kill -0 $ENG 2>/dev/null && { echo "engine still running after TERM"; kill -KILL $ENG; }
