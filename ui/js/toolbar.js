@@ -50,7 +50,6 @@ export const TOOLSETS = {
     ['tool.import', 'importModel', 'Import 3D model (STEP, IGES, STL, OBJ, 3MF…). You can also drop a file on the window'],
     ['tool.joint', 'joint', 'Joint: let parts of this Part Design turn or slide (kept when inserted into an assembly)'],
     ['check.design', 'inspect', 'Check design: overlapping parts, failed features, bad geometry'],
-    ['soon', 'measure', 'Measure'],
   ],
   sketch: [
     ['sk.point', 'skPoint', 'Point', 'P'],

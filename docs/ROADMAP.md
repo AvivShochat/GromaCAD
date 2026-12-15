@@ -16,7 +16,8 @@
   one-click dimensions (Shift+click for between two items).
 - Desktop app launcher (Groma.vbs): shortcuts with icon, hidden engine, idle shutdown.
 - Sketch "Use" tool: project part edges (lines, circles, arcs, others as polylines).
-- Measurements of the selection (length, diameter, area, volume, approximate distance).
+- Measurements of the selection in Part Designs and assemblies: length, radius / diameter, area, volume,
+  min / max distance with ΔX ΔY ΔZ (exact from the engine), parallel / axis / center distance, angle.
 - Assemblies: insert linked instances, fix, transform, mate connectors inferred from faces and
   edges, fastened / revolute / slider / cylindrical / pin slot / planar / ball / parallel / screw mates,
   gear and rack-and-pinion relations, drag parts along their free motion.

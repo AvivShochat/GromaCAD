@@ -305,6 +305,52 @@ class Host:
                     out["note"] = "Touching" if not out.get("overlap_volume_mm3") else "Overlapping"
         return out
 
+    def measure_refs(self, items):
+        """Exact min distance between two picks of the Measure panel. Each item: {features, rollback, part,
+        kind: face|edge|vertex|part, index, point (vertex, part coordinates), matrix (three.js, column-major),
+        area / len (what the window shows, to be sure the index still names the same face or edge)}.
+        -> {min, a, b} or {error}"""
+        if MOCK:
+            return {"error": "Exact measuring needs the FreeCAD engine"}
+        if len(items) != 2:
+            return {"error": "Pick two things to measure between"}
+        import FreeCAD
+        import Part
+        shapes = []
+        with ENGINE_LOCK:
+            for it in items:
+                st = _check_studio_run(it.get("features", []), it.get("rollback"))
+                sh = st.parts.get(it.get("part"))
+                if sh is None:
+                    return {"error": "The part is gone"}
+                k = it.get("kind")
+                if k == "face":
+                    i = int(it.get("index", -1))
+                    if not 0 <= i < len(sh.Faces):
+                        return {"error": "No such face"}
+                    s = sh.Faces[i]
+                    if it.get("area") is not None and abs(s.Area - it["area"]) > 1e-3 * max(1.0, it["area"]):
+                        return {"error": "The face changed"}
+                elif k == "edge":
+                    i = int(it.get("index", -1))
+                    if not 0 <= i < len(sh.Edges):
+                        return {"error": "No such edge"}
+                    s = sh.Edges[i]
+                    if it.get("len") is not None and abs(s.Length - it["len"]) > 1e-3 * max(1.0, it["len"]):
+                        return {"error": "The edge changed"}
+                elif k == "vertex":
+                    p = FreeCAD.Vector(*it["point"])
+                    near = min(sh.Vertexes, key=lambda v: (v.Point - p).Length, default=None)
+                    s = near if near is not None and (near.Point - p).Length < 1e-2 else Part.Vertex(p)
+                else:
+                    s = sh
+                if it.get("matrix"):
+                    s = _mat(s, it["matrix"], True)
+                shapes.append(s)
+            d, pts, _ = shapes[0].distToShape(shapes[1])
+        r = lambda v: [round(v.x, 6), round(v.y, 6), round(v.z, 6)]
+        return {"min": round(d, 6), "a": r(pts[0][0]), "b": r(pts[0][1])} if pts else {"min": round(d, 6)}
+
     def drawing(self, doc, tab_id):
         return drawing_result(doc, tab_id)[1]
 
@@ -2136,6 +2182,9 @@ class Handler(BaseHTTPRequestHandler):
                     res = engine.regenerate(req.get("features", []), req.get("rollback"), req.get("detail") or "fine")
                 res["engine"] = ENGINE_NAME
                 return self.send_json(res)
+            if u.path == "/api/measure":
+                req = self.read_json()
+                return self.send_json(Host().measure_refs(req.get("items", [])))
             if u.path == "/api/edge/max":
                 # largest fillet radius / chamfer distance that builds: {features, index, budget?}
                 req = self.read_json()

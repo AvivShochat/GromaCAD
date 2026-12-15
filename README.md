@@ -62,6 +62,7 @@ These run with plain Python 3 and Node, no FreeCAD needed:
 
 ```sh
 node tests/solver.test.mjs          # sketch constraint solver
+node tests/measure.test.mjs         # Measure panel math
 node tests/units_test.mjs           # units and expressions (UI)
 python tests/units_test.py          # the same cases in the engine
 python tests/updater_test.py        # self-update against a fake release feed
@@ -71,9 +72,9 @@ python tests/custom_features_smoke.py   # Groma Script language (its geometry pa
 
 With `python engine/server.py --mock` running: `tests/math_smoke.py`, `tests/agent_smoke.py`, `tests/sim_smoke.py`,
 and the Playwright UI tests (`tests/ui_smoke.py` first, then `asm_smoke.py`, `features_smoke.py`, `derived_smoke.py`,
-`sketch_tools_smoke.py`, `sketch_trim_smoke.py`, `sketch_visibility_smoke.py`, `sketch_points_smoke.py`; set `CHROME` to your Chrome if it isn't `/usr/bin/google-chrome`).
+`sketch_tools_smoke.py`, `sketch_trim_smoke.py`, `sketch_visibility_smoke.py`, `sketch_points_smoke.py`, `measure_smoke.py`; set `CHROME` to your Chrome if it isn't `/usr/bin/google-chrome`).
 `chamfer_smoke.py`, `transform_smoke.py`, `sheetmetal_engine.py` and `surface_features_engine.py` run with FreeCAD's
-Python against the real kernel.
+Python against the real kernel; `measure_engine.py` checks exact distances against a running FreeCAD engine.
 
 ### Branches
 

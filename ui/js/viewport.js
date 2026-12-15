@@ -62,6 +62,7 @@ class Viewport {
     this.parts = new THREE.Group();
     this.sketches = new THREE.Group();
     this.overlay = new THREE.Group();
+    this.measureGroup = new THREE.Group();   // Measure: the min distance line and picked vertices
     this.asm = new THREE.Group();
     this.origin = new THREE.Group();
     this.datums = new THREE.Group();
@@ -70,7 +71,7 @@ class Viewport {
     this.sim = new THREE.Group();
     this.simGlyphs = new THREE.Group();
     this.sectionCaps = new THREE.Group();
-    this.scene.add(this.datums, this.planes, this.parts, this.sketches, this.asm, this.overlay, this.origin, this.manipGroup, this.sim, this.simGlyphs, this.sectionCaps);
+    this.scene.add(this.datums, this.planes, this.parts, this.sketches, this.asm, this.overlay, this.measureGroup, this.origin, this.manipGroup, this.sim, this.simGlyphs, this.sectionCaps);
     this.buildPlanes();
     this.buildOrigin();
 
@@ -335,7 +336,7 @@ class Viewport {
         side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
       const m = new THREE.Mesh(geo, mat);
       const f = p.faces[fi] || {};
-      m.userData = { kind: 'face', ...ident, faceIndex: fi, c: f.c, n: f.n, planar: f.planar, axis: f.axis, axisPt: f.axisPt,
+      m.userData = { kind: 'face', ...ident, faceIndex: fi, c: f.c, n: f.n, planar: f.planar, axis: f.axis, axisPt: f.axisPt, area: f.area, surf: f.surf, r: f.r, center: f.center, cone: f.angle,
         key: `f|${ident.inst || ident.part}|${fi}`, baseColor: fc.getHex() };
       g.add(m);
     }
@@ -428,7 +429,7 @@ class Viewport {
       clippingPlanes: this.clipList() }));
     const f = B.p.faces[fi] || {};
     const ident = { part: g.userData.part, ...(g.userData.inst ? { inst: g.userData.inst, studio: g.userData.studio } : {}) };
-    m.userData = { kind: 'face', ...ident, faceIndex: fi, c: f.c, n: f.n, planar: f.planar, axis: f.axis, axisPt: f.axisPt,
+    m.userData = { kind: 'face', ...ident, faceIndex: fi, c: f.c, n: f.n, planar: f.planar, axis: f.axis, axisPt: f.axisPt, area: f.area, surf: f.surf, r: f.r, center: f.center, cone: f.angle,
       key, baseColor: hex, proxy: true };
     m.visible = false;
     g.add(m);
@@ -826,7 +827,8 @@ class Viewport {
     for (const g of [this.parts, this.sketches, this.asm]) g.traverse(paint);
     for (const g of [...this.planes.children, ...this.datums.children]) paint(g.children[0]);
     // whole-part selection (from parts list) tints every face
-    const partSel = new Set(app.selection.filter((s) => s.kind === 'part' || s.kind === 'instance').map((s) => s.inst || s.part));
+    // (an instance picked by one of its faces, edges or vertices shows only that piece: it carries .sub)
+    const partSel = new Set(app.selection.filter((s) => (s.kind === 'part' || s.kind === 'instance') && !s.sub).map((s) => s.inst || s.part));
     for (const g of [...this.parts.children, ...this.asm.children]) {
       const B = g.userData?.big;
       if (!B) continue;

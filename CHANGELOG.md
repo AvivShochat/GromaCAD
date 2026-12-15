@@ -1,6 +1,27 @@
 # Changelog
 
 ## v0.27.1 — 2026-12-12 (unreleased)
+- **Measure what you select, in Part Designs and assemblies.** No tool to pick: click faces, edges and vertices and
+  the panel in the bottom-right corner measures them.
+  - Clicks in the 3D view of a Part Design or an assembly now **add to the selection** without Shift. Clicking a
+    selected item again takes it out; clicking empty space or pressing Esc clears the selection.
+  - Click an edge near one of its ends to pick that **vertex** (a dot marks it).
+  - In an assembly a click picks the **face, edge or vertex of an instance** (Move, Delete and the instance menu
+    still act on that instance).
+  - One item: a line's length with its ΔX ΔY ΔZ; an arc's or circle's radius, diameter, arc length / circumference
+    and centre; a round face's radius and diameter; a face's area (and normal when flat); a vertex's X Y Z; a part's
+    volume, surface area and size.
+  - Two items: **min distance** with ΔX ΔY ΔZ (drawn as an orange line), **max distance** with ΔX ΔY ΔZ, the
+    **parallel distance** between parallel faces, lines, or a line and a face, the **axis distance** between holes and
+    pins, the **angle** when they are not parallel, the **center distance** between circles, arcs, spheres and
+    vertices, and the normal distance from a vertex to a face. Hover a distance row to see its line.
+  - Several items: total length, total area or total volume, and the X Y Z span of the picked vertices / centres.
+  - Values come from the display mesh at once; with the FreeCAD engine the min distance is then replaced by the
+    exact one (new `POST /api/measure`; ≈ marks a value still measured on the mesh of a curved face). Click a row to
+    copy its value.
+  - The engine now sends the radius of cylindrical and spherical faces. The unused Measure button left the toolbar.
+  - Tests: tests/measure.test.mjs (math), tests/measure_smoke.py (clicks, mock or FreeCAD), tests/measure_engine.py
+    (exact distances on FreeCAD); all three run in CI.
 - **Sketch points and automatic constraints.**
   - **Point** tool (P, first in the sketch toolbar): click to place a point of its own. On a line's middle it gets a
     midpoint constraint, on a line, circle or arc a point-on-curve constraint, at a crossing of two curves both.

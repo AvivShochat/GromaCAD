@@ -33,6 +33,8 @@ jobs:
           python-version: "3.11"
       - name: Sketch solver
         run: node tests/solver.test.mjs
+      - name: Measure panel math
+        run: node tests/measure.test.mjs
       - name: Units and expressions (JavaScript)
         run: node tests/units_test.mjs
       - name: Units and expressions (Python)
@@ -75,6 +77,8 @@ jobs:
         run: python tests/agent_smoke.py shots
       - name: UI - sketch points and automatic constraints
         run: python tests/sketch_points_smoke.py shots
+      - name: UI - measure the selection (Part Design and assembly)
+        run: python tests/measure_smoke.py shots
       - name: Keep screenshots and the engine log
         if: always()
         uses: actions/upload-artifact@v4
@@ -141,6 +145,7 @@ jobs:
             nohup "$PY" "$RUNNER_TEMP/gs/engine/server.py" > engine.log 2>&1 &
           pid=$!
           for i in $(seq 60); do curl -fsS http://127.0.0.1:8767/api/status >/dev/null && break; sleep 1; done
+          python3 tests/measure_engine.py --port 8767
           python3 tests/stress_engine.py --port 8767 --docs 2 --mix agent,ui,check --workers 8 --seconds 60 --pid $pid | tee stress.txt
           grep -q "engine alive: True" stress.txt
           kill $pid

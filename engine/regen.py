@@ -3101,6 +3101,12 @@ def tessellate_part(shape, level="fine"):
             if srf.TypeId in ("Part::GeomCylinder", "Part::GeomCone"):
                 ap = srf.Center if srf.TypeId == "Part::GeomCylinder" else srf.Apex
                 frec.update(axis=arr(srf.Axis, 6), axisPt=arr(ap))
+                if srf.TypeId == "Part::GeomCylinder":     # the Measure panel shows its radius and diameter
+                    frec.update(surf="cylinder", r=round(srf.Radius, 5))
+                else:
+                    frec.update(surf="cone", angle=round(math.degrees(srf.SemiAngle), 4))
+            elif srf.TypeId == "Part::GeomSphere":
+                frec.update(surf="sphere", center=arr(srf.Center), r=round(srf.Radius, 5))
         except Exception:
             pass
         faces.append(frec)

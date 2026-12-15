@@ -9,6 +9,7 @@ import { bindShortcuts } from './shortcuts.js';
 import { openHelp, closeHelp, helpOpen } from './help.js';
 import { initViewCube } from './viewcube.js';
 import { vp } from './viewport.js';
+import { scheduleMeasure, vertexNear } from './measure.js';
 import { icons } from './icons.js';
 import { api, clone, contextMenu, el, ico, modal, prompt, toast, uid } from './util.js';
 import { loadSlicers, startInsert, startTransform } from './actions.js';
@@ -115,51 +116,7 @@ function updateSelCount() {
   const sc = document.getElementById('selCount');
   sc.hidden = !n;
   sc.textContent = n === 1 ? app.selection[0].label : `${n} items selected`;
-  updateMeasure();
-}
-
-// Show measurements of the current selection in the bottom-right corner
-function updateMeasure() {
-  const box = document.getElementById('measure');
-  const rows = [];
-  const geo = app.selection.map((s) => ({ s, o: s.key ? vp.objByKey(s.key) : null }));
-  const polyLen = (o) => {
-    const p = o.geometry.attributes.position; let L = 0;
-    for (let i = 1; i < p.count; i++) L += Math.hypot(p.getX(i) - p.getX(i - 1), p.getY(i) - p.getY(i - 1), p.getZ(i) - p.getZ(i - 1));
-    return L;
-  };
-  const meshArea = (o) => {
-    const p = o.geometry.attributes.position, idx = o.geometry.index; let A = 0;
-    const v = (i) => [p.getX(i), p.getY(i), p.getZ(i)];
-    for (let t = 0; t < idx.count; t += 3) {
-      const a = v(idx.getX(t)), b = v(idx.getX(t + 1)), c = v(idx.getX(t + 2));
-      const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], w = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-      A += Math.hypot(u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]) / 2;
-    }
-    return A;
-  };
-  const f = (x, u = 'mm') => `${(+x).toFixed(3)} ${u}`;
-  for (const { s, o } of geo) {
-    if (s.kind === 'edge' && o) rows.push(['Length', f(o.userData.len ?? polyLen(o))]);
-    if (s.kind === 'edge' && o?.userData.curve === 'circle') rows.push(['Diameter', f(2 * o.userData.r)]);
-    if (s.kind === 'face' && o) rows.push(['Area', f(meshArea(o), 'mm²')]);
-    if (s.kind === 'part') {
-      const p = displayResult(activeTab().id)?.parts?.find((x) => x.id === s.part);
-      if (p?.volume) rows.push(['Volume', f(p.volume, 'mm³')]);
-    }
-  }
-  if (geo.length === 2 && geo.every((g) => g.o && (g.s.kind === 'edge' || g.s.kind === 'face'))) {
-    // minimum distance between the two selections, sampled over their tessellation
-    const pts = (o) => { const p = o.geometry.attributes.position; const out = []; const M = o.matrixWorld;
-      for (let i = 0; i < p.count; i++) out.push(new o.position.constructor(p.getX(i), p.getY(i), p.getZ(i)).applyMatrix4(M)); return out; };
-    const A = pts(geo[0].o), B = pts(geo[1].o);
-    let best = Infinity;
-    for (const a of A) for (const b of B) best = Math.min(best, a.distanceTo(b));
-    rows.push(['Distance ≈', f(best)]);
-  }
-  if (rows.length > 4) rows.length = 4;
-  box.hidden = !rows.length || !!sketch.active;
-  box.innerHTML = rows.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('');
+  scheduleMeasure();
 }
 
 // ------------------------------------------------------------ tabs
@@ -415,12 +372,24 @@ function onPick(e, hit) {
   const t = activeTab();
   let item = null;
   if (hit) {
+    // an edge clicked near one of its ends picks that end (a vertex, for measuring)
+    const vx = (t.type === 'partStudio' || t.type === 'assembly') && vertexNear(hit, e.clientX, e.clientY);
+    const owner = hit.data.inst || hit.data.part;
+    const vkey = vx && `v|${owner}|${vx.local.map((v) => v.toFixed(4)).join(',')}`;
     if (t.type === 'simulation') item = tabById(t.studio) ? refFromHit(hit, tabById(t.studio)) : null;
     else if (t.type === 'generative') item = genPickRef(hit, t);
-    else if (t.type === 'assembly') { const id = nodeOf(hit.data.inst); item = { kind: 'instance', inst: id, key: 'I|' + id, label: t.instances.find((i) => i.id === id)?.name }; }
+    else if (t.type === 'assembly') {
+      // a click picks the face, edge or vertex of an instance; things that act on instances still see kind 'instance'
+      const id = nodeOf(hit.data.inst), name = t.instances.find((i) => i.id === id)?.name;
+      const sk = vx ? 'vertex' : hit.data.kind === 'edge' ? 'edge' : hit.data.kind === 'face' ? 'face' : null;
+      item = { kind: 'instance', inst: id, key: sk ? (vx ? vkey : hit.data.key) : 'I|' + id, label: sk ? `${sk[0].toUpperCase() + sk.slice(1)} of ${name}` : name,
+        ...(sk ? { sub: { kind: sk } } : {}), ...(vx ? { edgeKey: hit.data.key, local: vx.local } : {}) };
+    } else if (vx) item = { kind: 'vertex', part: hit.data.part, key: vkey, edgeKey: hit.data.key, local: vx.local, label: `Vertex of ${partName(t, hit.data.part)}` };
     else item = refFromHit(hit, t);
   }
-  const multi = e.shiftKey || e.ctrlKey;
+  // in a Part Design or an assembly every click adds to the selection (a second click on it takes it out,
+  // a click on empty space clears it); elsewhere Shift or Ctrl does
+  const multi = e.shiftKey || e.ctrlKey || ((t.type === 'partStudio' || t.type === 'assembly') && !!item);
   if (!item) { if (!multi) app.selection = []; }
   else if (multi) {
     const i = app.selection.findIndex((s) => s.key === item.key);
@@ -1138,7 +1107,7 @@ async function boot() {
   });
   app.on('results', (id) => {
     const t = activeTab();
-    if (id === t.id || t.type === 'assembly' || t.type === 'library' || ((t.type === 'simulation' || t.type === 'generative') && t.studio === id)) { refreshViewport(); renderPanel(); }
+    if (id === t.id || t.type === 'assembly' || t.type === 'library' || ((t.type === 'simulation' || t.type === 'generative') && t.studio === id)) { refreshViewport(); renderPanel(); scheduleMeasure(); }
   });
   app.on('libchange', () => { renderPanel(); refreshViewport(); refreshToolbar(); });
   app.on('simjob', () => { if (activeTab().type === 'simulation' || activeTab().type === 'generative') { renderPanel(); refreshViewport(); refreshToolbar(); } });
