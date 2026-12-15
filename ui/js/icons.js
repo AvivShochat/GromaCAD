@@ -75,6 +75,8 @@ export const icons = {
   circle: wrap(`<circle cx="12" cy="12" r="8" stroke="${A}" stroke-width="1.8"/><circle cx="12" cy="12" r="1.4" fill="#fff"/>`),
   arc: wrap(`<path d="M4 17a9 9 0 0 1 16 0" stroke="${A}" stroke-width="1.8"/><circle cx="4" cy="17" r="1.6" fill="#fff"/><circle cx="20" cy="17" r="1.6" fill="#fff"/><circle cx="12" cy="8" r="1.4" fill="#fff"/>`),
   dimension: wrap(`<path d="M4 6v12M20 6v12"/><path d="M4 12h16M7 9.5L4 12l3 2.5M17 9.5l3 2.5-3 2.5" stroke="${A}"/>`),
+  showConstraints: wrap(`<path d="M3 19L19 5"/><rect x="13" y="13" width="8" height="8" rx="1.5" fill="${F}" stroke="${A}"/><path d="M15.5 15v4M18.5 15v4M15.5 17h3" stroke="${A}"/>`),
+  showDimensions: wrap(`<path d="M4 8v10M20 8v10"/><path d="M4 15h16M7 12.5L4 15l3 2.5M17 12.5l3 2.5-3 2.5" stroke="${A}"/><path d="M9 4h6v5H9z" fill="${F}" stroke="${A}"/>`),
   construction: wrap(`<path d="M5 19L19 5" stroke="${A}" stroke-width="1.8" stroke-dasharray="3 2.5"/>`),
   skExtend: wrap(`<path d="M4 18L14 8" /><path d="M14 8l5-5" stroke="${A}" stroke-dasharray="2 2"/><path d="M20 3v8" stroke-width="1.8"/>`),
   skSplit: wrap(`<path d="M3 17L10 10" /><path d="M14 6l7-3" /><circle cx="12" cy="8" r="2" fill="${A}" stroke="none"/>`),

@@ -2,6 +2,7 @@
 // Geometry lives in feature.sketch = {points, curves, cons} and is solved by solver.js.
 import * as THREE from 'three';
 import { app } from './state.js';
+import { icons } from './icons.js';
 import { el, fmt, parseLength, prompt, toast, uid } from './util.js';
 import { dimKind, parseField, refreshDimValues } from './mathx.js';
 import { entityPolyline, vp } from './viewport.js';
@@ -87,13 +88,33 @@ const PICK_TOOLS = ['use', 'mirror', 'trim', 'extend', 'split'];
 const CONS_TOOLS = ['coincident', 'horizontal', 'vertical', 'parallel', 'perpendicular', 'equal', 'midpoint', 'concentric', 'tangent', 'fix', 'symmetric', 'normal', 'pierce'];
 const ACTIONS = ['offset', 'linearPattern', 'circularPattern'];
 
+// Show / hide constraint glyphs and dimensions. A view preference, not part of the sketch:
+// it lasts across sketches and sessions (localStorage) and never changes the model.
+const VIS_KEY = 'groma.sketch.visibility';
+const skVis = (() => {
+  try { const v = JSON.parse(localStorage.getItem(VIS_KEY) || '{}'); return { constraints: v.constraints !== false, dimensions: v.dimensions !== false }; }
+  catch { return { constraints: true, dimensions: true }; }
+})();
+function setSkVis(which, on) {
+  skVis[which] = on;
+  try { localStorage.setItem(VIS_KEY, JSON.stringify(skVis)); } catch {}
+  const s = S();
+  if (s && !on) {
+    // hidden items can't stay selected: they could be deleted without being seen
+    const pre = which === 'constraints' ? (k) => !isDim(k) : isDim;
+    for (const key of [...s.selected]) if (key.startsWith('cn:') && SK().cons.some((k) => 'cn:' + k.id === key && pre(k))) s.selected.delete(key);
+  }
+  app.emit('sketch:tool');
+  draw();
+}
+
 export function enterSketch(d) {
   const frame = frameFromRef(d.f.plane);
   if (!frame) return;
   migrateSketch(d.f);
   const prev = sketch.active && sketch.active.d === d ? sketch.active : null;
   sketch.active = { d, frame, tool: prev?.tool || null, pts: [], cursor: null, selected: new Set(), hover: null,
-    drag: null, undo: prev?.undo || [], redo: prev?.redo || [], showConstraints: true, analysis: null };
+    drag: null, undo: prev?.undo || [], redo: prev?.redo || [], analysis: null };
   d.f.editing = true;
   d.paintFields?.();
   vp.handlers = handlers;
@@ -119,7 +140,7 @@ export function exitSketch() {
 export function sketchState() {
   const s = S();
   if (!s) return null;
-  return { tool: s.tool, construction: !!s.construction, canUndo: s.undo.length > 0, canRedo: s.redo.length > 0,
+  return { tool: s.tool, construction: !!s.construction, constraintsHidden: !skVis.constraints, dimensionsHidden: !skVis.dimensions, canUndo: s.undo.length > 0, canRedo: s.redo.length > 0,
     dof: s.analysis?.dof ?? null };
 }
 
@@ -165,7 +186,8 @@ export function sketchTool(name) {
   if (name === 'delete') { deleteSelected(); return; }
   if (ACTIONS.includes(name)) { runAction(name); return; }
   if (s.tool === 'spline' && s.pts.length >= 2) finishSpline();
-  if (name === 'toggleConstraints') { s.showConstraints = !s.showConstraints; draw(); return; }
+  if (name === 'toggleConstraints') { setSkVis('constraints', !skVis.constraints); return; }
+  if (name === 'toggleDimensions') { setSkVis('dimensions', !skVis.dimensions); return; }
   if (CONS_TOOLS.includes(name)) {
     // selection-first: apply immediately if the selection fits
     if (s.selected.size && applyConstraint(name, selectionItems())) { s.selected.clear(); s.tool = null; changed(); return; }
@@ -1018,6 +1040,7 @@ function createDim(k, pos, ev) {
   k.id = uid('k');
   k.value = measure(k);
   k.pos = pos;
+  if (!skVis.dimensions) setSkVis('dimensions', true); // a new dimension must be seen
   snapshot();
   sk.cons.push(k);
   const r = solve(sk);
@@ -1177,7 +1200,8 @@ function drawNow() {
     if (sn.point || sn.midOf || sn.onCurve || sn.intersection) addPts([W(sn.p)], SK_COLORS.snap, 9);
     if (sn.hv || sn.midOf || sn.intersection) {
       const sp = vp.project(W(sn.p));
-      const tag = el('div', { class: 'cons-glyph infer' }, sn.hv === 'horizontal' ? 'H' : sn.hv === 'vertical' ? 'V' : sn.intersection ? '✕' : 'M');
+      const ic = sn.hv === 'horizontal' ? 'cHorizontal' : sn.hv === 'vertical' ? 'cVertical' : sn.intersection ? 'cCoincident' : 'cMidpoint';
+      const tag = el('div', { class: 'cons-glyph infer', html: icons[ic] });
       tag.style.left = sp.x + 14 + 'px'; tag.style.top = sp.y - 14 + 'px';
       document.getElementById('labels').append(tag); labelEls.push(tag);
     }
@@ -1189,7 +1213,7 @@ function drawNow() {
       if (!ref) continue;
       addLine([P(ref), al.p], SK_COLORS.snap, true);
       const sp = vp.project(W(al.p));
-      const tag = el('div', { class: 'cons-glyph infer' }, t);
+      const tag = el('div', { class: 'cons-glyph infer', html: icons[t === 'H' ? 'cHorizontal' : 'cVertical'] });
       tag.style.left = sp.x + (t === 'H' ? 14 : -28) + 'px'; tag.style.top = sp.y + 6 + 'px';
       document.getElementById('labels').append(tag); labelEls.push(tag);
     }
@@ -1199,7 +1223,7 @@ function drawNow() {
     const sn = s.drag.snap;
     addPts([W(sn.p)], SK_COLORS.snap, 11);
     const sp = vp.project(W(sn.p));
-    const tag = el('div', { class: 'cons-glyph infer' }, sn.midOf ? 'M' : '⦿');
+    const tag = el('div', { class: 'cons-glyph infer', html: icons[sn.midOf ? 'cMidpoint' : 'cCoincident'] });
     tag.style.left = sp.x + 14 + 'px'; tag.style.top = sp.y - 14 + 'px';
     document.getElementById('labels').append(tag); labelEls.push(tag);
   }
@@ -1218,8 +1242,8 @@ function drawNow() {
     addLine([[a[0], a[1]], [b[0], a[1]], [b[0], b[1]], [a[0], b[1]], [a[0], a[1]]], SK_COLORS.preview, true);
   }
   vp.overlay.add(g);
-  drawDimensions(g);
-  if (s.showConstraints) drawConstraintGlyphs();
+  drawDimensions(g, !skVis.dimensions);
+  drawConstraintGlyphs();
   vp.requestRender();
 }
 
@@ -1243,7 +1267,7 @@ function liveLabel(cur) {
 }
 
 // Dimension graphics: extension lines, dimension line, label at k.pos
-function drawDimensions(g) {
+function drawDimensions(g, previewOnly) {
   const s = S();
   const sk = SK();
   const host = document.getElementById('labels');
@@ -1253,7 +1277,8 @@ function drawDimensions(g) {
     l.renderOrder = 9;
     g.add(l);
   };
-  for (const k of s.dimPreview ? [...sk.cons, s.dimPreview] : sk.cons) {
+  const list = previewOnly ? [] : sk.cons;
+  for (const k of s.dimPreview ? [...list, s.dimPreview] : list) {
     if (!isDim(k)) continue;
     let pos = k.pos;
     try {
@@ -1344,21 +1369,53 @@ function dragLabel(k, ev) {
   addEventListener('pointermove', mv); addEventListener('pointerup', up);
 }
 
-const GLYPH = { horizontal: 'H', vertical: 'V', parallel: '∥', perpendicular: '⊥', equal: '=', midpoint: 'M',
-  concentric: '◎', tangent: 'T', coincident: '⦿', onLine: '⦿', onCircle: '⦿', fixMarker: '⚓', symmetric: '⇔', normal: 'N', pierce: 'P' };
+// constraint type -> [icon in icons.js, name shown on hover]
+const GLYPH = {
+  horizontal: ['cHorizontal', 'Horizontal'], vertical: ['cVertical', 'Vertical'], parallel: ['cParallel', 'Parallel'],
+  perpendicular: ['cPerpendicular', 'Perpendicular'], equal: ['cEqual', 'Equal'], midpoint: ['cMidpoint', 'Midpoint'],
+  concentric: ['cConcentric', 'Concentric'], tangent: ['cTangent', 'Tangent'], coincident: ['cCoincident', 'Coincident'],
+  onLine: ['cCoincident', 'Coincident (on line)'], onCircle: ['cCoincident', 'Coincident (on curve)'], fixMarker: ['cFix', 'Fix'],
+  symmetric: ['cSymmetric', 'Symmetric'], normal: ['cNormal', 'Normal'], pierce: ['cPierce', 'Pierce'] };
 
+// the point and curve ids a constraint refers to
+const NOT_REFS = new Set(['id', 'type', 'value', 'pos', 'quiet', 'expr', 'formula']);
+// (also used on curves: their string fields are their point ids)
+function consRefs(k) {
+  const out = new Set();
+  for (const [f, v] of Object.entries(k)) {
+    if (NOT_REFS.has(f)) continue;
+    if (typeof v === 'string') out.add(v);
+    else if (Array.isArray(v)) for (const x of v) if (typeof x === 'string') out.add(x);
+  }
+  return out;
+}
+
+// All glyphs when constraints are shown; when hidden, only those of the point or curve under the mouse.
+// Either way the hovered item's glyphs are highlighted.
 function drawConstraintGlyphs() {
   const s = S();
   const sk = SK();
   const host = document.getElementById('labels');
+  const hovId = s.hover && /^(pt|cv):/.test(s.hover) ? s.hover.slice(3) : null;
+  if (!skVis.constraints && !hovId) return;
+  // a hovered point brings the curves through it; a hovered curve brings its points
+  const hovSet = new Set(hovId ? [hovId] : []);
+  if (hovId) {
+    for (const c of sk.curves) {
+      const pts = consRefs(c);
+      if (c.id === hovId) for (const x of pts) hovSet.add(x);
+      else if (pts.has(hovId)) hovSet.add(c.id);
+    }
+  }
   const perAnchor = {};
-  const place = (k, anchor) => {
+  const place = (k, anchor, hl) => {
     const sp = vp.project(vp.sk2w(s.frame, anchor));
     const key = Math.round(sp.x / 8) + ':' + Math.round(sp.y / 8);
     const n = (perAnchor[key] = (perAnchor[key] || 0) + 1) - 1;
     const sel = s.selected.has('cn:' + k.id);
-    const gl = el('div', { class: 'cons-glyph' + (sel ? ' sel' : ''), title: k.type }, GLYPH[k.type] || '?');
-    gl.style.left = sp.x + 8 + n * 17 + 'px';
+    const [icon, name] = GLYPH[k.type];
+    const gl = el('div', { class: 'cons-glyph' + (sel ? ' sel' : '') + (hl ? ' hl' : ''), title: name, 'data-cons': k.type, html: icons[icon] });
+    gl.style.left = sp.x + 8 + n * 21 + 'px';
     gl.style.top = sp.y + 8 + 'px';
     gl.addEventListener('mousedown', (e) => {
       e.stopPropagation(); e.preventDefault();
@@ -1372,6 +1429,8 @@ function drawConstraintGlyphs() {
   const roundAnchor = (id) => { const c = curveById(sk, id); return c ? P(c.c) : null; };
   for (const k of sk.cons) {
     if (isDim(k) || !GLYPH[k.type] || k.quiet) continue;
+    const hl = hovSet.size > 0 && [...consRefs(k)].some((x) => hovSet.has(x));
+    if (!skVis.constraints && !hl) continue;
     let a = null, b = null;
     if (k.type === 'midpoint' && k.pt) a = P(k.pt);
     else if (k.l) a = lineMid(k.l);
@@ -1380,8 +1439,8 @@ function drawConstraintGlyphs() {
     else if (k.pt) a = P(k.pt);
     else if (k.p) a = P(k.p);
     else if (k.pts) a = P(k.pts[0]);
-    if (a) place(k, a);
-    if (b && k.type !== 'concentric') place(k, b);
+    if (a) place(k, a, hl);
+    if (b && k.type !== 'concentric') place(k, b, hl);
   }
 }
 

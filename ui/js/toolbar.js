@@ -84,6 +84,9 @@ export const TOOLSETS = {
     ['sk.symmetric', 'cSymmetric', 'Symmetric (two points or lines, then the line)'],
     ['sk.pierce', 'cPierce', 'Pierce (a point, then a part edge)'],
     ['sk.fix', 'cFix', 'Fix'],
+    '|',
+    ['sk.toggleConstraints', 'showConstraints', 'Show / hide constraints', 'Shift+K'],
+    ['sk.toggleDimensions', 'showDimensions', 'Show / hide dimensions', 'Shift+D'],
   ],
   assembly: [
     ['asm.insert', 'insert', 'Insert', 'I'],

@@ -34,6 +34,8 @@ function refreshToolbar() {
   const ss = sketchState();
   if (ss?.tool) active.add('sk.' + ss.tool);
   if (ss?.construction) active.add('sk.construction');
+  if (ss && !ss.constraintsHidden) active.add('sk.toggleConstraints');
+  if (ss && !ss.dimensionsHidden) active.add('sk.toggleDimensions');
   const d = activeDialog();
   if (d && !sketch.active) active.add('tool.' + d.f.type);
   renderToolbar(mode(), { active, run: (id) => run(id),
