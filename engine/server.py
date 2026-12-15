@@ -245,17 +245,6 @@ class Host:
         with _user_errors():
             return import_results(name, path, force)
 
-
-class _user_errors:
-    """Problems with a file the user chose go back to the agent as plain messages."""
-    def __enter__(self):
-        return self
-
-    def __exit__(self, et, e, tb):
-        if et is not None and issubclass(et, (ValueError, OSError)) or et is projectfile.ProjectError:
-            raise agent.AgentError(str(e))
-        return False
-
     def regen(self, features, rollback):
         with ENGINE_LOCK:
             return engine.regenerate(to_engine(features), rollback)
@@ -479,6 +468,17 @@ class _user_errors:
         finally:
             with SHOT_LOCK:
                 SHOTS.pop(sid, None)
+
+
+class _user_errors:
+    """Problems with a file the user chose go back to the agent as plain messages."""
+    def __enter__(self):
+        return self
+
+    def __exit__(self, et, e, tb):
+        if et is not None and issubclass(et, (ValueError, OSError)) or et is projectfile.ProjectError:
+            raise agent.AgentError(str(e))
+        return False
 
 
 HOST = Host()
