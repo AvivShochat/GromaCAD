@@ -103,5 +103,6 @@ Operating-system differences live in engine/hostos.py, self-update in engine/upd
 
 scripts/packaging/: build_runtime.py and build_runtime_posix.py trim FreeCAD down to the files the engine loads
 (runtime-files*.txt); make_package.py builds the app zip, the runtime and the full package per platform;
-install.ps1 and install.sh install it; publish.ps1 makes a GitHub release. Installed copies update themselves
-from the newest release (engine/updater.py).
+install.ps1 and install.sh install it; publish.ps1 makes a GitHub release. Installed copies offer updates
+from the newest release (engine/updater.py) and install one only when the user accepts it in the window; develop
+builds (tags ending -dev.<n>, from the develop branch) are never offered.

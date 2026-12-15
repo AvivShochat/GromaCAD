@@ -52,10 +52,16 @@ else
   trap 'rm -rf "$tmp"' EXIT
   auth=
   [ -s "$TOKFILE" ] && auth="Authorization: Bearer $(cat "$TOKFILE")"
-  get_release() { curl -fsSL -H "Accept: application/vnd.github+json" ${auth:+-H "$auth"} "$API/repos/$REPO/releases?per_page=1" -o "$tmp/release.json"; }   # newest, pre-releases (experimental) included
+  # newest first, pre-releases (experimental) included; drafts and develop builds (tag ...-dev.<n>) are skipped:
+  # those are downloaded from the release page
+  get_release() { curl -fsSL -H "Accept: application/vnd.github+json" ${auth:+-H "$auth"} "$API/repos/$REPO/releases?per_page=20" -o "$tmp/release.json"; }
   get_release || die "can't read the newest release of $REPO (no release yet, or no internet connection)"
-  # the asset API url that comes just before the whole-package name for this platform
+  # the asset API url that comes just before the whole-package name for this platform, in the first release
+  # that is not skipped (tag_name and draft come before a release's assets)
   url=$(tr ',{}' '\n\n\n' < "$tmp/release.json" | awk -v plat="-$PLAT.tar.gz\"" '
+        /"tag_name": *"/ { skip = ($0 ~ /-dev(\.?[0-9]+)?"/) }
+        /"draft": *true/ { skip = 1 }
+        skip { next }
         /"url": *"[^"]*\/releases\/assets\// { u = $0; sub(/.*"url": *"/, "", u); sub(/".*/, "", u) }
         /"name": *"GromaCAD-/ && index($0, plat) { print u; exit }')
   [ -n "$url" ] || die "the newest release has no GromaCAD package for $PLAT yet"

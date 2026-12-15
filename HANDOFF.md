@@ -16,8 +16,9 @@ PATH stripped to System32), make_package.py (app zip from git-tracked + untracke
 working copy; runtime zip; full "-windows" zip with install.ps1 + "Install GromaCAD.cmd"), publish.ps1
 (%APPDATA%\GromaCAD\publish.json = {"repo"} for GitHub releases or {"folder"}; skips when the content hash is
 unchanged; -Install adds an hourly scheduled task; runtime zip uploaded only when it changes).
-scripts/update.ps1 runs from Groma.vbs before the engine starts when update.json exists; never in a checkout
-with .git. Groma.vbs prefers <root>\freecad. Test engines: pick a port nobody uses (8766 is often taken by other
+scripts/update.ps1 runs from Groma.vbs before the engine starts when update.json exists, but then only swaps in a
+runtime staged by an accepted update (it downloads only with -Apply/-Force, as install.ps1 uses it); never in a
+checkout with .git. Groma.vbs prefers <root>\freecad. Test engines: pick a port nobody uses (8766 is often taken by other
 threads' dev engines; two servers can bind it on Windows and requests go to either).
 
 ### Collision check through motion (2026-11-28, committed)
@@ -217,7 +218,8 @@ logs) are listed with what they do in docs/ARCHITECTURE.md.
 Versions are git tags with notes in CHANGELOG.md. Since v0.27 releases are GitHub pre-releases on
 AvivShochat/GromaCAD, built with scripts/packaging/make_package.py (publish.ps1 builds and uploads one on
 Windows; Mac packages are built on GitHub's macOS runners); each carries the app zip, the trimmed FreeCAD runtime per platform, full packages and the
-installers. Installed copies update themselves from the newest release (engine/updater.py). Before v0.27,
+installers. Installed copies offer the newest newer release in the window and install it only when the user accepts
+(engine/updater.py); develop builds (tags ending -dev.<n>) are never offered or picked by the one-line installers. Before v0.27,
 zips were posted on a "Download Strata" claude.ai page.
 
 ## Conventions

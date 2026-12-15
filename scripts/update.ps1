@@ -1,11 +1,13 @@
-# GromaCAD updater. Groma.vbs runs this (hidden) before it starts the engine, so every launch picks up the
-# newest release. It only touches program files: documents, exports, sim-results and settings stay as they are.
+# GromaCAD updater for Windows. Groma.vbs runs this (hidden) before it starts the engine: then it only finishes an
+# update the user accepted in the window (swaps in a staged FreeCAD runtime) and never downloads one by itself.
+# -Apply (or -Force, which install.ps1 uses) installs the newest release; develop builds (tags ending -dev.<n>)
+# are never taken. It only touches program files: documents, exports, sim-results and settings stay as they are.
 #   update.json (package root)   {"repo": "owner/name"}  GitHub releases, or {"folder": "D:\GromaCAD releases"}
 #                                a folder holding release.json + the zips that make_package.py writes
 #   version.json (package root)  {"build": "...", "runtime": "..."}  what is installed now
 #   %APPDATA%\GromaCAD\update-token.txt  optional read-only GitHub token (needed for a private repo)
 # A development checkout (has .git) is never updated. Any failure leaves the installed version running.
-param([string]$Root = (Split-Path -Parent $PSScriptRoot), [switch]$Force, [int]$TimeoutSec = 8)
+param([string]$Root = (Split-Path -Parent $PSScriptRoot), [switch]$Force, [switch]$Apply, [int]$TimeoutSec = 8)
 $ErrorActionPreference = 'Stop'
 $log = Join-Path $Root 'update.log'
 function Log($m) { try { Add-Content -Path $log -Value ("{0:u} {1}" -f (Get-Date), $m) -Encoding UTF8 } catch {} }
@@ -25,6 +27,8 @@ if (Test-Path (Join-Path $staged '.complete')) {
     Log 'FreeCAD runtime replaced'
   } catch { Log "runtime swap failed: $($_.Exception.Message)" }
 }
+# Never update without asking: a plain launch stops here
+if (-not $Apply -and -not $Force) { exit 0 }
 $cfgFile = Join-Path $Root 'update.json'
 if (-not (Test-Path $cfgFile)) { exit 0 }
 # the switch is UPDATES_ENABLED in engine\updater.py: off means no network at all
@@ -47,7 +51,7 @@ try {
     # PRERELEASES in engine\updater.py: take the newest release, pre-releases (experimental) included
     if (Select-String -Path (Join-Path $Root 'engine\updater.py') -Pattern '^PRERELEASES = True' -Quiet) {
       $rel = @(Invoke-RestMethod -Uri "https://api.github.com/repos/$($cfg.repo)/releases?per_page=20" -Headers $headers -TimeoutSec $TimeoutSec) |
-        Where-Object { -not $_.draft } | Select-Object -First 1
+        Where-Object { -not $_.draft -and $_.tag_name -notmatch '-dev(\.?\d+)?$' } | Select-Object -First 1
       if (-not $rel) { exit 0 }
     } else {
       $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/$($cfg.repo)/releases/latest" -Headers $headers -TimeoutSec $TimeoutSec
