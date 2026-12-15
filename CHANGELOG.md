@@ -1,6 +1,9 @@
 # Changelog
 
 ## v0.27.1 — 2026-12-12 (unreleased)
+- **Windows: the first start opens GromaCAD, not the browser's welcome screen.** GromaCAD's window uses its own
+  Chrome / Edge profile, and a new profile could show the browser's first-run screen instead of the app; Groma.vbs
+  now skips it (`--no-first-run --no-default-browser-check`, as the Linux and macOS launcher already does).
 - **Show or hide sketch constraints and dimensions.** Two new buttons at the end of the sketch toolbar,
   Show / hide constraints (Shift+K) and Show / hide dimensions (Shift+D). The choice is remembered across sketches
   and sessions and only changes what is drawn, never the sketch. Adding a dimension shows dimensions again, and
