@@ -1,6 +1,17 @@
 # Changelog
 
 ## v0.27.1 — 2026-12-12 (unreleased)
+- **Sketch points and automatic constraints.**
+  - **Point** tool (P, first in the sketch toolbar): click to place a point of its own. On a line's middle it gets a
+    midpoint constraint, on a line, circle or arc a point-on-curve constraint, at a crossing of two curves both.
+    Points can be selected, dragged, constrained, dimensioned and deleted like any other.
+  - Dragging a point onto another point, a line's middle or a curve snaps it there and adds the constraint when you
+    let go (coincident, midpoint, point on curve). Hold **Shift** while dragging to place it freely.
+  - Automatic horizontal / vertical: move the mouse over a point, then straight across or straight up / down from
+    it, and the point you place (any drawing tool) or the point you drag gets a horizontal or vertical constraint to
+    it (dashed guide and H / V shown). Away from the line-up nothing is added. The last two points passed over count.
+  - Points of their own are shown while editing the sketch; they are not sent to the engine.
+  - Test: tests/sketch_points_smoke.py (also in CI).
 - **Error reports.** When something goes wrong (an error in the window, an engine error, or an engine that crashed
   the last time it ran) a "Something went wrong" dialog shows the logs and offers **Report on GitHub**: it copies the
   logs and opens a new, pre-filled issue on the GromaCAD GitHub page in your browser (logs too long for the link are

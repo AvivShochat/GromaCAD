@@ -109,6 +109,7 @@ export const icons = {
   ellipse: wrap(`<ellipse cx="12" cy="12" rx="9" ry="5.5" stroke="${A}" stroke-width="1.8"/><circle cx="12" cy="12" r="1.3" fill="#fff"/>`),
   slot: wrap(`<path d="M8 7h8a5 5 0 0 1 0 10H8A5 5 0 0 1 8 7z" stroke="${A}" stroke-width="1.8"/><path d="M8 12h8" stroke-dasharray="2 2"/>`),
   polygon: wrap(`<path d="M12 3l7.8 4.5v9L12 21l-7.8-4.5v-9z" stroke="${A}" stroke-width="1.8"/><circle cx="12" cy="12" r="1.3" fill="#fff"/>`),
+  skPoint: wrap(`<path d="M12 4v5M12 15v5M4 12h5M15 12h5"/><circle cx="12" cy="12" r="2.6" fill="${A}" stroke="${A}"/>`),
   spline: wrap(`<path d="M3 17c3-9 6-9 9-4s6 5 9-4" stroke="${A}" stroke-width="1.8"/><circle cx="3" cy="17" r="1.5" fill="#fff"/><circle cx="12" cy="13" r="1.5" fill="#fff"/><circle cx="21" cy="9" r="1.5" fill="#fff"/>`),
   tangentArc: wrap(`<path d="M3 18h8" /><path d="M11 18a7 7 0 0 0 7-7" stroke="${A}" stroke-width="1.8"/><circle cx="11" cy="18" r="1.5" fill="#fff"/>`),
   centerArc: wrap(`<path d="M18 12a6 6 0 1 1-6-6" stroke="${A}" stroke-width="1.8"/><circle cx="12" cy="12" r="1.4" fill="#fff"/><path d="M12 12l6 0" stroke-dasharray="2 2"/>`),

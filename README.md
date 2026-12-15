@@ -71,7 +71,7 @@ python tests/custom_features_smoke.py   # Groma Script language (its geometry pa
 
 With `python engine/server.py --mock` running: `tests/math_smoke.py`, `tests/agent_smoke.py`, `tests/sim_smoke.py`,
 and the Playwright UI tests (`tests/ui_smoke.py` first, then `asm_smoke.py`, `features_smoke.py`, `derived_smoke.py`,
-`sketch_tools_smoke.py`, `sketch_trim_smoke.py`; set `CHROME` to your Chrome if it isn't `/usr/bin/google-chrome`).
+`sketch_tools_smoke.py`, `sketch_trim_smoke.py`, `sketch_points_smoke.py`; set `CHROME` to your Chrome if it isn't `/usr/bin/google-chrome`).
 `chamfer_smoke.py`, `transform_smoke.py`, `sheetmetal_engine.py` and `surface_features_engine.py` run with FreeCAD's
 Python against the real kernel.
 
