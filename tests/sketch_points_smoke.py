@@ -45,8 +45,13 @@ with sync_playwright() as p:
         pg.wait_for_timeout(200)
 
     st = lambda: pg.evaluate(STATS)
+    # works on a fresh document and after other tests (which may leave another tab open)
+    tab = pg.locator(".tab", has_text="Part Design")
+    if tab.count(): tab.first.click(); pg.wait_for_timeout(500)
     pg.mouse.move(cx, cy); pg.keyboard.press("Shift+S"); pg.wait_for_timeout(300)
-    pg.locator(".row.folder").click(); pg.locator(".row.indent", has_text="Top").click(); pg.wait_for_timeout(700)
+    top = pg.locator(".row.indent", has_text="Top")
+    if not top.first.is_visible(): pg.locator(".row.folder").first.click(); pg.wait_for_timeout(200)
+    top.first.click(); pg.wait_for_timeout(700)
     pg.evaluate("() => { window.__skf = window.groma.sketch.active.d.f; }")
 
     run("sk.line"); clicks((-300, 100), (-100, 100)); pg.keyboard.press("Escape"); pg.wait_for_timeout(100)
