@@ -22,18 +22,17 @@ import { exitSection, sectionDialog, sectionFromSpec, sectionOf, startSection, s
 import { adoptSimJobs, setSimView, loadSimCatalog, newSimTab, refreshSimViewport, simAction, simHover } from './simulation.js';
 import { activeMateDialog, assemblyHandlers, bakePlacements, connectorFromHit, drawConnectors, flatInstances, nodeOf, solveAssembly, startMate, startRelation, studioPoseMats } from './assembly.js';
 import { activeJointDialog, animating, startAnimate, startJoint } from './motion.js';
-import { activeDrawingTool, drawingAction, newDrawingTab, refreshDrawing, runDrawingAction, setDrawingHooks, showDrawing, addBaseView } from './drawing.js';
-import { CORE_TAB_TYPES, MENU_ITEMS, TAB_KINDS, loadPlugins } from './plugins.js';
+import { CORE_TAB_TYPES, MENU_ITEMS, TAB_KINDS, loadPlugins, setCoreHooks } from './plugins.js';
 import { adoptGenJob, genAction, genContextMenu, genHover, genPickRef, newGenTab, refreshGenViewport } from './generative.js';
 
 // ------------------------------------------------------------ mode helpers
 const mode = () => (TAB_KINDS[activeTab().type] ? TAB_KINDS[activeTab().type].toolset || activeTab().type
   : !CORE_TAB_TYPES.includes(activeTab().type) ? 'missing'      // a tab whose plugin is not loaded: no tools
-  : activeTab().type === 'drawing' ? 'drawing' : activeTab().type === 'generative' ? 'generative' : activeTab().type === 'assembly' ? 'assembly' : activeTab().type === 'simulation' ? (activeTab().kind === 'fluid' ? 'simulationFluid' : 'simulation') : sketch.active ? 'sketch' : 'partStudio');
+  : activeTab().type === 'generative' ? 'generative' : activeTab().type === 'assembly' ? 'assembly' : activeTab().type === 'simulation' ? (activeTab().kind === 'fluid' ? 'simulationFluid' : 'simulation') : sketch.active ? 'sketch' : 'partStudio');
 
 function refreshToolbar() {
   const active = new Set();
-  if (activeDrawingTool()) active.add('dw.' + activeDrawingTool());
+  for (const k of Object.values(TAB_KINDS)) for (const id of k.activeTools?.() || []) active.add(id);   // e.g. the drawing tool in use
   const ss = sketchState();
   if (ss?.tool) active.add('sk.' + ss.tool);
   if (ss?.construction) active.add('sk.construction');
@@ -50,8 +49,9 @@ function refreshToolbar() {
 let firstFit = true;
 function refreshViewport() {
   const t = activeTab();
-  if (t.type === 'drawing') { refreshDrawing(t); return; }
-  showDrawing(false);
+  const kind = TAB_KINDS[t.type];
+  if (kind?.ownsView) { kind.refresh(t); return; }     // a plugin tab with a view of its own (a drawing sheet)
+  for (const k of Object.values(TAB_KINDS)) if (k !== kind) k.hide?.();
   syncSection(t, { rebuild: true });
   if (t.type !== 'simulation' && t.type !== 'generative') { document.getElementById('simLegend')?.remove(); clearFlow(); }
   if (t.type === 'assembly') { vp.setSimResult(null); vp.setSimGlyphs([]); refreshAssembly(t); return; }
@@ -326,10 +326,13 @@ function addTabMenu(e) {
   const r = e.currentTarget.getBoundingClientRect();
   // plugin tab kinds: after the core entry they name (createAfter), else at the end
   const pluginTabs = (after) => Object.entries(TAB_KINDS).filter(([, k]) => k.create && (k.createAfter || null) === after).map(([type, k]) => ({
-    label: `Create ${k.label || type}`, icon: k.icon, action: () => commit((d) => {
-      const t = k.create(d);
-      d.tabs.push(t); app.activeTabId = t.id;
-    }, { regen: false }) }));
+    label: `Create ${k.label || type}`, icon: k.icon, action: () => {
+      commit((d) => {
+        const t = k.create(d);
+        d.tabs.push(t); app.activeTabId = t.id;
+      }, { regen: false });
+      if (k.afterCreate) { app.emit('tab'); k.afterCreate(activeTab()); }   // e.g. a new drawing asks for its first view
+    } }));
   const fromPlugins = [...pluginTabs(null), ...MENU_ITEMS.newTab.map((m) => ({ label: m.label, icon: m.icon, action: m.action }))];
   const extra = Object.values(TAB_KINDS).filter((k) => k.create).length + MENU_ITEMS.newTab.length;
   contextMenu(r.left, r.top - 163 - 27 * extra, [
@@ -352,11 +355,6 @@ function addTabMenu(e) {
       const [g, st] = newGenTab(d);
       d.tabs.push(g, st); app.activeTabId = g.id;
     }) },
-    { label: 'Create Drawing', icon: 'drawing', action: () => {
-      commit((d) => { const t = newDrawingTab(d); d.tabs.push(t); app.activeTabId = t.id; d.activeTab = t.id; }, { regen: false });
-      app.emit('tab');
-      setTimeout(() => addBaseView(activeTab()), 50);
-    } },
     ...fromPlugins,
   ]);
 }
@@ -482,10 +480,9 @@ function onContext(e, hit) {
 function run(action, e) {
   const t = activeTab();
   const d = activeDialog();
-  if (t.type === 'drawing') {
-    if (action.startsWith('dw.')) return runDrawingAction(action, t);
-    if (['escape', 'delete', 'fit'].includes(action)) return drawingAction(action);
-    if (action.startsWith('view.') || action.startsWith('rotate.') || action.startsWith('tool.') || action.startsWith('asm.') || action === 'normalTo' || action === 'check.design') return false;
+  {   // a plugin tab may take any action first (the drawing sheet takes escape / delete / fit and refuses 3D views)
+    const r = TAB_KINDS[t.type]?.handle?.(action, t, e);
+    if (r !== undefined) return r;
   }
   if (action.startsWith('sk.')) {
     if (!sketch.active) return false;
@@ -1089,7 +1086,7 @@ async function boot() {
   vp.onPick = onPick;
   vp.onContext = onContext;
   bindShortcuts(contexts, run);
-  setDrawingHooks({ renderPanel, refreshToolbar });
+  setCoreHooks({ renderPanel, refreshToolbar, refreshViewport, refreshAll });
 
   app.on('doc', refreshAll);
   app.on('tab', () => { firstFit = true; refreshAll(); if (activeTab().type === 'assembly') setTimeout(() => vp.fit(false), 60); });

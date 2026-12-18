@@ -85,12 +85,15 @@ jobs:
         run: python tests/plugins_ui_smoke.py shots
       - name: UI - Library tab (the Libraries plugin)
         run: python tests/library_smoke.py shots
-      - name: Without the Libraries plugin (second mock engine on port 8778, no plugins)
+      - name: UI - Drawing tab (the Drawings plugin)
+        run: python tests/drawing_smoke.py shots
+      - name: Without the Libraries and Drawings plugins (second mock engine on port 8778, no plugins)
         run: |
           mkdir -p "$RUNNER_TEMP/no-plugins"
           GROMA_PORT=8778 GROMA_BUNDLED_PLUGINS="$RUNNER_TEMP/no-plugins" nohup python engine/server.py --mock > mock-nolib.log 2>&1 &
           for i in $(seq 30); do curl -fsS http://127.0.0.1:8778/api/status >/dev/null && break; sleep 1; done
           GROMA_URL=http://127.0.0.1:8778/ python tests/library_missing_smoke.py shots
+          GROMA_URL=http://127.0.0.1:8778/ python tests/drawing_missing_smoke.py shots
       - name: Keep screenshots and the engine log
         if: always()
         uses: actions/upload-artifact@v4

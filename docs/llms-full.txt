@@ -906,6 +906,17 @@ Recent lines of the Groma engine log (logs/engine.log): requests with their time
 - `level`: (string, one of "all" | "warn" | "error")
 - `contains`: (string) Only lines containing this text (case-insensitive)
 
+### list_tools
+Every Groma tool with a one-line description. Your app may load Groma's tool list only when it starts, so tools added in a Groma update can be missing from your list: use call_tool to run them.
+
+- (no arguments besides document / part_studio)
+
+### call_tool
+Run any Groma tool by name, e.g. one missing from your tool list after a Groma update (see list_tools): {name: 'import_model', arguments: {...}}.
+
+- `name`*: (string)
+- `arguments`: (object)
+
 ### create_drawing
 Make a technical drawing (a Drawing tab) of a Part Design, an assembly or a library item: a sheet with a title block and a base view, by default with the two views next to it (top and side, placed by the projection method) and an isometric view, at a scale that fits. Views have hidden lines and centre marks. Add dimensions, sections, details, notes and balloons with the other drawing tools, then export_drawing (PDF, DXF, SVG). An assembly gets a parts list.
 
@@ -1029,17 +1040,6 @@ Save a drawing as PDF (default), DXF (AutoCAD R12, mm, layers per line type) or 
 
 - `drawing`: (string)
 - `format`: (string, one of "pdf" | "dxf" | "svg")
-
-### list_tools
-Every Groma tool with a one-line description. Your app may load Groma's tool list only when it starts, so tools added in a Groma update can be missing from your list: use call_tool to run them.
-
-- (no arguments besides document / part_studio)
-
-### call_tool
-Run any Groma tool by name, e.g. one missing from your tool list after a Groma update (see list_tools): {name: 'import_model', arguments: {...}}.
-
-- `name`*: (string)
-- `arguments`: (object)
 
 
 Results: most tools return `{document, part_studio, feature: {id, name, type}, parts: [{id, name,

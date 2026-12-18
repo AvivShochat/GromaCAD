@@ -52,6 +52,9 @@ CORE_FEATURE_TYPES = (
 # even when that plugin is not installed. (Later this comes from the official plugin index.)
 OFFICIAL_CATALOG = {      # plugin id -> {"name": ..., "features": [...], "tabs": [...]}
     "libraries": {"name": "Libraries", "features": ["standard"], "tabs": ["library"]},
+    "drawings": {"name": "Drawings", "features": [], "tabs": ["drawing"],
+                 "tools": ["create_drawing", "get_drawing", "set_drawing_sheet", "add_drawing_view", "add_drawing_dimension",
+                           "add_drawing_note", "add_balloons", "delete_drawing_item", "move_drawing_item", "export_drawing"]},
 }
 
 # ------------------------------------------------------------------ semantic versions and ranges
@@ -137,6 +140,7 @@ SERVICES = {}      # name -> (plugin id, object): what a plugin offers the core 
 PLUGINS = {}       # plugin id -> PluginInfo, in discovery order
 LOCK = threading.Lock()
 ENGINE_LOCK = None  # set by server.py: plugins take it for geometry work (groma.engine_lock)
+ENGINE_INFO = {"mock": False, "name": None}   # set by server.py
 _ROOT = [None]
 
 
@@ -183,6 +187,17 @@ def missing_feature_message(ftype):
     return "Unsupported feature type: %s (it may need a plugin that is not installed)" % ftype
 
 
+def missing_tool_message(name):
+    """Why an agent tool is not there, when an official plugin that is not loaded provides it; else None."""
+    for p in PLUGINS.values():
+        if name in (p.provides.get("agent_tools") or []):
+            return "%s needs the %s plugin (%s)" % (name, p.name, p.status_text())
+    for pid, c in OFFICIAL_CATALOG.items():
+        if name in c.get("tools", ()):
+            return "%s needs the %s plugin, which is not installed" % (name, c["name"])
+    return None
+
+
 def emit(event, **kw):
     """Call every plugin hook for an event. A failing hook is logged and never stops the engine."""
     for pid, fn in list(HOOKS.get(event, ())):
@@ -193,9 +208,16 @@ def emit(event, **kw):
 
 
 def service(name):
-    """An object a loaded plugin offers under this name (groma.provide), or None when no plugin offers it."""
+    """An object the core (provide_core) or a loaded plugin (groma.provide) offers under this name, else None."""
     e = SERVICES.get(name)
-    return e[1] if e and PLUGINS.get(e[0]) and PLUGINS[e[0]].loaded else None
+    if not e:
+        return None
+    return e[1] if e[0] is None or (PLUGINS.get(e[0]) and PLUGINS[e[0]].loaded) else None
+
+
+def provide_core(name, obj):
+    """The core offers something to plugins: "geometry" (rebuild Part Designs, place shapes, hold the engine lock)."""
+    SERVICES[name] = (None, obj)
 
 
 def agent_tools():
@@ -311,6 +333,15 @@ class Groma:
         if name in SERVICES and SERVICES[name][0] != self.id:
             raise PluginError("service %r is already provided by %s" % (name, SERVICES[name][0]))
         SERVICES[name] = (self.id, obj)
+
+    def service(self, name):
+        """What the core or another plugin provides under this name (None when nothing does)."""
+        return service(name)
+
+    @property
+    def mock(self):
+        """True when the engine runs without FreeCAD (server.py --mock): build nothing that needs it."""
+        return bool(ENGINE_INFO.get("mock"))
 
     @property
     def engine_lock(self):

@@ -1,0 +1,16 @@
+{
+  "id": "drawings",
+  "name": "Drawings",
+  "version": "1.0.0",
+  "api": "^1.0",
+  "description": "Technical drawings: Drawing tabs with base, projected, section and detail views, dimensions, notes, balloons, a parts list and a title block; PDF, DXF and SVG export.",
+  "provides": {
+    "tabs": ["drawing"],
+    "toolbar": ["drawing"],
+    "routes": ["render", "export"],
+    "agent_tools": ["create_drawing", "get_drawing", "set_drawing_sheet", "add_drawing_view", "add_drawing_dimension",
+                    "add_drawing_note", "add_balloons", "delete_drawing_item", "move_drawing_item", "export_drawing"],
+    "services": ["drawings"]
+  },
+  "permissions": ["files"]
+}

@@ -7,7 +7,7 @@
  │ ui/  web interface           │ ─────────────▶ │   locks, agent API, MCP)        │
  │  - document model (tabs,     │  /api/regen    │ engine/regen.py   (features →   │
  │    features, sketches)       │  /api/check    │   OpenCASCADE shapes → meshes)  │
- │  - sketch constraint solver  │  /api/sim/...  │ engine/sim.py, drawing.py,      │
+ │  - sketch constraint solver  │  /api/sim/...  │ engine/sim.py, plugins/*,       │
  │  - three.js viewport         │ ◀───────────── │   generative.py, motion.py ...  │
  │  - undo, autosave, versions  │ meshes, edges, └────────────────────────────────┘
  └──────────────────────────────┘ regions, results          ▲
@@ -43,7 +43,7 @@ doc = { format: 'groma/1', name, activeTab, versions: [...],
 | partStudio (Part Design) | dialogs.js, featurePanel.js, sketch.js | regen.py |
 | assembly | assembly.js, motion.js | agent.py (Python port of the mate solver), motion.py, analysis.py |
 | simulation (stress, airflow) | simulation.js, flowviz.js | sim.py (Gmsh + CalculiX, OpenFOAM) |
-| drawing | drawing.js | drawing.py (TechDraw hidden-line views → SVG / PDF / DXF) |
+| drawing | Drawings plugin: plugins/drawings/ui (drawing.js, drawing.css) | plugins/drawings/engine (drawing.py: TechDraw hidden-line views → SVG / PDF / DXF; agent_tools.py) |
 | generative | generative.js | generative.py, topopt.py |
 | library (standard parts) | Libraries plugin: plugins/libraries/ui (library items in the model: libitems.js) | plugins/libraries/engine (standards.py) |
 | customFeatures (Groma Script) | customFeatures.js | featlang.py (a small sandboxed language, not Python) |
@@ -88,7 +88,7 @@ Main endpoints:
 - `POST /api/regen {features, rollback}` → `{parts:[{id, defaultName, verts, idx, groups, faces, edges}], sketches:[{id, frame, regions}], errors:{featureId: message}}`
 - `POST /api/export {features, part, format: step|stl}` → file
 - `GET/POST /api/doc?name=`, `GET /api/docs`, `POST /api/rename?from=&to=`, `GET /api/status`
-- `POST /api/check`, `/api/check/motion` (overlaps, collisions), `/api/sim/*`, `/api/gen/*`, `/api/drawing*`
+- `POST /api/check`, `/api/check/motion` (overlaps, collisions), `/api/sim/*`, `/api/gen/*` (drawings: `/api/p/drawings/render`, `/api/p/drawings/export`)
 - `GET /api/ui/poll` (open windows pick up agent edits), `GET /api/log`, `GET /api/report`
 - AI agents: `POST /mcp`, `GET /api/agent/tools`, `POST /api/agent/call` (see docs/AGENT_API.md)
 - Plugins: `GET /api/plugins`, `/api/p/<plugin id>/<path>` (a plugin's routes), `/plugins/<id>/ui|icons|guides/...` (its files)
