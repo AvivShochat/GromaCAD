@@ -588,6 +588,32 @@ def update_apply():
     return {"ok": True}
 
 
+def plugin_updates(action, req):
+    """POST /api/plugin-updates/<action>: check | install {id, version?} | rollback {id} | remove {id} | cancel {id} |
+    settings {dev}. Nothing changes until the user clicks; installs take effect when the engine restarts."""
+    import pluginupdates
+    try:
+        if action == "check":
+            return pluginupdates.check(ROOT)
+        if action == "settings":
+            return {"ok": True, "settings": pluginupdates.set_settings(dev=bool(req.get("dev")))}
+        pid = str(req.get("id") or "")
+        if action == "install":
+            out = pluginupdates.install(ROOT, pid, req.get("version"))
+        elif action == "rollback":
+            out = pluginupdates.rollback(pid)
+        elif action == "remove":
+            out = pluginupdates.remove(pid)
+        elif action == "cancel":
+            out = pluginupdates.cancel(pid)
+        else:
+            return {"error": "unknown action %r" % action}
+        logs.info("plugin update: %s %s %s", action, pid, out.get("version") or "")
+        return out
+    except pluginupdates.PluginUpdateError as e:
+        return {"error": str(e)}
+
+
 def dev_allowed():
     """Test engines can be started over HTTP only when the Groma folder holds a .groma-dev file (or this is one)."""
     return bool(os.environ.get("GROMA_DEV")) or any(os.path.exists(os.path.join(ROOT, n)) for n in (".groma-dev", ".strata-dev"))
@@ -2141,6 +2167,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(update_status(refresh=True))
             if u.path == "/api/update/apply":
                 return self.send_json(update_apply())
+            if u.path.startswith("/api/plugin-updates/"):     # official plugin updates (engine/pluginupdates.py)
+                return self.send_json(plugin_updates(u.path.rsplit("/", 1)[-1], self.read_json()))
             if u.path == "/api/import/upload":
                 n = int(self.headers.get("Content-Length", 0))
                 name = (q.get("name") or ["model.stl"])[0]
@@ -2509,6 +2537,22 @@ class Handler(BaseHTTPRequestHandler):
 
 
 plugins.provide_core("geometry", _DrawCtx())
+
+
+def _apply_plugin_updates():
+    """Plugin updates the user accepted are swapped in here, before the plugins load (engine/pluginupdates.py)."""
+    import pluginupdates
+    for pid, act, ok, msg in pluginupdates.apply_pending():
+        if ok:
+            logs.info("plugin %s: %s %s done", pid, act, msg)
+        else:
+            logs.warn("plugin %s: %s failed, kept as it was: %s", pid, act, msg)
+
+
+try:
+    _apply_plugin_updates()
+except Exception:                           # never stop the engine over this: the plugins stay as they were
+    logs.warn("plugin updates not applied:\n%s", traceback.format_exc())
 plugins.load_all(ROOT)
 
 

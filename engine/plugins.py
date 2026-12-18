@@ -379,6 +379,7 @@ class PluginInfo:
         self.loaded = False
         self.error = None
         self.module = None
+        self.source = "bundled" if official else "user"     # bundled | update (an official update) | user
 
     def has_ui(self):
         return os.path.isfile(os.path.join(self.path, "ui", "main.js"))
@@ -393,7 +394,7 @@ class PluginInfo:
     def as_json(self):
         return {"id": self.id, "name": self.name, "version": self.version, "api": self.api, "description": self.description,
                 "official": self.official, "enabled": self.enabled, "loaded": self.loaded, "error": self.error,
-                "requires": self.requires, "provides": self.provides, "permissions": self.permissions,
+                "requires": self.requires, "provides": self.provides, "permissions": self.permissions, "source": self.source,
                 "ui": ("/plugins/%s/ui/main.js" % self.id) if self.loaded and self.has_ui() else None}
 
 
@@ -461,27 +462,54 @@ def read_manifest(info):
     return m
 
 
-def discover(root=None):
-    """Find every plugin (bundled first, then the user's) and read its manifest. Nothing runs here."""
-    found = []
-    for base, official in ((bundled_dir(root), True), (user_dir(), False)):
-        try:
-            names = sorted(os.listdir(base))
-        except OSError:
+def updates_dir():
+    """Official plugin updates installed from the signed plugin index (engine/pluginupdates.py)."""
+    return os.environ.get("GROMA_PLUGIN_UPDATES") or os.path.join(_user_base(), "plugin-updates")
+
+
+def _scan(base, official, source):
+    out = []
+    try:
+        names = sorted(os.listdir(base))
+    except OSError:
+        return out
+    for name in names:
+        path = os.path.join(base, name)
+        if name.startswith(".") or not os.path.isfile(os.path.join(path, "plugin.json")):
             continue
-        for name in names:
-            path = os.path.join(base, name)
-            if not os.path.isfile(os.path.join(path, "plugin.json")):
-                continue
-            info = PluginInfo(path, official)
-            try:
-                read_manifest(info)
-            except PluginError as e:
-                info.error = "bad manifest: %s" % e
-            except OSError as e:
-                info.error = "cannot read plugin.json: %s" % e
-            found.append(info)
-    return found
+        info = PluginInfo(path, official)
+        info.source = source
+        try:
+            read_manifest(info)
+        except PluginError as e:
+            info.error = "bad manifest: %s" % e
+        except OSError as e:
+            info.error = "cannot read plugin.json: %s" % e
+        out.append(info)
+    return out
+
+
+def discover(root=None):
+    """Find every plugin and read its manifest. Nothing runs here. Bundled (official) plugins first, then the user's.
+    An installed official update (updates_dir()) takes the bundled copy's place when it is newer and fits this
+    GromaCAD's plugin API; otherwise the bundled copy is used (and the update is noted in info.update_skipped)."""
+    found = _scan(bundled_dir(root), True, "bundled")
+    by_id = {i.id: n for n, i in enumerate(found)}
+    for up in _scan(updates_dir(), True, "update"):
+        n = by_id.get(up.id)
+        cur = found[n] if n is not None else None
+        fits = not up.error and satisfies(PLUGIN_API_VERSION, up.api)
+        if cur is None:
+            if fits:
+                by_id[up.id] = len(found)
+                found.append(up)
+        elif fits and (cur.error or parse_version(up.version) > parse_version(cur.version)):
+            up.bundled_version = cur.version
+            found[n] = up
+        else:
+            cur.update_skipped = "%s %s (%s)" % (up.id, up.version, up.error or (
+                "needs plugin API %s" % up.api if not fits else "not newer than the bundled %s" % cur.version))
+    return found + _scan(user_dir(), False, "user")
 
 
 def _import_engine(info):

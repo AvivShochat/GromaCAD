@@ -633,3 +633,17 @@ body.rebuilding #viewport::after { content: ""; position: absolute; left: 0; rig
 .plugins-list .muted, .plugin-missing .muted { color: var(--text-dim, #6b7178); font-size: 11px; }
 .plugins-list td.err { color: var(--danger, #c62828); }
 .plugin-missing { padding: 14px; }
+/* Updates page (ui/js/updates.js) */
+.modal:has(.updates-page) { width: 680px; }
+.updates-page h4 { margin: 14px 0 4px; font-size: 12px; color: var(--text-dim, #6b7178); text-transform: uppercase; }
+.upd-row { border-bottom: 1px solid var(--border-soft); padding: 8px 0; font-size: 12px; }
+.upd-head { display: flex; align-items: center; gap: 10px; }
+.upd-head .grow { flex: 1; }
+.upd-ver { font-variant-numeric: tabular-nums; }
+.upd-status.err, .updates-page .err { color: var(--danger, #c62828); }
+.upd-log { white-space: pre-wrap; font: 11px/1.4 inherit; margin: 6px 0 0; max-height: 180px; overflow: auto; }
+.upd-dev { display: block; margin-top: 10px; font-size: 12px; }
+.upd-restart { margin-top: 10px; padding: 8px; background: var(--surface-2, #f3f5f7); display: flex; align-items: center; gap: 10px; }
+.update-breaks { margin-top: 10px; padding: 8px; border-left: 3px solid var(--danger, #c62828); }
+.update-breaks ul { margin: 4px 0; padding-left: 18px; }
+.update-breaks .muted, .updates-page .muted { color: var(--text-dim, #6b7178); }

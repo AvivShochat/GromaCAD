@@ -91,6 +91,7 @@ Main endpoints:
 - `POST /api/check`, `/api/check/motion` (overlaps, collisions), `/api/sim/*`, `/api/gen/*` (drawings: `/api/p/drawings/render`, `/api/p/drawings/export`)
 - `GET /api/ui/poll` (open windows pick up agent edits), `GET /api/log`, `GET /api/report`
 - AI agents: `POST /mcp`, `GET /api/agent/tools`, `POST /api/agent/call` (see docs/AGENT_API.md)
+- Plugin updates: `POST /api/plugin-updates/check | install | rollback | remove | cancel | settings` (engine/pluginupdates.py)
 - Plugins: `GET /api/plugins`, `/api/p/<plugin id>/<path>` (a plugin's routes), `/plugins/<id>/ui|icons|guides/...` (its files)
 
 The HTTP server is threaded, but all geometry work runs under one lock (`ENGINE_LOCK`), because OpenCASCADE is

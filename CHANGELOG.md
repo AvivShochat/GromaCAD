@@ -1,6 +1,15 @@
 # Changelog
 
 ## Unreleased (develop)
+- **Plugin updates.** Official plugins can now be updated, added and rolled back without a new GromaCAD release:
+  engine menu › **Updates…** lists GromaCAD and each official plugin with what is new. Nothing installs until you
+  click Update; the new version is downloaded, checked (sha256 and an Ed25519 signature from GromaCAD's release
+  build, plugin API range) and swapped in when the engine restarts. The previous version is kept: **Back to …**
+  and **Use bundled** go back. Development builds of plugins show only after ticking "Show development builds".
+  - A GromaCAD update that would turn off an installed plugin says which in the same prompt.
+  - Releases carry a signed plugin index (plugins.json) and one zip per plugin, made in CI
+    (scripts/packaging/make_plugin_index.py); publish.ps1 uploads them.
+  - Tests: tests/plugin_updates_test.py and tests/plugin_updates_ui_smoke.py, both in CI.
 - **Sheet metal is a plugin.** Sheet metal and foam board parts now come from the bundled Sheet metal plugin
   (plugins/sheetmetal): the sheet model and unfolding (sheetmetal.py), the Base flange, Edge flange, Fold and Flat
   pattern features, their dialogs and toolbar group, the part menu's flat pattern preview and DXF / SVG export, and

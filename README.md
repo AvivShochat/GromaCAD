@@ -117,12 +117,14 @@ python tests/updater_test.py        # self-update against a fake release feed
 python tests/openfoam_linux_test.py
 python tests/custom_features_smoke.py   # Groma Script language (its geometry part needs FreeCAD's Python)
 python tests/plugins_test.py        # plugin host: manifests, versions, loading, missing plugins
+python tests/plugin_updates_test.py # official plugin updates: signatures, install, rollback, a core update that breaks a plugin
 ```
 
 With `python engine/server.py --mock` running: `tests/math_smoke.py`, `tests/agent_smoke.py`, `tests/sim_smoke.py`,
 and the Playwright UI tests (`tests/ui_smoke.py` first, then `asm_smoke.py`, `features_smoke.py`, `derived_smoke.py`,
 `sketch_tools_smoke.py`, `sketch_trim_smoke.py`, `sketch_visibility_smoke.py`, `sketch_points_smoke.py`, `measure_smoke.py`; set `CHROME` to your Chrome if it isn't `/usr/bin/google-chrome`).
-`plugins_ui_smoke.py` starts its own mock engine with the test plugins (port 8779). `library_smoke.py` drives the Library tab
+`plugins_ui_smoke.py` starts its own mock engine with the test plugins (port 8779), `plugin_updates_ui_smoke.py`
+one with a signed local plugin feed (port 8780). `library_smoke.py` drives the Library tab
 (builds the parts with the FreeCAD engine); `library_missing_smoke.py` needs an engine started without the Libraries plugin
 (`GROMA_BUNDLED_PLUGINS=<empty folder>`). `drawing_smoke.py` and `drawing_missing_smoke.py` do the same for the Drawings
 plugin (views are only projected with the FreeCAD engine), and `sheetmetal_smoke.py` / `sheetmetal_missing_smoke.py` for

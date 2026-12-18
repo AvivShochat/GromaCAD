@@ -61,6 +61,9 @@ try {
     $dst = [Environment]::ExpandEnvironmentVariables($cfg.folder)
     New-Item -ItemType Directory -Force -Path $dst | Out-Null
     foreach ($n in @($rel.app_zip, $rel.runtime_zip, $rel.full_zip, 'install.ps1')) { Copy-Item (Join-Path $out $n) $dst -Force }
+    # the signed plugin index and plugin zips (scripts/packaging/make_plugin_index.py), when the build made them
+    $pdir = Join-Path $out 'plugins'
+    if (Test-Path (Join-Path $pdir 'plugins.json')) { Copy-Item (Join-Path $pdir '*') $dst -Force }
     Copy-Item (Join-Path $out 'release.json') $dst -Force          # last, so readers never see a half release
     Get-ChildItem $dst -Filter 'GromaCAD-*.zip' | Where-Object { $_.Name -notin @($rel.app_zip, $rel.runtime_zip, $rel.full_zip) } | Remove-Item -Force
   } else {
@@ -81,8 +84,13 @@ try {
     $names = @($rel.app_zip, 'install.ps1')
     $prevRt = if (Test-Path $last) { (Get-Content $last -Raw | ConvertFrom-Json).runtime } else { $null }
     if ($Force -or $prevRt -ne $rel.runtime) { $names += $rel.runtime_zip }
+    $pdir = Join-Path $out 'plugins'
+    if (Test-Path (Join-Path $pdir 'plugins.json')) {
+      $names += (Get-ChildItem $pdir -File | ForEach-Object { 'plugins\' + $_.Name })
+    }
     foreach ($n in $names) {
       $f = Join-Path $out $n
+      $n = Split-Path $n -Leaf
       Invoke-RestMethod -Method Post -Uri ("$up" + "?name=" + [uri]::EscapeDataString($n)) -Headers $h -InFile $f -ContentType 'application/octet-stream' -TimeoutSec 3600 | Out-Null
     }
     # Keep the release list short: delete releases older than the newest 5 (and their tags), but never the
