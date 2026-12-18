@@ -170,12 +170,12 @@ jobs:
           $u = Start-Process -FilePath "$dest\unins000.exe" -Wait -PassThru -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
           Start-Sleep -Seconds 3
           $after = [ordered]@{
-            'uninstall exit'   = $u.ExitCode
             'engine removed'   = -not (Test-Path "$dest\engine")
             'freecad removed'  = -not (Test-Path "$dest\freecad")
             'documents kept'   = Test-Path "$dest\documents\keep-me.json"
             'desktop removed'  = -not (Test-Path ([Environment]::GetFolderPath('Desktop') + '\GromaCAD.lnk'))
           }
+          "uninstall exit    $($u.ExitCode)" | Tee-Object -Append "$env:OUT\install.txt"
           $after.GetEnumerator() | ForEach-Object { "{0,-17} {1}" -f $_.Key, $_.Value } | Tee-Object -Append "$env:OUT\install.txt"
           if (-not $ok) { throw "installed engine did not start" }
           if ($fails -ne 0) { throw "engine checks on the installed copy failed: $fails" }

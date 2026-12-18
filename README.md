@@ -18,28 +18,36 @@ There are two kinds of release on the [Releases](https://github.com/AvivShochat/
 
 | Release | Built from | Tag | How to install |
 |---------|-----------|-----|----------------|
-| **Release** | `master` (approved) | `v0.28`, `v0.28.1`, ... | the one-line installers below, or download its package |
-| **Develop build** | `develop` (finished features waiting for approval, less tested) | `v0.29-dev.1`, `v0.29-dev.2`, ... | download its package (the one-line installers never pick it) |
+| **Release** | `master` (approved) | `v0.28`, `v0.28.1`, ... | Windows: its Setup .exe; Linux, macOS: the one-line installer below or its package |
+| **Develop build** | `develop` (finished features waiting for approval, less tested) | `v0.29-dev.1`, `v0.29-dev.2`, ... | Windows: its Setup .exe; Linux, macOS: its package (the one-line installers never pick it) |
 
-To install a release, run in **Windows** PowerShell:
+**Windows:** open the release (or develop build) on the Releases page, download `GromaCAD-Setup-<version>.exe` and
+run it. Setup asks whether to download the FreeCAD engine it needs (about 140 MB) or use a FreeCAD 1.1 that is
+already installed, whether to add a desktop shortcut and open `.groma` files with GromaCAD, and offers to start
+GromaCAD when it is done. Uninstall it from Windows Settings > Apps; your designs in its `documents` folder stay.
+Windows may warn that Setup comes from an unknown publisher (it isn't code-signed): click **More info** >
+**Run anyway**. Releases from before Setup existed (v0.28 and older) have a `-windows-x64.zip` package instead:
+unzip it and run `Install GromaCAD.cmd`.
 
-```powershell
-iex (irm https://raw.githubusercontent.com/AvivShochat/GromaCAD/master/scripts/packaging/install.ps1)
-```
-
-or in a **Linux or macOS** terminal:
+**Linux and macOS:** to install the newest release, run in a terminal:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/AvivShochat/GromaCAD/master/scripts/packaging/install.sh | sh
 ```
 
-To install from a package (a release or a develop build): open it on the Releases page, download the package for
-your computer (`GromaCAD-<version>-windows-x64.zip`, `-linux-x64.tar.gz`, `-macos-arm64.tar.gz` or
-`-macos-x64.tar.gz`), unpack it and run `Install GromaCAD.cmd` (Windows) or `sh install.sh` (Linux, macOS).
+or download the package for your computer from the release (`GromaCAD-<version>-linux-x64.tar.gz`,
+`-macos-arm64.tar.gz` or `-macos-x64.tar.gz`; this is how to install a develop build), unpack it and run
+`sh install.sh`.
+
+On Windows the same one-line install of the newest release also works, in PowerShell:
+
+```powershell
+iex (irm https://raw.githubusercontent.com/AvivShochat/GromaCAD/master/scripts/packaging/install.ps1)
+```
 
 Updates only ever offer releases, never develop builds, and only one newer than what you have: a develop build
 `v0.29-dev.1` is offered `v0.29` when it comes out, not the older `v0.28`. To move to a newer develop build,
-install its package the same way; your designs stay.
+install it the same way; your designs stay.
 
 Where it goes: `%LOCALAPPDATA%\GromaCAD` on Windows (Desktop and Start menu shortcuts),
 `~/.local/share/gromacad` on Linux (app menu entry and a `gromacad` command),

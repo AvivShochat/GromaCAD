@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.29-dev.2 — 2026-12-18 (develop build)
+- **Windows: GromaCAD Setup (.exe).** Download one file and run it. Setup installs for you only (no admin rights),
+  asks whether to download the FreeCAD engine or use a FreeCAD 1.1 that is already installed, whether to add a desktop
+  shortcut and open .groma files with GromaCAD, and can start GromaCAD at the end. It installs over a zip install and
+  keeps its designs; uninstall from Windows Settings > Apps (designs stay). Built and tested by
+  .github/workflows/windows-build.yml (silent install, engine checks on the installed copy, uninstall).
+- **Windows: technical drawings work in the installed app.** The bundled FreeCAD runtime was trimmed from a file list
+  made before drawings existed and had no TechDraw, so every drawing view failed ("No module named 'TechDraw'").
+  The runtime is now rebuilt from a trace of the engine and its tests on the full FreeCAD (scripts/packaging/
+  build_runtime.py --trace), and the CI checks now include a drawing, sheet metal, surfaces and Measure.
+
 ## v0.29-dev.1 — 2026-12-15 (develop build)
 - **Measure what you select, in Part Designs and assemblies.** No tool to pick: click faces, edges and vertices and
   the panel in the bottom-right corner measures them.
