@@ -13,11 +13,14 @@ export const PLUGIN_API_VERSION = '1.0.0';
 //               actionPrefix, refreshOn: ['results', ...], plugin }
 export const TAB_KINDS = {};
 // tab types the core draws itself; any other type needs a plugin's addTabKind
-export const CORE_TAB_TYPES = ['partStudio', 'assembly', 'simulation', 'drawing', 'generative'];
+export const CORE_TAB_TYPES = ['partStudio', 'assembly', 'simulation', 'generative'];
 // extra menu items: menu name ('engine' | 'newTab') -> [{ label, icon, action, plugin }]
 export const MENU_ITEMS = { engine: [], newTab: [] };
 
 const state = { list: [], official: [], api: null, errors: {} };
+// the window's own redraw functions, set by main.js before plugins load (groma.refresh)
+const core = {};
+export function setCoreHooks(h) { Object.assign(core, h); }
 export const installedPlugins = () => state.list;
 export const pluginErrors = () => state.errors;
 
@@ -45,6 +48,13 @@ function makeGroma(p) {
     // the plugin's own engine routes (/api/p/<id>/<path>); api.core() reaches the core's
     api: Object.assign((path, body) => api(`/api/p/${p.id}/${path.replace(/^\/+/, '')}`, body), { core: api }),
     addIcon(name, svg) { icons[name] = svg; },
+    // a stylesheet of the plugin's own: groma.addStyles('ui/drawing.css')
+    addStyles(path) {
+      const href = base + path.replace(/^\/+/, '');
+      if (!document.querySelector(`link[href="${href}"]`)) document.head.append(el('link', { rel: 'stylesheet', href }));
+    },
+    // redraw parts of the window: panel, toolbar, viewport, all
+    refresh: { panel: () => core.renderPanel?.(), toolbar: () => core.refreshToolbar?.(), viewport: () => core.refreshViewport?.(), all: () => core.refreshAll?.() },
     // a toolbar button: toolset is 'partStudio', 'sketch', 'assembly', ... or a plugin tab kind's own toolset
     addTool(toolset, spec, { after, before } = {}) {
       const list = (TOOLSETS[toolset] ||= []);

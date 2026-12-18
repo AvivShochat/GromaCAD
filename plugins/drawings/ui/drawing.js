@@ -1,11 +1,11 @@
-// Drawing tab: a technical drawing sheet. The engine (engine/drawing.py) projects the views with hidden-line removal
+// Drawings plugin: the Drawing tab, a technical drawing sheet. The engine (plugins/drawings/engine/drawing.py) projects the views with hidden-line removal
 // and lays out the whole sheet (views, dimensions, notes, balloons, parts list, title block) as SVG; this module shows
 // it, lets you pan and zoom, place and drag views and annotations, and exports PDF, DXF and SVG.
 //
 // Views keep their geometry in their own 2D coordinates (model mm, x right, y up on the paper); dimensions, balloons,
 // section lines and detail circles are stored in those coordinates, so they move with their view and follow the model.
-import { activeTab, app, commit, tabById } from './state.js';
-import { contextMenu, el, ico, modal, toast, uid } from './util.js';
+import { activeTab, app, commit, tabById } from '/js/state.js';
+import { contextMenu, el, ico, modal, toast, uid } from '/js/util.js';
 
 const dw = { res: {}, seq: {}, key: {}, view: {}, sel: null, tool: null, hooks: {} };
 const SVGNS = 'http://www.w3.org/2000/svg';
@@ -77,7 +77,7 @@ async function request(t, force = false) {
   app.emit('busy', true);
   let r;
   try {
-    r = await fetch('/api/drawing', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ doc, tab: t.id }) }).then((x) => x.json());
+    r = await fetch('/api/p/drawings/render', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ doc, tab: t.id }) }).then((x) => x.json());
   } catch (e) {
     r = { error: 'The engine could not be reached: ' + e.message };
   } finally {
@@ -841,7 +841,7 @@ export async function addBaseView(t = activeTab()) {
 // ------------------------------------------------------------ export
 export async function exportDrawing(t, format) {
   try {
-    const r = await fetch('/api/drawing/export', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    const r = await fetch('/api/p/drawings/export', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ doc: docForEngine(), tab: t.id, format }) });
     if (!r.ok) { const j = await r.json().catch(() => ({})); toast(j.error || 'Export failed'); return; }
     const blob = await r.blob();

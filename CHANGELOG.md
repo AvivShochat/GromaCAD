@@ -1,6 +1,17 @@
 # Changelog
 
 ## Unreleased (develop)
+- **Drawings is a plugin.** Drawing tabs now come from the bundled Drawings plugin (plugins/drawings): the view
+  projection and PDF / DXF / SVG export (drawing.py), the sheet, its panel and toolbar, the Create Drawing entry in
+  the + menu, the routes (`/api/p/drawings/render` and `/api/p/drawings/export` replace `/api/drawing` and
+  `/api/drawing/export`) and the ten agent drawing tools. Nothing changes in use.
+  - Without the plugin GromaCAD starts, documents with drawings open and keep every view, dimension and note, the
+    Drawing tab says it needs the Drawings plugin, and agents calling a drawing tool are told which plugin it needs.
+  - Plugin API (still 1.0, additive): tab kinds can draw their own view (`ownsView`, `hide`), see actions first
+    (`handle`), mark active tools and run code after creation; `groma.addStyles`, `groma.refresh`, and on the engine
+    side `groma.service` (the core offers `geometry`) and `groma.mock`.
+  - Tests: tests/drawing_smoke.py (the Drawing tab end to end; views, dimensions and PDF with the FreeCAD engine) and
+    tests/drawing_missing_smoke.py (an engine without the plugin); both run in CI.
 - **Libraries is the first plugin.** Library tabs and standard parts now come from the bundled Libraries plugin
   (plugins/libraries): the catalogue and part builder (standards.py), the Standard part feature, the Library tab, its
   toolbar, the Standard part dialog and the catalogue route (`/api/p/libraries/catalog`; `/api/standards` still

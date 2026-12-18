@@ -1,4 +1,4 @@
-"""Regenerate docs/llms-full.txt from docs/llms-guide.md + the live tool schemas in engine/agent.py.
+"""Regenerate docs/llms-full.txt from docs/llms-guide.md + the live tool schemas in engine/agent.py and the bundled plugins.
 Run after changing tools:  python scripts/gen_llms.py
 """
 import json
@@ -8,6 +8,10 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "engine"))
 import agent  # noqa: E402
+import plugins  # noqa: E402
+
+plugins.ENGINE_INFO.update(mock=True)
+plugins.load_all(ROOT)
 
 SKIP = {"document", "part_studio"}
 
@@ -45,7 +49,7 @@ def main():
     text = guide.replace("{{TOOL_REFERENCE}}", reference())
     with open(os.path.join(ROOT, "docs", "llms-full.txt"), "w", encoding="utf-8", newline="\n") as fh:
         fh.write(text)
-    print("wrote docs/llms-full.txt (%d tools, %d chars)" % (len(agent.TOOLS), len(text)))
+    print("wrote docs/llms-full.txt (%d tools, %d chars)" % (len(agent.all_tools()), len(text)))
 
 
 main()

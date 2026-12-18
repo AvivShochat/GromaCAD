@@ -621,41 +621,6 @@ body.rebuilding #viewport::after { content: ""; position: absolute; left: 0; rig
 #tourCard .tc-prompt span { flex: 1; }
 #tourCard .tc-prompt .btn { font-style: normal; }
 
-/* ---- Drawing tab (ui/js/drawing.js) */
-#viewport.drawing-on > #gl, #viewport.drawing-on > #labels, #viewport.drawing-on > #viewcube { display: none; }
-#sheetHost { position: absolute; inset: 0; overflow: hidden; background: #8a9099; outline: none; cursor: default; }
-#sheetHost.tool-on { cursor: crosshair; }
-#sheetHost .sheet-wrap { position: absolute; left: 0; top: 0; transform-origin: 0 0; box-shadow: 0 2px 14px rgba(0, 0, 0, .35); background: #fff; }
-#sheetHost .sheet-svg, #sheetHost .sheet-svg svg, #sheetHost .sheet-over { position: absolute; left: 0; top: 0; display: block; }
-#sheetHost .sheet-over { pointer-events: none; overflow: visible; }
-#sheetHost .sheet-svg g[data-k]:not([data-k="frame"]):hover path, #sheetHost .sheet-svg g[data-k]:not([data-k="frame"]):hover circle:not([fill="#000"]) { stroke: #2f6fd6; }
-#sheetHost .sheet-svg g[data-k]:not([data-k="frame"]):hover text { fill: #2f6fd6; }
-#sheetHost .sheet-svg g.dw-sel path, #sheetHost .sheet-svg g.dw-sel circle { stroke: #e0791b; }
-#sheetHost .sheet-svg g.dw-sel path[stroke="none"], #sheetHost .sheet-svg g.dw-sel text { fill: #e0791b; }
-#sheetHost.tool-on .sheet-svg g[data-k]:hover path, #sheetHost.tool-on .sheet-svg g[data-k]:hover text { stroke: inherit; }
-.sheet-over .ov-pt { fill: none; stroke: #e0791b; }
-.sheet-over .ov-hi { fill: none; stroke: #2f6fd6; }
-.sheet-over .ov-hi-box { fill: rgba(47, 111, 214, .06); stroke: #2f6fd6; }
-.sheet-over .ov-ghost { fill: rgba(47, 111, 214, .08); stroke: #2f6fd6; stroke-dasharray: 2 1; }
-.sheet-over .ov-cut { fill: none; stroke: #e0791b; stroke-dasharray: 3 1.5; }
-.sheet-over .ov-text { fill: #2f6fd6; font-family: Helvetica, Arial, sans-serif; }
-#sheetHost .sheet-msg { position: absolute; left: 12px; bottom: 12px; max-width: 60%; white-space: pre-line; background: #fff8e6; border: 1px solid #e8c56b; padding: 6px 10px; font-size: 12px; border-radius: 3px; }
-#sheetHost .sheet-busy { position: absolute; right: 12px; top: 12px; background: rgba(255, 255, 255, .9); padding: 4px 10px; font-size: 12px; border-radius: 3px; }
-.dw-panel .dw-sheet-line { margin: 4px 0 6px; color: var(--text-dim, #5e656d); }
-.dw-panel .dw-row { display: flex; align-items: center; gap: 6px; padding: 3px 6px; cursor: pointer; border-radius: 2px; }
-.dw-panel .dw-row:hover { background: #eef3fb; }
-.dw-panel .dw-row.sel { background: #dbe7fa; }
-.dw-panel .dw-row.err .nm { color: #c62828; }
-.dw-panel .dw-row .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dw-panel .dw-row .sc { color: var(--text-dim, #5e656d); font-size: 11px; }
-.dw-panel .dw-row .ico svg, .dw-panel .dw-row .ico { width: 16px; height: 16px; }
-.dw-panel .dw-row .icon-btn.xs { width: 20px; height: 20px; opacity: .55; }
-.dw-panel .dw-row .icon-btn.xs:hover { opacity: 1; }
-.dw-panel .dw-export { display: flex; gap: 6px; }
-.dw-panel .dw-err { color: #c62828; font-size: 12px; margin: 2px 0; }
-.dw-panel .sim-note { white-space: pre-line; }
-.dw-form .sim-field > label { flex-basis: 130px; }
-.dw-form { min-width: 360px; }
 .modal:has(.flat-preview) { width: min(900px, 92vw); }
 .flat-preview { background: #fff; border: 1px solid var(--border-soft); padding: 6px; }
 .flat-preview svg { width: 100%; height: auto; max-height: 62vh; display: block; }
