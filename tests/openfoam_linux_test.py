@@ -11,6 +11,8 @@ if hostos.WINDOWS:
 TMP = tempfile.mkdtemp(prefix="groma-foam-test-")
 os.environ["HOME"] = TMP
 import sim  # noqa: E402
+# look only in the (fake) home folder: a real OpenFOAM in /usr/lib or /opt on this computer would be found first
+sim.FOAM_BASHRCS = [p for p in sim.FOAM_BASHRCS if p.startswith("~")]
 
 fails = []
 def check(name, cond, info=""):
@@ -29,9 +31,8 @@ def fake_foam(root):
     os.chmod(os.path.join(root, "bin", "blockMesh"), 0o755)
     return os.path.join(root, "etc", "bashrc")
 
-# nothing installed (only checks the user's home folder patterns via HOME; system folders may exist on a dev PC)
-if not any(os.path.exists(p.split("*")[0].rsplit("/", 1)[0]) for p in sim.FOAM_BASHRCS if p.startswith("/")):
-    check("none found", sim.find_posix_openfoam() is None)
+# nothing installed in the fake home folder
+check("none found", sim.find_posix_openfoam() is None)
 
 old = fake_foam(os.path.join(TMP, "OpenFOAM", "OpenFOAM-v2312"))
 new = fake_foam(os.path.join(TMP, "OpenFOAM", "OpenFOAM-v2606"))
