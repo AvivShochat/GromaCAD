@@ -156,11 +156,36 @@ rebuilt on a model that is not what the user made. Its dialog does not open. A t
 - A plugin's own `version` follows the same rule for other plugins that `require` it.
 - The rebuild caches note which plugin version built each feature, so a plugin update never reuses an old result.
 
+## Updates
+
+Official plugins update on their own, without a GromaCAD release (engine/pluginupdates.py, engine menu › **Updates…**).
+
+- Every release carries a plugin index, `plugins.json`, next to one zip per official plugin. CI makes it
+  (scripts/packaging/make_plugin_index.py in .github/workflows/windows-build.yml) and signs each entry with Ed25519:
+  the signature covers the plugin id, version, plugin API range, file name and the zip's sha256. The public key is
+  `OFFICIAL_KEY` in engine/pluginupdates.py; the private key is the repository secret `GROMA_PLUGIN_SIGNING_KEY` and
+  never leaves CI. An entry with a bad signature is refused and shown as such.
+- The Updates page lists GromaCAD and each official plugin with its changelog (the newest section of the plugin's
+  `CHANGELOG.md`). **Nothing installs without a click.** Development builds (`1.2.0-dev.3`) are hidden unless "Show
+  development builds of plugins" is ticked, like the app's own `-dev` builds.
+- Update downloads the zip to a staging folder and checks its sha256, the signature, the plugin API range and that
+  the zip holds the plugin the index describes. The new version replaces the old one when the engine restarts; the
+  version before is kept (**Back to …**), and **Use bundled** goes back to the copy that came with GromaCAD.
+- Installed updates live in `<config dir>/plugin-updates/<id>/` and count as official. One that does not fit this
+  GromaCAD's plugin API (after a core update) gives way to the bundled copy.
+- When a GromaCAD update would turn off an installed plugin (its API range does not include the new plugin API), the
+  update prompt says so and names it.
+- Testing: `GROMA_PLUGIN_FEED=<folder>` reads plugins.json and the zips from a folder; in a development engine
+  (`GROMA_DEV=1`) `GROMA_PLUGIN_TEST_KEY=<hex public key>` replaces the official key so tests can sign their own feed.
+
 ## Tests
 
 `tests/fixtures/plugins/` holds test plugins: `hello` (a feature, a route, an agent tool, a toolbar button and a dialog),
 `future` (needs API 2.0, refused) and `broken` (fails in `register()`).
 
 - `python tests/plugins_test.py`: versions, manifests, loading, refusing, turning off, unknown features (no FreeCAD).
+- `python tests/plugin_updates_test.py`: Ed25519 (RFC 8032 vectors), the signed index, refusing changed entries and
+  zips, install / rollback / back to bundled, development builds, the core update check naming plugins it breaks.
+- `python tests/plugin_updates_ui_smoke.py`: the Updates page, a plugin update through an engine restart, and back.
 - `python tests/plugins_ui_smoke.py`: the window with the fixtures (starts its own mock engine on port 8779).
 - `<FreeCAD python> tests/plugins_engine.py`: plugin features in the real rebuild.

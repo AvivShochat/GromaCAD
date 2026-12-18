@@ -288,6 +288,15 @@ def check(root, timeout=8):
         return out
     out["latest"] = rel["build"]
     out["available"] = newer(rel["build"], out["current"])
+    if out["available"]:
+        try:                       # plugins the new version would turn off: shown in the same prompt
+            import pluginupdates
+            api = pluginupdates.release_plugin_api(Feed(cfg, timeout), rel)
+            if api:
+                out["plugin_api"] = api
+                out["breaks"] = pluginupdates.broken_by(api)
+        except Exception as e:     # never stop the app update check over this
+            out["plugins_error"] = str(e)
     return out
 
 
