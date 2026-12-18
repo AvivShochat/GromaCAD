@@ -1,6 +1,20 @@
 # Changelog
 
 ## Unreleased (develop)
+- **Fewer false error reports.** The "Something went wrong" error report now opens only for real GromaCAD failures.
+  Problems you can fix yourself show a plain message instead: OpenFOAM or another program not installed, a missing
+  support or load, a face to pick again, a bad document name, a file that isn't there.
+  - Cancelling a simulation or generative run no longer counts as an error, even when the stopped solver exits
+    with a failure code.
+  - The "OpenFOAM was not found" message now fits the computer: on Linux and macOS it no longer says to install
+    OpenFOAM for Windows, and it points to the Set up OpenFOAM button where there is one.
+  - **Report on GitHub works from other computers.** In a window connected to a GromaCAD server over the network
+    the issue page now opens in that computer's browser, straight from the click so pop-up blockers allow it (it
+    used to fail silently). The dialog says a GitHub sign-in is needed, and the report is on the clipboard in case
+    GitHub's sign-in page drops it.
+  - An AI agent's bad tool arguments and a sketch that needs the fallback region search are logged as warnings.
+  - Engine: `UserError` / `BadInput` (engine/usererror.py) mark these problems; they answer HTTP 400, print no
+    traceback and don't add to the window's error count. Test: tests/expected_errors_test.py (no FreeCAD needed).
 - **Plugin updates.** Official plugins can now be updated, added and rolled back without a new GromaCAD release:
   engine menu › **Updates…** lists GromaCAD and each official plugin with what is new. Nothing installs until you
   click Update; the new version is downloaded, checked (sha256 and an Ed25519 signature from GromaCAD's release
