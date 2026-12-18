@@ -161,16 +161,33 @@ async function copyText(text) {
   }
 }
 
-async function openIssue(title, report) {
+// The window is on the engine's own computer (not a remote window from another computer on the network)
+const LOCAL = /^(127\.0\.0\.1|localhost|\[::1\])$/.test(location.hostname);
+
+// Called straight from the button's click, so the browser lets this window open the issue tab: a window.open()
+// after an await is no longer "from a click" and popup blockers stop it (that broke the button on remote windows).
+function openIssue(title, report) {
   const { url, cut } = issueUrl(title, report);
-  const copied = await copyText(report);
-  let opened = false;
-  try { opened = (await api('/api/report/open', { url })).opened; } catch { /* engine down: the window opens it */ }
-  if (!opened) opened = !!window.open(url, '_blank', 'noopener');
-  toast(!opened ? 'Could not open the browser. The report is on the clipboard: post it at github.com/AvivShochat/GromaCAD/issues.'
-    : cut ? (copied ? 'Issue page opened in your browser. The log was long: the full log is on the clipboard, paste it into the issue.'
-      : 'Issue page opened in your browser. The log was cut to fit; use "Copy logs" for the rest.')
-      : 'Issue page opened in your browser. Check it and press "Create".', 7000);
+  const copying = copyText(report);           // starts inside the click too (the clipboard also wants one)
+  let tab = null;
+  if (!LOCAL) {                               // a remote window: open the page here, on the user's computer
+    tab = window.open(url, '_blank');         // no 'noopener' here: with it window.open always returns null
+    if (tab) { try { tab.opener = null; } catch { /* other origin already */ } }
+  }
+  (async () => {
+    const copied = await copying;
+    let opened = !!tab;
+    if (LOCAL) {                              // the engine opens the system browser (signed in to GitHub there)
+      try { opened = (await api('/api/report/open', { url })).opened; } catch { /* engine down */ }
+      if (!opened) opened = !!window.open(url, '_blank');
+    }
+    toast(!opened ? `Your browser blocked the new tab. The report is ${copied ? 'on the clipboard' : 'in this dialog (Copy logs)'}: ` +
+      'post it at github.com/AvivShochat/GromaCAD/issues/new, or allow pop-ups for GromaCAD and press Report on GitHub again.'
+      : cut ? (copied ? 'Issue page opened in your browser. The log was long: the full log is on the clipboard, paste it into the issue.'
+        : 'Issue page opened in your browser. The log was cut to fit; use "Copy logs" for the rest.')
+        : `Issue page opened in your browser. Check it and press "Create". If GitHub asks you to sign in first and the ` +
+          `issue comes up empty, ${copied ? 'paste the report from the clipboard' : 'use "Copy logs" and paste it'}.`, 9000);
+  })();
 }
 
 // ---------------------------------------------------------------- the dialog
@@ -199,7 +216,7 @@ export async function openReport(manual = false) {
     copyBtn.textContent = (await copyText(text)) ? 'Copied' : 'Copy failed';
     setTimeout(() => { copyBtn.textContent = 'Copy logs'; }, 1500);
   } }, 'Copy logs');
-  const ghBtn = el('button', { class: 'btn primary', onclick: async () => { await openIssue(title, text); close(); } },
+  const ghBtn = el('button', { class: 'btn primary', onclick: () => { openIssue(title, text); close(); } },
     'Report on GitHub');
   copyBtn.disabled = ghBtn.disabled = true;
 
@@ -213,6 +230,7 @@ export async function openReport(manual = false) {
       el('p', {}, intro),
       el('p', { class: 'report-note' },
         '"Report on GitHub" copies these logs and opens a new issue for the GromaCAD developer in your browser. ' +
+        'You need a GitHub account and to be signed in there (it\'s free). ' +
         'User names, folders, network addresses and access codes are removed. Issues are public: read it before you post. ' +
         'Your design files are not sent.'),
       ta,
