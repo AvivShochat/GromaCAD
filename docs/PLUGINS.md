@@ -93,7 +93,7 @@ What `groma` offers in API 1.0:
 | `agent_tool(name, description, props, required=())` | a tool for AI agents (MCP and `/api/agent/call`); `document` and `part_studio` are added to its parameters like the core's tools |
 | `tab_kind(kind, label)` | announces a tab type (its UI comes from `ui/main.js`) |
 | `on(event, fn)` | `engine_started(port)`, `doc_saved(name, doc)`. A failing hook is logged and ignored |
-| `provide(name, obj)` | offer an object to the core and other plugins, which get it with `plugins.service(name)` (None when no loaded plugin offers it). The Libraries plugin provides `standards` (the catalogue the core's agent tools use); Drawings provides `drawings` (what the core's agent host calls to render and export) |
+| `provide(name, obj)` | offer an object to the core and other plugins, which get it with `plugins.service(name)` (None when no loaded plugin offers it). The Libraries plugin provides `standards` (the catalogue the core's agent tools use); Drawings provides `drawings` (what the core's agent host calls to render and export); Sheet metal provides `sheetmetal` (Extrude remove cuts holes into a sheet through it, and /api/export draws flat patterns with it) |
 | `service(name)` | an object another plugin or the core offers: the core offers `geometry` (model shapes and parts lists for a document's tabs, used by Drawings) |
 | `mock` | True when the engine runs with `--mock` (no FreeCAD) |
 | `engine_lock` | hold it for geometry work outside a feature build (OpenCASCADE is not thread-safe) |
@@ -133,7 +133,7 @@ export async function activate(groma) {
 | `addTabKind(type, spec)` | a tab type: label, icon, toolset, `create(doc)` (+ `createAfter: 'assembly'` to place it in the + menu; `afterCreate()` runs once the new tab is open), `refresh(tab)`, `panel(tab, container)`, `actionPrefix` + `action(id, tab, event)`, `refreshOn`, `dropFile(tab, file, uploadModel)` for model files dropped on the window. A tab that draws its own view instead of the 3D viewport sets `ownsView: true` and `hide()` (called when another tab is shown). `handle(action, tab, event)` sees every action first while the tab is active (return true/false to take it, undefined to pass it on); `activeTools()` names the toolbar buttons to show pressed |
 | `addStyles(path)` | add one of the plugin's CSS files (`groma.addStyles('ui/drawing.css')`) |
 | `refresh` | `panel()`, `toolbar()`, `viewport()`, `all()`: redraw parts of the window after the plugin changed something |
-| `addMenuItem(menu, item)` | `engine` (the engine pill's menu) or `newTab` (the + menu) |
+| `addMenuItem(menu, item)` | `engine` (the engine pill's menu), `newTab` (the + menu) or `part` (a Part Design part's right-click menu: `{label, icon, when(studio, partId, part), action(studio, partId)}`) |
 | `api(path, body)` / `api.core(path, body)` | fetch JSON from this plugin's routes / the core's |
 | `url(path)` | the address of one of the plugin's files (`groma.url('icons/gear.svg')`) |
 | `on(event, fn)`, `app` | the window's events and state (`doc`, `tab`, `results`, `selection`, …) |

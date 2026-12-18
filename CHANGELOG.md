@@ -1,6 +1,17 @@
 # Changelog
 
 ## Unreleased (develop)
+- **Sheet metal is a plugin.** Sheet metal and foam board parts now come from the bundled Sheet metal plugin
+  (plugins/sheetmetal): the sheet model and unfolding (sheetmetal.py), the Base flange, Edge flange, Fold and Flat
+  pattern features, their dialogs and toolbar group, the part menu's flat pattern preview and DXF / SVG export, and
+  the five agent tools. Nothing changes in use: the toolbar group is where it was, and holes cut with Extrude remove
+  still go into the sheet so they unfold.
+  - Without the plugin GromaCAD starts, documents with sheet metal open and keep every feature, the sheet metal
+    features say "Needs the Sheet metal plugin" (the features after them wait), the rest of the Part Design still
+    builds, and agents are told which plugin the sheet metal tools need.
+  - Plugin API (still 1.0, additive): `groma.addMenuItem('part', …)` adds entries to a part's right-click menu.
+  - Tests: tests/sheetmetal_smoke.py and tests/sheetmetal_missing_smoke.py, both in CI; tests/sheetmetal_engine.py
+    now loads the plugin.
 - **Drawings is a plugin.** Drawing tabs now come from the bundled Drawings plugin (plugins/drawings): the view
   projection and PDF / DXF / SVG export (drawing.py), the sheet, its panel and toolbar, the Create Drawing entry in
   the + menu, the routes (`/api/p/drawings/render` and `/api/p/drawings/export` replace `/api/drawing` and

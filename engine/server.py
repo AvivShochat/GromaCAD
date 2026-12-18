@@ -378,6 +378,8 @@ class Host:
             raise agent.AgentError("Export needs the FreeCAD engine (the server is running with --mock)")
         with ENGINE_LOCK:
             if fmt in ("dxf", "svg", "flat"):     # flat pattern of a sheet metal / foam board part
+                if plugins.service("sheetmetal") is None:
+                    raise agent.AgentError("Flat patterns need the Sheet metal plugin, which is not loaded")
                 out = engine.flat_pattern(to_engine(features), pid, "json" if fmt == "flat" else fmt, name)
                 if out is None:
                     raise agent.AgentError("Not a sheet metal part (make it with sheet_metal_base)")
@@ -2465,6 +2467,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"error": "Export needs the FreeCAD engine"}, 400)
         fmt = req.get("format", "step").lower()
         if fmt in ("dxf", "svg", "flat"):     # flat pattern of a sheet metal / foam board part
+            if plugins.service("sheetmetal") is None:
+                return self.send_json({"error": "Flat patterns need the Sheet metal plugin, which is not loaded"}, 404)
             with ENGINE_LOCK:
                 out = engine.flat_pattern(req.get("features", []), req.get("part"), "json" if fmt == "flat" else fmt,
                                           req.get("name") or "Flat pattern")

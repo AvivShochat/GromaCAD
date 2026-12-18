@@ -1,0 +1,14 @@
+{
+  "id": "sheetmetal",
+  "name": "Sheet metal",
+  "version": "1.0.0",
+  "api": "^1.0",
+  "description": "Sheet metal and foam board parts: Base flange, Edge flange, Fold and Flat pattern features, bend radius and K-factor or foam board fold styles, and the flat pattern (cutting template) as SVG or DXF.",
+  "provides": {
+    "features": ["sheetBase", "sheetFlange", "sheetBend", "flatPattern"],
+    "toolbar": ["partStudio"],
+    "agent_tools": ["sheet_metal_base", "edge_flange", "fold", "flat_pattern", "export_flat_pattern"],
+    "services": ["sheetmetal"]
+  },
+  "permissions": []
+}

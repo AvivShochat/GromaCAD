@@ -15,7 +15,7 @@ export const TAB_KINDS = {};
 // tab types the core draws itself; any other type needs a plugin's addTabKind
 export const CORE_TAB_TYPES = ['partStudio', 'assembly', 'simulation', 'generative'];
 // extra menu items: menu name ('engine' | 'newTab') -> [{ label, icon, action, plugin }]
-export const MENU_ITEMS = { engine: [], newTab: [] };
+export const MENU_ITEMS = { engine: [], newTab: [], part: [] };
 
 const state = { list: [], official: [], api: null, errors: {} };
 // the window's own redraw functions, set by main.js before plugins load (groma.refresh)

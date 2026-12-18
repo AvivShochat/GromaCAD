@@ -45,7 +45,7 @@ class PluginError(Exception):
 CORE_FEATURE_TYPES = (
     "sketch", "extrude", "revolve", "fillet", "chamfer", "plane", "shell", "mirror", "linearPattern", "circularPattern",
     "transform", "boolean", "sweep", "loft", "helix", "thicken", "offsetSurface", "fillSurface", "knit", "deleteFace",
-    "trimSurface", "split", "custom", "import", "sheetBase", "sheetFlange", "sheetBend", "flatPattern", "derived",
+    "trimSurface", "split", "custom", "import", "derived",
 )
 
 # Official plugins and the feature types / tab kinds they provide, so a document can say which plugin it needs
@@ -55,6 +55,8 @@ OFFICIAL_CATALOG = {      # plugin id -> {"name": ..., "features": [...], "tabs"
     "drawings": {"name": "Drawings", "features": [], "tabs": ["drawing"],
                  "tools": ["create_drawing", "get_drawing", "set_drawing_sheet", "add_drawing_view", "add_drawing_dimension",
                            "add_drawing_note", "add_balloons", "delete_drawing_item", "move_drawing_item", "export_drawing"]},
+    "sheetmetal": {"name": "Sheet metal", "features": ["sheetBase", "sheetFlange", "sheetBend", "flatPattern"], "tabs": [],
+                   "tools": ["sheet_metal_base", "edge_flange", "fold", "flat_pattern", "export_flat_pattern"]},
 }
 
 # ------------------------------------------------------------------ semantic versions and ranges

@@ -51,8 +51,8 @@ doc = { format: 'groma/1', name, activeTab, versions: [...],
 Part Design feature types (one `f_<type>` method each in engine/regen.py, and a `FEATURES.<type>` dialog in
 ui/js/dialogs.js): sketch, extrude, revolve, sweep, loft, helix, thicken, offsetSurface, fillSurface, knit,
 trimSurface, deleteFace, fillet, chamfer, shell, plane, mirror, linearPattern, circularPattern, transform,
-boolean, split, derived, import, standard, custom, sheetBase, sheetFlange, sheetBend, flatPattern, plus
-variable and configuration (resolved before the rebuild). The fields of each are easiest to read from its
+boolean, split, derived, import, custom, plus variable and configuration (resolved before the rebuild). Plugins add
+more: standard (Libraries), sheetBase, sheetFlange, sheetBend, flatPattern (Sheet metal, plugins/sheetmetal). The fields of each are easiest to read from its
 `defaults()` in dialogs.js.
 
 References are geometric signatures, resolved to the nearest entity on every regen:

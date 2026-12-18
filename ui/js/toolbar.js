@@ -29,13 +29,6 @@ export const TOOLSETS = {
     ['tool.deleteFace', 'deleteFace', 'Delete face: remove faces and heal the gap, or leave the part open as a surface'],
     ['soon', 'hole', 'Hole'],
     '|',
-    { group: [
-      ['tool.sheetBase', 'sheetBase', 'Base flange: start a sheet metal or foam board part from a sketch region or a chain of lines'],
-      ['tool.sheetFlange', 'sheetFlange', 'Edge flange: bend a new flange up from an edge of the sheet'],
-      ['tool.sheetBend', 'sheetBend', 'Fold: bend the sheet along a sketch line'],
-      ['tool.flatPattern', 'flatPattern', 'Flat pattern: show sheet parts unfolded (export the template from the part menu)'],
-    ] },
-    '|',
     ['tool.boolean', 'boolean', 'Boolean'],
     ['tool.split', 'split', 'Split'],
     ['tool.transform', 'transform', 'Transform: move, rotate or copy parts'],
