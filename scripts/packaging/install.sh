@@ -78,7 +78,7 @@ fi
 mkdir -p "$DEST"
 if [ "$(cd "$src" && pwd)" != "$(cd "$DEST" && pwd)" ]; then
   say "Installing into $DEST ..."
-  for d in engine ui mcp scripts docs licenses freecad; do
+  for d in engine ui plugins mcp scripts docs licenses freecad; do
     if [ -d "$src/$d" ]; then
       rm -rf "$DEST/$d.new"
       cp -R "$src/$d" "$DEST/$d.new"

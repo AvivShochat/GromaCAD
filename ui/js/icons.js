@@ -150,6 +150,9 @@ export const icons = {
   flatPattern: wrap(`<path d="M8 3h8v5h5v8h-5v5H8v-5H3V8h5z" fill="${F}"/><path d="M8 8h8M8 16h8M8 8v8M16 8v8" stroke="${A}" stroke-dasharray="2 1.6"/>`),
 };
 
+// feature icons that plugins add (ui/js/plugins.js registerFeatureDialog)
+export const pluginFeatureIcons = {};
+
 export const featureIcon = (type) => ({
   sketch: icons.sketch, extrude: icons.extrude, revolve: icons.revolve, fillet: icons.fillet,
   chamfer: icons.chamfer, plane: icons.plane, origin: icons.origin, shell: icons.shell, mirror: icons.mirror,
@@ -157,4 +160,4 @@ export const featureIcon = (type) => ({
   sweep: icons.sweep, loft: icons.loft, helix: icons.helix, thicken: icons.thicken, offsetSurface: icons.offsetSurface,
   fillSurface: icons.fillSurface, knit: icons.knit, deleteFace: icons.deleteFace, trimSurface: icons.trimSurface, split: icons.split, derived: icons.derived, variable: icons.variable, import: icons.importModel, standard: icons.library, transform: icons.transform,
   sheetBase: icons.sheetBase, sheetFlange: icons.sheetFlange, sheetBend: icons.sheetBend, flatPattern: icons.flatPattern,
-}[type] || icons.part);
+}[type] || pluginFeatureIcons[type] || icons.part);

@@ -15,6 +15,7 @@ import FreeCAD as App
 import Part
 
 import mathx
+import plugins
 import sheetmetal
 
 try:
@@ -39,8 +40,7 @@ PLANES = {
 THROUGH_ALL = 2000.0  # mm
 
 
-class FeatureError(Exception):
-    pass
+FeatureError = plugins.FeatureError    # defined in plugins.py so plugins can raise it without importing FreeCAD
 
 
 # ---------------------------------------------------------------- helpers
@@ -935,7 +935,7 @@ class Studio:
             f = self.features[i]
             if f.get("type") == "derived":     # depends on another document: never reuse past it
                 cacheable = False
-            h = _feature_hash(h, f)
+            h = _feature_hash(h + plugins.builder_tag(f.get("type")), f)
             keys.append(h if cacheable else None)
         start = 0
         for i in range(n - 1, -1, -1):
@@ -945,8 +945,15 @@ class Studio:
                 start = i + 1
                 break
         self.reused = start
+        blocked = self._blocked_from(n)
         for i in range(start, n):
             f = self.features[i]
+            if blocked and i > blocked[0] and not f.get("suppressed"):
+                # an earlier feature has no builder (its plugin is missing or off): later ones would build on a
+                # model that is not what the user made, so they wait. Their data is untouched.
+                self.errors[f["id"]] = "Not rebuilt: %s above %s" % (blocked[1], blocked[2][0].lower() + blocked[2][1:])
+                self.timings[f["id"]] = 0
+                continue
             t0 = _time.time()
             if not self._from_feature_cache(f):
                 self._run_recorded(f)
@@ -960,6 +967,16 @@ class Studio:
                     _PREFIX.popitem(last=False)
         return self
 
+    def _blocked_from(self, n):
+        """(index, name, message) of the first feature, before n, whose type has no builder; None when all have one."""
+        for i in range(n):
+            f = self.features[i]
+            t = f.get("type")
+            if f.get("suppressed") or t in ("variable", "configuration") or plugins.feature_builder(t):
+                continue
+            return i, "“%s”" % (f.get("name") or t), plugins.missing_feature_message(t)
+        return None
+
     def run_one(self, f):
         if f.get("suppressed") or f.get("type") in ("variable", "configuration") and not f.get("__exprError"):
             return
@@ -971,10 +988,10 @@ class Studio:
                     f = mathx.resolve_deferred(f, self.measure_link)
                 except mathx.MathError as e:
                     raise FeatureError("Expression error: %s" % e)
-            fn = getattr(self, "f_" + f["type"], None)
+            fn = plugins.feature_builder(f["type"])   # core f_<type> methods and plugin features, one registry
             if fn is None:
-                raise FeatureError("Unsupported feature type: %s" % f["type"])
-            fn(f)
+                raise FeatureError(plugins.missing_feature_message(f["type"]))
+            fn(self, f)
         except FeatureError as e:
             self.errors[f["id"]] = str(e)
         except Exception as e:  # kernel failure
@@ -1067,7 +1084,7 @@ class Studio:
     def _feature_key(self, f):
         if not FEATURE_CACHE or f.get("type") in ("derived", "variable", "configuration") or f.get("suppressed"):
             return None
-        return _feature_hash("feature%d" % self.depth, f)
+        return _feature_hash("feature%d|%s" % (self.depth, plugins.builder_tag(f.get("type"))), f)
 
     def _run_recorded(self, f):
         key = self._feature_key(f)
@@ -3255,3 +3272,6 @@ def flat_pattern(features, part_id, fmt="json", name="Flat pattern"):
 def build_part_shape(features, part_id):
     st = Studio(features).run()
     return st.parts.get(part_id)
+
+
+plugins.register_core_features(Studio)

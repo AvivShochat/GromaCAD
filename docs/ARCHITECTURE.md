@@ -70,6 +70,18 @@ black (fully defined) or blue. The engine only ever sees plain curves (`toEngine
 Variables and `=expr` number fields with units. The language is written twice, once per side, and
 tests/units_cases.json holds the cases both must pass.
 
+## Plugins (engine/plugins.py, ui/js/plugins.js)
+
+Features are moving out of the core into plugins (docs/PLUGINS.md has the contract). The engine discovers plugin
+folders (`plugins/` bundled with the app, plus the user's plugin folder, whose plugins do not run yet), checks each
+manifest's plugin-API range against `PLUGIN_API_VERSION` and calls the plugin's `register(groma)`. Plugins add to
+registries: Part Design feature builders (the core's own `f_<type>` methods are registered there too, and
+regen.Studio.run_one looks every feature up in it), HTTP routes under `/api/p/<id>/`, agent tools, tab kinds and
+event hooks. `GET /api/plugins` lists them. The window loads each loaded plugin's `ui/main.js` before the document
+opens and gives its `activate(groma)` toolbar buttons, feature dialogs, tab kinds and menu items. A feature or tab
+whose plugin is missing keeps its data and says which plugin it needs; later features in that Part Design are not
+rebuilt until it is back.
+
 ## Engine API (engine/server.py)
 
 Main endpoints:
@@ -79,6 +91,7 @@ Main endpoints:
 - `POST /api/check`, `/api/check/motion` (overlaps, collisions), `/api/sim/*`, `/api/gen/*`, `/api/drawing*`
 - `GET /api/ui/poll` (open windows pick up agent edits), `GET /api/log`, `GET /api/report`
 - AI agents: `POST /mcp`, `GET /api/agent/tools`, `POST /api/agent/call` (see docs/AGENT_API.md)
+- Plugins: `GET /api/plugins`, `/api/p/<plugin id>/<path>` (a plugin's routes), `/plugins/<id>/ui|icons|guides/...` (its files)
 
 The HTTP server is threaded, but all geometry work runs under one lock (`ENGINE_LOCK`), because OpenCASCADE is
 not thread-safe. Document saves carry a revision number, so a window never overwrites a newer agent edit.

@@ -45,6 +45,8 @@ jobs:
         run: python tests/openfoam_linux_test.py
       - name: Groma Script language
         run: python tests/custom_features_smoke.py
+      - name: Plugin host (manifests, versions, loading, missing plugins)
+        run: python tests/plugins_test.py
 
   app:
     name: App tests (mock engine + headless Chrome)
@@ -79,6 +81,8 @@ jobs:
         run: python tests/sketch_points_smoke.py shots
       - name: UI - measure the selection (Part Design and assembly)
         run: python tests/measure_smoke.py shots
+      - name: UI - plugins (test plugins, own mock engine on port 8779)
+        run: python tests/plugins_ui_smoke.py shots
       - name: Keep screenshots and the engine log
         if: always()
         uses: actions/upload-artifact@v4
@@ -137,10 +141,12 @@ jobs:
         run: $PY tests/surface_features_engine.py
       - name: Groma Script language and geometry
         run: $PY tests/custom_features_smoke.py
+      - name: Plugin features in the real rebuild
+        run: $PY tests/plugins_engine.py
       - name: Stress the engine for a minute (it must not crash or hang)
         run: |
           mkdir -p "$RUNNER_TEMP/gs/documents"
-          for x in engine ui docs mcp licenses CHANGELOG.md; do ln -s "$PWD/$x" "$RUNNER_TEMP/gs/$x"; done
+          for x in engine ui docs mcp licenses plugins CHANGELOG.md; do ln -s "$PWD/$x" "$RUNNER_TEMP/gs/$x"; done
           GROMA_ROOT="$RUNNER_TEMP/gs" GROMA_DEV=1 GROMA_PORT=8767 PYTHONFAULTHANDLER=1 \
             nohup "$PY" "$RUNNER_TEMP/gs/engine/server.py" > engine.log 2>&1 &
           pid=$!

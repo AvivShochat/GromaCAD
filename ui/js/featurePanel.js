@@ -12,6 +12,7 @@ import { configNames, configPanel, editInputs, instanceConfig, instanceConfigLab
 import { applyRelations, bakePlacements, canMoveMate, JOINT_TYPES, jointLimits, jointValue, liveJoints, MATE_TYPES, nodeOf, RELATION_TYPES, solveAssembly, startMate, startRelation } from './assembly.js';
 import { motionSection, startAnimate } from './motion.js';
 import { doneEditing, editItem, isLibraryInstance, renderLibrary } from './library.js';
+import { CORE_TAB_TYPES, TAB_KINDS, missingPluginName } from './plugins.js';
 
 const panel = () => document.getElementById('leftPanel');
 const ui = { defaultOpen: false, filter: '' };
@@ -28,6 +29,15 @@ export function renderPanel() {
   if (gen) {        // the parts of a Generative Part: a Part Design of its own, with a way back
     p.append(el('div', { class: 'lib-banner' }, el('span', {}, ico('generative'), ' Parts of ', el('b', {}, gen.name)),
       el('button', { class: 'btn primary', onclick: () => app.switchTab(gen.id) }, 'Done')));
+  }
+  const kind = TAB_KINDS[t.type];
+  if (kind) { kind.panel?.(t, p); return; }
+  if (!CORE_TAB_TYPES.includes(t.type)) {     // the plugin that draws this tab is missing: say so, keep its data
+    const name = missingPluginName('tab', t.type);
+    p.append(el('div', { class: 'plugin-missing' }, el('b', {}, t.name),
+      el('p', {}, name ? `This tab needs the ${name} plugin, which is not loaded.` : `This tab (“${t.type}”) needs a plugin that is not installed.`),
+      el('p', { class: 'muted' }, 'Its contents are kept in the document. Engine menu › Plugins… lists what is installed.')));
+    return;
   }
   if (t.type === 'partStudio') renderStudio(t, p); else if (t.type === 'simulation') renderSimPanel(t, p);
   else if (t.type === 'drawing') renderDrawingPanel(t, p);

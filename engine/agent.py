@@ -5009,7 +5009,7 @@ def t_export_drawing(host, a):
       "so tools added in a Groma update can be missing from your list: use call_tool to run them.", {})
 def t_listtools(host, a):
     return {"tools": [{"name": t["name"], "description": t["description"].split(". ")[0][:160],
-                       "parameters": sorted(k for k in t["inputSchema"]["properties"] if k != "document")} for t in TOOLS]}
+                       "parameters": sorted(k for k in t["inputSchema"]["properties"] if k != "document")} for t in all_tools()]}
 
 
 @tool("call_tool", "Run any Groma tool by name, e.g. one missing from your tool list after a Groma update "
@@ -5024,12 +5024,24 @@ def t_calltool(host, a):
     return call(host, a["name"], args)
 
 
+def all_tools():
+    """The core's tools and the ones loaded plugins registered (engine/plugins.py), plugin tools with COMMON too."""
+    import plugins
+    extra = []
+    for t in plugins.agent_tools():
+        if any(c["name"] == t["name"] for c in TOOLS):
+            continue          # a core tool keeps its name
+        sch = dict(t["inputSchema"], properties=dict(COMMON, **t["inputSchema"]["properties"]))
+        extra.append({"name": t["name"], "description": t["description"], "inputSchema": sch, "fn": t["fn"]})
+    return TOOLS + extra
+
+
 def call(host, name, args):
-    t = next((t for t in TOOLS if t["name"] == name), None)
+    t = next((t for t in all_tools() if t["name"] == name), None)
     if t is None:
         raise AgentError("Unknown tool %r. Call list_tools (GET /api/agent/tools)." % name)
     return t["fn"](host, args or {})
 
 
 def tool_list():
-    return [{k: v for k, v in t.items() if k != "fn"} for t in TOOLS]
+    return [{k: v for k, v in t.items() if k != "fn"} for t in all_tools()]

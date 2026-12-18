@@ -169,7 +169,7 @@ export function renderToolbar(mode, { active = new Set(), run, canUndo, canRedo,
   bar.lastChild.disabled = !canRedo;
   bar.children[0].disabled = !canUndo;
   bar.append(el('div', { class: 'tb-sep' }));
-  for (const t of TOOLSETS[mode]) {
+  for (const t of TOOLSETS[mode] || []) {
     if (t === '|') { bar.append(el('div', { class: 'tb-sep' })); continue; }
     if (t.group) {
       const members = t.group;
@@ -195,7 +195,7 @@ export function renderToolbar(mode, { active = new Set(), run, canUndo, canRedo,
   inp.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter') return;
     const q = inp.value.toLowerCase();
-    const hit = flat(TOOLSETS[mode]).find((t) => t !== '|' && t[0] !== 'soon' && t[2].toLowerCase().includes(q));
+    const hit = flat(TOOLSETS[mode] || []).find((t) => t !== '|' && t[0] !== 'soon' && t[2].toLowerCase().includes(q));
     if (hit) { run(hit[0]); inp.value = ''; inp.blur(); }
     e.stopPropagation();
   });

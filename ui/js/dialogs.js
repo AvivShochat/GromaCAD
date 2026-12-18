@@ -1388,8 +1388,16 @@ FEATURES.flatPattern = {
   },
 };
 
+// a feature type with no dialog: its plugin is missing, turned off or failed (the engine says which)
+function noDialog(type, studio, f) {
+  const why = (f && displayResultError(studio, f)) || `This window has no dialog for “${type}” features. The plugin that adds them may be missing or turned off (engine menu > Plugins).`;
+  toast(why, 6000);
+}
+const displayResultError = (studio, f) => displayResult(studio.id)?.errors?.[f.id];
+
 export function startFeature(type, studio, preset = {}) {
   const spec = FEATURES[type];
+  if (!spec) { noDialog(type, studio); return; }
   const idx = rollbackIndex(studio);
   const f = { id: uid('F'), type, name: nextName(studio, spec.label), ...spec.defaults(), ...preset };
   new FeatureDialog({ studio, feature: f, isNew: true, index: idx }).open();
@@ -1397,5 +1405,6 @@ export function startFeature(type, studio, preset = {}) {
 
 export function editFeature(studio, index) {
   const f = clone(studio.features[index]);
+  if (!FEATURES[f.type]) { noDialog(f.type, studio, f); return; }
   new FeatureDialog({ studio, feature: f, isNew: false, index }).open();
 }
