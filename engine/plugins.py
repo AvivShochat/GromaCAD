@@ -1,0 +1,542 @@
+"""GromaCAD plugins: discovery, manifests, version checks and the registries plugins add to.
+
+A plugin is a folder with a plugin.json manifest (docs/PLUGINS.md has the full contract):
+
+    plugins/<id>/plugin.json      id, name, version, api, requires, provides, permissions
+    plugins/<id>/engine/          optional Python package; its register(groma) is called at engine start
+    plugins/<id>/ui/main.js       optional ES module; the window calls its activate(groma)
+    plugins/<id>/icons/, guides/  optional files the plugin's UI can load
+
+Plugins come from two places:
+  - the app's own plugins/ folder (bundled with GromaCAD, official), and
+  - the user plugins folder (<config dir>/plugins, or GROMA_PLUGIN_DIR). Plugins there are listed but never run
+    yet: running a plugin that did not come from the official source needs the user's OK first, and the prompt
+    for that is a later step. They show as "not loaded: needs your OK".
+
+`official` is set here from where the plugin was found; a manifest cannot claim it.
+
+The core registers its own Part Design features through the same registry (regen.py), so the rebuild has one
+way to find a feature's builder. The registries are plain module-level tables: the engine is one process.
+"""
+import importlib.util
+import json
+import os
+import re
+import sys
+import threading
+import traceback
+
+PLUGIN_API_VERSION = "1.0.0"     # the plugin API, separate from the app version (see docs/PLUGINS.md > Versioning)
+
+ID_RE = re.compile(r"^[a-z][a-z0-9-]{1,39}$")
+PERMISSIONS = ("network", "files", "processes")
+
+
+class FeatureError(Exception):
+    """A problem with a feature the user should see (shown red in the feature list). regen.py uses this class too."""
+
+
+class PluginError(Exception):
+    pass
+
+
+# Part Design feature types the core builds itself (regen.Studio's f_<type> methods; tests check the two agree).
+# The mock engine uses this list, since it cannot import regen.py without FreeCAD.
+CORE_FEATURE_TYPES = (
+    "sketch", "extrude", "revolve", "fillet", "chamfer", "plane", "shell", "mirror", "linearPattern", "circularPattern",
+    "transform", "boolean", "sweep", "loft", "helix", "thicken", "offsetSurface", "fillSurface", "knit", "deleteFace",
+    "trimSurface", "split", "standard", "custom", "import", "sheetBase", "sheetFlange", "sheetBend", "flatPattern", "derived",
+)
+
+# Official plugins and the feature types / tab kinds they provide, so a document can say which plugin it needs
+# even when that plugin is not installed. (Later this comes from the official plugin index.)
+OFFICIAL_CATALOG = {}      # plugin id -> {"name": ..., "features": [...], "tabs": [...]}
+
+# ------------------------------------------------------------------ semantic versions and ranges
+
+_VER = re.compile(r"^\s*v?(\d+)(?:\.(\d+|x|\*))?(?:\.(\d+|x|\*))?(?:-([0-9A-Za-z.-]+))?\s*$")
+
+
+def parse_version(s):
+    """'1.2.3' -> (1, 2, 3). Missing parts are 0. Pre-release tags are ignored for comparisons."""
+    m = _VER.match(str(s or ""))
+    if not m or any(p in ("x", "*") for p in m.groups()[1:3] if p):
+        raise PluginError("not a version: %r" % s)
+    return tuple(int(p or 0) for p in m.groups()[:3])
+
+
+def _bump(v, part):
+    return (v[0] + 1, 0, 0) if part == 0 else (v[0], v[1] + 1, 0) if part == 1 else (v[0], v[1], v[2] + 1)
+
+
+def _comparators(rng):
+    """A range string -> list of (op, version). Supports ^1.2, ~1.2, 1.x, *, =1.2.3, 1.2.3, >=1 <2 (space = and)."""
+    rng = str(rng or "").strip()
+    if rng in ("", "*", "x"):
+        return []
+    out = []
+    for tok in rng.split():
+        m = re.match(r"^(\^|~|>=|<=|>|<|=)?(.+)$", tok)
+        op, rest = m.group(1) or "", m.group(2)
+        vm = _VER.match(rest)
+        if not vm:
+            raise PluginError("not a version range: %r" % rng)
+        major, minor, patch = vm.group(1), vm.group(2), vm.group(3)
+        wild_minor = minor in (None, "x", "*")
+        wild_patch = patch in (None, "x", "*")
+        v = (int(major), 0 if wild_minor else int(minor), 0 if wild_patch else int(patch))
+        if op == "^":                 # same major (for 0.x: same minor; for 0.0.x: that patch)
+            if v[0] > 0 or wild_minor:
+                upper = _bump(v, 0)
+            elif v[1] > 0 or wild_patch:
+                upper = _bump(v, 1)
+            else:
+                upper = _bump(v, 2)
+            out += [(">=", v), ("<", upper)]
+        elif op == "~":
+            out += [(">=", v), ("<", _bump(v, 0) if wild_minor else _bump(v, 1))]
+        elif op in ("", "="):
+            if wild_minor:            # 1, 1.x
+                out += [(">=", v), ("<", _bump(v, 0))]
+            elif wild_patch:          # 1.2, 1.2.x
+                out += [(">=", v), ("<", _bump(v, 1))]
+            else:                     # 1.2.3
+                out += [("=", v)]
+        else:
+            out += [(op, v)]
+    return out
+
+
+def satisfies(version, rng):
+    v = parse_version(version)
+    for op, w in _comparators(rng):
+        ok = {"=": v == w, ">=": v >= w, ">": v > w, "<=": v <= w, "<": v < w}[op]
+        if not ok:
+            return False
+    return True
+
+
+def valid_range(rng):
+    try:
+        _comparators(rng)
+        return True
+    except PluginError:
+        return False
+
+
+# ------------------------------------------------------------------ registries
+
+FEATURES = {}      # feature type -> {"build": fn(regen_ctx, f), "mock": fn or None, "plugin": id or None}
+ROUTES = {}        # (plugin id, sub path) -> {"fn": fn(request), "methods": (...)}
+AGENT_TOOLS = []   # same shape as agent.TOOLS entries, plus "plugin"
+TAB_KINDS = {}     # tab type -> {"plugin": id, "label": ...}
+HOOKS = {}         # event name -> [(plugin id, fn)]
+PLUGINS = {}       # plugin id -> PluginInfo, in discovery order
+LOCK = threading.Lock()
+ENGINE_LOCK = None  # set by server.py: plugins take it for geometry work (groma.engine_lock)
+_ROOT = [None]
+
+
+def register_core_features(cls):
+    """regen.Studio's f_<type> methods are the core's feature builders: register each one (unbound method = fn(ctx, f))."""
+    for name in dir(cls):
+        if name.startswith("f_") and callable(getattr(cls, name)):
+            FEATURES.setdefault(name[2:], {"build": getattr(cls, name), "mock": None, "plugin": None})
+
+
+def feature_builder(ftype):
+    e = FEATURES.get(ftype)
+    return e and e["build"]
+
+
+def builder_tag(ftype):
+    """Who builds a feature type, for the rebuild caches: "core", "<plugin>@<version>" or "missing". A cached result is
+    only reused while the same code would build it again."""
+    e = FEATURES.get(ftype)
+    if e is None:
+        return "core" if ftype in ("variable", "configuration") else "missing"
+    p = PLUGINS.get(e["plugin"]) if e["plugin"] else None
+    return "%s@%s" % (p.id, p.version) if p else "core"
+
+
+def feature_entry(ftype):
+    return FEATURES.get(ftype)
+
+
+def known_feature(ftype):
+    """True when something can build this feature type (the core or a loaded plugin)."""
+    return ftype in CORE_FEATURE_TYPES or ftype in ("variable", "configuration") or ftype in FEATURES
+
+
+def missing_feature_message(ftype):
+    """Why a feature type has no builder: which plugin it needs, as far as we can tell."""
+    for p in PLUGINS.values():
+        if ftype in (p.provides.get("features") or []):
+            why = p.status_text()
+            return "Needs the %s plugin (%s)" % (p.name, why)
+    for pid, c in OFFICIAL_CATALOG.items():
+        if ftype in c.get("features", ()):
+            return "Needs the %s plugin, which is not installed" % c["name"]
+    return "Unsupported feature type: %s (it may need a plugin that is not installed)" % ftype
+
+
+def emit(event, **kw):
+    """Call every plugin hook for an event. A failing hook is logged and never stops the engine."""
+    for pid, fn in list(HOOKS.get(event, ())):
+        try:
+            fn(**kw)
+        except Exception:
+            _log("error", "plugin %s: %s hook failed:\n%s", pid, event, traceback.format_exc().rstrip())
+
+
+def agent_tools():
+    return [t for t in AGENT_TOOLS if PLUGINS.get(t["plugin"]) and PLUGINS[t["plugin"]].loaded]
+
+
+def route(plugin_id, sub):
+    return ROUTES.get((plugin_id, sub.strip("/")))
+
+
+def _log(level, msg, *args):
+    try:
+        import logs
+        logs.log(level, msg, *args)
+    except Exception:
+        print(msg % args if args else msg, file=sys.stderr)
+
+
+def _unregister(pid):
+    for k in [k for k, v in FEATURES.items() if v["plugin"] == pid]:
+        del FEATURES[k]
+    for k in [k for k in ROUTES if k[0] == pid]:
+        del ROUTES[k]
+    AGENT_TOOLS[:] = [t for t in AGENT_TOOLS if t["plugin"] != pid]
+    for k in [k for k, v in TAB_KINDS.items() if v["plugin"] == pid]:
+        del TAB_KINDS[k]
+    for ev in HOOKS:
+        HOOKS[ev] = [h for h in HOOKS[ev] if h[0] != pid]
+
+
+# ------------------------------------------------------------------ the API a plugin's register(groma) gets
+
+class Request:
+    """What a plugin route handler gets: method, sub path, query (dict of lists), json() for the body."""
+
+    def __init__(self, handler, method, sub, query):
+        self.handler, self.method, self.path, self.query = handler, method, sub, query
+        self._body = None
+
+    def arg(self, name, default=None):
+        v = self.query.get(name)
+        return v[0] if v else default
+
+    def json(self):
+        if self._body is None:
+            self._body = self.handler.read_json() if self.method == "POST" else {}
+        return self._body
+
+
+class Response:
+    """Return one from a route for something other than JSON (a file, SVG ...)."""
+
+    def __init__(self, body, content_type="application/octet-stream", status=200, headers=None):
+        self.body = body.encode("utf-8") if isinstance(body, str) else body
+        self.content_type, self.status, self.headers = content_type, status, headers or {}
+
+
+class Groma:
+    """The object passed to a plugin's register(groma). Everything a plugin adds goes through it, so it can be
+    removed again (when register() fails, or when the plugin is turned off)."""
+    FeatureError = FeatureError
+    Response = Response
+    api_version = PLUGIN_API_VERSION
+
+    def __init__(self, info):
+        self.plugin = info
+        self.id = info.id
+
+    # -- Part Design features
+    def feature(self, ftype, build=None, mock=None):
+        """Register the builder of a feature type: build(ctx, f) where ctx is the rebuild (regen.Studio: add_part,
+        resolve_face, ...) and f the feature dict. mock(ctx, f) is an optional stand-in for the mock engine.
+        Usable as a decorator: @groma.feature("gear")."""
+        def deco(fn):
+            if ftype in FEATURES and FEATURES[ftype]["plugin"] != self.id:
+                raise PluginError("feature type %r is already provided by %s" % (ftype, FEATURES[ftype]["plugin"] or "the core"))
+            FEATURES[ftype] = {"build": fn, "mock": mock, "plugin": self.id}
+            return fn
+        return deco(build) if build else deco
+
+    # -- HTTP routes, served at /api/p/<plugin id>/<path>
+    def route(self, path, fn=None, methods=("GET", "POST")):
+        def deco(f):
+            ROUTES[(self.id, path.strip("/"))] = {"fn": f, "methods": tuple(m.upper() for m in methods)}
+            return f
+        return deco(fn) if fn else deco
+
+    # -- AI agent tools (MCP and /api/agent/call): fn(host, args) like the core's tools in agent.py
+    def agent_tool(self, name, description, props, required=(), fn=None):
+        def deco(f):
+            if any(t["name"] == name for t in AGENT_TOOLS):
+                raise PluginError("agent tool %r is already registered" % name)
+            AGENT_TOOLS.append({"name": name, "description": description, "plugin": self.id, "fn": f,
+                                "inputSchema": {"type": "object", "properties": dict(props), "required": list(required)}})
+            return f
+        return deco(fn) if fn else deco
+
+    # -- tab kinds this plugin adds (their UI comes from ui/main.js)
+    def tab_kind(self, kind, label=None):
+        TAB_KINDS[kind] = {"plugin": self.id, "label": label or kind}
+
+    # -- events: "engine_started", "doc_saved" (name, doc)
+    def on(self, event, fn=None):
+        def deco(f):
+            HOOKS.setdefault(event, []).append((self.id, f))
+            return f
+        return deco(fn) if fn else deco
+
+    @property
+    def engine_lock(self):
+        """Hold it for any geometry work outside a feature build (OpenCASCADE is not thread-safe)."""
+        return ENGINE_LOCK
+
+    @property
+    def data_dir(self):
+        """A folder of the plugin's own for settings and caches (created on first use)."""
+        d = os.path.join(_user_base(), "plugin-data", self.id)
+        os.makedirs(d, exist_ok=True)
+        return d
+
+    def log(self, msg, *args, level="info"):
+        _log(level, "plugin %s: " % self.id + msg, *args)
+
+
+# ------------------------------------------------------------------ discovery and loading
+
+class PluginInfo:
+    def __init__(self, path, official):
+        self.path = path
+        self.official = official
+        self.id = os.path.basename(path)
+        self.name = self.id
+        self.version = "0.0.0"
+        self.api = ""
+        self.description = ""
+        self.requires = {}
+        self.provides = {}
+        self.permissions = []
+        self.enabled = True
+        self.loaded = False
+        self.error = None
+        self.module = None
+
+    def has_ui(self):
+        return os.path.isfile(os.path.join(self.path, "ui", "main.js"))
+
+    def status_text(self):
+        if self.loaded:
+            return "loaded"
+        if not self.enabled:
+            return "turned off"
+        return self.error or "not loaded"
+
+    def as_json(self):
+        return {"id": self.id, "name": self.name, "version": self.version, "api": self.api, "description": self.description,
+                "official": self.official, "enabled": self.enabled, "loaded": self.loaded, "error": self.error,
+                "requires": self.requires, "provides": self.provides, "permissions": self.permissions,
+                "ui": ("/plugins/%s/ui/main.js" % self.id) if self.loaded and self.has_ui() else None}
+
+
+def _user_base():
+    import hostos
+    return os.environ.get("GROMA_PLUGIN_HOME") or hostos.config_dir()
+
+
+def user_dir():
+    return os.environ.get("GROMA_PLUGIN_DIR") or os.path.join(_user_base(), "plugins")
+
+
+def bundled_dir(root=None):
+    return os.environ.get("GROMA_BUNDLED_PLUGINS") or os.path.join(root or _ROOT[0] or "", "plugins")
+
+
+def _disabled_ids():
+    """Plugins the user turned off: <config>/plugins.json {"disabled": [...]}, plus GROMA_DISABLE_PLUGINS=a,b."""
+    out = set(x.strip() for x in os.environ.get("GROMA_DISABLE_PLUGINS", "").split(",") if x.strip())
+    try:
+        with open(os.path.join(_user_base(), "plugins.json"), encoding="utf-8") as fh:
+            out |= set(json.load(fh).get("disabled") or [])
+    except (OSError, ValueError, AttributeError):
+        pass
+    return out
+
+
+def read_manifest(info):
+    """Fill a PluginInfo from its plugin.json; raises PluginError with a reason a person can act on."""
+    try:
+        with open(os.path.join(info.path, "plugin.json"), encoding="utf-8") as fh:
+            m = json.load(fh)
+    except ValueError as e:
+        raise PluginError("plugin.json is not valid JSON: %s" % e)
+    if not isinstance(m, dict):
+        raise PluginError("plugin.json must be an object")
+    pid = m.get("id")
+    if not isinstance(pid, str) or not ID_RE.match(pid):
+        raise PluginError("bad id %r (lowercase letters, digits and '-', 2-40 characters)" % pid)
+    if pid != os.path.basename(info.path):
+        raise PluginError("id %r does not match its folder name %r" % (pid, os.path.basename(info.path)))
+    info.id = pid
+    info.name = str(m.get("name") or pid)
+    info.description = str(m.get("description") or "")
+    try:
+        parse_version(m.get("version"))
+    except PluginError:
+        raise PluginError("bad version %r (use semantic versions like 1.0.0)" % m.get("version"))
+    info.version = str(m["version"])
+    if not m.get("api") or not valid_range(m.get("api")):
+        raise PluginError("bad api range %r (for example \"^1.0\")" % m.get("api"))
+    info.api = str(m["api"])
+    req = m.get("requires") or {}
+    if not isinstance(req, dict) or not all(isinstance(k, str) and valid_range(v) for k, v in req.items()):
+        raise PluginError("requires must map plugin ids to version ranges")
+    info.requires = req
+    prov = m.get("provides") or {}
+    if not isinstance(prov, dict):
+        raise PluginError("provides must be an object")
+    info.provides = prov
+    perms = m.get("permissions") or []
+    if not isinstance(perms, list) or any(p not in PERMISSIONS for p in perms):
+        raise PluginError("permissions must be a list of %s" % ", ".join(PERMISSIONS))
+    info.permissions = perms
+    return m
+
+
+def discover(root=None):
+    """Find every plugin (bundled first, then the user's) and read its manifest. Nothing runs here."""
+    found = []
+    for base, official in ((bundled_dir(root), True), (user_dir(), False)):
+        try:
+            names = sorted(os.listdir(base))
+        except OSError:
+            continue
+        for name in names:
+            path = os.path.join(base, name)
+            if not os.path.isfile(os.path.join(path, "plugin.json")):
+                continue
+            info = PluginInfo(path, official)
+            try:
+                read_manifest(info)
+            except PluginError as e:
+                info.error = "bad manifest: %s" % e
+            except OSError as e:
+                info.error = "cannot read plugin.json: %s" % e
+            found.append(info)
+    return found
+
+
+def _import_engine(info):
+    pkg = os.path.join(info.path, "engine")
+    init = os.path.join(pkg, "__init__.py")
+    if not os.path.isfile(init):
+        return None
+    modname = "groma_plugin_" + info.id.replace("-", "_")
+    spec = importlib.util.spec_from_file_location(modname, init, submodule_search_locations=[pkg])
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[modname] = mod
+    try:
+        spec.loader.exec_module(mod)
+    except BaseException:
+        sys.modules.pop(modname, None)
+        raise
+    return mod
+
+
+def load_all(root=None):
+    """Discover and load plugins. Safe to call once at engine start; returns the PluginInfo list."""
+    with LOCK:
+        if root:
+            _ROOT[0] = root
+        for pid in list(PLUGINS):
+            _unregister(pid)
+        PLUGINS.clear()
+        disabled = _disabled_ids()
+        infos = discover(root)
+        for info in infos:
+            if info.id in PLUGINS:
+                info.error = "another plugin with the id %r was found first (%s)" % (info.id, PLUGINS[info.id].path)
+                info.enabled = False
+                PLUGINS.setdefault("%s@%s" % (info.id, len(PLUGINS)), info)
+                continue
+            PLUGINS[info.id] = info
+            if info.id in disabled:
+                info.enabled = False
+            if info.error:
+                continue
+            if not satisfies(PLUGIN_API_VERSION, info.api):
+                info.error = "needs plugin API %s; this GromaCAD has %s" % (info.api, PLUGIN_API_VERSION)
+            elif not info.official:
+                info.error = "needs your OK to run (it did not come from the official source)"
+        # load in dependency order: a plugin loads once everything it requires has loaded
+        pending = [p for p in PLUGINS.values() if not p.error and p.enabled]
+        progress = True
+        while pending and progress:
+            progress = False
+            for info in list(pending):
+                deps = info.requires
+                missing = [d for d in deps if d not in PLUGINS or not PLUGINS[d].enabled or PLUGINS[d].error]
+                if missing:
+                    info.error = "needs the plugin%s %s" % ("s" if len(missing) > 1 else "", ", ".join(missing))
+                    pending.remove(info)
+                    progress = True
+                    continue
+                bad = [d for d in deps if not satisfies(PLUGINS[d].version, deps[d])]
+                if bad:
+                    info.error = "needs %s" % ", ".join("%s %s (installed: %s)" % (d, deps[d], PLUGINS[d].version) for d in bad)
+                    pending.remove(info)
+                    progress = True
+                    continue
+                if not all(PLUGINS[d].loaded for d in deps):
+                    continue
+                pending.remove(info)
+                progress = True
+                _load_one(info)
+        for info in pending:
+            info.error = "its required plugins form a loop"
+        for info in PLUGINS.values():
+            if info.error:
+                _log("warn", "plugin %s %s not loaded: %s", info.id, info.version, info.error)
+            elif info.loaded:
+                _log("info", "plugin %s %s loaded (%s)", info.id, info.version, "official" if info.official else "third party")
+        return list(PLUGINS.values())
+
+
+def _load_one(info):
+    try:
+        mod = _import_engine(info)
+        info.module = mod
+        if mod is not None and hasattr(mod, "register"):
+            mod.register(Groma(info))
+        info.loaded = True
+    except Exception as e:
+        _unregister(info.id)
+        info.error = "failed to load: %s: %s" % (type(e).__name__, e)
+        _log("warn", "plugin %s failed to load (a plugin problem, not a GromaCAD error):\n%s", info.id, traceback.format_exc().rstrip())
+
+
+def installed():
+    return [p.as_json() for k, p in PLUGINS.items()]
+
+
+def ui_file(plugin_id, sub):
+    """Absolute path of a plugin's UI / icon / guide file, or None (only loaded plugins serve files)."""
+    info = PLUGINS.get(plugin_id)
+    if not info or not info.loaded:
+        return None
+    top = sub.split("/", 1)[0]
+    if top not in ("ui", "icons", "guides"):
+        return None
+    base = os.path.normpath(os.path.join(info.path, top))
+    full = os.path.normpath(os.path.join(info.path, sub))
+    if not (full == base or full.startswith(base + os.sep)) or not os.path.isfile(full):
+        return None
+    return full

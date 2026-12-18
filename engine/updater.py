@@ -61,7 +61,7 @@ UPDATES_ENABLED = True
 # False: only the latest full release counts. scripts/update.ps1 reads this line too.
 PRERELEASES = True
 API = os.environ.get("GROMA_UPDATE_API", "https://api.github.com")   # tests point this at a local fake
-PROGRAM_DIRS = ("engine", "ui", "mcp", "scripts", "docs", "licenses")
+PROGRAM_DIRS = ("engine", "ui", "plugins", "mcp", "scripts", "docs", "licenses")   # plugins: the bundled (official) ones
 KEEP_FILES = {"version.json", "update.json"}
 
 

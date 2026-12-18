@@ -24,10 +24,13 @@ import { adoptSimJobs, setSimView, loadSimCatalog, newSimTab, refreshSimViewport
 import { activeMateDialog, assemblyHandlers, bakePlacements, connectorFromHit, drawConnectors, flatInstances, nodeOf, solveAssembly, startMate, startRelation, studioPoseMats } from './assembly.js';
 import { activeJointDialog, animating, startAnimate, startJoint } from './motion.js';
 import { activeDrawingTool, drawingAction, newDrawingTab, refreshDrawing, runDrawingAction, setDrawingHooks, showDrawing, addBaseView } from './drawing.js';
+import { CORE_TAB_TYPES, MENU_ITEMS, TAB_KINDS, loadPlugins } from './plugins.js';
 import { adoptGenJob, genAction, genContextMenu, genHover, genPickRef, newGenTab, refreshGenViewport } from './generative.js';
 
 // ------------------------------------------------------------ mode helpers
-const mode = () => (activeTab().type === 'drawing' ? 'drawing' : activeTab().type === 'generative' ? 'generative' : activeTab().type === 'library' ? 'library' : activeTab().type === 'assembly' ? 'assembly' : activeTab().type === 'simulation' ? (activeTab().kind === 'fluid' ? 'simulationFluid' : 'simulation') : sketch.active ? 'sketch' : 'partStudio');
+const mode = () => (TAB_KINDS[activeTab().type] ? TAB_KINDS[activeTab().type].toolset || activeTab().type
+  : !CORE_TAB_TYPES.includes(activeTab().type) ? 'missing'      // a tab whose plugin is not loaded: no tools
+  : activeTab().type === 'drawing' ? 'drawing' : activeTab().type === 'generative' ? 'generative' : activeTab().type === 'library' ? 'library' : activeTab().type === 'assembly' ? 'assembly' : activeTab().type === 'simulation' ? (activeTab().kind === 'fluid' ? 'simulationFluid' : 'simulation') : sketch.active ? 'sketch' : 'partStudio');
 
 function refreshToolbar() {
   const active = new Set();
@@ -57,6 +60,11 @@ function refreshViewport() {
   if (t.type === 'simulation') { refreshSimViewport(t); return; }
   if (t.type === 'generative') { clearFlow(); refreshGenViewport(t); return; }
   vp.setSimResult(null); vp.setSimGlyphs([]);
+  if (TAB_KINDS[t.type]) { TAB_KINDS[t.type].refresh?.(t); return; }     // a plugin's tab kind draws itself
+  if (!CORE_TAB_TYPES.includes(t.type)) {                                 // its plugin is missing: an empty view
+    vp.setStudio(null, { colors: {}, hidden: {}, sketches: [], datumNames: {} });
+    return;
+  }
   if (t.type === 'library') {
     const { item, res } = libraryResult(t);
     vp.setStudio(res, { colors: item?.partColors, hidden: {}, sketches: [], datumNames: {}, matrices: item && studioPoseMats(item, res?.parts) });
@@ -120,8 +128,8 @@ function updateSelCount() {
 }
 
 // ------------------------------------------------------------ tabs
-const tabIcon = (t) => (t.type === 'drawing' ? icons.drawing : t.type === 'generative' ? icons.generative : t.type === 'assembly' ? icons.assembly : t.type === 'simulation' ? icons.simulation : t.type === 'library' ? icons.library : icons.partStudio);
-const tabIconName = (t) => (t.type === 'drawing' ? 'drawing' : t.type === 'generative' ? 'generative' : t.type === 'assembly' ? 'assembly' : t.type === 'simulation' ? 'simulation' : t.type === 'library' ? 'library' : 'partStudio');
+const tabIcon = (t) => (TAB_KINDS[t.type] ? icons[TAB_KINDS[t.type].icon] || icons.part : t.type === 'drawing' ? icons.drawing : t.type === 'generative' ? icons.generative : t.type === 'assembly' ? icons.assembly : t.type === 'simulation' ? icons.simulation : t.type === 'library' ? icons.library : icons.partStudio);
+const tabIconName = (t) => (TAB_KINDS[t.type] ? TAB_KINDS[t.type].icon || 'part' : t.type === 'drawing' ? 'drawing' : t.type === 'generative' ? 'generative' : t.type === 'assembly' ? 'assembly' : t.type === 'simulation' ? 'simulation' : t.type === 'library' ? 'library' : 'partStudio');
 const folders = () => app.doc.folders || [];
 const folderOf = (t) => folders().find((f) => f.id === t.folder) || null;
 // a Generative Part keeps its parts in a Part Design of its own, which has no chip in the tab bar
@@ -326,7 +334,12 @@ function switchTab(id) {
 
 function addTabMenu(e) {
   const r = e.currentTarget.getBoundingClientRect();
-  contextMenu(r.left, r.top - 190, [
+  const fromPlugins = [...Object.entries(TAB_KINDS).filter(([, k]) => k.create).map(([type, k]) => ({
+    label: `Create ${k.label || type}`, icon: k.icon, action: () => commit((d) => {
+      const t = k.create(d);
+      d.tabs.push(t); app.activeTabId = t.id;
+    }, { regen: false }) })), ...MENU_ITEMS.newTab.map((m) => ({ label: m.label, icon: m.icon, action: m.action }))];
+  contextMenu(r.left, r.top - 190 - 27 * fromPlugins.length, [
     { label: 'Create Part Design', icon: 'partStudio', action: () => commit((d) => {
       const n = d.tabs.filter((t) => t.type === 'partStudio').length + 1;
       const t = { id: uid('T'), type: 'partStudio', name: `Part Design ${n}`, features: [], rollback: null, partNames: {}, partColors: {}, hidden: {} };
@@ -355,6 +368,7 @@ function addTabMenu(e) {
       app.emit('tab');
       setTimeout(() => addBaseView(activeTab()), 50);
     } },
+    ...fromPlugins,
   ]);
 }
 
@@ -502,6 +516,8 @@ function run(action, e) {
     if (lt?.type !== 'library') return false;
     return runLibraryAction(action, lt, e);
   }
+  const kind = TAB_KINDS[t.type];
+  if (kind?.action && kind.actionPrefix && action.startsWith(kind.actionPrefix)) return kind.action(action, t, e);
   if (action === 'check.design') {
     if (t.type !== 'partStudio' && t.type !== 'assembly') return false;
     if (d) d.cancel();
@@ -1107,7 +1123,7 @@ async function boot() {
   });
   app.on('results', (id) => {
     const t = activeTab();
-    if (id === t.id || t.type === 'assembly' || t.type === 'library' || ((t.type === 'simulation' || t.type === 'generative') && t.studio === id)) { refreshViewport(); renderPanel(); scheduleMeasure(); }
+    if (id === t.id || t.type === 'assembly' || t.type === 'library' || TAB_KINDS[t.type]?.refreshOn?.includes('results') || ((t.type === 'simulation' || t.type === 'generative') && t.studio === id)) { refreshViewport(); renderPanel(); scheduleMeasure(); }
   });
   app.on('libchange', () => { renderPanel(); refreshViewport(); refreshToolbar(); });
   app.on('simjob', () => { if (activeTab().type === 'simulation' || activeTab().type === 'generative') { renderPanel(); refreshViewport(); refreshToolbar(); } });
@@ -1145,6 +1161,7 @@ async function boot() {
   } catch { app.engine = 'down'; }
   setEnginePill();
   startUpdateChecks();
+  await loadPlugins();          // before the document opens: plugin features and tabs show from the first paint
 
   let docs = [];
   try { docs = await api('/api/docs'); } catch { /* ignore */ }

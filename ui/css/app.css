@@ -659,3 +659,12 @@ body.rebuilding #viewport::after { content: ""; position: absolute; left: 0; rig
 .modal:has(.flat-preview) { width: min(900px, 92vw); }
 .flat-preview { background: #fff; border: 1px solid var(--border-soft); padding: 6px; }
 .flat-preview svg { width: 100%; height: auto; max-height: 62vh; display: block; }
+
+/* Plugins (ui/js/plugins.js): the read-only list, and the panel of a tab whose plugin is not loaded */
+.modal:has(.plugins-list) { width: 620px; }
+.plugins-list table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.plugins-list th { text-align: left; font-weight: 600; color: var(--text-dim, #6b7178); border-bottom: 1px solid var(--border-soft); padding: 4px 6px; }
+.plugins-list td { padding: 6px; border-bottom: 1px solid var(--border-soft); vertical-align: top; }
+.plugins-list .muted, .plugin-missing .muted { color: var(--text-dim, #6b7178); font-size: 11px; }
+.plugins-list td.err { color: var(--danger, #c62828); }
+.plugin-missing { padding: 14px; }

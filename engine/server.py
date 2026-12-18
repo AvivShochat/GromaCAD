@@ -105,6 +105,10 @@ else:
     ENGINE_NAME = "freecad"
     ENGINE_VERSION = ".".join(FreeCAD.Version()[:3])
 
+import plugins  # noqa: E402   plugin host (engine/plugins.py, docs/PLUGINS.md)
+plugins.ENGINE_LOCK = ENGINE_LOCK
+plugins.load_all(ROOT)
+
 # ---------------------------------------------------------------- documents, live sync, agent host
 DOC_REV = {}          # name -> {"rev": n, "writer": client id}
 UI_CLIENTS = {}       # client id -> {"doc": name, "seen": t}
@@ -1992,6 +1996,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(body)
                 return
+            if u.path == "/api/plugins":     # installed plugins: id, name, version, api, official, enabled, load error
+                return self.send_json({"api": plugins.PLUGIN_API_VERSION, "plugins": plugins.installed()})
+            if u.path.startswith("/api/p/"):
+                return self.plugin_route("GET", u, q)
+            if u.path.startswith("/plugins/"):  # a loaded plugin's UI, icons and guides
+                return self.plugin_file(u.path)
             if u.path == "/api/agent/tools":
                 return self.send_json({"tools": agent.tool_list()})
             if u.path in ("/llms.txt", "/llms-full.txt"):
@@ -2080,6 +2090,45 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-cache")
         self.end_headers()
         self.wfile.write(body)
+
+    def plugin_route(self, method, u, q):
+        """/api/p/<plugin id>/<path>: a route a plugin registered (engine/plugins.py)."""
+        parts = u.path[len("/api/p/"):].split("/", 1)
+        pid, sub = parts[0], (parts[1] if len(parts) > 1 else "")
+        r = plugins.route(pid, sub)
+        if r is None or not plugins.PLUGINS.get(pid) or not plugins.PLUGINS[pid].loaded:
+            return self.send_json({"error": "no such plugin route: %s" % u.path}, 404)
+        if method not in r["methods"]:
+            return self.send_json({"error": "%s is not allowed here" % method}, 405)
+        try:
+            out = r["fn"](plugins.Request(self, method, sub, q))
+        except plugins.FeatureError as e:
+            return self.send_json({"error": str(e)}, 400)
+        except Exception as e:
+            logs.error("plugin %s route %s failed:\n%s", pid, sub, traceback.format_exc().rstrip())
+            return self.send_json({"error": "%s: %s" % (type(e).__name__, e)}, 500)
+        if isinstance(out, plugins.Response):
+            self.send_response(out.status)
+            self.send_header("Content-Type", out.content_type)
+            self.send_header("Content-Length", str(len(out.body)))
+            for k, v in out.headers.items():
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(out.body)
+            return
+        if isinstance(out, tuple):
+            return self.send_json(out[0], out[1])
+        return self.send_json(out)
+
+    def plugin_file(self, path):
+        parts = path[len("/plugins/"):].split("/", 1)
+        full = plugins.ui_file(parts[0], parts[1]) if len(parts) == 2 else None
+        if full is None:
+            self.send_response(404)
+            self.end_headers()
+            return
+        ext = os.path.splitext(full)[1]
+        return self.serve_file(full, MIME.get(ext, "text/markdown; charset=utf-8" if ext == ".md" else "application/octet-stream"))
 
     def serve_static(self, path):
         if path == "/":
@@ -2211,6 +2260,7 @@ class Handler(BaseHTTPRequestHandler):
                     doc.pop("_link", None)
                     rev = write_doc(name, doc, client)
                     self._note = " [%s] rev %d by %s (base %s)" % (name, rev, client, base[0] if base else "none")
+                plugins.emit("doc_saved", name=name, doc=doc)
                 return self.send_json({"ok": True, "rev": rev, "link": link_info(name)})
             if u.path == "/api/engine/restart":
                 req = self.read_json()
@@ -2397,6 +2447,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"ok": True})
             if u.path == "/api/export":
                 return self.export(self.read_json())
+            if u.path.startswith("/api/p/"):
+                return self.plugin_route("POST", u, q)
             return self.send_json({"error": "unknown endpoint"}, 404)
         except Exception as e:
             traceback.print_exc()
@@ -2519,6 +2571,7 @@ def main():
         print(remote.banner(PORT), flush=True)
     restore_sim_runs()
     threading.Thread(target=srv.serve_forever, daemon=True).start()
+    plugins.emit("engine_started", port=PORT)
     threading.Thread(target=link_loop, daemon=True).start()
     if PORT == 8765 and not os.environ.get("GROMA_DEV") and not os.path.exists(os.path.join(ROOT, ".git")):
         # an installed copy: double-clicking a .groma file opens GromaCAD (once per install folder; a development

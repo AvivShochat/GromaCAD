@@ -9,6 +9,7 @@ import math
 import os
 
 import mathx
+import plugins
 
 DOC_DIR = None
 
@@ -193,15 +194,54 @@ def prism(loop, d):
     return verts, idx, groups, faces, edges
 
 
+class MockContext:
+    """What a plugin's mock builder gets: add parts as meshes (add_box for a quick stand-in)."""
+
+    def __init__(self, parts, order, counter):
+        self.parts, self.order, self.counter = parts, order, counter
+
+    def add_part(self, pid, mesh):
+        if pid not in self.parts:
+            self.order.append(pid)
+            self.counter[0] += 1
+        self.parts[pid] = dict(mesh, id=pid, defaultName=mesh.get("defaultName") or "Part %d" % self.counter[0])
+
+    def add_box(self, pid, lo, hi):
+        loop = [(lo[0], lo[1], lo[2]), (hi[0], lo[1], lo[2]), (hi[0], hi[1], lo[2]), (lo[0], hi[1], lo[2])]
+        verts, idx, groups, faces, edges = prism(loop, (0, 0, hi[2] - lo[2]))
+        self.add_part(pid, {"verts": verts, "idx": idx, "groups": groups, "faces": faces, "edges": edges, "volume": 0})
+
+
 def regenerate(features, rollback=None, detail="fine"):
     rollback = len(features) if rollback is None else rollback
     features = mathx.resolve_features(features)
     parts, order, sketches, errors, datums = {}, [], {}, {}, {}
     counter = [0]
+    blocked = None
     for i, f in enumerate(features):
         if i >= rollback or f.get("suppressed"):
             continue
         t = f["type"]
+        if blocked:          # an earlier feature's plugin is missing: the rest waits (see regen.Studio.run)
+            errors[f["id"]] = "Not rebuilt: %s above %s" % (blocked[0], blocked[1][0].lower() + blocked[1][1:])
+            continue
+        if not plugins.known_feature(t):
+            errors[f["id"]] = plugins.missing_feature_message(t)
+            blocked = ("“%s”" % (f.get("name") or t), errors[f["id"]])
+            continue
+        entry = plugins.feature_entry(t)
+        if entry and entry.get("plugin"):     # a plugin's feature: its mock stand-in, if it has one
+            if not entry.get("mock"):
+                errors[f["id"]] = "Mock engine: %s needs the FreeCAD engine" % t
+                continue
+            ctx = MockContext(parts, order, counter)
+            try:
+                entry["mock"](ctx, f)
+            except plugins.FeatureError as e:
+                errors[f["id"]] = str(e)
+            except Exception as e:
+                errors[f["id"]] = "Regeneration failed: %s" % e
+            continue
         if f.get("__exprError"):
             errors[f["id"]] = "Expression error: " + f["__exprError"]
             continue

@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased (develop)
+- **Plugin host: the start of "every feature is a plugin".** Nothing changes for users yet; this is the groundwork
+  for moving features such as Libraries, sheet metal, simulation and drawings out of the core so they can be updated
+  or added on their own (docs/PLUGINS.md).
+  - A plugin is a folder with a `plugin.json` manifest (id, name, version, plugin API range, requires, provides,
+    permissions), an optional engine package with `register(groma)` and an optional `ui/main.js` with
+    `activate(groma)`. The plugin API has its own version, 1.0.0, separate from the app's.
+  - The engine (new engine/plugins.py) finds plugins in the app's `plugins/` folder (official) and in the user's plugin
+    folder (listed, but not run until a later step adds the warning and your OK), refuses plugins written for another
+    plugin API with the reason, and loads the rest in dependency order. Plugins add Part Design features, routes
+    under `/api/p/<id>/`, AI agent tools, tab kinds and event hooks. `GET /api/plugins` lists what is installed.
+  - Every core Part Design feature now goes through the same feature registry as plugin features.
+  - A document whose feature or tab needs a plugin that is missing or off still opens and keeps that data untouched:
+    the feature turns red with "Needs the … plugin", the features after it show "Not rebuilt" until the plugin is
+    back, and the tab says which plugin it needs. The rebuild caches remember which plugin version built a feature.
+  - The window (new ui/js/plugins.js) loads each plugin's UI before the document opens: toolbar buttons, feature
+    dialogs, tab kinds and menu items. Engine menu › **Plugins…** lists the installed plugins with their versions.
+  - Tests: tests/plugins_test.py, tests/plugins_ui_smoke.py and tests/plugins_engine.py with test plugins in
+    tests/fixtures/plugins; all three run in CI.
+
 ## v0.29-dev.2 — 2026-12-18 (develop build)
 - **Windows: GromaCAD Setup (.exe).** Download one file and run it. Setup installs for you only (no admin rights),
   asks whether to download the FreeCAD engine or use a FreeCAD 1.1 that is already installed, whether to add a desktop

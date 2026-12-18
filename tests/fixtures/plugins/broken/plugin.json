@@ -1,0 +1,2 @@
+{ "id": "broken", "name": "Fails in register()", "version": "0.1.0", "api": "^1.0",
+  "provides": { "features": ["brokenThing"] } }
