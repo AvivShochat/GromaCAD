@@ -128,7 +128,7 @@ one with a signed local plugin feed (port 8780). `library_smoke.py` drives the L
 (builds the parts with the FreeCAD engine); `library_missing_smoke.py` needs an engine started without the Libraries plugin
 (`GROMA_BUNDLED_PLUGINS=<empty folder>`). `drawing_smoke.py` and `drawing_missing_smoke.py` do the same for the Drawings
 plugin (views are only projected with the FreeCAD engine), and `sheetmetal_smoke.py` / `sheetmetal_missing_smoke.py` for
-the Sheet metal plugin.
+the Sheet metal plugin, and `generative_smoke.py` (grows a part with the FreeCAD engine) / `generative_missing_smoke.py`.
 `chamfer_smoke.py`, `transform_smoke.py`, `sheetmetal_engine.py`, `surface_features_engine.py` and `plugins_engine.py` run with FreeCAD's
 Python against the real kernel; `measure_engine.py` checks exact distances against a running FreeCAD engine.
 

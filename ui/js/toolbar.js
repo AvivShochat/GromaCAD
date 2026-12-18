@@ -116,18 +116,7 @@ export const TOOLSETS = {
     ['sim.run', 'simRun', 'Run simulation', 'Ctrl+Enter'],
   ],
   // drawing: added by the Drawings plugin (plugins/drawings)
-  generative: [
-    ['gen.parts', 'partStudio', 'Edit parts: sketch, extrude or import the design space and the parts to keep'],
-    ['gen.derive', 'derived', 'Bring in parts from another tab'],
-    '|',
-    ['gen.fixed', 'simFixed', 'Fixed support'],
-    ['gen.force', 'simForce', 'Force'],
-    ['gen.pressure', 'simPressure', 'Pressure'],
-    ['gen.gravity', 'simGravity', 'Gravity'],
-    ['gen.clear', 'genClear', 'Clear face: keep material off a flat or round face of a Keep part'],
-    '|',
-    ['gen.run', 'simRun', 'Generate', 'Ctrl+Enter'],
-  ],
+  // generative: added by the Generative plugin (plugins/generative)
 };
 
 export function renderToolbar(mode, { active = new Set(), run, canUndo, canRedo, undoId = 'undo', redoId = 'redo' }) {

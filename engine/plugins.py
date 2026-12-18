@@ -55,6 +55,9 @@ OFFICIAL_CATALOG = {      # plugin id -> {"name": ..., "features": [...], "tabs"
     "drawings": {"name": "Drawings", "features": [], "tabs": ["drawing"],
                  "tools": ["create_drawing", "get_drawing", "set_drawing_sheet", "add_drawing_view", "add_drawing_dimension",
                            "add_drawing_note", "add_balloons", "delete_drawing_item", "move_drawing_item", "export_drawing"]},
+    "generative": {"name": "Generative", "features": [], "tabs": ["generative"],
+                   "tools": ["create_generative_part", "set_generative_part", "add_generative_load", "run_generative_part",
+                             "get_generative_part", "export_generative_part"]},
     "sheetmetal": {"name": "Sheet metal", "features": ["sheetBase", "sheetFlange", "sheetBend", "flatPattern"], "tabs": [],
                    "tools": ["sheet_metal_base", "edge_flange", "fold", "flat_pattern", "export_flat_pattern"]},
 }

@@ -22,7 +22,7 @@ import numpy as np
 from scipy import ndimage
 
 import sim
-import topopt
+from . import topopt
 
 RESOLUTION = {"coarse": 15000, "medium": 40000, "fine": 100000}
 ROLES = ("design", "keep", "avoid", "off")

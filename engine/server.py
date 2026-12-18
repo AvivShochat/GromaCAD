@@ -1550,9 +1550,12 @@ def start_sim(req):
 
 
 def gen_mod():
-    """engine/generative.py, imported on first use (it needs numpy + scipy)."""
+    """generative.py of the Generative plugin (plugins/generative), imported on first use (it needs numpy + scipy)."""
+    svc = plugins.service("generative")
+    if svc is None:
+        raise RuntimeError("Generative Parts need the Generative plugin, which is not loaded")
     try:
-        import generative
+        generative = svc.module()
     except ImportError as e:
         raise RuntimeError("Generative Part needs numpy and scipy in the engine's Python (%s)" % e)
     generative.FIELD_DIR = os.path.join(SIM_DIR, "fields")
@@ -2310,11 +2313,9 @@ class Handler(BaseHTTPRequestHandler):
                 import importlib
                 importlib.reload(sim)
                 importlib.reload(agent)
-                if not MOCK and "generative" in sys.modules:
-                    import topopt
-                    import generative
-                    importlib.reload(topopt)
-                    importlib.reload(generative)
+                for name in ("groma_plugin_generative.topopt", "groma_plugin_generative.generative"):
+                    if not MOCK and name in sys.modules:
+                        importlib.reload(sys.modules[name])
                 if not MOCK:
                     import mathx
                     importlib.reload(mathx)
@@ -2458,8 +2459,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def gen_file(self, req):
         """The Generative Part result as a file: download it, keep it as an import for a Part Design, or open a slicer."""
-        gen = gen_mod()
         try:
+            gen = gen_mod()
             V, T = gen.mesh_arrays(req.get("mesh") or {})
         except RuntimeError as e:
             return self.send_json({"error": str(e)}, 400)
