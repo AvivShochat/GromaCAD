@@ -1,6 +1,15 @@
 # Changelog
 
 ## Unreleased (develop)
+- **The collision check through motion is a plugin.** Check design's second pass (moving each joint, limited
+  revolute / slider mate and the Animate set-up through its range and listing parts that collide on the way) now
+  comes from the bundled Motion plugin (plugins/motion, engine/motion.py moved there). Nothing changes in use.
+  - Joints, mates and Animate stay in the core: they are document data the assembly solver needs to place parts,
+    so a document must never depend on a plugin for them.
+  - Without the plugin, Check design still checks parts at rest and says the motion check needs the Motion plugin
+    (also in check_design for agents).
+  - Tests: tests/motion_smoke.py (with the FreeCAD engine, a hinge that swings into a block) and
+    tests/motion_missing_smoke.py, both in CI.
 - **Generative Parts are a plugin.** The topology optimisation and smooth-surface code (generative.py, topopt.py), the
   Generative Part tab (panel, 3D view, picking, right-click menu, toolbar, the + menu entry) and its six agent tools
   now come from the bundled Generative plugin (plugins/generative). Nothing changes in use; the same setup grows the

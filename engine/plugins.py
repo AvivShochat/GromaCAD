@@ -58,6 +58,7 @@ OFFICIAL_CATALOG = {      # plugin id -> {"name": ..., "features": [...], "tabs"
     "generative": {"name": "Generative", "features": [], "tabs": ["generative"],
                    "tools": ["create_generative_part", "set_generative_part", "add_generative_load", "run_generative_part",
                              "get_generative_part", "export_generative_part"]},
+    "motion": {"name": "Motion", "features": [], "tabs": []},
     "sheetmetal": {"name": "Sheet metal", "features": ["sheetBase", "sheetFlange", "sheetBend", "flatPattern"], "tabs": [],
                    "tools": ["sheet_metal_base", "edge_flange", "fold", "flat_pattern", "export_flat_pattern"]},
 }

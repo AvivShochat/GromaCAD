@@ -8,7 +8,7 @@
  │  - document model (tabs,     │  /api/regen    │ engine/regen.py   (features →   │
  │    features, sketches)       │  /api/check    │   OpenCASCADE shapes → meshes)  │
  │  - sketch constraint solver  │  /api/sim/...  │ engine/sim.py, plugins/*,       │
- │  - three.js viewport         │ ◀───────────── │   motion.py ...                 │
+ │  - three.js viewport         │ ◀───────────── │   analysis.py ...               │
  │  - undo, autosave, versions  │ meshes, edges, └────────────────────────────────┘
  └──────────────────────────────┘ regions, results          ▲
                                                              │ the same tools over MCP / HTTP
@@ -41,7 +41,7 @@ doc = { format: 'groma/1', name, activeTab, versions: [...],
 | Tab type | UI | Engine |
 |----------|----|--------|
 | partStudio (Part Design) | dialogs.js, featurePanel.js, sketch.js | regen.py |
-| assembly | assembly.js, motion.js | agent.py (Python port of the mate solver), motion.py, analysis.py |
+| assembly | assembly.js, motion.js (joints, Animate) | agent.py (Python port of the mate solver), analysis.py; collisions through motion: Motion plugin, plugins/motion/engine/motion.py |
 | simulation (stress, airflow) | simulation.js, flowviz.js | sim.py (Gmsh + CalculiX, OpenFOAM) |
 | drawing | Drawings plugin: plugins/drawings/ui (drawing.js, drawing.css) | plugins/drawings/engine (drawing.py: TechDraw hidden-line views → SVG / PDF / DXF; agent_tools.py) |
 | generative | Generative plugin: plugins/generative/ui (generative.js) | plugins/generative/engine (generative.py, topopt.py; run and stored as a job by server.py start_gen, /api/gen/*) |

@@ -15,7 +15,7 @@ import { canMoveMate, dofPut, flatInstances, liveJoints, mateDofs, nodeOf, solve
 
 const SEV = { error: '⛔', warning: '⚠', info: 'ℹ' };
 const RED = 0xe0362c, RED_DARK = 0xa3140c;
-const MOTION_CODES = new Set(['motion_collision', 'motion_unbounded', 'motion_incomplete', 'motion_errors']);
+const MOTION_CODES = new Set(['motion_plugin', 'motion_collision', 'motion_unbounded', 'motion_incomplete', 'motion_errors']);
 
 let cur = null;   // { tab, flags, meshes, sig, stale, focus, group, root, list, faded, motion: {state, motions, meshes, seconds} }
 

@@ -1706,7 +1706,16 @@ def check_bodies(bodies, col_major=True, meshes=None):
         return analysis.check_bodies(items, meshes)
 
 
-# ---- collisions through motion (engine/motion.py): joints and limited mates moved through their ranges
+# ---- collisions through motion (the Motion plugin, plugins/motion): joints and limited mates moved through their ranges
+MOTION_MISSING = [{"severity": "info", "code": "motion_plugin",
+                   "message": "Checking for collisions while parts move needs the Motion plugin, which is not loaded"}]
+
+
+def motion_mod():
+    svc = plugins.service("motion")
+    return svc.module() if svc else None
+
+
 def _pose_job_here(req, load):
     import analysis
     with ENGINE_LOCK:
@@ -1736,7 +1745,9 @@ def check_motion(bodies, doc, asm, motions=None, meshes=None, budget=None):
     Part Designs of whole instances (with their joints); asm: {instances, mates}. -> (flags, stats)"""
     if MOCK:
         return [{"severity": "info", "code": "mock", "message": "Design checks need the FreeCAD engine"}], []
-    import motion
+    motion = motion_mod()
+    if motion is None:
+        return MOTION_MISSING, []
     cache, items = {}, []
     with ENGINE_LOCK:
         for b in bodies:
@@ -1756,7 +1767,9 @@ def check_motion_studio(features, rollback, studio, part_names=None, motions=Non
     """the parts of one Part Design moved by its joints; studio: {features (as saved), joints}"""
     if MOCK:
         return [{"severity": "info", "code": "mock", "message": "Design checks need the FreeCAD engine"}], []
-    import motion
+    motion = motion_mod()
+    if motion is None:
+        return MOTION_MISSING, []
     with ENGINE_LOCK:
         st = _check_studio_run(features, rollback)
         pn = part_names or {}

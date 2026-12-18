@@ -1,0 +1,11 @@
+{
+  "id": "motion",
+  "name": "Motion",
+  "version": "1.0.0",
+  "api": "^1.0",
+  "description": "Collision check through motion: Check design moves every joint, limited revolute or slider mate and the Animate set-up through its range and lists the parts that run into each other on the way, with the pose where they overlap most.",
+  "provides": {
+    "services": ["motion"]
+  },
+  "permissions": []
+}

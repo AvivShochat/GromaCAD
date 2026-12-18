@@ -97,6 +97,8 @@ jobs:
         run: python tests/sheetmetal_smoke.py shots
       - name: UI - Generative Part (the Generative plugin)
         run: python tests/generative_smoke.py shots
+      - name: UI - Joints and the motion check (the Motion plugin)
+        run: python tests/motion_smoke.py shots
       - name: Without the bundled plugins (second mock engine on port 8778, no plugins)
         run: |
           mkdir -p "$RUNNER_TEMP/no-plugins"
@@ -106,6 +108,7 @@ jobs:
           GROMA_URL=http://127.0.0.1:8778/ python tests/drawing_missing_smoke.py shots
           GROMA_URL=http://127.0.0.1:8778/ python tests/sheetmetal_missing_smoke.py shots
           GROMA_URL=http://127.0.0.1:8778/ python tests/generative_missing_smoke.py shots
+          GROMA_URL=http://127.0.0.1:8778/ python tests/motion_missing_smoke.py shots
       - name: Keep screenshots and the engine log
         if: always()
         uses: actions/upload-artifact@v4
