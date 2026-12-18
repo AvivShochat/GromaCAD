@@ -13,7 +13,7 @@ export const PLUGIN_API_VERSION = '1.0.0';
 //               actionPrefix, refreshOn: ['results', ...], plugin }
 export const TAB_KINDS = {};
 // tab types the core draws itself; any other type needs a plugin's addTabKind
-export const CORE_TAB_TYPES = ['partStudio', 'assembly', 'simulation', 'generative'];
+export const CORE_TAB_TYPES = ['partStudio', 'assembly', 'simulation'];
 // extra menu items: menu name ('engine' | 'newTab') -> [{ label, icon, action, plugin }]
 export const MENU_ITEMS = { engine: [], newTab: [], part: [] };
 

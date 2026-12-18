@@ -5,7 +5,6 @@ import { featureIcon, icons } from './icons.js';
 import { contextMenu, el, ico, prompt, toast } from './util.js';
 import { exportPart, slicerMenuForAssembly, slicerMenuForPart, startTransform } from './actions.js';
 import { renderSimPanel } from './simulation.js';
-import { renderGenPanel } from './generative.js';
 import { isQ, isSuppressed, variablesBefore } from './mathx.js';
 import { configNames, configPanel, editInputs, instanceConfig, instanceConfigLabel, isConfigurable, mateValueExpr, suppressWhen } from './configurations.js';
 import { applyRelations, bakePlacements, canMoveMate, JOINT_TYPES, jointLimits, jointValue, liveJoints, MATE_TYPES, nodeOf, RELATION_TYPES, solveAssembly, startMate, startRelation } from './assembly.js';
@@ -39,7 +38,6 @@ export function renderPanel() {
     return;
   }
   if (t.type === 'partStudio') renderStudio(t, p); else if (t.type === 'simulation') renderSimPanel(t, p);
-  else if (t.type === 'generative') renderGenPanel(t, p);
   else renderAssembly(t, p);
 }
 

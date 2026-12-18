@@ -1,6 +1,15 @@
 # Changelog
 
 ## Unreleased (develop)
+- **Generative Parts are a plugin.** The topology optimisation and smooth-surface code (generative.py, topopt.py), the
+  Generative Part tab (panel, 3D view, picking, right-click menu, toolbar, the + menu entry) and its six agent tools
+  now come from the bundled Generative plugin (plugins/generative). Nothing changes in use; the same setup grows the
+  same part. The core still runs the study as a job and stores its result like a simulation (/api/gen/*).
+  - Without the plugin, documents keep their Generative Parts and their parts; the tab says it needs the Generative
+    plugin, and agents are told which plugin the tools need.
+  - Plugin API (still 1.0, additive): tab kinds can create tabs they own, draw like a simulation (`simView`), pick,
+    hover, offer a right-click menu and pick up a running job after a reload.
+  - Tests: tests/generative_smoke.py (grows a part with the FreeCAD engine) and tests/generative_missing_smoke.py, both in CI.
 - **Fewer false error reports.** The "Something went wrong" error report now opens only for real GromaCAD failures.
   Problems you can fix yourself show a plain message instead: OpenFOAM or another program not installed, a missing
   support or load, a face to pick again, a bad document name, a file that isn't there.

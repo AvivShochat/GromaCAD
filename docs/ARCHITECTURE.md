@@ -8,7 +8,7 @@
  │  - document model (tabs,     │  /api/regen    │ engine/regen.py   (features →   │
  │    features, sketches)       │  /api/check    │   OpenCASCADE shapes → meshes)  │
  │  - sketch constraint solver  │  /api/sim/...  │ engine/sim.py, plugins/*,       │
- │  - three.js viewport         │ ◀───────────── │   generative.py, motion.py ...  │
+ │  - three.js viewport         │ ◀───────────── │   motion.py ...                 │
  │  - undo, autosave, versions  │ meshes, edges, └────────────────────────────────┘
  └──────────────────────────────┘ regions, results          ▲
                                                              │ the same tools over MCP / HTTP
@@ -44,7 +44,7 @@ doc = { format: 'groma/1', name, activeTab, versions: [...],
 | assembly | assembly.js, motion.js | agent.py (Python port of the mate solver), motion.py, analysis.py |
 | simulation (stress, airflow) | simulation.js, flowviz.js | sim.py (Gmsh + CalculiX, OpenFOAM) |
 | drawing | Drawings plugin: plugins/drawings/ui (drawing.js, drawing.css) | plugins/drawings/engine (drawing.py: TechDraw hidden-line views → SVG / PDF / DXF; agent_tools.py) |
-| generative | generative.js | generative.py, topopt.py |
+| generative | Generative plugin: plugins/generative/ui (generative.js) | plugins/generative/engine (generative.py, topopt.py; run and stored as a job by server.py start_gen, /api/gen/*) |
 | library (standard parts) | Libraries plugin: plugins/libraries/ui (library items in the model: libitems.js) | plugins/libraries/engine (standards.py) |
 | customFeatures (Groma Script) | customFeatures.js | featlang.py (a small sandboxed language, not Python) |
 

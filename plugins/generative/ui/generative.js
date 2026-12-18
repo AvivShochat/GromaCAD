@@ -1,12 +1,12 @@
 // Generative Part tab: mark what to keep, what to avoid and where it is held and loaded; the engine grows the
 // lightest stiff shape in the design space (topology optimisation) and returns a smooth printable surface.
-import { openGuide } from './help.js';
-import { app, commit, displayResult, engineFeatures, partName, regenStudio, rollbackIndex, tabById } from './state.js';
-import { refFromHit, startFeature } from './dialogs.js';
-import { closeSimDialog, glyphs, openLoadDialog } from './simulation.js';
-import { icons } from './icons.js';
-import { api, contextMenu, el, ico, toast, uid } from './util.js';
-import { simColor, vp } from './viewport.js';
+import { openGuide } from '/js/help.js';
+import { app, commit, displayResult, engineFeatures, partName, regenStudio, rollbackIndex, tabById } from '/js/state.js';
+import { refFromHit, startFeature } from '/js/dialogs.js';
+import { closeSimDialog, glyphs, openLoadDialog } from '/js/simulation.js';
+import { icons } from '/js/icons.js';
+import { api, contextMenu, el, ico, toast, uid } from '/js/util.js';
+import { simColor, vp } from '/js/viewport.js';
 
 export const ROLES = {
   design: { label: 'Design space', color: 0x6f9be0, opacity: 0.28, tip: 'Material may grow anywhere inside it' },
