@@ -7,7 +7,7 @@ import { vp } from './viewport.js';
 import { api, el, toast } from './util.js';
 import { runTour, tourRunning } from './tour.js';
 import { activeDialog, startFeature } from './dialogs.js';
-import { showFlatPattern } from './actions.js';
+import { MENU_ITEMS } from './plugins.js';
 
 export const DEMO_DOC = 'GromaCAD demo';
 
@@ -438,7 +438,7 @@ const foamTray = {
     vp.fit();
     await t.say('A tray, with open corners. Cut holes with Extrude › Remove and they go into the flat sheet too.', { at: '#viewport', spot: false });
     await t.say('Right-click the part › <b>Flat pattern…</b> shows the cutting template: red lines cut the foam but not the bottom paper, shaded strips come out.', { at: panelRow('Part 1') });
-    showFlatPattern(activeTab(), pid);
+    MENU_ITEMS.part.find((m) => m.label === 'Flat pattern…')?.action(activeTab(), pid);
     await t.until(() => document.querySelector('.flat-preview svg'), { what: 'the template', timeout: 20000 });
     await t.say('<b>Print</b> it at 100% to trace onto the board, or export DXF / SVG for a laser or CNC cutter.', { at: '.modal .mfoot' });
     document.querySelector('.modal-back')?.remove();

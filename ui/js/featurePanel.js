@@ -3,7 +3,7 @@ import { activeTab, app, commit, displayResult, partName, regenStudio, rollbackI
 import { activeDialog, editFeature } from './dialogs.js';
 import { featureIcon, icons } from './icons.js';
 import { contextMenu, el, ico, prompt, toast } from './util.js';
-import { exportPart, showFlatPattern, slicerMenuForAssembly, slicerMenuForPart, startTransform } from './actions.js';
+import { exportPart, slicerMenuForAssembly, slicerMenuForPart, startTransform } from './actions.js';
 import { renderSimPanel } from './simulation.js';
 import { renderGenPanel } from './generative.js';
 import { isQ, isSuppressed, variablesBefore } from './mathx.js';
@@ -11,7 +11,7 @@ import { configNames, configPanel, editInputs, instanceConfig, instanceConfigLab
 import { applyRelations, bakePlacements, canMoveMate, JOINT_TYPES, jointLimits, jointValue, liveJoints, MATE_TYPES, nodeOf, RELATION_TYPES, solveAssembly, startMate, startRelation } from './assembly.js';
 import { motionSection, startAnimate } from './motion.js';
 import { doneEditing, editItem, isLibraryInstance } from './libitems.js';
-import { CORE_TAB_TYPES, TAB_KINDS, missingPluginName } from './plugins.js';
+import { CORE_TAB_TYPES, MENU_ITEMS, TAB_KINDS, missingPluginName } from './plugins.js';
 
 const panel = () => document.getElementById('leftPanel');
 const ui = { defaultOpen: false, filter: '' };
@@ -297,6 +297,13 @@ export function deleteFeatures(st, ids) {
   if (used.length) toast(`Features that referenced it now show errors: ${used.map((f) => f.name).join(', ')}`, 3500);
 }
 
+// part menu entries from plugins (groma.addMenuItem('part', {label, icon, when(st, pid, part), action(st, pid)}))
+function pluginPartItems(st, pid) {
+  const part = displayResult(st.id)?.parts?.find((p) => p.id === pid);
+  return MENU_ITEMS.part.filter((m) => !m.when || m.when(st, pid, part))
+    .map((m) => ({ label: m.label, icon: m.icon, action: () => m.action(st, pid) }));
+}
+
 export function partMenu(e, st, pid) {
   const hidden = !!st.hidden[pid];
   const colors = [['Default', null], ['Blue', '#6f9ad8'], ['Red', '#d9706a'], ['Green', '#79b27a'], ['Orange', '#e3a35a'], ['Dark', '#5a6068']];
@@ -316,11 +323,7 @@ export function partMenu(e, st, pid) {
     '-',
     { label: 'Export STEP…', icon: 'export', action: () => exportPart(st, pid, 'step') },
     { label: 'Export STL…', icon: 'export', action: () => exportPart(st, pid, 'stl') },
-    ...(displayResult(st.id)?.parts?.find((p) => p.id === pid)?.sheet ? [
-      { label: 'Flat pattern…', icon: 'flatPattern', action: () => showFlatPattern(st, pid) },
-      { label: 'Export flat pattern DXF…', icon: 'export', action: () => exportPart(st, pid, 'dxf') },
-      { label: 'Export flat pattern SVG…', icon: 'export', action: () => exportPart(st, pid, 'svg') },
-    ] : []),
+    ...pluginPartItems(st, pid),
     ...slicerMenuForPart(st, pid),
   ]);
 }
