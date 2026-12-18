@@ -59,7 +59,9 @@ export async function api(path, body) {
   const j = await r.json();
   if (!r.ok) {
     if (r.status !== 409) log(r.status >= 500 ? 'error' : 'warn', `${short} -> ${r.status}: ${j.error || r.statusText}`);
-    throw new Error(j.error || r.statusText);
+    const err = new Error(j.error || r.statusText);
+    err.status = r.status;     // 4xx: something the user can fix (log.js shows it as a notice, not an error report)
+    throw err;
   }
   return j;
 }

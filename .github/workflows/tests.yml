@@ -43,6 +43,8 @@ jobs:
         run: python tests/updater_test.py
       - name: OpenFOAM detection on Linux (fake OpenFOAM)
         run: python tests/openfoam_linux_test.py
+      - name: Expected problems are not error reports (UserError, cancel)
+        run: python tests/expected_errors_test.py
       - name: Groma Script language
         run: python tests/custom_features_smoke.py
       - name: Plugin host (manifests, versions, loading, missing plugins)

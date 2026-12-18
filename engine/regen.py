@@ -854,7 +854,13 @@ def sketch_regions(frame, loops, lines):
         if out or not loops:
             return out
     except Exception:
-        traceback.print_exc()
+        # handled: the fallback below finds the regions. A warning in the log, not an error to report
+        try:
+            import logs
+            logs.warn("sketch regions: splitting the sketch failed, using its closed loops only\n%s",
+                      traceback.format_exc().rstrip())
+        except Exception:
+            pass
     # fallback: the closed loops only (the old way)
     faces = []
     for w in loops:

@@ -89,6 +89,7 @@ def load_freecad():
 
 import agent  # noqa: E402
 import hostos  # noqa: E402
+from usererror import BadInput, UserError  # noqa: E402   problems the user fixes: plain notices
 import report  # noqa: E402   error reports for GitHub issues (scrubbed logs)
 import remote  # noqa: E402   server mode (--remote): other computers on the network, behind an access code
 import sim  # noqa: E402
@@ -119,7 +120,7 @@ SHOT_LOCK = threading.Lock()
 
 def doc_file(name):
     if not isinstance(name, str) or not SAFE_NAME.match(name):
-        raise ValueError("Bad document name %r (letters, digits, spaces, - and _ only)" % (name,))
+        raise BadInput("Bad document name %r (letters, digits, spaces, - and _ only)" % (name,))
     return os.path.join(DOC_DIR, name + ".json")
 
 
@@ -713,10 +714,11 @@ def _agent_call(name, args):
             return True, agent.call(HOST, name, args)
         with ENGINE_LOCK:
             return True, agent.call(HOST, name, args)
-    except agent.AgentError as e:
+    except (agent.AgentError, UserError) as e:
         return False, str(e)
     except (KeyError, TypeError, ValueError, IndexError) as e:
-        traceback.print_exc()
+        # the agent's arguments didn't fit: it hears why and tries again. Logged as a warning, not as a GromaCAD error
+        logs.warn("agent %s: bad arguments (%s: %s)\n%s", name, type(e).__name__, e, traceback.format_exc().rstrip())
         return False, "Bad arguments for %s: %s: %s" % (name, type(e).__name__, e)
     except Exception as e:
         traceback.print_exc()
@@ -739,9 +741,9 @@ def store_import(name, data):
     import hashlib
     ext = os.path.splitext(name)[1].lower()
     if ext.lstrip(".") not in IMPORT_EXTS:
-        raise ValueError("Can't import %s files. Use STEP, IGES, BREP, STL, OBJ, 3MF or PLY." % (ext or "these"))
+        raise BadInput("Can't import %s files. Use STEP, IGES, BREP, STL, OBJ, 3MF or PLY." % (ext or "these"))
     if len(data) > 300 * 1024 * 1024:
-        raise ValueError("That file is over 300 MB")
+        raise BadInput("That file is over 300 MB")
     d = os.path.join(DOC_DIR, "_files")
     os.makedirs(d, exist_ok=True)
     stem = re.sub(r"[^A-Za-z0-9_.-]+", "_", os.path.splitext(os.path.basename(name))[0])[:40] or "model"
@@ -828,7 +830,7 @@ def _file_sig(path):
 def pack_document(name, include_results=False, thumbnail=None, created=None):
     doc = read_doc(name)
     if doc is None:
-        raise ValueError("No document called “%s”" % name)
+        raise BadInput("No document called “%s”" % name)
     if thumbnail is None and os.path.exists(_thumb_path(name)):
         with open(_thumb_path(name), "rb") as fh:
             thumbnail = fh.read()
@@ -880,7 +882,7 @@ def _unique_name(base):
         n = "%s %d" % (base, k)
         if read_doc(n) is None:
             return n
-    raise ValueError("Too many documents called “%s”" % base)
+    raise BadInput("Too many documents called “%s”" % base)
 
 
 def install_project(proj, name):
@@ -970,7 +972,7 @@ def results_summary(name):
 def _ensure_doc_id(name):
     doc = read_doc(name)
     if doc is None:
-        raise ValueError("No document called “%s”" % name)
+        raise BadInput("No document called “%s”" % name)
     if not doc.get("id"):
         import uuid
         doc["id"] = uuid.uuid4().hex
@@ -986,7 +988,7 @@ def export_results(name, path, tabs=None):
     doc = _ensure_doc_id(name)
     data, manifest = projectfile.pack_results(doc, name, sim_file, os.path.join(SIM_DIR, "fields"), app_version(), tabs)
     if not any(e["kind"] == "result" for e in manifest["entries"]):
-        raise ValueError("“%s” has no stored simulation results to export. Run a simulation first." % name)
+        raise BadInput("“%s” has no stored simulation results to export. Run a simulation first." % name)
     projectfile.write_atomic(path, data)
     return {"ok": True, "path": path, "size": len(data),
             "tabs": [{"tab": e["tab"], "name": e.get("tab_name")} for e in manifest["entries"] if e["kind"] == "result"]}
@@ -997,12 +999,12 @@ def import_results(name, path, force=False):
     copies opened from the same project file share it) unless force=True; results go to the tabs with the same id."""
     path = os.path.abspath(os.path.expanduser(path))
     if not os.path.isfile(path):
-        raise ValueError("File not found: %s" % path)
+        raise BadInput("File not found: %s" % path)
     with open(path, "rb") as fh:
         rf = projectfile.read_results(fh.read())
     doc = read_doc(name)
     if doc is None:
-        raise ValueError("No document called “%s”" % name)
+        raise BadInput("No document called “%s”" % name)
     m = rf["manifest"]
     if m.get("doc_id") and doc.get("id") != m.get("doc_id") and not force:
         return {"ok": False, "mismatch": True, "from": m.get("name"), "path": path,
@@ -1014,7 +1016,7 @@ def import_results(name, path, force=False):
     if skipped:
         warnings.append("No matching tab in this document for: %s" % ", ".join(skipped))
     if not done:
-        raise ValueError("None of the results in this file match a tab of “%s”" % name)
+        raise BadInput("None of the results in this file match a tab of “%s”" % name)
     tabname = {t.get("id"): t.get("name") for t in doc.get("tabs") or []}
     with DOC_LOCK:
         r = DOC_REV.setdefault(name, {"rev": 0, "writer": None})
@@ -1028,7 +1030,7 @@ def open_project(path, link=True):
     is imported into the app's documents."""
     path = os.path.abspath(os.path.expanduser(path))
     if not os.path.isfile(path):
-        raise ValueError("File not found: %s" % path)
+        raise BadInput("File not found: %s" % path)
     with open(path, "rb") as fh:
         raw = fh.read()
     proj = projectfile.read(raw)
@@ -1273,7 +1275,7 @@ LAUNCH_QUEUE = []      # [{"path", "t"}]
 def queue_launch(path):
     path = os.path.abspath(os.path.expanduser(path))
     if not os.path.isfile(path):
-        raise ValueError("File not found: %s" % path)
+        raise BadInput("File not found: %s" % path)
     LAUNCH_QUEUE.append({"path": path, "t": time.time()})
     del LAUNCH_QUEUE[:-5]
     now = time.time()
@@ -1294,12 +1296,12 @@ def check_new_name(name):
     """Names a new or renamed document may have. Names starting with _ are kept for the app's own files in the
     documents folder (_links.json, _files, _thumbs), which are hidden from the document list."""
     if not isinstance(name, str) or not name.strip():
-        raise ValueError("Give the document a name")
+        raise BadInput("Give the document a name")
     if name.startswith("_"):
-        raise ValueError("A document name can't start with “_” (GromaCAD keeps those names for its own files). "
+        raise BadInput("A document name can't start with “_” (GromaCAD keeps those names for its own files). "
                          "Try “%s”." % (name.lstrip("_ ") or "Untitled document"))
     if not SAFE_NAME.match(name):
-        raise ValueError("A document name can only have letters, digits, spaces, - and _ (up to 80 characters)")
+        raise BadInput("A document name can only have letters, digits, spaces, - and _ (up to 80 characters)")
     return name
 
 
@@ -1765,10 +1767,10 @@ def check_motion_studio(features, rollback, studio, part_names=None, motions=Non
 def open_in_slicer(req):
     """Export the given parts (with optional assembly placement) as STL and open them in a slicer."""
     if MOCK:
-        raise ValueError("Opening a slicer needs the FreeCAD engine")
+        raise BadInput("Opening a slicer needs the FreeCAD engine")
     sl = next((x for x in find_slicers() if x["id"] == req.get("slicer")), None)
     if sl is None:
-        raise ValueError("Slicer not found")
+        raise BadInput("Slicer not found")
     import FreeCAD
     import subprocess
     folder = os.path.join(EXPORT_DIR, "slicer", time.strftime("%Y%m%d-%H%M%S"))
@@ -1798,7 +1800,7 @@ def open_in_slicer(req):
             write_shape(shape, "stl", path)
         files.append(path)
     if not files:
-        raise ValueError("Nothing to send")
+        raise BadInput("Nothing to send")
     subprocess.Popen([sl["exe"]] + files, cwd=folder, close_fds=True)
     return {"ok": True, "slicer": sl["name"], "files": files}
 
@@ -1871,7 +1873,7 @@ class Handler(BaseHTTPRequestHandler):
     def doc_path(self, q):
         name = (q.get("name") or ["Untitled"])[0]
         if not SAFE_NAME.match(name):
-            raise ValueError("Bad document name")
+            raise BadInput("Bad document name")
         return os.path.join(DOC_DIR, name + ".json")
 
     # ---- request log: every API call with its status and time; polls and files only when slow or failing
@@ -2056,6 +2058,8 @@ class Handler(BaseHTTPRequestHandler):
                 d["_link"] = link_info(name)
                 return self.send_json(d)
             return self.serve_static(u.path)
+        except UserError as e:
+            return self.send_json({"error": str(e)}, 400)
         except Exception as e:
             return self.send_json({"error": str(e)}, 500)
 
@@ -2111,7 +2115,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"error": "%s is not allowed here" % method}, 405)
         try:
             out = r["fn"](plugins.Request(self, method, sub, q))
-        except plugins.FeatureError as e:
+        except (plugins.FeatureError, UserError) as e:
             return self.send_json({"error": str(e)}, 400)
         except Exception as e:
             logs.error("plugin %s route %s failed:\n%s", pid, sub, traceback.format_exc().rstrip())
@@ -2436,6 +2440,8 @@ class Handler(BaseHTTPRequestHandler):
             if u.path.startswith("/api/p/"):
                 return self.plugin_route("POST", u, q)
             return self.send_json({"error": "unknown endpoint"}, 404)
+        except UserError as e:       # the user can fix it: a plain message, no traceback, no error report
+            return self.send_json({"error": str(e)}, 400)
         except Exception as e:
             traceback.print_exc()
             return self.send_json({"error": str(e)}, 500)

@@ -23,6 +23,7 @@ from scipy import ndimage
 
 import sim
 import topopt
+from usererror import UserError
 
 RESOLUTION = {"coarse": 15000, "medium": 40000, "fine": 100000}
 ROLES = ("design", "keep", "avoid", "off")
@@ -289,7 +290,7 @@ def setup(job, engine, req):
     if st.errors:
         job.say("Feature errors: %s" % "; ".join("%s" % v for v in list(st.errors.values())[:3]))
     if not by["design"] and not by["keep"]:
-        raise RuntimeError("Mark at least one part as Design space or Keep")
+        raise UserError("Mark at least one part as Design space or Keep")
 
     # --- the box we work in
     def bbox(shapes):
@@ -356,7 +357,7 @@ def setup(job, engine, req):
             avoid |= hm & ~keep
     design &= ~keep & ~avoid
     if not design.any():
-        raise RuntimeError("The design space is empty on the grid (is it inside a Keep or Avoid part, or too thin?)")
+        raise UserError("The design space is empty on the grid (is it inside a Keep or Avoid part, or too thin?)")
     job.live.update(elements=int(design.sum() + keep.sum()))
 
     # --- supports and loads on grid nodes
@@ -386,7 +387,7 @@ def setup(job, engine, req):
             try:
                 face = st.resolve_face(ref)
             except Exception:
-                raise RuntimeError("%s: a face it uses no longer exists" % (L.get("name") or typ.capitalize()))
+                raise UserError("%s: a face it uses no longer exists" % (L.get("name") or typ.capitalize()))
             p, w, nn = face_samples(face, h / 3)
             P.append(p); W.append(w); Nn.append(nn)
             faces_out.append({"load": L.get("id"), "c": ref.get("c")})
@@ -396,7 +397,7 @@ def setup(job, engine, req):
         d, idx = tree.query(P, distance_upper_bound=tol)
         ok = np.isfinite(d)
         if not ok.any():
-            raise RuntimeError("%s is not on any material (put it on a Keep part or the design space)" % (L.get("name") or typ.capitalize()))
+            raise UserError("%s is not on any material (put it on a Keep part or the design space)" % (L.get("name") or typ.capitalize()))
         nid = used_ids[idx[ok]]
         if typ == "fixed":
             # every material node near the face
@@ -414,7 +415,7 @@ def setup(job, engine, req):
         for c in range(3):
             np.add.at(F, 3 * nid + c, f[:, c])
     if not fixed:
-        raise RuntimeError("Add a Fixed support")
+        raise UserError("Add a Fixed support")
     fixed = np.array(sorted(fixed))
     fixed_dofs = (3 * fixed[:, None] + np.arange(3)).ravel()
     body = None
@@ -423,7 +424,7 @@ def setup(job, engine, req):
         fe = mat["rho"] * 1e-9 * h ** 3 * 9810.0 * g / 8.0      # N per node of a dense element
         body = np.tile(dv * fe, 8)[None, :].repeat(grid.nel, 0)
     if not np.any(F) and body is None:
-        raise RuntimeError("Add a Force, Pressure or Gravity")
+        raise UserError("Add a Force, Pressure or Gravity")
     return dict(st=st, grid=grid, h=h, origin=origin, n=n, design=design, keep=keep, avoid=avoid, F=F, fixed_dofs=fixed_dofs,
                 body=body, mat=mat, by=by, holes=holes, explicit=explicit, names=names, fixed_nodes=fixed)
 
@@ -555,7 +556,7 @@ def run(job, engine, req):
     level = float(req.get("level") or 0.5)
     V, T = surface(X, S, level)
     if not len(T):
-        raise RuntimeError("The optimised shape is empty: raise the fill or check the loads")
+        raise UserError("The optimised shape is empty: raise the fill or check the loads")
     vol = topopt.mesh_volume(V, T)
     mass = vol * mat["rho"] * 1e-3
     vol_design = vd + vk
@@ -612,7 +613,7 @@ def resurface(engine, req):
     """New surface of a stored field at another threshold (no solve). req: field, level, features, roles."""
     path = os.path.join(FIELD_DIR or "", os.path.basename(req.get("field") or ""))
     if not req.get("field") or not os.path.exists(path):
-        raise RuntimeError("Run the study first")
+        raise UserError("Run the study first")
     d = np.load(path)
     X = d["x"].astype(float)
     S = {"h": float(d["h"]), "origin": d["origin"], "by": None, "holes": []}
@@ -713,7 +714,7 @@ def verify(job, V, T, req, S):
         near = tree.query_ball_point(P, tol)
         hit = sorted({bnodes[i] for lst in near for i in lst})
         if not hit:
-            raise RuntimeError("%s: the smoothed shape does not reach its faces" % (L.get("name") or typ))
+            raise UserError("%s: the smoothed shape does not reach its faces" % (L.get("name") or typ))
         if typ == "fixed":
             fixed.update(hit)
             continue
@@ -727,7 +728,7 @@ def verify(job, V, T, req, S):
             for c in range(3):
                 acc[c] += float(f[c])
     if not fixed:
-        raise RuntimeError("the supports do not touch the smoothed shape")
+        raise UserError("the supports do not touch the smoothed shape")
     skin, _, _ = sim.print_props(S["mat"], None)
     groups = [{"props": skin, "printed": False, "body": 0, "kind": "wall"}]
     ax = sim.build_frame("z")
