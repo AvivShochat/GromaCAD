@@ -45,7 +45,7 @@ doc = { format: 'groma/1', name, activeTab, versions: [...],
 | simulation (stress, airflow) | simulation.js, flowviz.js | sim.py (Gmsh + CalculiX, OpenFOAM) |
 | drawing | drawing.js | drawing.py (TechDraw hidden-line views → SVG / PDF / DXF) |
 | generative | generative.js | generative.py, topopt.py |
-| library (standard parts) | library.js | standards.py |
+| library (standard parts) | Libraries plugin: plugins/libraries/ui (library items in the model: libitems.js) | plugins/libraries/engine (standards.py) |
 | customFeatures (Groma Script) | customFeatures.js | featlang.py (a small sandboxed language, not Python) |
 
 Part Design feature types (one `f_<type>` method each in engine/regen.py, and a `FEATURES.<type>` dialog in
@@ -80,7 +80,7 @@ regen.Studio.run_one looks every feature up in it), HTTP routes under `/api/p/<i
 event hooks. `GET /api/plugins` lists them. The window loads each loaded plugin's `ui/main.js` before the document
 opens and gives its `activate(groma)` toolbar buttons, feature dialogs, tab kinds and menu items. A feature or tab
 whose plugin is missing keeps its data and says which plugin it needs; later features in that Part Design are not
-rebuilt until it is back.
+rebuilt until it is back. Bundled plugins so far: `libraries` (Library tabs and standard parts).
 
 ## Engine API (engine/server.py)
 

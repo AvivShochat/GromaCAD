@@ -4381,6 +4381,8 @@ def t_newitem(host, a):
     if a.get("standard"):
         spec = next((c for c in host.standards() if c["kind"] == a["standard"]), None)
         if spec is None:
+            if not host.standards():
+                raise AgentError("Standard parts need the Libraries plugin, which is not loaded (GET /api/plugins)")
             raise AgentError("Unknown standard part %r. Kinds: %s" % (a["standard"], ", ".join(c["kind"] for c in host.standards())))
         vals = {q["key"]: q["default"] for q in spec["params"]}
         for k, v in (a.get("values") or {}).items():

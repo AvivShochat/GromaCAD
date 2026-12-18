@@ -7,7 +7,7 @@ import { app, baseId, cfgStr, commit, configFeature, configValues, configuredId,
 import { configEnv, evaluate, evaluateAny, evaluateQ, inputKind, isQ, validName, variablesBefore } from './mathx.js';
 import { icons } from './icons.js';
 import { clone, el, modal, prompt, toast, uid } from './util.js';
-import { instanceParams, isLibraryInstance, libraryConfigLabel } from './library.js';
+import { instanceParams, isLibraryInstance, libraryConfigLabel } from './libitems.js';
 
 const isAsm = (t) => t.type === 'assembly';
 export const inputsOf = (t) => (isAsm(t) ? t.config?.inputs : configFeature(t)?.inputs) || [];

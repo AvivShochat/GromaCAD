@@ -1,0 +1,15 @@
+{
+  "id": "libraries",
+  "name": "Libraries",
+  "version": "1.0.0",
+  "api": "^1.0",
+  "description": "Library tabs: standard parts (screws, nuts, washers, inserts, standoffs, bearings, pins, electronics) from ISO tables, imported models and your own, each with parameters.",
+  "provides": {
+    "features": ["standard"],
+    "tabs": ["library"],
+    "toolbar": ["library"],
+    "routes": ["catalog"],
+    "services": ["standards"]
+  },
+  "permissions": []
+}
