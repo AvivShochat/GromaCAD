@@ -11,7 +11,7 @@ import { isQ, isSuppressed, variablesBefore } from './mathx.js';
 import { configNames, configPanel, editInputs, instanceConfig, instanceConfigLabel, isConfigurable, mateValueExpr, suppressWhen } from './configurations.js';
 import { applyRelations, bakePlacements, canMoveMate, JOINT_TYPES, jointLimits, jointValue, liveJoints, MATE_TYPES, nodeOf, RELATION_TYPES, solveAssembly, startMate, startRelation } from './assembly.js';
 import { motionSection, startAnimate } from './motion.js';
-import { doneEditing, editItem, isLibraryInstance, renderLibrary } from './library.js';
+import { doneEditing, editItem, isLibraryInstance } from './libitems.js';
 import { CORE_TAB_TYPES, TAB_KINDS, missingPluginName } from './plugins.js';
 
 const panel = () => document.getElementById('leftPanel');
@@ -42,7 +42,7 @@ export function renderPanel() {
   if (t.type === 'partStudio') renderStudio(t, p); else if (t.type === 'simulation') renderSimPanel(t, p);
   else if (t.type === 'drawing') renderDrawingPanel(t, p);
   else if (t.type === 'generative') renderGenPanel(t, p);
-  else if (t.type === 'library') renderLibrary(t, p); else renderAssembly(t, p);
+  else renderAssembly(t, p);
 }
 
 function renderStudio(st, p) {

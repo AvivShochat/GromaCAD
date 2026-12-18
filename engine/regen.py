@@ -2508,18 +2508,7 @@ class Studio:
                 self.add_part("%s.%d" % (f["id"], len(self.part_order) * 10 + k), s2)
 
     # -- derived: parts from another document's Part Design, re-read on every regen
-    def f_standard(self, f):
-        """a standard part from the catalogue (engine/standards.py) for Library tabs"""
-        import standards
-        try:
-            shape, cols, name = standards.build(f)
-        except ValueError as e:
-            raise FeatureError(str(e))
-        pid = "%s.0" % f["id"]
-        self.add_part(pid, shape)
-        self.part_default_names[pid] = f.get("partName") or name
-        if cols and len(cols) == len(shape.Faces):
-            set_face_colours(shape, cols)
+    # (standard parts, f_standard, moved to the Libraries plugin: plugins/libraries/engine)
 
     def f_custom(self, f):
         """a custom feature written in Groma Script (engine/featlang.py); the UI sends its code along"""

@@ -122,7 +122,9 @@ python tests/plugins_test.py        # plugin host: manifests, versions, loading,
 With `python engine/server.py --mock` running: `tests/math_smoke.py`, `tests/agent_smoke.py`, `tests/sim_smoke.py`,
 and the Playwright UI tests (`tests/ui_smoke.py` first, then `asm_smoke.py`, `features_smoke.py`, `derived_smoke.py`,
 `sketch_tools_smoke.py`, `sketch_trim_smoke.py`, `sketch_visibility_smoke.py`, `sketch_points_smoke.py`, `measure_smoke.py`; set `CHROME` to your Chrome if it isn't `/usr/bin/google-chrome`).
-`plugins_ui_smoke.py` starts its own mock engine with the test plugins (port 8779).
+`plugins_ui_smoke.py` starts its own mock engine with the test plugins (port 8779). `library_smoke.py` drives the Library tab
+(builds the parts with the FreeCAD engine); `library_missing_smoke.py` needs an engine started without the Libraries plugin
+(`GROMA_BUNDLED_PLUGINS=<empty folder>`).
 `chamfer_smoke.py`, `transform_smoke.py`, `sheetmetal_engine.py`, `surface_features_engine.py` and `plugins_engine.py` run with FreeCAD's
 Python against the real kernel; `measure_engine.py` checks exact distances against a running FreeCAD engine.
 

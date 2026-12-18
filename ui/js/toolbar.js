@@ -110,11 +110,7 @@ export const TOOLSETS = {
     ['asm.animate', 'animate', 'Animate: play the joints and mates through their ranges'],
     ['check.design', 'inspect', 'Check design: interfering parts and mate problems'],
   ],
-  library: [
-    ['lib.standard', 'library', 'Add a standard part (screws, nuts, washers, bearings, electronics…)'],
-    ['lib.import', 'importModel', 'Import a model into the library (STEP, IGES, STL, OBJ, 3MF…)'],
-    ['lib.new', 'partStudio', 'Model your own part for the library'],
-  ],
+  // library: added by the Libraries plugin (plugins/libraries)
   simulation: [
     ['sim.fixed', 'simFixed', 'Fixed support'],
     ['sim.force', 'simForce', 'Force'],

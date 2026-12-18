@@ -370,8 +370,8 @@ class Host:
         return {"file": logs._state.get("path"), "lines": logs.tail(n, level, contains)}
 
     def standards(self):
-        import standards
-        return standards.catalog()
+        svc = plugins.service("standards")     # the Libraries plugin (plugins/libraries)
+        return svc.catalog() if svc else []
 
     def export(self, features, pid, fmt, name):
         if MOCK:
@@ -1997,7 +1997,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(body)
                 return
             if u.path == "/api/plugins":     # installed plugins: id, name, version, api, official, enabled, load error
-                return self.send_json({"api": plugins.PLUGIN_API_VERSION, "plugins": plugins.installed()})
+                return self.send_json({"api": plugins.PLUGIN_API_VERSION, "plugins": plugins.installed(),
+                                       "official": plugins.official_catalog()})
             if u.path.startswith("/api/p/"):
                 return self.plugin_route("GET", u, q)
             if u.path.startswith("/plugins/"):  # a loaded plugin's UI, icons and guides
@@ -2215,9 +2216,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(body)
                 return
-            if u.path == "/api/standards":
-                import standards
-                return self.send_json({"catalog": standards.catalog()})
+            if u.path == "/api/standards":     # older name of /api/p/libraries/catalog
+                svc = plugins.service("standards")
+                return self.send_json({"catalog": svc.catalog() if svc else []})
             if u.path == "/api/regen":
                 req = self.read_json()
                 key, seq = req.get("key"), req.get("seq")

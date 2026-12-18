@@ -45,12 +45,14 @@ class PluginError(Exception):
 CORE_FEATURE_TYPES = (
     "sketch", "extrude", "revolve", "fillet", "chamfer", "plane", "shell", "mirror", "linearPattern", "circularPattern",
     "transform", "boolean", "sweep", "loft", "helix", "thicken", "offsetSurface", "fillSurface", "knit", "deleteFace",
-    "trimSurface", "split", "standard", "custom", "import", "sheetBase", "sheetFlange", "sheetBend", "flatPattern", "derived",
+    "trimSurface", "split", "custom", "import", "sheetBase", "sheetFlange", "sheetBend", "flatPattern", "derived",
 )
 
 # Official plugins and the feature types / tab kinds they provide, so a document can say which plugin it needs
 # even when that plugin is not installed. (Later this comes from the official plugin index.)
-OFFICIAL_CATALOG = {}      # plugin id -> {"name": ..., "features": [...], "tabs": [...]}
+OFFICIAL_CATALOG = {      # plugin id -> {"name": ..., "features": [...], "tabs": [...]}
+    "libraries": {"name": "Libraries", "features": ["standard"], "tabs": ["library"]},
+}
 
 # ------------------------------------------------------------------ semantic versions and ranges
 
@@ -131,6 +133,7 @@ ROUTES = {}        # (plugin id, sub path) -> {"fn": fn(request), "methods": (..
 AGENT_TOOLS = []   # same shape as agent.TOOLS entries, plus "plugin"
 TAB_KINDS = {}     # tab type -> {"plugin": id, "label": ...}
 HOOKS = {}         # event name -> [(plugin id, fn)]
+SERVICES = {}      # name -> (plugin id, object): what a plugin offers the core and other plugins
 PLUGINS = {}       # plugin id -> PluginInfo, in discovery order
 LOCK = threading.Lock()
 ENGINE_LOCK = None  # set by server.py: plugins take it for geometry work (groma.engine_lock)
@@ -189,6 +192,12 @@ def emit(event, **kw):
             _log("error", "plugin %s: %s hook failed:\n%s", pid, event, traceback.format_exc().rstrip())
 
 
+def service(name):
+    """An object a loaded plugin offers under this name (groma.provide), or None when no plugin offers it."""
+    e = SERVICES.get(name)
+    return e[1] if e and PLUGINS.get(e[0]) and PLUGINS[e[0]].loaded else None
+
+
 def agent_tools():
     return [t for t in AGENT_TOOLS if PLUGINS.get(t["plugin"]) and PLUGINS[t["plugin"]].loaded]
 
@@ -215,6 +224,8 @@ def _unregister(pid):
         del TAB_KINDS[k]
     for ev in HOOKS:
         HOOKS[ev] = [h for h in HOOKS[ev] if h[0] != pid]
+    for k in [k for k, v in SERVICES.items() if v[0] == pid]:
+        del SERVICES[k]
 
 
 # ------------------------------------------------------------------ the API a plugin's register(groma) gets
@@ -294,6 +305,12 @@ class Groma:
             HOOKS.setdefault(event, []).append((self.id, f))
             return f
         return deco(fn) if fn else deco
+
+    # -- something the core or other plugins can use: plugins.service(name)
+    def provide(self, name, obj):
+        if name in SERVICES and SERVICES[name][0] != self.id:
+            raise PluginError("service %r is already provided by %s" % (name, SERVICES[name][0]))
+        SERVICES[name] = (self.id, obj)
 
     @property
     def engine_lock(self):
@@ -525,6 +542,10 @@ def _load_one(info):
 
 def installed():
     return [p.as_json() for k, p in PLUGINS.items()]
+
+
+def official_catalog():
+    return [dict(c, id=pid) for pid, c in OFFICIAL_CATALOG.items()]
 
 
 def ui_file(plugin_id, sub):

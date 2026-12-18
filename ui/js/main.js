@@ -14,7 +14,6 @@ import { icons } from './icons.js';
 import { api, clone, contextMenu, el, ico, modal, prompt, toast, uid } from './util.js';
 import { loadSlicers, startInsert, startTransform } from './actions.js';
 import { clearFlow } from './flowviz.js';
-import { addImportFile, libraryResult, loadStandards, previewId, runLibraryAction } from './library.js';
 import { runCheck } from './checks.js';
 import { startUpdateChecks } from './updates.js';
 import { initEngineControls } from './enginectl.js';
@@ -30,7 +29,7 @@ import { adoptGenJob, genAction, genContextMenu, genHover, genPickRef, newGenTab
 // ------------------------------------------------------------ mode helpers
 const mode = () => (TAB_KINDS[activeTab().type] ? TAB_KINDS[activeTab().type].toolset || activeTab().type
   : !CORE_TAB_TYPES.includes(activeTab().type) ? 'missing'      // a tab whose plugin is not loaded: no tools
-  : activeTab().type === 'drawing' ? 'drawing' : activeTab().type === 'generative' ? 'generative' : activeTab().type === 'library' ? 'library' : activeTab().type === 'assembly' ? 'assembly' : activeTab().type === 'simulation' ? (activeTab().kind === 'fluid' ? 'simulationFluid' : 'simulation') : sketch.active ? 'sketch' : 'partStudio');
+  : activeTab().type === 'drawing' ? 'drawing' : activeTab().type === 'generative' ? 'generative' : activeTab().type === 'assembly' ? 'assembly' : activeTab().type === 'simulation' ? (activeTab().kind === 'fluid' ? 'simulationFluid' : 'simulation') : sketch.active ? 'sketch' : 'partStudio');
 
 function refreshToolbar() {
   const active = new Set();
@@ -63,15 +62,6 @@ function refreshViewport() {
   if (TAB_KINDS[t.type]) { TAB_KINDS[t.type].refresh?.(t); return; }     // a plugin's tab kind draws itself
   if (!CORE_TAB_TYPES.includes(t.type)) {                                 // its plugin is missing: an empty view
     vp.setStudio(null, { colors: {}, hidden: {}, sketches: [], datumNames: {} });
-    return;
-  }
-  if (t.type === 'library') {
-    const { item, res } = libraryResult(t);
-    vp.setStudio(res, { colors: item?.partColors, hidden: {}, sketches: [], datumNames: {}, matrices: item && studioPoseMats(item, res?.parts) });
-    const shown = !!(item && res?.parts?.length);   // a small screw sits inside the default planes: hide them while a part is shown
-    vp.setPlanesVisible({ Top: !shown, Front: !shown, Right: !shown });
-    const fitKey = shown && (app.results[previewId(item)] ? previewId(item) : item.id);   // refit once another size has been built
-    if (shown && app._libFit !== fitKey) { app._libFit = fitKey; vp.fit(false); }
     return;
   }
   const res = displayResult(t.id);
@@ -128,8 +118,8 @@ function updateSelCount() {
 }
 
 // ------------------------------------------------------------ tabs
-const tabIcon = (t) => (TAB_KINDS[t.type] ? icons[TAB_KINDS[t.type].icon] || icons.part : t.type === 'drawing' ? icons.drawing : t.type === 'generative' ? icons.generative : t.type === 'assembly' ? icons.assembly : t.type === 'simulation' ? icons.simulation : t.type === 'library' ? icons.library : icons.partStudio);
-const tabIconName = (t) => (TAB_KINDS[t.type] ? TAB_KINDS[t.type].icon || 'part' : t.type === 'drawing' ? 'drawing' : t.type === 'generative' ? 'generative' : t.type === 'assembly' ? 'assembly' : t.type === 'simulation' ? 'simulation' : t.type === 'library' ? 'library' : 'partStudio');
+const tabIcon = (t) => (TAB_KINDS[t.type] ? icons[TAB_KINDS[t.type].icon] || icons.part : t.type === 'drawing' ? icons.drawing : t.type === 'generative' ? icons.generative : t.type === 'assembly' ? icons.assembly : t.type === 'simulation' ? icons.simulation : icons.partStudio);
+const tabIconName = (t) => (TAB_KINDS[t.type] ? TAB_KINDS[t.type].icon || 'part' : t.type === 'drawing' ? 'drawing' : t.type === 'generative' ? 'generative' : t.type === 'assembly' ? 'assembly' : t.type === 'simulation' ? 'simulation' : 'partStudio');
 const folders = () => app.doc.folders || [];
 const folderOf = (t) => folders().find((f) => f.id === t.folder) || null;
 // a Generative Part keeps its parts in a Part Design of its own, which has no chip in the tab bar
@@ -334,12 +324,15 @@ function switchTab(id) {
 
 function addTabMenu(e) {
   const r = e.currentTarget.getBoundingClientRect();
-  const fromPlugins = [...Object.entries(TAB_KINDS).filter(([, k]) => k.create).map(([type, k]) => ({
+  // plugin tab kinds: after the core entry they name (createAfter), else at the end
+  const pluginTabs = (after) => Object.entries(TAB_KINDS).filter(([, k]) => k.create && (k.createAfter || null) === after).map(([type, k]) => ({
     label: `Create ${k.label || type}`, icon: k.icon, action: () => commit((d) => {
       const t = k.create(d);
       d.tabs.push(t); app.activeTabId = t.id;
-    }, { regen: false }) })), ...MENU_ITEMS.newTab.map((m) => ({ label: m.label, icon: m.icon, action: m.action }))];
-  contextMenu(r.left, r.top - 190 - 27 * fromPlugins.length, [
+    }, { regen: false }) }));
+  const fromPlugins = [...pluginTabs(null), ...MENU_ITEMS.newTab.map((m) => ({ label: m.label, icon: m.icon, action: m.action }))];
+  const extra = Object.values(TAB_KINDS).filter((k) => k.create).length + MENU_ITEMS.newTab.length;
+  contextMenu(r.left, r.top - 163 - 27 * extra, [
     { label: 'Create Part Design', icon: 'partStudio', action: () => commit((d) => {
       const n = d.tabs.filter((t) => t.type === 'partStudio').length + 1;
       const t = { id: uid('T'), type: 'partStudio', name: `Part Design ${n}`, features: [], rollback: null, partNames: {}, partColors: {}, hidden: {} };
@@ -350,11 +343,7 @@ function addTabMenu(e) {
       const t = { id: uid('T'), type: 'assembly', name: `Assembly ${n}`, instances: [], mates: [] };
       d.tabs.push(t); app.activeTabId = t.id;
     }, { regen: false }) },
-    { label: 'Create Library', icon: 'library', action: () => commit((d) => {
-      const n = d.tabs.filter((t) => t.type === 'library').length;
-      const t = { id: uid('T'), type: 'library', name: n ? `Library ${n + 1}` : 'Library', items: [] };
-      d.tabs.push(t); app.activeTabId = t.id;
-    }, { regen: false }) },
+    ...pluginTabs('assembly'),
     { label: 'Create Simulation', icon: 'simulation', action: () => commit((d) => {
       const t = newSimTab(d);
       d.tabs.push(t); app.activeTabId = t.id;
@@ -511,13 +500,11 @@ function run(action, e) {
     if (t.type !== 'generative') return false;
     return genAction(action, t);
   }
-  if (action.startsWith('lib.')) {
-    const lt = app.doc.tabs.find((x) => x.id === app.activeTabId);
-    if (lt?.type !== 'library') return false;
-    return runLibraryAction(action, lt, e);
+  {   // a plugin tab's own actions (the Library's lib.*): the tab itself, also while one of its items is being edited
+    const pt = app.doc.tabs.find((x) => x.id === app.activeTabId);
+    const k = pt && TAB_KINDS[pt.type];
+    if (k?.actionPrefix && action.startsWith(k.actionPrefix)) return k.action ? k.action(action, pt, e) : false;
   }
-  const kind = TAB_KINDS[t.type];
-  if (kind?.action && kind.actionPrefix && action.startsWith(kind.actionPrefix)) return kind.action(action, t, e);
   if (action === 'check.design') {
     if (t.type !== 'partStudio' && t.type !== 'assembly') return false;
     if (d) d.cancel();
@@ -1123,7 +1110,7 @@ async function boot() {
   });
   app.on('results', (id) => {
     const t = activeTab();
-    if (id === t.id || t.type === 'assembly' || t.type === 'library' || TAB_KINDS[t.type]?.refreshOn?.includes('results') || ((t.type === 'simulation' || t.type === 'generative') && t.studio === id)) { refreshViewport(); renderPanel(); scheduleMeasure(); }
+    if (id === t.id || t.type === 'assembly' || TAB_KINDS[t.type]?.refreshOn?.includes('results') || ((t.type === 'simulation' || t.type === 'generative') && t.studio === id)) { refreshViewport(); renderPanel(); scheduleMeasure(); }
   });
   app.on('libchange', () => { renderPanel(); refreshViewport(); refreshToolbar(); });
   app.on('simjob', () => { if (activeTab().type === 'simulation' || activeTab().type === 'generative') { renderPanel(); refreshViewport(); refreshToolbar(); } });
@@ -1174,7 +1161,6 @@ async function boot() {
     scheduleSave();
   }
   loadSlicers();
-  loadStandards();
   loadSimCatalog().then(() => { if (activeTab().type === 'simulation') renderPanel(); });
   app.switchTab = switchTab;
   window.groma = { app, vp, run, sketch }; // handy for debugging in the console
@@ -1290,12 +1276,12 @@ function blockBrowserChrome() {
 // a model file dropped on the window becomes an Import feature in the open Part Design
 async function importDropped(file) {
   const t = activeTab();
-  if (t?.type === 'library') {
+  if (TAB_KINDS[t?.type]?.dropFile) {     // a plugin tab takes the file (the Library adds it as an item)
     toast(`Uploading ${file.name}…`, 6000);
-    try { await addImportFile(t, await uploadModel(file)); toast(`Added ${file.name} to the library`); } catch (err) { toast('Could not import: ' + err.message, 5000); }
+    try { toast(await TAB_KINDS[t.type].dropFile(t, file, uploadModel) || `Added ${file.name}`); } catch (err) { toast('Could not import: ' + err.message, 5000); }
     return;
   }
-  if (!t || t.type !== 'partStudio') { toast('Open a Part Design or a Library to import a 3D model'); return; }
+  if (!t || t.type !== 'partStudio') { toast(TAB_KINDS.library ? 'Open a Part Design or a Library to import a 3D model' : 'Open a Part Design to import a 3D model'); return; }
   const d = activeDialog();
   if (d) { if (d.f.type === 'sketch' && sketch.active) d.ok(); else d.cancel(); }
   toast(`Uploading ${file.name}…`, 6000);

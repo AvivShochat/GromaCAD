@@ -1,6 +1,17 @@
 # Changelog
 
 ## Unreleased (develop)
+- **Libraries is the first plugin.** Library tabs and standard parts now come from the bundled Libraries plugin
+  (plugins/libraries): the catalogue and part builder (standards.py), the Standard part feature, the Library tab, its
+  toolbar, the Standard part dialog and the catalogue route (`/api/p/libraries/catalog`; `/api/standards` still
+  answers). Nothing changes in use: the + menu, the catalogue, sizes, Make default, Edit model, Insert into
+  assembly, instance parameters and the agent tools work as before. The parts of the library model that
+  assemblies use stay in the core (new ui/js/libitems.js).
+  - Without the plugin (folder removed or turned off) GromaCAD starts, documents with standard parts open and keep
+    everything, the Library tab says it needs the Libraries plugin, standard parts say "Needs the Libraries plugin",
+    and agents get the same answer from create_library_item.
+  - Tests: tests/library_smoke.py (the Library tab end to end; real parts with the FreeCAD engine) and
+    tests/library_missing_smoke.py (an engine without the plugin); both run in CI.
 - **Plugin host: the start of "every feature is a plugin".** Nothing changes for users yet; this is the groundwork
   for moving features such as Libraries, sheet metal, simulation and drawings out of the core so they can be updated
   or added on their own (docs/PLUGINS.md).

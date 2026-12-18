@@ -13,11 +13,11 @@ export const PLUGIN_API_VERSION = '1.0.0';
 //               actionPrefix, refreshOn: ['results', ...], plugin }
 export const TAB_KINDS = {};
 // tab types the core draws itself; any other type needs a plugin's addTabKind
-export const CORE_TAB_TYPES = ['partStudio', 'assembly', 'simulation', 'drawing', 'generative', 'library'];
+export const CORE_TAB_TYPES = ['partStudio', 'assembly', 'simulation', 'drawing', 'generative'];
 // extra menu items: menu name ('engine' | 'newTab') -> [{ label, icon, action, plugin }]
 export const MENU_ITEMS = { engine: [], newTab: [] };
 
-const state = { list: [], api: null, errors: {} };
+const state = { list: [], official: [], api: null, errors: {} };
 export const installedPlugins = () => state.list;
 export const pluginErrors = () => state.errors;
 
@@ -27,7 +27,8 @@ export function missingPluginName(kind, type) {
     const prov = p.provides || {};
     if ((kind === 'tab' ? prov.tabs : prov.features)?.includes(type)) return p.name;
   }
-  return null;
+  // an official plugin that is not installed at all (its folder was removed)
+  return state.official.find((c) => (kind === 'tab' ? c.tabs : c.features)?.includes(type))?.name || null;
 }
 
 function toolSpec(spec) {
@@ -68,6 +69,7 @@ export async function loadPlugins() {
   let r;
   try { r = await api('/api/plugins'); } catch { return []; }
   state.list = r.plugins || [];
+  state.official = r.official || [];
   await Promise.all(state.list.filter((p) => p.loaded && p.ui).map(async (p) => {
     try {
       const mod = await import(p.ui);
