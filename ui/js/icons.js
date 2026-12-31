@@ -32,6 +32,8 @@ export const icons = {
   chamfer: wrap(`<path d="M5 20V10l6-6h8" /><path d="M5 10l6-6" stroke="${A}" stroke-width="2.4"/><path d="M5 20h14V4" stroke-dasharray="2 2"/>`),
   shell: wrap(`<path d="M4 8l8-4 8 4v9l-8 4-8-4z" /><path d="M7 9.5l5-2.5 5 2.5v6l-5 2.5-5-2.5z" stroke="${A}" fill="${F}"/>`),
   hole: wrap(`<path d="M4 9l8-4 8 4-8 4z" fill="${F}"/><ellipse cx="12" cy="9" rx="3" ry="1.5" stroke="${A}"/><path d="M9 9v9M15 9v9" stroke="${A}" stroke-dasharray="2 2"/><path d="M4 9v7l8 4 8-4V9"/>`),
+  draft: wrap(`<path d="M8 5h8l4 14H4z" fill="${F}"/><path d="M4 19V5M20 19V5" stroke-dasharray="2 2"/><path d="M8 5L4 19M16 5l4 14" stroke="${A}" stroke-width="2"/>`),
+  rib: wrap(`<path d="M4 4h4v12h12v4H4z"/><path d="M8 6l10 10H8z" fill="${F}" stroke="${A}"/>`),
   boolean: wrap(`<circle cx="9" cy="12" r="6" fill="${F}"/><circle cx="15" cy="12" r="6" stroke="${A}"/>`),
   split: wrap(`<path d="M4 8l8-4 8 4v8l-8 4-8-4z"/><path d="M2 13l20-3" stroke="${A}"/>`),
   transform: wrap(`<path d="M12 3v18M3 12h18" /><path d="M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3" stroke="${A}"/>`),
@@ -103,6 +105,7 @@ export const icons = {
   ballMate: wrap(`<circle cx="12" cy="10" r="5" fill="${F}"/><path d="M7 10a5 2 0 0 0 10 0" stroke="${A}"/><path d="M12 15v6M8 21h8"/><path d="M4 6a9 9 0 0 1 4-3M20 6a9 9 0 0 0-4-3" stroke="${A}"/>`),
   parallelMate: wrap(`<path d="M3 9l5-4h13l-5 4z" fill="${F}"/><path d="M3 19l5-4h13l-5 4z" fill="${F}"/><path d="M12 9v6" stroke="${A}" stroke-dasharray="2 2"/><path d="M10 11l2-2 2 2M10 13l2 2 2-2" stroke="${A}"/>`),
   tangentMate: wrap(`<circle cx="12" cy="9" r="6" fill="${F}"/><path d="M3 15h18" stroke="${A}"/><path d="M12 15v.01" stroke="${A}" stroke-width="3"/><path d="M6 19h12M15 17l3 2-3 2" stroke="${A}"/>`),
+  explode: wrap(`<rect x="8" y="9" width="8" height="6" fill="${F}"/><path d="M8 4h8v2H8zM8 18h8v2H8z"/><path d="M4 8V4M2.5 5.5L4 4l1.5 1.5M4 16v4M2.5 18.5L4 20l1.5-1.5" stroke="${A}"/>`),
   screwMate: wrap(`<path d="M9 3h6v4H9z" fill="${F}"/><path d="M10 7v13l2 2 2-2V7"/><path d="M10 10l4 1.5M10 13l4 1.5M10 16l4 1.5" stroke="${A}"/><path d="M18 5a3 2 0 0 1 0 4M17 9l1 0 0-1" stroke="${A}"/>`),
   gearRelation: wrap(`<circle cx="8" cy="10" r="4.5" fill="${F}"/><circle cx="17" cy="15" r="3" fill="${F}"/><path d="M8 3.5v2M8 14.5v2M1.5 10h2M12.5 10h2M3.4 5.4l1.4 1.4M11.2 13.2l1.4 1.4M3.4 14.6l1.4-1.4M11.2 6.8l1.4-1.4M17 10.5v1.5M17 18v1.5M21.5 15H20M14 15h-1.5" stroke="${A}"/>`),
   rackRelation: wrap(`<circle cx="12" cy="9" r="4.5" fill="${F}"/><path d="M12 2.5v2M12 13.5v2M5.5 9h2M16.5 9h2M7.4 4.4l1.4 1.4M15.2 12.2l1.4 1.4M7.4 13.6l1.4-1.4M15.2 5.8l1.4-1.4" stroke="${A}"/><path d="M2 18h20v3H2z" fill="${F}"/><path d="M5 18v-1.5M9 18v-1.5M13 18v-1.5M17 18v-1.5M21 18v-1.5" stroke="${A}"/>`),
@@ -170,7 +173,7 @@ export const pluginFeatureIcons = {};
 
 export const featureIcon = (type) => ({
   sketch: icons.sketch, extrude: icons.extrude, revolve: icons.revolve, fillet: icons.fillet,
-  chamfer: icons.chamfer, plane: icons.plane, origin: icons.origin, shell: icons.shell, mirror: icons.mirror,
+  chamfer: icons.chamfer, hole: icons.hole, draft: icons.draft, rib: icons.rib, plane: icons.plane, origin: icons.origin, shell: icons.shell, mirror: icons.mirror,
   linearPattern: icons.pattern, circularPattern: icons.circularPattern, boolean: icons.boolean,
   sweep: icons.sweep, loft: icons.loft, helix: icons.helix, thicken: icons.thicken, offsetSurface: icons.offsetSurface,
   fillSurface: icons.fillSurface, knit: icons.knit, deleteFace: icons.deleteFace, trimSurface: icons.trimSurface, split: icons.split, curvePoints: icons.curvePoints, projectCurve: icons.projectCurve, intersectCurve: icons.intersectCurve,

@@ -125,6 +125,17 @@ Hole into an existing part: create_sketch plane {"part": "Part 1", "face": "top"
 extrude that sketch with operation "remove" and a depth or end "through_all". From a face sketch,
 "remove" cuts into the part automatically and "add" (the default there) builds outward.
 
+Screw holes: create_sketch on the face with {type:'point', x, y} entities, then hole with sketch,
+size "M5" (clearance; tapped: true drills for the thread) and style simple / counterbore / countersink.
+Standard sizes set the counterbore or countersink too. depth makes it blind, otherwise it goes through.
+
+Extrude ends: end "up_to_next" stops at the next part surface that covers the profile, "up_to_face" at
+up_to (a plane or {part, face}, flat or round) with end_offset; second {end, depth, ...} extrudes the
+other way as well; start_offset; draft_angle leans the walls.
+
+Moulded parts: draft leans side faces about a neutral plane (before other fillets); rib fills a thin
+wall from a sketch line up to the part's walls; fillet with end_radius changes along the edge.
+
 Boss on top: sketch on the top face, extrude depth 10 (operation defaults to "add").
 
 Revolved part (shaft, knob, bottle): create_sketch on "Front" with a closed polyline profile on
@@ -196,10 +207,10 @@ plane normal points to is removed ("flip": true removes the other side), and cut
 Use "origin"/"normal" instead of "plane" for any other cut. The user can do the same from the view-cube menu.
 
 Checking your work (cheaper than screenshots): check_design returns flags for the Part Design (failed
-features, parts that overlap with the overlap volume and region, surfaces that are not solids, invalid
-geometry) or, with assembly, for the Assembly (interfering instances, several fixed parts, floating parts,
-mates that cannot hold). Edit tools already add "flags" to their result when parts overlap, and
-get_assembly / add_instance add flags for interference. measure gives the exact clearance between two
+features, surfaces that are not solids, invalid geometry) or, with assembly, for the Assembly (several fixed
+parts, floating parts, mates that cannot hold). Overlapping parts are tested only with "overlaps": true (volume
+and region of each overlap, and collisions while something moves). That can take minutes in a big model, so do it
+when the user asks whether parts overlap, collide or fit, not after every edit. measure gives the exact clearance between two
 parts or instances (0 = touching or overlapping) with the closest points, plus volume, area, size and
 centre of mass. Overlaps inside a Part Design are sometimes intended (before a boolean); in an assembly
 they almost always mean a part is in the wrong place.
@@ -454,6 +465,8 @@ is reported there.
   and the way that fits is used. Pins of one loop must be parallel, and the parts must meet along the pin
   too: if a revolute cannot hold ("off by ... mm" in flags), use cylindrical or ball for one of them. Set one mate's value
   (edit_assembly) and the whole loop follows; a note says when the loop cannot reach it.
+- pattern_instance {instance, type "linear"|"circular", axis, count, step} repeats a part; the copies follow it. Give
+  pattern (its name) to change count, step or axis, or with delete: true to remove the copies.
 - add_mate_relation {type "gear"|"rack", driver, driven, ratio, reverse} ties two mates: gear = driven turns
   ratio times per driver turn (reverse for meshing gears); rack = one pinion turn slides the rack ratio mm
   (pi x pitch diameter). Nothing jumps when it is added; get_assembly lists relations and marks driven motions.
@@ -480,7 +493,7 @@ is reported there.
   set_joint_value {instance, joint, value, locked} poses it; get_assembly lists each whole instance's joints.
   Mate to a part of it with a connector {instance, part, face|edge}: things mated to the horn follow it.
 - Every free motion of a mate takes min / max too. In the app, Animate plays every joint and limited mate
-  motion through its range together; check_design moves each one through its range looking for collisions
+  motion through its range together; check_design with "overlaps": true moves each one through its range looking for collisions
   (motions a relation drives follow their driver).
 
 ## Good habits

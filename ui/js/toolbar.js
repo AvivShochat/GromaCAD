@@ -28,9 +28,14 @@ export const TOOLSETS = {
       ['tool.trimSurface', 'trimSurface', 'Trim surface: cut a surface with a plane, face or part and keep one side'],
     ] },
     '|',
+    ['tool.hole', 'hole', 'Hole: simple, counterbore, countersink or tapped, in standard sizes', 'Shift+H'],
     ['tool.fillet', 'fillet', 'Fillet', 'Shift+F'],
     ['tool.chamfer', 'chamfer', 'Chamfer', 'Shift+C'],
     ['tool.shell', 'shell', 'Shell'],
+    { group: [
+      ['tool.draft', 'draft', 'Draft: lean side faces by an angle, so a part comes out of its mould'],
+      ['tool.rib', 'rib', 'Rib: a thin wall from an open sketch line, filled up to the part'],
+    ] },
     { group: [
       ['tool.moveFace', 'moveFace', 'Move face: push, pull or move faces, also on imported models'],
       ['tool.deleteFace', 'deleteFace', 'Delete face: remove faces and heal the gap, or leave the part open as a surface'],
@@ -39,7 +44,6 @@ export const TOOLSETS = {
       ['tool.thread', 'thread', 'Thread: cut a real thread into a rod or hole'],
       ['tool.wrap', 'wrap', 'Wrap: raise or engrave a sketch on a curved face'],
     ] },
-    ['soon', 'hole', 'Hole'],
     '|',
     ['tool.boolean', 'boolean', 'Boolean'],
     ['tool.split', 'split', 'Split'],
@@ -122,7 +126,12 @@ export const TOOLSETS = {
     ] },
     '|',
     ['asm.transform', 'transform', 'Transform', 'T'],
+    { group: [
+      ['asm.pattern', 'pattern', 'Linear pattern: repeat the selected part in a row'],
+      ['asm.patternCircular', 'circularPattern', 'Circular pattern: repeat the selected part round an axis'],
+    ] },
     ['asm.animate', 'animate', 'Animate: play the joints and mates through their ranges'],
+    ['asm.explode', 'explode', 'Exploded view: pull the parts apart to see inside'],
     ['check.design', 'inspect', 'Check design: interfering parts and mate problems'],
   ],
   // library: added by the Libraries plugin (plugins/libraries)

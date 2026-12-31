@@ -70,10 +70,10 @@ with sync_playwright() as p:
             break
         pg.wait_for_timeout(250)
 
-    # the toolbar group is where it was: Hole, |, the sheet metal group, |, Boolean
+    # the toolbar group is between the part tools and Boolean: Delete face, |, the sheet metal group, |, Boolean
     seq = pg.evaluate("""import('/js/toolbar.js').then(m => m.TOOLSETS.partStudio.map(t => t === '|' ? '|' : t.group ? t.group.map(g => g[0]) : t[0]))""")
-    i = seq.index("soon") if "soon" in seq else -1
-    check("sheet metal toolbar group between Hole and Boolean", i >= 0 and seq[i + 1:i + 5] == ["|", SHEET_TOOLS, "|", "tool.boolean"], seq[i:i + 5])
+    i = seq.index("tool.deleteFace")
+    check("sheet metal toolbar group between Delete face and Boolean", i >= 0 and seq[i + 1:i + 5] == ["|", SHEET_TOOLS, "|", "tool.boolean"], seq[i:i + 5])
     check("the group's button shows", pg.locator('#toolbar [data-tool="tool.sheetBase"]').count() == 1)
 
     pg.locator('#toolbar [data-tool="tool.sheetBase"]').click()

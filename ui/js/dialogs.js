@@ -444,6 +444,32 @@ function bodyTabs(d) {
 }
 export const CURVES = ['skline', 'skcurve', 'edge'];
 
+// "Merge with all", or only the parts picked
+export function mergeScope(d, label = 'Merge with all') {
+  d.checkbox(label, 'mergeAll');
+  if (!d.f.mergeAll) d.selField('Merge scope', 'targets', ['face', 'edge'], { placeholder: 'Select parts…' });
+}
+
+// End type of an extrude and its fields; s = '' for the first direction, '2' for the second
+function extrudeEnd(d, s) {
+  const types = [['blind', 'Blind'], ['symmetric', 'Symmetric'], ['upToNext', 'Up to next'], ['upToFace', 'Up to face'], ['throughAll', 'Through all']];
+  const T = 'endType' + s, flipKey = s ? undefined : 'flip';
+  d.f[T] ||= 'blind';
+  d.select(s ? 'Second end type' : 'End type', T, s ? types.filter(([v]) => v !== 'symmetric') : types);
+  if (['blind', 'symmetric'].includes(d.f[T])) {
+    d.f['depth' + s] ??= 25;
+    d.number(s ? 'Second depth' : 'Depth', 'depth' + s, { flipKey });
+    return;
+  }
+  if (d.f[T] === 'upToFace') {
+    d.f['endOffset' + s] ??= 0;
+    d.selField('Up to', 'endRef' + s, ['face', 'plane'], { single: true, placeholder: 'Select a face or plane…' });
+    d.number('Stop short by', 'endOffset' + s, { min: -1e9 });
+  }
+  if (!s) d.body.append(el('div', { class: 'field' }, el('label', {}, 'Direction'),
+    el('button', { class: 'flip' + (d.f.flip ? ' on' : ''), title: 'Opposite direction', html: icons.flip, onclick: () => d.set('flip', !d.f.flip, { rebuild: true }) })));
+}
+
 FEATURES.extrude = {
   label: 'Extrude', icon: icons.extrude,
   defaults: () => ({ op: 'new', endType: 'blind', depth: 25, flip: false, regions: [], mergeAll: true, targets: [] }),
@@ -453,20 +479,25 @@ FEATURES.extrude = {
       d.selField('Curves, edges or regions to extrude', 'regions', ['region', 'face', ...CURVES], { filter: planarFace, placeholder: 'Select sketch curves, edges or regions…' });
       d.selField('Direction (optional)', 'direction', ['edge', 'face', 'plane'], { single: true, placeholder: 'Sketch normal' });
       d.select('End type', 'endType', [['blind', 'Blind'], ['symmetric', 'Symmetric']]);
-    } else {
-      d.selField('Faces and sketch regions to extrude', 'regions', ['region', 'face'], { filter: planarFace });
-      d.select('End type', 'endType', [['blind', 'Blind'], ['symmetric', 'Symmetric'], ['throughAll', 'Through all']]);
+      if (!['blind', 'symmetric'].includes(d.f.endType)) d.f.endType = 'blind';
+      d.number('Depth', 'depth', { flipKey: 'flip' });
+      return;
     }
-    if (isSurf(d) && d.f.endType === 'throughAll') d.f.endType = 'blind';
-    if (d.f.endType !== 'throughAll') d.number('Depth', 'depth', { flipKey: 'flip' });
-    else d.body.append(el('div', { class: 'field' }, el('label', {}, 'Direction'),
-      el('button', { class: 'flip' + (d.f.flip ? ' on' : ''), html: icons.flip, onclick: () => d.set('flip', !d.f.flip, { rebuild: true }) })));
-    if (d.f.op !== 'new' && !isSurf(d)) {
-      d.checkbox('Merge with all', 'mergeAll');
-      if (!d.f.mergeAll) d.selField('Merge scope', 'targets', ['face', 'edge'], { placeholder: 'Select parts…' });
+    d.selField('Faces and sketch regions to extrude', 'regions', ['region', 'face'], { filter: planarFace });
+    extrudeEnd(d, '');
+    d.checkbox('Start offset', 'offsetStart');
+    if (d.f.offsetStart) { d.f.startOffset ??= 5; d.number('Offset from the sketch', 'startOffset', { min: -1e9 }); }
+    d.checkbox('Draft', 'draft');
+    if (d.f.draft) { d.f.draftAngle ??= 3; d.number('Draft angle', 'draftAngle', { flipKey: 'draftFlip', unit: 'deg' }); }
+    if (d.f.endType !== 'symmetric') {
+      d.checkbox('Second direction', 'second');
+      if (d.f.second) extrudeEnd(d, '2');
     }
+    if (d.f.op !== 'new') mergeScope(d);
   },
   onChange(d, key, ref) {
+    // the next pick after choosing "Up to face" is that face
+    if (/^endType2?$/.test(key) && d.f[key] === 'upToFace') d.activeField = { key: 'endRef' + key.slice(7) };
     // extruding a face or a sketch on a face defaults to Add
     if (key === 'regions' && !d.touched.has('op') && ref && !isSurf(d)) {
       const onFace = ref.kind === 'face' || d.studio.features.find((f) => f.id === ref.sketch)?.plane?.kind === 'face';
@@ -476,7 +507,7 @@ FEATURES.extrude = {
   beforeOk(d) { d.f.targets = (d.f.targets || []).map((r) => r.part || r); },
   manipulators(d, res) {
     const ref = (d.f.regions || [])[0];
-    if (!ref || d.f.endType === 'throughAll' || !['region', 'face'].includes(ref.kind)) return [];
+    if (!ref || !['region', 'face'].includes(ref.kind)) return [];
     let c = ref.c, n = ref.n;
     if (ref.kind === 'region') {
       const sk = res.sketches?.find((s) => s.id === ref.sketch);
@@ -486,21 +517,12 @@ FEATURES.extrude = {
       if (reg) c = reg.c;
     }
     if (!c || !n) return [];
-    const sign = d.f.flip ? -1 : 1;
-    const dir = n.map((x) => x * sign);
-    const sym = d.f.endType === 'symmetric';
-    const m = {
-      o: c, d: dir, value: sym ? d.num('depth') / 2 : d.num('depth'),
-      onChange(v) {
-        if (v < 0) { d.f.flip = !d.f.flip; d.rebuild(); m.d = m.d.map((x) => -x); v = -v; }
-        v = Math.max(v, 0.01);
-        v = Math.round(v * 100) / 100;
-        m.value = v;
-        d.setLive('depth', sym ? v * 2 : v);
-        vp.layoutManips(); vp.requestRender();
-      },
-    };
-    return [m];
+    const start = d.f.offsetStart && !isSurf(d) ? d.num('startOffset') || 0 : 0, sign = d.f.flip ? -1 : 1;
+    const o = c.map((v, i) => v + n[i] * sign * start);
+    const out = [], T = d.f.endType || 'blind';
+    if (T === 'blind' || T === 'symmetric') out.push(linearManip(d, 'depth', o, n, { flipKey: 'flip', scale: T === 'symmetric' ? 0.5 : 1 }));
+    if (d.f.second && !isSurf(d) && T !== 'symmetric' && d.f.endType2 === 'blind') out.push(linearManip(d, 'depth2', o, n.map((v) => -v * sign)));
+    return out;
   },
 };
 const dd = (a, b) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
@@ -566,14 +588,38 @@ FEATURES.fillet = {
   build(d) {
     d.seg('filletType', [['edge', 'Edge fillet'], ['face', 'Face fillet'], ['full', 'Full round']], { disabled: ['face', 'full'], cls: 'tabs' });
     d.selField('Edges or faces to fillet', 'edges', ['edge', 'face']);
-    edgeSizeField(d, 'Radius', 'radius');
+    if (d.f.variable) {
+      d.f.radius2 ??= d.f.radius;
+      d.number('Start radius', 'radius', { flipKey: 'flip', min: 0.01 });
+      d.number('End radius', 'radius2', { min: 0.01 });
+      d.note('An edge starts at its left, front or lower end. The button swaps the ends.');
+    } else edgeSizeField(d, 'Radius', 'radius');
+    d.checkbox('Variable radius', 'variable');
     d.checkbox('Tangent propagation', 'tangentPropagation');
   },
-  manipulators: edgeManips('radius'),
-  onOpen: (d) => edgeMaxSoon(d, 'radius'),
-  onChange: (d, key) => { if (key === 'edges') edgeMaxSoon(d, 'radius'); },
-  errorHint: (d) => edgeMaxHint(d, 'radius'),
+  manipulators: (d, res) => (d.f.variable ? filletEndManips(d, res) : edgeManips('radius')(d, res)),
+  onOpen: (d) => { if (!d.f.variable) edgeMaxSoon(d, 'radius'); },
+  onChange: (d, key) => { if (['edges', 'variable'].includes(key) && !d.f.variable) edgeMaxSoon(d, 'radius'); },
+  errorHint: (d) => (d.f.variable ? '' : edgeMaxHint(d, 'radius')),
 };
+
+// The two ends of an edge, start first: the end with the lower coordinate along the axis the edge mostly follows
+// (engine/parttools.py fillet_start is the same rule)
+function filletEnds(e) {
+  if (!(e?.p?.length >= 6)) return null;
+  const a = e.p.slice(0, 3), b = e.p.slice(-3), v = b.map((x, i) => x - a[i]);
+  const k = [0, 1, 2].reduce((m, i) => (Math.abs(v[i]) > Math.abs(v[m]) + 1e-9 ? i : m), 0);
+  return v[k] > 0 ? [a, b] : [b, a];
+}
+
+function filletEndManips(d, res) {
+  const ref = (d.f.edges || []).find((r) => r.kind === 'edge'), base = d.baseResult || res;
+  const arrow = edgeArrow(ref, base);
+  const ends = arrow && filletEnds(base.parts.find((p) => p.id === ref.part)?.edges?.[+String(ref.key || '').split('|')[2]]);
+  if (!ends) return [];
+  if (d.f.flip) ends.reverse();
+  return [linearManip(d, 'radius', ends[0], arrow.d), linearManip(d, 'radius2', ends[1], arrow.d)];
+}
 
 FEATURES.chamfer = {
   label: 'Chamfer', icon: icons.chamfer,

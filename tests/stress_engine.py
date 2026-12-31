@@ -203,8 +203,8 @@ def op_get():
 def op_check():
     d = doc_any()
     if random.random() < 0.5:
-        return ok_of(call("check_design", document=d))
-    return ok_of(call("check_design", document=d, assembly="Asm"))
+        return ok_of(call("check_design", overlaps=True, document=d))
+    return ok_of(call("check_design", overlaps=True, document=d, assembly="Asm"))
 
 
 def op_measure():
@@ -294,8 +294,8 @@ def op_big_edit():
 
 def op_big_check():
     if random.random() < 0.5:
-        return ok_of(call("check_design", document=BIG, part_studio="Part Studio 1"))
-    return ok_of(call("check_design", document=BIG, assembly="Assembly 1"))
+        return ok_of(call("check_design", overlaps=True, document=BIG, part_studio="Part Studio 1"))
+    return ok_of(call("check_design", overlaps=True, document=BIG, assembly="Assembly 1"))
 
 
 def op_big_get():
@@ -334,7 +334,7 @@ def op_new_doc():
 
 
 def op_motion():
-    return ok_of(call("check_design", document="zz copy crank", motion=True))
+    return ok_of(call("check_design", overlaps=True, document="zz copy crank", motion=True))
 
 
 def _stl(n):

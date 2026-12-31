@@ -7,6 +7,7 @@ import { exportPart, slicerMenuForAssembly, slicerMenuForPart, startTransform } 
 import { renderSimPanel } from './simulation.js';
 import { isQ, isSuppressed, variablesBefore } from './mathx.js';
 import { configNames, configPanel, editInputs, instanceConfig, instanceConfigLabel, isConfigurable, mateValueExpr, suppressWhen } from './configurations.js';
+import { applyPattern, deletePattern, duplicateInstance, removeInstances, startPattern } from './asmpattern.js';
 import { applyRelations, bakePlacements, canMoveMate, JOINT_TYPES, jointLimits, jointValue, liveJoints, MATE_TYPES, nodeOf, RELATION_TYPES, solveAssembly, startMate, startRelation } from './assembly.js';
 import { motionSection, startAnimate } from './motion.js';
 import { doneEditing, editItem, isLibraryInstance } from './libitems.js';
@@ -356,6 +357,7 @@ function renderAssembly(as, p) {
   const shown = app.asmPreview?.id === as.id ? app.asmPreview : as;
   const { failed } = solveAssembly(shown);
   for (const mt of mates) {
+    if (mt.pattern) continue;           // shown as one row, the pattern
     const key = 'M|' + mt.id;
     const off = failed.get(mt.id);
     const mDriven = [off != null && `Cannot hold together with the other mates (off by ${off.toPrecision(2)} mm)`, mt.valueExpr && `Value ${mt.valueExpr}`, mt.suppressedWhen && `Suppressed when ${mt.suppressedWhen}`].filter(Boolean).join('\n');
@@ -376,6 +378,23 @@ function renderAssembly(as, p) {
           const a = tabById(as.id); bakePlacements(a); a.mates = a.mates.filter((x) => x.id !== mt.id);
           if (a.relations) a.relations = a.relations.filter((r) => r.a?.mate !== mt.id && r.b?.mate !== mt.id);
         }, { regen: false }) },
+      ]);
+    });
+    ml.append(row);
+  }
+  for (const pt of as.patterns || []) {
+    const seed = as.instances.find((i) => i.id === pt.seed);
+    if (!seed) continue;
+    const row = el('div', { class: 'row', title: `${seed.name} × ${pt.count}. Double-click to change` }, ico(pt.type === 'linear' ? 'pattern' : 'circularPattern'), el('span', { class: 'name' }, pt.name));
+    row.addEventListener('dblclick', () => startPattern(as, pt.seed, pt));
+    row.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      contextMenu(e.clientX, e.clientY, [
+        { header: pt.name },
+        { label: 'Edit…', icon: 'edit', action: () => startPattern(as, pt.seed, pt) },
+        pt.skip?.length ? { label: 'Bring back deleted copies', icon: 'eye', action: () => commit(() => { const a = tabById(as.id); applyPattern(a, { ...pt, skip: [] }); }, { regen: false }) } : null,
+        '-',
+        { label: 'Delete with its copies', icon: 'trash', action: () => deletePattern(as, pt.id) },
       ]);
     });
     ml.append(row);
@@ -404,7 +423,7 @@ function renderAssembly(as, p) {
   }
   if (!mates.length) ml.append(el('div', { class: 'empty-hint' }, 'Mate parts together: Fastened (J), Revolute, Slider, and more next to them in the toolbar'));
   p.append(el('div', { class: 'parts-section' },
-    el('div', { class: 'panel-head' }, el('span', {}, 'Mates', el('span', { class: 'count' }, `(${mates.length})`))), ml));
+    el('div', { class: 'panel-head' }, el('span', {}, 'Mates', el('span', { class: 'count' }, `(${mates.filter((m) => !m.pattern).length})`))), ml));
 }
 
 // a joint of a whole instance: its value here (drag the part in the viewport, or set it), and a lock
@@ -447,6 +466,9 @@ export function instanceMenu(e, as, inst) {
     { label: 'Hide others', icon: 'isolate', action: () => commit(() => { for (const x of tabById(as.id).instances) x.hidden = x.id !== inst.id; }, { regen: false }) },
     '-',
     { label: 'Transform…', icon: 'transform', kbd: 'T', action: () => startTransform(as, inst.id) },
+    { label: 'Duplicate', icon: 'insert', action: () => duplicateInstance(as, inst.id) },
+    inst.pattern ? null : { label: 'Linear pattern…', icon: 'pattern', action: () => startPattern(as, inst.id) },
+    inst.pattern ? null : { label: 'Circular pattern…', icon: 'circularPattern', action: () => startPattern(as, inst.id, null, 'circular') },
     { label: inst.fixed ? 'Unfix' : 'Fix', icon: 'fix', action: () => commit(() => {
       const a = tabById(as.id);
       const x = a.instances.find((i) => i.id === inst.id);
@@ -477,9 +499,7 @@ export function instanceMenu(e, as, inst) {
     })(),
     '-',
     { label: 'Delete', icon: 'trash', action: () => commit(() => {
-      const a = tabById(as.id);
-      a.instances = a.instances.filter((x) => x.id !== inst.id);
-      a.mates = (a.mates || []).filter((m) => nodeOf(m.a?.inst) !== inst.id && nodeOf(m.b?.inst) !== inst.id);   // its mates go with it
+      removeInstances(tabById(as.id), [inst.id]);          // its mates go with it
     }, { regen: false }) },
   ]);
 }

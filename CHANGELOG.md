@@ -16,6 +16,35 @@
     move_face, thread, wrap; linear_pattern, circular_pattern and mirror take `features`; sweep and loft have the new options.
   - Engine: engine/advanced.py and engine/skin.py; dialogs: ui/js/advanced.js. Tests: tests/advanced_shapes_engine.py
     (real kernel), tests/advanced_shapes_smoke.py (browser), tests/advanced_shapes_agent.py (agent tools, running engine).
+- **Hole.** Simple, counterbore and countersink holes for a metric screw (M2 to M20, close / normal / loose fit),
+  tapped (drilled for the thread; the thread is not modelled) or any custom size. Pick sketch points, circles or round
+  edges; one Hole can make many. Through all, blind (drill tip or flat bottom) or up to next. Shift+H.
+- **Extrude end options.** Up to next, up to face (flat or round, with a "stop short by" distance), a second direction with
+  its own end type, a start offset, and draft (walls that lean in or out).
+- **Draft** leans side faces about a neutral plane, round corners and hole walls included. **Rib** fills a thin wall from
+  an open sketch line up to the part's walls, in the sketch plane (a gusset) or square to it (stiffeners in a tray).
+- **Variable-radius fillet**: a start and an end radius along each edge, with a drag arrow at both ends.
+- Agent tools for all of it: `hole`, `draft`, `rib`, `extrude` (up_to_next, up_to_face, second, start_offset,
+  draft_angle) and `fillet` (end_radius). Tests: tests/part_tools_engine.py and tests/part_tools_smoke.py, both in CI.
+- **The first open is faster too.** Part Designs that were never built are now built side by side on several processor
+  cores, straight in full detail (engine/buildpool.py). The helpers stop 45 s after the last one is done. One core
+  stays free for the window, and a computer with two cores or little free memory gets fewer helpers or none.
+  GROMA_BUILD_WORKERS sets the number (0: off).
+- **Preparing the 3D view takes about 25% less time**, with the same triangles and shading (engine/regen.py, numpy).
+- **The overlap check only runs when you ask for it.** It used to run by itself after every edit an AI agent made (Part
+  Designs up to 25 parts, assemblies up to 20). Now it runs from Check design, from Check collisions in Animate, or
+  when an agent is asked for it (check_design with `overlaps: true`; its answer says `overlaps_tested`).
+- **Faster overlap checks in assemblies.** The same two parts in the same position to each other, like a bolt in each
+  hole, are tested once, and moving a whole group tests nothing again. (tests/overlap_repeats_engine.py)
+- **Documents open without rebuilding.** A Part Design that was built before is read from disk instead, in full
+  detail: a test assembly of 60 Part Designs and 500 parts opens in about a second instead of 26. Models are kept in
+  documents/_built (at most 300 MB; the ones used longest ago go first) and are only used while the features, imported
+  files, FreeCAD and GromaCAD's own code are the same, so an old result is never shown. The shapes needed for editing
+  are built in the background when you open a Part Design's tab. Part Designs with Derived parts or errors are still
+  rebuilt. Deleting the folder is safe; GROMA_SAVED_MODELS=0 turns it off. (engine/savedmodels.py)
+- **Big assemblies no longer get stuck opening.** Each Part Design that arrived made the window ask again for all the
+  missing ones, which restarted the rebuilds already waiting: after 95 s, 4 of 60 were there. Each is now asked for
+  once, parts used many times share their drawing data, and only what changed is redrawn.
 - **Sketch fillet and chamfer.** Click a corner (Shift+F / Shift+C), or the two lines or arcs that make it, and type
   the size. The next corners get the same size and follow the first one's dimension. Select a whole shape first and
   the tool does all its corners. Chamfers can have equal distances, two distances, or a distance and an angle. Sizes
@@ -46,6 +75,14 @@
 - **Measure: hover ΔX, ΔY or ΔZ to see what it measures.** The model shows the way between the two points along the axes,
   with the hovered part thick, in its axis colour and labelled. Also for a point's or a circle centre's X, Y, Z (from
   the origin), a part's size and the span of several picks.
+- **Patterns of parts in an assembly.** Right-click a part (or select it and use the toolbar) for a linear or circular
+  pattern: pick an edge or face for the direction, or X, Y, Z. The copies are held to the first part and move with it.
+  - The pattern is one row in the Mates list: double-click to change the count or spacing. A deleted copy stays out;
+    Bring back deleted copies undoes that. Deleting the first part leaves the copies where they are.
+  - Agents: pattern_instance makes, changes and removes them; get_assembly lists `patterns`.
+- **Duplicate** in a part's right-click menu puts a free copy next to it.
+- **Exploded view** in the assembly toolbar pulls the parts apart along the mates that hold them, with a slider. Only the
+  picture changes. (ui/js/asmpattern.js, tests/pattern_smoke.py)
 - **Simpler setup.** Getting from the download to a first part takes fewer steps.
   - Windows Setup has two pages before it installs (folder, options) instead of four; updating shows only the options.
     The licence and summary pages are gone, and it asks about FreeCAD only when the computer already has one to use.
@@ -105,6 +142,7 @@
   about twice as long as the one before it, because FreeCAD kept a hidden history name on each face and edge that
   doubled in length every time. Groma never uses those names, so the engine now drops them. A plate with 20 pegs and
   20 holes builds in 0.4 s instead of 13 s, and one with 40 of each, which ran out of memory, builds in about 2.5 s.
+  Finding out which parts an Add or Remove touches is quicker too (engine/regen.py shares_point).
   The geometry is unchanged. (engine/elementnames.py, tests/long_feature_list_engine.py)
 - **Generative Parts are a plugin.** The topology optimisation and smooth-surface code (generative.py, topopt.py), the
   Generative Part tab (panel, 3D view, picking, right-click menu, toolbar, the + menu entry) and its six agent tools

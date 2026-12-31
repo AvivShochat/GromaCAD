@@ -52,7 +52,7 @@ CORE_TAB_TYPES = ("partStudio", "assembly", "simulation")
 CORE_FEATURE_TYPES = (
     "sketch", "extrude", "revolve", "fillet", "chamfer", "plane", "shell", "mirror", "linearPattern", "circularPattern",
     "transform", "boolean", "sweep", "loft", "helix", "thicken", "offsetSurface", "fillSurface", "knit", "deleteFace",
-    "trimSurface", "split", "custom", "import", "derived", "curvePoints", "projectCurve", "intersectCurve", "curvePattern",
+    "trimSurface", "split", "hole", "draft", "rib", "custom", "import", "derived", "curvePoints", "projectCurve", "intersectCurve", "curvePattern",
     "sketchPattern", "fillPattern", "moveFace", "thread", "wrap",
 )
 

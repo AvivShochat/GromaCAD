@@ -68,6 +68,15 @@ call("create_sketch", plane="Top", name="Spots", entities=[{"type": "point", "x"
 call("sketch_pattern", features=["Hole cut"], sketch="Spots", name="On spots")
 check("sketch_pattern", holes() == 17, holes())
 
+# a Hole and a Rib repeat like any cut or boss
+call("create_sketch", plane="Top", name="Base", entities=[{"type": "rect", "x": 0, "y": -100, "w": 100, "h": 40}])
+call("extrude", sketch="Base", depth=10, name="Base body")
+call("create_sketch", plane={"part": "last", "face": "top"}, name="Screw spot", entities=[{"type": "point", "x": 0, "y": 0}])
+call("hole", sketch="Screw spot", size="M4", style="counterbore", name="Screw hole")
+one = holes()
+call("linear_pattern", features=["Screw hole"], direction="x", spacing=20, count=2, name="Screw holes")
+check("a counterbored hole repeats", one >= 2 and holes() == 2 * one, (one, holes()))
+
 # curves, a twisted sweep along one, copies along one
 call("curve_through_points", points=[[0, 100, 0], [0, 120, 30], [0, 100, 60]], start_direction="z", name="Bow")
 call("create_sketch", plane="Top", name="Square", entities=[{"type": "rect", "cx": 0, "cy": 100, "w": 8, "h": 8}])

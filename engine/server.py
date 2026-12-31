@@ -26,6 +26,8 @@ AI agents (see /llms.txt and docs/AGENT_API.md):
 Run with FreeCAD's Python (see scripts/run.bat) or `python server.py --mock`.
 """
 import base64
+import gzip
+import hashlib
 import json
 import os
 import re
@@ -108,6 +110,8 @@ else:
     ENGINE_NAME = "freecad"
     ENGINE_VERSION = ".".join(FreeCAD.Version()[:3])
 
+import buildpool  # noqa: E402   several Part Designs built at once when a document opens
+import savedmodels  # noqa: E402   built models kept on disk, so opening a document doesn't rebuild them
 import plugins  # noqa: E402   plugin host (engine/plugins.py, docs/PLUGINS.md)
 plugins.ENGINE_LOCK = ENGINE_LOCK
 plugins.ENGINE_INFO.update(mock=MOCK, name=ENGINE_NAME)
@@ -1656,12 +1660,17 @@ def find_slicers():
 
 
 # ---------------------------------------------------------------- design checks (engine/analysis.py)
-def _mat(shape, m, col_major):
+def _matrix(m, col_major):
     import FreeCAD
+    if not m:
+        return FreeCAD.Matrix()
     if col_major:      # three.js Matrix4.elements
-        M = FreeCAD.Matrix(m[0], m[4], m[8], m[12], m[1], m[5], m[9], m[13], m[2], m[6], m[10], m[14], 0, 0, 0, 1)
-    else:              # [[r0],[r1],[r2],[r3]]
-        M = FreeCAD.Matrix(*[v for r in m[:3] for v in r], 0, 0, 0, 1)
+        return FreeCAD.Matrix(m[0], m[4], m[8], m[12], m[1], m[5], m[9], m[13], m[2], m[6], m[10], m[14], 0, 0, 0, 1)
+    return FreeCAD.Matrix(*[v for r in m[:3] for v in r], 0, 0, 0, 1)      # [[r0],[r1],[r2],[r3]]
+
+
+def _mat(shape, m, col_major):
+    M = _matrix(m, col_major)
     shape = shape.copy()
     shape.transformShape(M, True)
     return shape
@@ -1726,7 +1735,7 @@ def check_bodies(bodies, col_major=True, meshes=None):
     if MOCK:
         return [{"severity": "info", "code": "mock", "message": "Design checks need the FreeCAD engine"}]
     import analysis
-    cache, items = {}, []
+    cache, items, poses = {}, [], {}
     with ENGINE_LOCK:
         for b in bodies:
             key = json.dumps(b.get("features", []), sort_keys=True)
@@ -1735,10 +1744,12 @@ def check_bodies(bodies, col_major=True, meshes=None):
             sh = cache[key].parts.get(b.get("part"))
             if sh is None:
                 continue
+            if not any(f.get("type") in ("derived", "import") for f in b.get("features", [])):    # those read files too
+                poses[b.get("id")] = (hashlib.sha1((key + "|" + str(b.get("part"))).encode()).hexdigest(), _matrix(b.get("matrix"), col_major))
             if b.get("matrix"):
                 sh = _mat(sh, b["matrix"], col_major)
             items.append((b.get("id"), b.get("name") or b.get("id"), sh))
-        return analysis.check_bodies(items, meshes)
+        return analysis.check_bodies(items, meshes, poses)
 
 
 # ---- collisions through motion (engine/motion.py): joints and limited mates moved through their ranges
@@ -1879,8 +1890,8 @@ MCP_INSTRUCTIONS = (
     "Start with get_document. Build parts the way a person would: create_sketch on a plane or face, then extrude/revolve, "
     "then fillet/chamfer/shell/pattern. Everything you create is a normal editable feature with real sketch dimensions; "
     "change things later with update_feature / update_sketch instead of rebuilding. "
-    "Check your work with check_design (overlaps, failed features, mate problems) and measure (clearances) instead of screenshots; "
-    "edit results already carry 'flags' when something overlaps. Screws, nuts, washers and electronics come from Library tabs "
+    "Check your work with check_design (failed features, mate problems) and measure (clearances) instead of screenshots; it tests "
+    "for overlapping parts only with overlaps: true, which is slow in a big model: do that when the user asks for it. Screws, nuts, washers and electronics come from Library tabs "
     "(list_library, create_library_item, add_instance library_item + parameters). import_model imports STEP/STL files, "
     "downloading a url on the user's computer itself. If a tool named in the guide is missing from your list, run it with call_tool. "
     "Read /llms-full.txt on the server for the full guide.")
@@ -1899,6 +1910,19 @@ class Handler(BaseHTTPRequestHandler):
         body = json.dumps(obj, separators=(",", ":")).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def send_gzip_json(self, data):
+        """data: JSON that is already gzipped"""
+        gz = "gzip" in (self.headers.get("Accept-Encoding") or "")
+        body = data if gz else gzip.decompress(data)
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        if gz:
+            self.send_header("Content-Encoding", "gzip")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
@@ -2262,13 +2286,42 @@ class Handler(BaseHTTPRequestHandler):
                 if key is not None and seq is not None:
                     with REGEN_LOCK:
                         REGEN_LATEST[key] = max(REGEN_LATEST.get(key, -1), seq)
+                feats, preview = req.get("features", []), str(key or "").endswith(":p")
+                skey = None if MOCK or preview else savedmodels.key(feats, req.get("rollback"), engine.import_files_dir())
+                hit = savedmodels.load(skey)       # built before: the full-detail result, whatever detail was asked for
+                if hit is not None:
+                    self._note = " [saved]"
+                    return self.send_gzip_json(hit)
+                stale = lambda: key is not None and seq is not None and REGEN_LATEST.get(key, -1) > seq
+                if not MOCK and not preview and int(req.get("missing") or 0) >= 3 and buildpool.available():
+                    # the window opens a document and misses several Part Designs: build them side by side
+                    try:
+                        got = buildpool.build(feats, req.get("rollback"), stale)
+                    except Exception as e:
+                        logs.warn("build worker failed (%s): building in the engine instead", e)
+                    else:
+                        if got is None:
+                            return self.send_json({"stale": True, "parts": [], "sketches": [], "planes": [], "errors": {}, "engine": ENGINE_NAME})
+                        self._note = " [worker]"
+                        if not got[1]:
+                            savedmodels.store_bytes(skey, got[0])
+                        return self.send_gzip_json(got[0])
                 with ENGINE_LOCK:
                     # a newer rebuild of the same Part Design arrived while this one waited: skip the work
-                    if key is not None and seq is not None and REGEN_LATEST.get(key, -1) > seq:
+                    if stale():
                         return self.send_json({"stale": True, "parts": [], "sketches": [], "planes": [], "errors": {}, "engine": ENGINE_NAME})
-                    res = engine.regenerate(req.get("features", []), req.get("rollback"), req.get("detail") or "fine")
+                    res = engine.regenerate(feats, req.get("rollback"), req.get("detail") or "fine")
                 res["engine"] = ENGINE_NAME
+                if res.get("detail") == "fine":
+                    savedmodels.store(skey, res)
                 return self.send_json(res)
+            if u.path == "/api/regen/warm":
+                # the window shows a saved model of this Part Design: build its shapes now, so the first edit is quick
+                req = self.read_json()
+                if not MOCK:
+                    with ENGINE_LOCK:
+                        engine.Studio(req.get("features", []), req.get("rollback")).run()
+                return self.send_json({"ok": True})
             if u.path == "/api/measure":
                 req = self.read_json()
                 return self.send_json(Host().measure_refs(req.get("items", [])))
@@ -2614,6 +2667,10 @@ try:
 except Exception:                           # never stop the engine over this: the plugins stay as they were
     logs.warn("plugin updates not applied:\n%s", traceback.format_exc())
 plugins.load_all(ROOT)
+if not MOCK:
+    buildpool.setup(ROOT, DOC_DIR)
+    savedmodels.setup(DOC_DIR, ENGINE_VERSION, [os.path.dirname(os.path.abspath(__file__))]
+                      + sorted(p.path for p in plugins.PLUGINS.values() if p.loaded), logs.warn)
 
 
 def main():
@@ -2683,6 +2740,7 @@ def main():
     except KeyboardInterrupt:
         pass
     flush_links(all_now=True)       # linked project files get the last save before the engine stops
+    buildpool.stop()
     logs.stopped(why)
     srv.shutdown()
     srv.server_close()
