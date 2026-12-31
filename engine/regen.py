@@ -719,6 +719,134 @@ def load_model(path, max_triangles=60000):
     return out, notes
 
 
+MATCH_COLOURS = {"plane": 0x6FA8DC, "round": 0x7CC48D, "mesh": 0xE69F45}     # flat, round, still triangles
+MESH_SEARCH_MAX = 400000        # triangles looked at for faces; a denser mesh is simplified to this first
+
+
+def load_mesh_faces(path, scale=1.0, tol=0.0, max_triangles=60000):
+    """load_model for a mesh whose flat and round faces are found again (engine/meshfaces.py), in mm. Returns
+    ([(name, shape, None)], notes, [kind of each face] per shape). Kept in memory and, as it can take a while, on disk."""
+    import os
+    st = os.stat(path)
+    key = (path, st.st_mtime_ns, st.st_size, "faces", scale, tol, max_triangles)
+    if key in _import_cache:
+        return _import_cache[key]
+    kept = _mesh_faces_file(key)
+    got = _read_mesh_faces(kept)
+    if got is None:
+        got = _find_mesh_faces(path, scale, tol, max_triangles)
+        _write_mesh_faces(kept, got)
+    _import_cache[key] = got
+    return got
+
+
+def _mesh_faces_file(key):
+    import os
+    if not DOC_DIR:
+        return None
+    import meshfaces
+    with open(meshfaces.__file__, "rb") as fh:
+        code = hashlib.sha1(fh.read()).hexdigest()
+    name = hashlib.sha1(repr((os.path.basename(key[0]),) + key[1:] + (code, 1)).encode()).hexdigest()
+    return os.path.join(DOC_DIR, "_built", "faces", name + ".json.gz")     # savedmodels.py tidies this folder
+
+
+def _read_mesh_faces(path):
+    import gzip, os
+    if not path or not os.path.exists(path):
+        return None
+    try:
+        with gzip.open(path, "rt", encoding="utf-8") as fh:
+            j = _json.load(fh)
+        out = []
+        for nm, text in j["shapes"]:
+            sh = Part.Shape()
+            sh.importBrepFromString(text)
+            out.append((nm, sh, None))
+        if any(len(k) != len(b[1].Faces) for k, b in zip(j["kinds"], out)):
+            return None
+        os.utime(path)
+        return out, j["notes"], j["kinds"]
+    except Exception:
+        return None         # unreadable: find the faces again
+
+
+def _write_mesh_faces(path, got):
+    import gzip, os
+    if not path:
+        return
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = "%s.%d.tmp" % (path, os.getpid())
+        with gzip.open(tmp, "wt", encoding="utf-8", compresslevel=3) as fh:
+            _json.dump({"shapes": [(nm, sh.exportBrepToString()) for nm, sh, _ in got[0]], "notes": got[1], "kinds": got[2]}, fh)
+        os.replace(tmp, path)
+    except OSError:
+        pass                # only a shortcut for next time
+
+
+def _find_mesh_faces(path, scale, tol, max_triangles):
+    import Mesh
+    import meshfaces
+    m = Mesh.Mesh(path)
+    n0 = m.CountFacets
+    if n0 == 0:
+        raise FeatureError("The file has no triangles")
+    notes = []
+
+    def simplify(target):
+        m.decimate(int(target))
+        notes[:] = ["Simplified from %d to %d triangles" % (n0, m.CountFacets)]
+
+    def arrays():
+        P, T = m.Topology
+        P = _np.array([(p.x, p.y, p.z) for p in P]) * scale
+        T = _np.array(T, dtype=int).reshape(-1, 3)
+        T = T[(T[:, 0] != T[:, 1]) & (T[:, 1] != T[:, 2]) & (T[:, 2] != T[:, 0])]
+        return P, T
+
+    if n0 > MESH_SEARCH_MAX:
+        simplify(MESH_SEARCH_MAX)
+    found = None
+    for turn in range(3):
+        try:
+            found = meshfaces.convert(*arrays(), tol=tol, most=max_triangles)
+            break
+        except meshfaces.TooMany:
+            simplify(max_triangles)
+        except meshfaces.MeshProblem:
+            if turn:
+                break
+            # the usual flaws of downloaded meshes: doubled or flipped triangles, folds, small holes
+            for fix, a in (("removeDuplicatedPoints", ()), ("removeDuplicatedFacets", ()), ("fixDegenerations", ()), ("removeNonManifolds", ()),
+                           ("harmonizeNormals", ()), ("fillupHoles", (100,))):
+                try:
+                    getattr(m, fix)(*a)
+                except Exception:
+                    pass
+            notes.append("The mesh had flaws, which were repaired first")
+    if not found:
+        out, more = load_model(path, max_triangles)
+        out = [(nm, sh.copy(), fc) for nm, sh, fc in out]
+        if scale != 1.0:
+            for _, sh, _ in out:
+                sh.scale(scale)
+        return out, list(more) + ["This mesh is damaged (triangles overlap or cross), so its faces could not be found: it stays triangles"], [["mesh"] * len(b[1].Faces) for b in out]
+    tot = lambda k: sum(r[2][k] for r in found)
+    flat, rnd, left = tot("flat"), tot("round"), tot("mesh")
+    area = sum(r[2]["area"] * r[1].Area for r in ((x[0], x[0], x[2]) for x in found)) / max(sum(x[0].Area for x in found), 1e-30)
+    say = "Found %d flat and %d round faces" % (flat, rnd)
+    if left:
+        say += " (%s of the surface); %d small free-form triangles stay as they are" % ("%d%%" % min(99, int(area * 100)), left)
+    notes.append(say)
+    if flat + rnd:
+        gap = max(x[2]["gap"] for x in found)
+        notes.append("The faces are within %s mm of the mesh's points" % ("%.3f" % gap if gap >= 0.0005 else "0.001"))
+    if any(not x[2]["closed"] for x in found):
+        notes.append("The mesh is not closed (watertight), so it came in as a surface body")
+    return [("Mesh %d" % (k + 1), x[0], None) for k, x in enumerate(found)], notes, [x[1] for x in found]
+
+
 def load_studio_features(doc, tab):
     import json, os
     if not DOC_DIR:
@@ -2615,8 +2743,14 @@ class Studio(AdvancedShapes):
         path = os.path.join(d, os.path.basename(name))
         if not os.path.exists(path):
             raise FeatureError("The imported file is missing (%s)" % name)
-        bodies, notes = load_model(path, int(f.get("maxTriangles") or 60000))
         scale = UNITS_MM.get(f.get("units") or "mm", 1.0)
+        most = int(f.get("maxTriangles") or 60000)
+        kinds = None
+        if f.get("meshFaces") == "find" and IMPORT_FORMATS.get(os.path.splitext(path)[1].lower().lstrip(".")) == "mesh":
+            bodies, notes, kinds = load_mesh_faces(path, scale, max(0.0, float(f.get("meshTolerance") or 0)), most)
+            scale = 1.0
+        else:
+            bodies, notes = load_model(path, most)
         shapes = []
         colours = []
         for nm, sh, fc in bodies:
@@ -2625,6 +2759,8 @@ class Studio(AdvancedShapes):
                 sh.scale(scale)
             shapes.append((nm, sh))
             colours.append(fc)
+        if kinds and f.get("showMatch"):
+            colours = [[MATCH_COLOURS[k] for k in ks] for ks in kinds]
         # where it goes: as in the file, centred on the origin, or standing on the Top plane
         place = f.get("placement") or "file"
         if place in ("center", "floor"):
@@ -2909,7 +3045,7 @@ def _move_points(P, moves):
 def tessellate_part(shape, level="fine"):
     if len(shape.Faces) > 3000:
         tri = sum(1 for f in shape.Faces[:200] if len(f.Vertexes) == 3)
-        if tri > 180:
+        if tri > 180 and all(len(f.Vertexes) == 3 and f.Surface.TypeId == "Part::GeomPlane" for f in shape.Faces):
             return tessellate_triangles(shape)
     diag = max(shape.BoundBox.DiagonalLength, 1.0)
     k, ang = MESH_LEVELS.get(level, MESH_LEVELS["fine"])

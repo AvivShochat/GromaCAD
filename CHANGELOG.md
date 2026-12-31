@@ -8,6 +8,23 @@
   Holes and fillets work after it, and a resized part stretches the sculpt. STL is watertight and STEP keeps a smooth
   surface. Tests: tests/organic_clay.test.mjs, tests/organic_engine.py (real kernel), tests/organic_smoke.py (browser).
 
+## Unreleased (develop)
+- **Imported meshes can be edited.** Importing an STL, OBJ, 3MF or PLY now finds the flat and round faces in it (cylinders,
+  holes, countersinks, balls, fillets), so you can sketch on them, extrude, move or fillet them like on any part. The dialog
+  says how many were found and how closely they fit, and "Color what was found" shows it on the part. Free-form areas stay
+  triangles. "Tolerance" helps with scans and rough meshes. Imports made before keep their triangles: edit one and choose
+  "Find faces" to switch it over.
+  - Dense meshes come in much faster, and a mesh whose parts touch along an edge or that is hollow inside becomes proper solids.
+  - AI agents: import_model has `faces` and `tolerance`. Engine: engine/meshfaces.py. Tests: tests/mesh_faces_engine.py.
+
+## v0.32-dev, "0.32 Preview" — 2026-12-31
+- **One-click OpenFOAM on the Mac.** The flow settings now have **Set up OpenFOAM** on macOS too: it downloads the free OpenFOAM
+  app (https://github.com/gerlero/openfoam-app, about 270 MB), checks it, puts it in ~/Applications and starts it once. No
+  Homebrew, Terminal or password. Macs with an Apple chip need macOS 14 or later, Intel Macs macOS 13 or later; older ones say so
+  instead of offering the button. An OpenFOAM app installed by hand or with Homebrew is found by itself.
+  Engine: engine/openfoam_mac.py. Tests: tests/openfoam_mac_test.py (stand-in app) and tests/openfoam_mac_real.py (GitHub's
+  Macs, .github/workflows/mac-openfoam.yml).
+
 ## v0.31 — 2026-12-31 (stable)
 Everything in 0.30 Preview, v0.29-dev.2 and v0.29-dev.1 below, now on master, plus:
 - **Updating from v0.28 keeps the plugins.** The updater in v0.28 and v0.29-dev doesn't know the plugins folder and left it out,
@@ -126,6 +143,7 @@ Everything in 0.30 Preview, v0.29-dev.2 and v0.29-dev.1 below, now on master, pl
     It opens on a 3D groma, made in GromaCAD, that you can turn, take apart and load.
     Its plumb lines are simulated pendulums, and the staff springs when the load changes.
     An Airflow view shows a real OpenFOAM result, with smoke lines at any height.
+    The groma follows the finger or pointer when turned, and its weights sway in the wind.
 - **Tangent mate.** Two faces stay in touch and roll or slide on each other: a roller or ball on a flat face, a pin in
   a slot, a follower on a cam. It is with the other mates in the assembly toolbar; pick a face of each part.
   - Touching pairs: flat, round (outside or inside of a hole), ball, cone on flat, a sharp straight edge, and any

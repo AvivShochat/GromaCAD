@@ -117,6 +117,7 @@ node tests/units_test.mjs           # units and expressions (UI)
 python tests/units_test.py          # the same cases in the engine
 python tests/updater_test.py        # self-update against a fake release feed
 python tests/openfoam_linux_test.py
+python tests/openfoam_mac_test.py   # Set up OpenFOAM on a Mac, with a stand-in app (the real one: tests/openfoam_mac_real.py)
 python tests/custom_features_smoke.py   # Groma Script language (its geometry part needs FreeCAD's Python)
 python tests/plugins_test.py        # plugin host: manifests, versions, loading, missing plugins
 python tests/plugin_contract_test.py # plugin API: names, SDK, a third-party plugin, what bundled plugins may import
@@ -137,7 +138,7 @@ one with a signed local plugin feed (port 8780). `library_smoke.py` drives the L
 plugin (views are only projected with the FreeCAD engine), and `sheetmetal_smoke.py` / `sheetmetal_missing_smoke.py` for
 the Sheet metal plugin, and `generative_smoke.py` (grows a part with the FreeCAD engine) / `generative_missing_smoke.py`.
 `organic_smoke.py` sculpts a face in the window (the Organic shapes plugin; needs the FreeCAD engine to do more than open the dialog).
-`chamfer_smoke.py`, `transform_smoke.py`, `long_feature_list_engine.py`, `overlap_repeats_engine.py`, `saved_models_engine.py`, `sheetmetal_engine.py`, `organic_engine.py`, `surface_features_engine.py`, `part_tools_engine.py`, `advanced_shapes_engine.py` and `plugins_engine.py` run with FreeCAD's
+`chamfer_smoke.py`, `transform_smoke.py`, `long_feature_list_engine.py`, `overlap_repeats_engine.py`, `saved_models_engine.py`, `sheetmetal_engine.py`, `organic_engine.py`, `surface_features_engine.py`, `part_tools_engine.py`, `advanced_shapes_engine.py`, `mesh_faces_engine.py` and `plugins_engine.py` run with FreeCAD's
 Python against the real kernel; `measure_engine.py` checks exact distances against a running FreeCAD engine.
 
 ### Branches

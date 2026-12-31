@@ -401,7 +401,7 @@ Combine parts: union, or subtract/intersect tools from targets.
 - `name`: (string)
 
 ### import_model
-Import a 3D model into a Part Design as parts: STEP/STP, IGES/IGS, BREP (exact CAD) or STL, OBJ, 3MF, PLY (meshes; each closed piece becomes a solid made of its triangles, simplified above max_triangles). Give the file as path (a file on this computer), url (downloaded), or data_base64 + filename. units: what one unit in the file means (mm default; STL from many sites is mm, some are inches). placement: 'file' (keep the file's coordinates), 'center' (centre on the origin) or 'floor' (centred, standing on the Top plane). position [x,y,z] mm and rotation [rx,ry,rz] deg (applied X, Y, Z) move it after that. Imported parts can be used like any other: booleans, fillets on STEP edges, assemblies, simulations. Check the result with get_part_geometry or screenshot.
+Import a 3D model into a Part Design as parts: STEP/STP, IGES/IGS, BREP (exact CAD) or STL, OBJ, 3MF, PLY (meshes: the flat and round faces in them are found again, so a hole or a side can be sketched on, moved or filleted; free-form areas stay triangles, simplified above max_triangles). The note in the answer says how much was found and how closely it fits. Give the file as path (a file on this computer), url (downloaded), or data_base64 + filename. units: what one unit in the file means (mm default; STL from many sites is mm, some are inches). placement: 'file' (keep the file's coordinates), 'center' (centre on the origin) or 'floor' (centred, standing on the Top plane). position [x,y,z] mm and rotation [rx,ry,rz] deg (applied X, Y, Z) move it after that. Imported parts can be used like any other: booleans, fillets on STEP edges, assemblies, simulations. Check the result with get_part_geometry or screenshot.
 
 - `path`: (string)
 - `url`: (string)
@@ -411,6 +411,8 @@ Import a 3D model into a Part Design as parts: STEP/STP, IGES/IGS, BREP (exact C
 - `placement`: (string, one of "file" | "center" | "floor")
 - `position`: (array of number)
 - `rotation`: (array of number)
+- `faces`: (string, one of "find" | "triangles") Meshes: find real faces (default) or keep the triangles
+- `tolerance`: (number) Meshes: how far, in mm, a point of the mesh may be from its face. 0 (default) = automatic; raise it (0.05 to 0.3) for scans and rough meshes
 - `max_triangles`: (integer)
 - `part_name`: (string)
 - `name`: (string)
@@ -1310,9 +1312,12 @@ features before other features on the same part.
 
 Importing a 3D model: import_model with `path` (a file on the computer running Groma), `url`, or
 `data_base64` plus `filename`. STEP/IGES/BREP keep exact faces and edges, so sketches, fillets,
-shells and cuts work on them; STL/OBJ/3MF/PLY become solids made of triangles (up to
-`max_triangles`, default 60000, reduced if larger), which you can measure, cut with booleans,
-assemble and simulate. Say which `units` the file uses (STL files usually use mm; if the part's
+shells and cuts work on them. In STL/OBJ/3MF/PLY meshes the flat and round faces (cylinders, holes,
+cones, spheres, fillets) are found again, so the part can be sketched on, cut, moved (move_face) and
+filleted too; free-form areas stay triangles (up to `max_triangles`, default 60000, reduced if larger).
+The returned `note` says how many faces were found and how closely they fit. For scans and rough meshes
+raise `tolerance` (mm, 0 = automatic); `faces` "triangles" keeps the plain triangles. An older import
+switches over with update_feature {"meshFaces": "find"}. Say which `units` the file uses (STL files usually use mm; if the part's
 bounding box comes back 25.4× or 1000× too small or big, update_feature with the right units).
 `placement` "file" (default) keeps the file's own coordinates, "floor" centres the part and stands
 it on the Top plane, "center" puts its middle at the origin; then `position` [x,y,z] mm and

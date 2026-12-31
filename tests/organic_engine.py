@@ -10,7 +10,7 @@ import plugins, regen
 import Part          # after regen, which loads FreeCAD
 plugins.load_all(ROOT)
 assert plugins.PLUGINS["organic"].loaded, plugins.PLUGINS["organic"].status_text()
-from groma_plugin_organic import grid
+from groma_plugin_organic import builder, grid
 
 FAIL = []
 
@@ -342,6 +342,19 @@ c0 = on_skin(tower, (0.7071, 0.7071), 25)
 tw, lay = sculpt_many(tower, sides, bump(c0, 5, 9, (0.7071, 0.7071, 0)), softEdges=True)
 st, s1 = run(tower + [tw])
 check("the edge between two sides of a loft moves", not st.errors and s1.isValid() and len(lay["links"]) == 1 and s1.Volume > t0.Volume + 200, (st.errors, lay["links"], s1.Volume, t0.Volume))
+
+# ---- faces found on an imported mesh (engine/meshfaces.py) can be sculpted too
+import meshfaces
+src = Part.makeBox(60, 40, 20).cut(Part.makeCylinder(6, 40, regen.V(15, 20, -5)))
+pts, tri = src.tessellate(0.02)
+found = meshfaces.convert(np.array([tuple(p) for p in pts]), np.array(tri))[0][0]
+solid = found.Solids[0]
+flat = max((x for x in solid.Faces if regen.is_planar(x) and regen.face_normal(x).z > 0.9), key=lambda x: x.Area)
+p, = builder.lay_out([(flat, {})], {"cells": 48})
+p.disp = np.where(p.lock[..., None], 0, np.stack(bump((42, 20, 20), 6, 10)(*np.moveaxis(p.base, 2, 0), p.frame[2]), -1) @ np.array([[0, 0, 0], [0, 0, 0], [0, 0, 1.0]]))
+s1 = builder.sculpt(solid, [p])
+builder.check(s1)
+check("a flat face found on an imported mesh is sculpted, its hole stays a cylinder", s1.isValid() and s1.Volume > solid.Volume + 300 and "Cylinder" in kinds(s1), (solid.Volume, s1.Volume, kinds(s1)))
 
 # ---- export
 tmp = tempfile.mkdtemp()
