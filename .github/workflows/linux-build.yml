@@ -1,0 +1,122 @@
+# Build and check the Linux package: run the engine and its tests on the full FreeCAD under the tracer, trim FreeCAD
+# to what was loaded, rerun the tests on the trimmed copy, package it, install the package offline, check the
+# installed copy. No release is created here. Started by hand:
+#   tag linux-build-<n>          a check; the build is named linux-ci-<run number>
+#   tag linux-release-<build>    the same, built as <build> (e.g. linux-release-v0.29-dev.3 -> v0.29-dev.3); the
+#                                runtime, app zip and package are kept as artifacts for 30 days, for the release
+name: linux-build
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["linux-build-*", "linux-release-*"]
+
+permissions:
+  contents: read
+
+env:
+  FC_VERSION: "1.1.4"
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04        # the oldest runner: the package must not need a newer system
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Prepare
+        run: |
+          mkdir -p _out
+          echo "_out/" >> .git/info/exclude      # make_package.py packs untracked files: keep CI output out
+          echo "OUT=$PWD/_out" >> "$GITHUB_ENV"
+          echo "FC=$RUNNER_TEMP/fc/squashfs-root/usr" >> "$GITHUB_ENV"
+          echo "RT=$RUNNER_TEMP/rt/freecad" >> "$GITHUB_ENV"
+          case "$GITHUB_REF_NAME" in
+            linux-release-?*) build=${GITHUB_REF_NAME#linux-release-} ;;
+            *) build=linux-ci-${{ github.run_number }} ;;
+          esac
+          echo "BUILD=$build" >> "$GITHUB_ENV"; echo "Build: $build"
+
+      - name: Download, verify and unpack FreeCAD
+        run: |
+          base="https://github.com/FreeCAD/FreeCAD/releases/download/$FC_VERSION"
+          name="FreeCAD_${FC_VERSION}-Linux-x86_64-py311.AppImage"
+          mkdir -p "$RUNNER_TEMP/fc" && cd "$RUNNER_TEMP/fc"
+          curl -fL --retry 3 -o fc.AppImage "$base/$name"
+          curl -fsSL --retry 3 -o fc.sha "$base/$name-SHA256.txt"
+          want=$(awk '{print tolower($1)}' fc.sha | head -1)
+          got=$(sha256sum fc.AppImage | awk '{print $1}')
+          echo "sha256 want $want"; echo "sha256 got  $got"
+          [ "$want" = "$got" ] || { echo "SHA-256 mismatch"; exit 1; }
+          chmod +x fc.AppImage && ./fc.AppImage --appimage-extract > /dev/null
+          rm fc.AppImage
+
+      - name: Full FreeCAD - engine under the tracer + tests
+        run: PY="$FC/bin/python" FC="$FC" TRACE=1 PORT=8799 sh .github/scripts/mac_tests.sh "$OUT/full"
+
+      - name: Build the trimmed runtime
+        id: rt
+        run: |
+          mkdir -p "$(dirname "$RT")"
+          "$FC/bin/python" scripts/packaging/build_runtime_posix.py "$RT" --freecad "$FC" --from-trace "$OUT"/full/trace-*.json \
+            | tee "$OUT/runtime-build.txt"
+          cp scripts/packaging/runtime-files-linux.txt "$OUT/"
+          git diff --stat -- scripts/packaging/runtime-files-linux.txt      # shows when the list in git is out of date
+          git checkout -- scripts/packaging/runtime-files-linux.txt
+          du -sh "$RT" | tee "$OUT/sizes.txt"
+          PYTHONPATH="$RT/lib" "$RT/bin/python" -c "import FreeCAD, Part, Mesh, MeshPart, TechDraw; print(FreeCAD.Version())"
+          # nothing may fall back to the full FreeCAD from here on
+          mv "$FC" "$FC.off"
+
+      - name: Trimmed FreeCAD - engine + the same tests
+        run: PY="$RT/bin/python" FC="$RT" TRACE=0 PORT=8798 sh .github/scripts/mac_tests.sh "$OUT/trim"
+
+      - name: Package
+        run: |
+          python3 scripts/packaging/make_package.py "$RUNNER_TEMP/pkg" --platform linux-x64 --runtime "$RT" --build "$BUILD" \
+            | tee "$OUT/release.json"
+          ls -l "$RUNNER_TEMP/pkg" | tee -a "$OUT/sizes.txt"
+
+      - name: Install offline and check the installed copy
+        run: |
+          mkdir -p "$RUNNER_TEMP/unpack" "$RUNNER_TEMP/home"
+          tar -xzf "$RUNNER_TEMP"/pkg/GromaCAD-*-linux-x64.tar.gz -C "$RUNNER_TEMP/unpack"
+          export HOME="$RUNNER_TEMP/home" GROMA_NO_LAUNCH=1
+          unset XDG_DATA_HOME XDG_CONFIG_HOME
+          sh "$RUNNER_TEMP/unpack/GromaCAD/install.sh" 2>&1 | tee "$OUT/install.txt"
+          DEST="$HOME/.local/share/gromacad"
+          ( cd "$DEST" && FREECAD_DIR="$DEST/freecad" GROMA_ROOT="$DEST" GROMA_PORT=8797 \
+              nohup "$DEST/freecad/bin/python" "$DEST/engine/server.py" > "$OUT/installed-engine.log" 2>&1 & )
+          ok=0; for i in $(seq 120); do curl -sf http://127.0.0.1:8797/api/status && ok=1 && break; sleep 0.5; done
+          echo; [ $ok = 1 ]
+          GROMA_URL=http://127.0.0.1:8797/ python3 .github/scripts/engine_exercise.py --no-generative | tee -a "$OUT/install.txt"
+          pkill -f "$DEST/engine/server.py" || true
+
+      - name: Summary
+        if: always()
+        run: |
+          for p in full trim; do echo "== $p"; grep -h "^=== \(PASS\|FAIL\)" "$OUT/$p/tests.txt" 2>/dev/null || true; done | tee "$OUT/summary.txt"
+          cat "$OUT/sizes.txt" 2>/dev/null | tee -a "$OUT/summary.txt"
+          cat "$OUT/summary.txt" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-build-logs
+          path: _out/
+          retention-days: 7
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-package
+          path: |
+            ${{ runner.temp }}/pkg/GromaCAD-*.tar.gz
+            ${{ runner.temp }}/pkg/GromaCAD-app-*.zip
+            ${{ runner.temp }}/pkg/release.json
+          compression-level: 0
+          retention-days: ${{ startsWith(github.ref_name, 'linux-release-') && 30 || 7 }}
