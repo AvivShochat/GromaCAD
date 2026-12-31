@@ -512,6 +512,23 @@ def _for_window(p, ref, have):
     return out
 
 
+_LAST = []          # [(solid, what was sculpted on it, result)]: accepting the dialog reuses what the last check built
+
+
+def _built(solid, patches):
+    h = hashlib.sha1()
+    for p in patches:
+        h.update(p.key().encode() + p.disp.tobytes() + repr(sorted(p.free)).encode())
+    for was, key, done in _LAST:
+        if key == h.digest() and was.isSame(solid):
+            return done
+    s = sculpt(solid, patches)
+    check(s)
+    _LAST.append((solid, h.digest(), s))
+    del _LAST[:-4]
+    return s
+
+
 def f_organic(ctx, f):
     items = _patches_of(f)
     if not items:
@@ -555,8 +572,7 @@ def f_organic(ctx, f):
             mine = [p for p in left if any(x.isSame(p.sheet.face) for x in s.Faces)]
             left = [p for p in left if p not in mine]
             if mine:
-                s = sculpt(s, mine)
-                check(s)
+                s = _built(s, mine)
             solids.append(s)
         if left:
             raise FeatureError("Only solid parts can be sculpted")

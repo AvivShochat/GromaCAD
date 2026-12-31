@@ -327,6 +327,9 @@ check("with edges that may move they are linked", len(lay["links"]) == 1, lay["l
 t = time.time()
 st, s1 = run(box + [sf])
 print("     moved edge in %.2f s, %s" % (time.time() - t, kinds(s1)))
+run(box + [dict(sf, live=True)])
+last = builder._LAST[-1][2]
+check("accepting reuses what the open dialog built", last.isSame(run(box + [dict(sf, name="accepted")])[1]))
 check("across an edge that moves", not st.errors and s1.isValid() and s1.BoundBox.YMin < -3.9 and s1.BoundBox.ZMax > 23.9, (st.errors, s1.BoundBox))
 check("  the rest of both faces stays flat", kinds(s1).count("Plane") == 6 and len(s1.Faces) == 8, kinds(s1))
 st, r = run(block(rect(150, 60), [75, 30, 0]) + [refaced(sf, top((75, 30)), {"kind": "face", "part": "E.0", "c": [75, 0, 10], "n": [0, -1, 0]})])
