@@ -10,6 +10,9 @@ A free, local, parametric CAD app for Windows, Linux and macOS, with FreeCAD's g
 
 ## Install
 
+**[Go to the download page](https://avivshochat.github.io/GromaCAD/)**: it picks the right download for your computer.
+Or do it from here:
+
 | Your computer | Do this |
 |---------------|---------|
 | **Windows** | Download `GromaCAD-Setup-<version>.exe` from the [Releases](https://github.com/AvivShochat/GromaCAD/releases) page, run it and click through. |

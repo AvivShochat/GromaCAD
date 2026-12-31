@@ -10,6 +10,7 @@
   - The first start may take up to 90 seconds before GromaCAD says the engine didn't start (it was 20, which a slow
     disk or a virus scan could exceed right after installing).
   - README: installing is one step per system; the details moved below it.
+  - A website with one download button that fits your computer: https://avivshochat.github.io/GromaCAD/ (site/).
 - **Much faster rebuilds of parts with many features.** Every Add, Remove or Union on the same part used to take
   about twice as long as the one before it, because FreeCAD kept a hidden history name on each face and edge that
   doubled in length every time. Groma never uses those names, so the engine now drops them. A plate with 20 pegs and
