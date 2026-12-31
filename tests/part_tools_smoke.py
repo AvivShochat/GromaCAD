@@ -139,31 +139,32 @@ with sync_playwright() as p:
     check("no errors after all of it", not REAL or not pg.evaluate("Object.keys(Object.values(groma.app.results)[0].errors || {}).length"))
     b.close()
 
-# The same tools for AI agents
-call("create_document", name=DOC + " agent")
-call("create_sketch", plane="Top", name="Base", entities=[{"type": "rect", "cx": 0, "cy": 0, "w": 80, "h": 50}])
-vol = lambda r: sum(q["volume_mm3"] for q in r["parts"])
-vol0 = vol(call("extrude", sketch="Base", depth=10))
-call("create_sketch", plane={"face": "top"}, name="Pts", entities=[{"type": "point", "x": -20, "y": 0}, {"type": "point", "x": 20, "y": 0}])
-r = call("hole", sketch="Pts", size="M5", tapped=True)
-check("agent: tapped holes", not REAL or abs(vol0 - vol(r) - 2 * math.pi * 2.1 ** 2 * 10) < 0.5, vol0 - vol(r))
-v = vol(r)
-r = call("draft", part="Part 1", faces=["front", "back"], neutral="Top", angle=5)
-check("agent: draft", not REAL or abs(v - vol(r) - 2 * 80 * 10 * 10 * math.tan(math.radians(5)) / 2) < 0.5, v - vol(r))
-v = vol(r)
-r = call("fillet", part="Part 1", edges=[40, 0, 10], radius=1, end_radius=3)
-check("agent: variable fillet", not REAL or 0 < v - vol(r) < 50 * (1 - math.pi / 4) * 9, v - vol(r))
-call("create_document", name=DOC + " agent rib")
-call("create_sketch", plane="Right", name="L", entities=[{"type": "polyline", "points": [[0, 0], [40, 0], [40, 5], [5, 5], [5, 40], [0, 40]], "closed": True}])
-v = vol(call("extrude", sketch="L", depth=30, end="symmetric"))
-call("create_sketch", plane="Right", name="Gusset", entities=[{"type": "line", "x1": 5, "y1": 25, "x2": 25, "y2": 5}])
-r = call("rib", sketch="Gusset", thickness=4)
-check("agent: rib", not REAL or abs(vol(r) - v - 20 * 20 / 2 * 4) < 0.5, vol(r) - v)
-for name, args in (("hole", {"sketch": "Gusset", "size": "M5"}), ("extrude", {"sketch": "L", "end": "up_to_face"})):
-    try:
-        call(name, **args); check("agent: %s refuses missing input" % name, False)
-    except SystemExit as e:
-        check("agent: %s refuses missing input" % name, "needs" in str(e), e)
+# The same tools for AI agents (the mock engine cannot build them)
+if REAL:
+    call("create_document", name=DOC + " agent")
+    call("create_sketch", plane="Top", name="Base", entities=[{"type": "rect", "cx": 0, "cy": 0, "w": 80, "h": 50}])
+    vol = lambda r: sum(q["volume_mm3"] for q in r["parts"])
+    vol0 = vol(call("extrude", sketch="Base", depth=10))
+    call("create_sketch", plane={"face": "top"}, name="Pts", entities=[{"type": "point", "x": -20, "y": 0}, {"type": "point", "x": 20, "y": 0}])
+    r = call("hole", sketch="Pts", size="M5", tapped=True)
+    check("agent: tapped holes", abs(vol0 - vol(r) - 2 * math.pi * 2.1 ** 2 * 10) < 0.5, vol0 - vol(r))
+    v = vol(r)
+    r = call("draft", part="Part 1", faces=["front", "back"], neutral="Top", angle=5)
+    check("agent: draft", abs(v - vol(r) - 2 * 80 * 10 * 10 * math.tan(math.radians(5)) / 2) < 0.5, v - vol(r))
+    v = vol(r)
+    r = call("fillet", part="Part 1", edges=[40, 0, 10], radius=1, end_radius=3)
+    check("agent: variable fillet", 0 < v - vol(r) < 50 * (1 - math.pi / 4) * 9, v - vol(r))
+    call("create_document", name=DOC + " agent rib")
+    call("create_sketch", plane="Right", name="L", entities=[{"type": "polyline", "points": [[0, 0], [40, 0], [40, 5], [5, 5], [5, 40], [0, 40]], "closed": True}])
+    v = vol(call("extrude", sketch="L", depth=30, end="symmetric"))
+    call("create_sketch", plane="Right", name="Gusset", entities=[{"type": "line", "x1": 5, "y1": 25, "x2": 25, "y2": 5}])
+    r = call("rib", sketch="Gusset", thickness=4)
+    check("agent: rib", abs(vol(r) - v - 20 * 20 / 2 * 4) < 0.5, vol(r) - v)
+    for name, args in (("hole", {"sketch": "Gusset", "size": "M5"}), ("extrude", {"sketch": "L", "end": "up_to_face"})):
+        try:
+            call(name, **args); check("agent: %s refuses missing input" % name, False)
+        except SystemExit as e:
+            check("agent: %s refuses missing input" % name, "needs" in str(e), e)
 
 check("no page errors", not errors, errors[:3])
 print("%d failed" % len(fails) if fails else "all part tool dialog checks passed")
