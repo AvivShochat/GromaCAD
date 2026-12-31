@@ -124,8 +124,7 @@ python tests/codex_setup_test.py    # adding Groma to Codex's config.toml
 
 With `python engine/server.py --mock` running: `tests/math_smoke.py`, `tests/agent_smoke.py`, `tests/sim_smoke.py`,
 and the Playwright UI tests (`tests/ui_smoke.py` first, then `asm_smoke.py`, `features_smoke.py`, `derived_smoke.py`,
-`sketch_tools_smoke.py`, `sketch_trim_smoke.py`, `sketch_visibility_smoke.py`, `sketch_points_smoke.py`, `sketch_corners_smoke.py`, `measure_smoke.py`; set `CHROME` to your Chrome if it isn't `/usr/bin/google-chrome`).
-`sketch_tools_smoke.py`, `sketch_trim_smoke.py`, `sketch_visibility_smoke.py`, `sketch_points_smoke.py`, `measure_smoke.py`; set `CHROME` to your Chrome if it isn't `/usr/bin/google-chrome`).
+`sketch_tools_smoke.py`, `sketch_trim_smoke.py`, `sketch_visibility_smoke.py`, `sketch_points_smoke.py`, `sketch_corners_smoke.py`, `measure_smoke.py`, `phone_drawing_smoke.py`; set `CHROME` to your Chrome if it isn't `/usr/bin/google-chrome`).
 `welcome_smoke.py` checks the start card of a new install on its own mock engine (port 8781).
 `plugins_ui_smoke.py` starts its own mock engine with the test plugins (port 8779), `plugin_updates_ui_smoke.py`
 one with a signed local plugin feed (port 8780). `library_smoke.py` drives the Library tab

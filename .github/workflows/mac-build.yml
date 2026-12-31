@@ -1,6 +1,6 @@
 # Build and check the macOS packages: trace the engine on the full FreeCAD, trim FreeCAD to what it loaded,
 # prove the trimmed copy by rerunning the tests on it, package it, and install the package offline.
-# No release is created here. macOS minutes on a private repo count 10x: started by hand only (a pushed tag, or
+# No release is created here. Started by hand only (a pushed tag, or
 # workflow_dispatch once this file is on the default branch).
 #   tag mac-build-<n>         a check; the build is named mac-ci-<run number>
 #   tag mac-release-<build>   the same, built as <build> (e.g. mac-release-v0.27 -> --build v0.27); the runtime and
@@ -86,7 +86,7 @@ jobs:
           du -sh "$RT" | tee "$OUT/sizes.txt"
           test -x "$RT/bin/python"
           echo "== quick import from the trimmed copy"
-          PYTHONPATH="$RT/lib" "$RT/bin/python" -c "import FreeCAD, Part, Mesh, MeshPart; print(FreeCAD.Version())" 2>&1 | tee -a "$OUT/sizes.txt" || true
+          PYTHONPATH="$RT/lib" "$RT/bin/python" -c "import FreeCAD, Part, Mesh, MeshPart, TechDraw; print(FreeCAD.Version())" 2>&1 | tee -a "$OUT/sizes.txt"
           # nothing may fall back to the full FreeCAD from here on
           mv "$RUNNER_TEMP/fc" "$RUNNER_TEMP/fc.off"
 
