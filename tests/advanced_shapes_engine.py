@@ -205,7 +205,7 @@ def patterns():
     st = build(*b, *HOLE, dict(fp, layout="hex", distance=6))
     n = (24000 - vol(st)) / h
     check("fill a face, staggered", abs(n - round(n)) < 1e-4 and 50 < n < 70, n)
-    st = build(*b, *HOLE, dict(fp, layout="hex", distance=6, margin=2))      # wider than the gap between two holes
+    st = build(*b, *HOLE, dict(fp, layout="hex", distance=6, margin=2.5))      # wider than the gap between two holes
     cyl = [g.Surface.Center for g in st.parts["E1.0"].Faces if g.Surface.TypeId == "Part::GeomCylinder"]
     at = sorted(math.hypot(q.x - 5, q.y - 5) for q in cyl)
     check("no gap around the original", abs(at[1] - 6) < 1e-6, at[:3])
