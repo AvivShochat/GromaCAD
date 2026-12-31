@@ -3,6 +3,7 @@
 // For people the result is a panel beside the model: every overlap is drawn as a red volume in the viewport
 // (seen through the parts), and clicking a finding zooms to it, selects the parts and fades everything else.
 // Agents get the same findings as plain flags from the check_design tool; nothing here changes those.
+// It only ever runs when somebody asks for it: with many parts it can take a while.
 // When something can move (joints in a Part Design, revolute / slider mates, whole instances with joints), a second
 // pass moves each of them through its range (engine/motion.py) and lists the parts that collide on the way;
 // clicking one of those shows the mechanism in the pose where they overlap most.

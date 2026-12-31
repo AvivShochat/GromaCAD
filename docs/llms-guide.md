@@ -184,10 +184,10 @@ plane normal points to is removed ("flip": true removes the other side), and cut
 Use "origin"/"normal" instead of "plane" for any other cut. The user can do the same from the view-cube menu.
 
 Checking your work (cheaper than screenshots): check_design returns flags for the Part Design (failed
-features, parts that overlap with the overlap volume and region, surfaces that are not solids, invalid
-geometry) or, with assembly, for the Assembly (interfering instances, several fixed parts, floating parts,
-mates that cannot hold). Edit tools already add "flags" to their result when parts overlap, and
-get_assembly / add_instance add flags for interference. measure gives the exact clearance between two
+features, surfaces that are not solids, invalid geometry) or, with assembly, for the Assembly (several fixed
+parts, floating parts, mates that cannot hold). Overlapping parts are tested only with "overlaps": true (volume
+and region of each overlap, and collisions while something moves). That can take minutes in a big model, so do it
+when the user asks whether parts overlap, collide or fit, not after every edit. measure gives the exact clearance between two
 parts or instances (0 = touching or overlapping) with the closest points, plus volume, area, size and
 centre of mass. Overlaps inside a Part Design are sometimes intended (before a boolean); in an assembly
 they almost always mean a part is in the wrong place.
@@ -468,7 +468,7 @@ is reported there.
   set_joint_value {instance, joint, value, locked} poses it; get_assembly lists each whole instance's joints.
   Mate to a part of it with a connector {instance, part, face|edge}: things mated to the horn follow it.
 - Every free motion of a mate takes min / max too. In the app, Animate plays every joint and limited mate
-  motion through its range together; check_design moves each one through its range looking for collisions
+  motion through its range together; check_design with "overlaps": true moves each one through its range looking for collisions
   (motions a relation drives follow their driver).
 
 ## Good habits

@@ -109,7 +109,7 @@ export function refreshSimViewport(t) {
   const as = simAssembly(t);
   if (as) {
     const missing = [...new Set(as.instances.map((i) => i.studio))].filter((sid) => !app.results[sid] && tabById(sid));
-    if (missing.length) { missing.forEach((sid) => regenStudio(tabById(sid))); return; }
+    if (missing.length) { missing.forEach((sid) => regenStudio(tabById(sid), { unchanged: true })); return; }
     const { mats } = solveAssembly(as);
     vp.setAssembly(flatInstances(as).filter((i) => !t.parts || t.parts.includes(i.id) || t.parts.includes(i.owner)), (inst) => {
       const p = app.results[inst.studio]?.parts?.find((x) => x.id === inst.part);
@@ -117,7 +117,7 @@ export function refreshSimViewport(t) {
     }, mats);
   } else {
   if (!st) { vp.setStudio(null); vp.setSimResult(null); return; }
-  if (!app.results[st.id]) { regenStudio(st); return; }
+  if (!app.results[st.id]) { regenStudio(st, { unchanged: true }); return; }
   vp.setStudio(displayResult(st.id), { colors: {}, hidden: Object.fromEntries((displayResult(st.id)?.parts || [])
     .filter((p) => t.parts && !t.parts.includes(p.id)).map((p) => [p.id, true])),
     datumNames: Object.fromEntries(st.features.filter((f) => f.type === 'plane').map((f) => [f.id, { name: f.name, hidden: true }])) });

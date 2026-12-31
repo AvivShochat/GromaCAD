@@ -25,6 +25,30 @@ def no_window():
     return {"creationflags": CREATE_NO_WINDOW} if WINDOWS else {}
 
 
+def free_memory_mb():
+    """Memory programs can still take without swapping, in MB; None when the system doesn't tell."""
+    try:
+        if os.name == "nt":
+            import ctypes
+
+            class Status(ctypes.Structure):
+                _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [
+                    (n, ctypes.c_ulonglong) for n in ("total", "avail", "page_total", "page_avail", "virt_total", "virt_avail", "virt_ext")]
+
+            st = Status()
+            st.length = ctypes.sizeof(Status)
+            return st.avail // 1048576 if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)) else None
+        if sys.platform == "darwin":
+            out = subprocess.run(["vm_stat"], capture_output=True, text=True, timeout=5).stdout
+            page = int(out.split("page size of ")[1].split()[0])
+            pages = {k.strip(): int(v.strip(" .")) for k, v in (ln.split(":") for ln in out.splitlines()[1:] if ":" in ln)}
+            return sum(pages.get("Pages " + k, 0) for k in ("free", "inactive", "speculative", "purgeable")) * page // 1048576
+        with open("/proc/meminfo") as fh:
+            return next(int(ln.split()[1]) for ln in fh if ln.startswith("MemAvailable")) // 1024
+    except Exception:
+        return None
+
+
 def detached():
     """Popen keyword arguments for a child that outlives this process: detached, own group, no window on
     Windows; its own session elsewhere, so it isn't stopped with this process's terminal or group."""

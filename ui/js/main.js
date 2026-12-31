@@ -1,5 +1,5 @@
 // Groma — app bootstrap and wiring.
-import { activeTab, app, commit, displayResult, loadDoc, newDoc, pullExternal, partName, redo, regenAll, regenStudio,
+import { activeTab, app, commit, displayResult, loadDoc, newDoc, pullExternal, partName, redo, regenAll, regenStudio, warmActive,
   scheduleSave, setDoc, setLink, setMigrator, studios, tabById, undo } from './state.js';
 import { activeDialog, editFeature, FeatureDialog, refFromHit, startFeature, uploadModel } from './dialogs.js';
 import { deleteFeatures, instanceMenu, partMenu, renderPanel } from './featurePanel.js';
@@ -88,7 +88,7 @@ function refreshViewport() {
 let asmHandlers = null;
 function refreshAssembly(as) {
   const missing = [...new Set(as.instances.map((i) => i.studio))].filter((sid) => !app.results[sid] && tabById(sid));
-  missing.forEach((sid) => regenStudio(tabById(sid)));
+  missing.forEach((sid) => regenStudio(tabById(sid), { unchanged: true }));
   const { mats } = solveAssembly(app.asmPreview?.id === as.id ? app.asmPreview : as);
   app.asmMats = mats;
   vp.setAssembly(flatInstances(as), (inst) => {
@@ -1094,7 +1094,7 @@ async function boot() {
   setCoreHooks({ renderPanel, refreshToolbar, refreshViewport, refreshAll });
 
   app.on('doc', () => { followConnectors(); refreshAll(); });
-  app.on('tab', () => { firstFit = true; refreshAll(); if (activeTab().type === 'assembly') setTimeout(() => vp.fit(false), 60); });
+  app.on('tab', () => { firstFit = true; warmActive(); refreshAll(); if (activeTab().type === 'assembly') setTimeout(() => vp.fit(false), 60); });
   app.on('selection', () => { renderPanel(); vp.applyHighlight(); updateSelCount(); });
   // rebuild indicator: shows after a short moment so quick rebuilds don't flicker
   let busyN = 0, busyT0 = 0, busyTimer = null;
@@ -1110,9 +1110,21 @@ async function boot() {
     else if (--busyN <= 0) { busyN = 0; clearInterval(busyTimer); }
     paintBusy();
   });
+  // while a big assembly opens, its Part Designs arrive one after another: redraw a few times a second, not for each
+  let asmTimer = 0, asmDrawn = 0;
+  const asmSoon = () => {
+    if (asmTimer) return;
+    asmTimer = setTimeout(() => {
+      asmTimer = 0;
+      followConnectors();          // parts were rebuilt: mates stay on their faces and edges
+      if (activeTab().type === 'assembly') { refreshViewport(); renderPanel(); scheduleMeasure(); }
+      asmDrawn = performance.now();
+    }, performance.now() - asmDrawn > 600 ? 20 : 300);
+  };
   app.on('results', (id) => {
     const t = activeTab();
-    if (tabById(id)?.type !== 'assembly') followConnectors();          // a part was rebuilt: mates stay on their faces and edges
+    if (t.type === 'assembly' && id !== t.id) { asmSoon(); return; }
+    if (tabById(id)?.type !== 'assembly') followConnectors();
     if (id === t.id || t.type === 'assembly' || TAB_KINDS[t.type]?.refreshOn?.includes('results') || (t.type === 'simulation' && t.studio === id)) { refreshViewport(); renderPanel(); scheduleMeasure(); }
   });
   app.on('libchange', () => { renderPanel(); refreshViewport(); refreshToolbar(); });

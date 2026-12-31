@@ -283,11 +283,40 @@ def pose_job(req, load):
     return common_result(sa, sb, mesh=bool(req.get("mesh")))
 
 
-def overlaps(items, budget=TIME_BUDGET, meshes=None):
+def _moved(r, m):
+    """An overlap result carried along by the rigid FreeCAD.Matrix m."""
+    if not r.get("box"):
+        return r
+    A = m.A
+    at = lambda x, y, z: [A[k] * x + A[k + 1] * y + A[k + 2] * z + A[k + 3] for k in (0, 4, 8)]
+    mesh = r.get("mesh")
+    b = r["box"]
+    if mesh:
+        v = mesh["verts"]
+        mesh = dict(mesh, verts=[_r(c, 4) for i in range(0, len(v), 3) for c in at(v[i], v[i + 1], v[i + 2])])
+    turned = any(abs(a - (1.0 if k in (0, 5, 10) else 0.0)) > 1e-9 for k, a in enumerate(A[:12]) if k % 4 != 3)
+    if turned and mesh and mesh["verts"]:      # tighter than the turned box
+        p = [mesh["verts"][k::3] for k in range(3)]
+    else:
+        p = list(zip(*[at(x, y, z) for x in (b[0], b[3]) for y in (b[1], b[4]) for z in (b[2], b[5])]))
+    return dict(r, box=[min(c) for c in p] + [max(c) for c in p], mesh=mesh)
+
+
+def _pose_key(pa, pb):
+    """Names a pair by its two models and how one sits relative to the other, wherever the pair is in the assembly.
+    pa, pb: (model, FreeCAD.Matrix) of rigidly placed parts."""
+    rel = pa[1].inverse().multiply(pb[1])
+    return pa[0], pb[0], tuple(round(v, 6) + 0.0 for v in rel.A[:12])
+
+
+def overlaps(items, budget=TIME_BUDGET, meshes=None, poses=None):
     """items: [(id, name, shape)] -> [flag] for every pair that shares volume.
-    meshes: optional list; gets {"a", "b", "verts", "idx"} for each overlap (UI only, never in the flags)."""
+    meshes: optional list; gets {"a", "b", "verts", "idx"} for each overlap (UI only, never in the flags).
+    poses: {id: (model, FreeCAD.Matrix)} for instances of an assembly: which model it is and where it was put. Pairs of
+    the same two models in the same relative position (a bolt in each hole) are tested once."""
     flags = []
     deadline = time.time() + budget
+    poses = poses or {}
     solids = [(i, n, s, s.BoundBox) for i, n, s in items if s is not None and not s.isNull() and s.Solids]
     pairs = []
     skipped = False
@@ -301,18 +330,40 @@ def overlaps(items, budget=TIME_BUDGET, meshes=None):
         if skipped:
             break
     fps, vols = {}, {}
-    for x in {k for p in pairs for k in p}:
+    model_vol = {}
+    pose = {x: poses.get(solids[x][0]) for p in pairs for x in p}
+    for x in pose:
         try:
-            fps[x], vols[x] = _fingerprint(solids[x][2]), solids[x][2].Volume
+            if pose[x]:
+                model = pose[x][0]
+                if model not in model_vol:
+                    model_vol[model] = solids[x][2].Volume
+                vols[x] = model_vol[model]
+            else:
+                fps[x], vols[x] = _fingerprint(solids[x][2]), solids[x][2].Volume
         except Exception:
             fps[x], vols[x] = None, 0.0
-    results, todo = {}, []
-    for x, y in pairs:
-        key = (fps[x], fps[y])
-        if fps[x] is not None and fps[y] is not None and key in _PAIR_CACHE:
-            results[(x, y)] = _PAIR_CACHE[key]
+
+    def key_of(x, y):
+        """(cache key, the matrix its result is relative to), or (None, None)"""
+        if pose[x] and pose[y]:
+            return _pose_key(pose[x], pose[y]), pose[x][1]
+        if fps.get(x) is None or fps.get(y) is None:
+            return None, None
+        return (fps[x], fps[y]), None
+
+    results, todo, first, same = {}, [], {}, []
+    keys_of = {p: key_of(*p) for p in pairs}
+    for p in pairs:
+        key, at = keys_of[p]
+        if key is not None and key in _PAIR_CACHE:
+            r, r_at = _PAIR_CACHE[key]
+            results[p] = _moved(r, at.multiply(r_at.inverse())) if at is not None else r
+        elif key is not None and key in first:
+            same.append(p)              # like a pair that is about to be tested
         else:
-            todo.append((x, y))
+            first[key] = p
+            todo.append(p)
     if len(todo) >= 3 and WORKERS > 1:
         try:
             keys = {k for p in todo for k in p}
@@ -329,6 +380,11 @@ def overlaps(items, budget=TIME_BUDGET, meshes=None):
             results[(x, y)] = common_result(solids[x][2], solids[y][2])
         except Exception:
             results[(x, y)] = {"vol": 0.0, "box": None, "mesh": None, "failed": True}
+    for p in same:
+        key, at = keys_of[p]
+        r = results.get(first[key])
+        if r is not None:
+            results[p] = _moved(r, at.multiply(keys_of[first[key]][1].inverse())) if at is not None else r
     if any(p not in results for p in pairs):
         skipped = True
     if len(_PAIR_CACHE) > _PAIR_CACHE_MAX:
@@ -337,8 +393,9 @@ def overlaps(items, budget=TIME_BUDGET, meshes=None):
         r = results.get((x, y))
         if r is None or r.get("failed"):
             continue
-        if fps[x] is not None and fps[y] is not None:
-            _PAIR_CACHE[(fps[x], fps[y])] = r
+        key, at = keys_of[(x, y)]
+        if key is not None and key not in _PAIR_CACHE:
+            _PAIR_CACHE[key] = (r, at)
         ia, na = solids[x][0], solids[x][1]
         ib, nb = solids[y][0], solids[y][1]
         vol = r["vol"]
@@ -407,9 +464,9 @@ def check_studio(studio, part_names=None, overlap=True, meshes=None):
     return flags
 
 
-def check_bodies(bodies, meshes=None):
-    """bodies: [(instance id, name, world shape)] -> overlap flags between instances."""
-    return overlaps(bodies, meshes=meshes)
+def check_bodies(bodies, meshes=None, poses=None):
+    """bodies: [(instance id, name, world shape)] -> overlap flags between instances. poses: see overlaps()."""
+    return overlaps(bodies, meshes=meshes, poses=poses)
 
 
 def summary(flags):

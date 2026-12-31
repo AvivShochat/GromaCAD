@@ -22,8 +22,9 @@ so the UI is a separate web front end and FreeCAD is used purely as the geometry
 Anything the engine needs that FreeCAD's Python API can't do would need a FreeCAD fork; nothing so far has.
 
 The UI owns the document. Geometry is rebuilt statelessly: the engine gets a Part Design's feature list, rebuilds
-it and returns the result (it caches rebuilt prefixes for speed, but the same list in always gives the same
-result out). The engine also stores documents (JSON files in `documents/`) and runs the long jobs
+it and returns the result (it caches rebuilt prefixes for speed, and keeps finished results on disk in
+`documents/_built/` so opening a document doesn't rebuild it, engine/savedmodels.py; the same list in always gives the
+same result out). The engine also stores documents (JSON files in `documents/`) and runs the long jobs
 (simulations, generative parts, motion checks).
 
 ## Document model (ui/js/state.js)
@@ -95,7 +96,8 @@ Main endpoints:
 - Plugins: `GET /api/plugins`, `/api/p/<plugin id>/<path>` (a plugin's routes), `/plugins/<id>/ui|icons|guides/...` (its files)
 
 The HTTP server is threaded, but all geometry work runs under one lock (`ENGINE_LOCK`), because OpenCASCADE is
-not thread-safe. Document saves carry a revision number, so a window never overwrites a newer agent edit.
+not thread-safe. When a document opens with several Part Designs that were never built,
+helper processes build them side by side (engine/buildpool.py, build_worker.py). Document saves carry a revision number, so a window never overwrites a newer agent edit.
 Server mode (engine/remote.py) lets other computers use the engine with an access code (docs/REMOTE.md).
 Operating-system differences live in engine/hostos.py, self-update in engine/updater.py, logs in engine/logs.py.
 

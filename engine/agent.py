@@ -863,12 +863,13 @@ class Session:
         bad = [{"feature": f["name"], "error": errs[f["id"]]} for f in self.studio["features"] if f["id"] in errs]
         if bad:
             out["feature_errors"] = bad
-        # after an edit: flag new overlaps / non-solids right away, so no screenshot or extra call is needed
+        # after an edit: flag bad geometry right away, so no screenshot or extra call is needed. Never overlaps: that
+        # test can take long, so it only runs when it is asked for (check_design with overlaps, or the window's button)
         if feature and 1 < len(res["parts"]) <= 25 and hasattr(self.host, "check_studio"):
             try:
                 pn = {p["id"]: self.part_name(p["id"]) for p in res["parts"]}
-                fl = [f for f in self.host.check_studio(self.studio["features"], self.studio.get("rollback"), pn, None)
-                      if f["code"] in ("overlap", "not_solid", "invalid")]
+                fl = [f for f in self.host.check_studio(self.studio["features"], self.studio.get("rollback"), pn, None, False)
+                      if f["code"] in ("not_solid", "invalid")]
                 if fl:
                     out["flags"] = [f["message"] for f in fl]
             except Exception:
@@ -3400,7 +3401,7 @@ def _mate_motion_summary(asm, m):
 
 
 @tool("get_assembly", "Instances (part, studio, solved world position/rotation, fixed), mates and their values, and flags for "
-      "interfering instances or mate mistakes.", {"assembly": ASM})
+      "mate mistakes.", {"assembly": ASM})
 def t_getasm(host, a):
     s = Session(host, a)
     asm = find_asm(s, a.get("assembly"))
@@ -3471,12 +3472,9 @@ def conn_summary(s, asm, c):
 
 
 def quick_asm_flags(host, s, asm):
-    """problems worth telling an agent at once: interference and mate/fix mistakes (not the 'info' ones)"""
+    """problems worth telling an agent at once: mate/fix mistakes (not the 'info' ones, and never the slow overlap test)"""
     try:
-        fl = [f for f in asm_flags(s, asm) if f["severity"] != "info"]
-        if 1 < len(asm["instances"]) <= 20 and hasattr(host, "check_bodies"):
-            fl += [f for f in host.check_bodies(asm_bodies(s, asm)) if f["code"] == "overlap"]
-        return [f["message"] for f in fl]
+        return [f["message"] for f in asm_flags(s, asm) if f["severity"] != "info"]
     except Exception:
         return []
 
@@ -4560,38 +4558,40 @@ def _new_motion_flags(flags, motion_flags):
     return [f for f in motion_flags if not (f.get("whole_range") and frozenset((f.get("a"), f.get("b"))) in static)]
 
 
-@tool("check_design", "Find problems without screenshots: in a Part Design, failed features, parts that overlap (intersect), "
-      "surfaces that are not solids, invalid geometry; in an Assembly, instances that interfere (overlap volume and region), "
-      "more than one fixed part, floating parts, broken or conflicting mates. Run it after a series of edits.",
+@tool("check_design", "Find problems without screenshots: in a Part Design, failed features, surfaces that are not "
+      "solids, invalid geometry; in an Assembly, more than one fixed part, floating parts, broken or conflicting mates. Run it "
+      "after a series of edits. Overlapping parts and collisions are only tested with overlaps: true, which can take minutes "
+      "in a big model: use it when the user asks whether parts overlap, collide or fit, not as a routine check.",
       {"part_studio": {"type": "string"}, "assembly": {"type": "string", "description": "Check this assembly instead (empty string = the active or first one)"},
-       "overlaps": {"type": "boolean", "description": "Test for overlaps (default true; slower with many parts)"},
+       "overlaps": {"type": "boolean", "description": "Also test every pair of parts for overlap: volume and region of each (default false; slow with many parts)"},
        "motion": {"type": "boolean", "description": "Also move every joint and limited revolute/slider mate through its range and report "
-                  "parts that collide on the way (motion_collision flags with the ranges where they hit; default true when "
-                  "something can move). Only moving parts are tested, and the test cannot step over a collision between samples."}}, [])
+                  "parts that collide on the way (motion_collision flags with the ranges where they hit; default: the same as "
+                  "overlaps, when something can move). Only moving parts are tested, and the test cannot step over a collision between samples."}}, [])
 def t_check(host, a):
     s = Session(host, a)
-    want_motion = a.get("motion", True) and a.get("overlaps", True) and hasattr(host, "check_motion")
+    test_overlaps = bool(a.get("overlaps", False))      # only when asked for: it can take long
+    want_motion = a.get("motion", test_overlaps) and hasattr(host, "check_motion")
     if a.get("assembly") is not None:
         asm = find_asm(s, a.get("assembly"))
         flags = asm_flags(s, asm)
-        if a.get("overlaps", True):
-            bodies = asm_bodies(s, asm)
+        bodies = asm_bodies(s, asm) if test_overlaps or want_motion else []
+        if test_overlaps:
             flags += host.check_bodies(bodies)
-            if want_motion and (any(mate_dofs(m) and not m.get("suppressed") for m in asm.get("mates", []))
-                                or any(i.get("whole") for i in asm["instances"])):
-                f, _ = host.check_motion(s.doc, asm=asm, bodies=bodies)
-                flags += _new_motion_flags(flags, f)
+        if want_motion and (any(mate_dofs(m) and not m.get("suppressed") for m in asm.get("mates", []))
+                            or any(i.get("whole") for i in asm["instances"])):
+            f, _ = host.check_motion(s.doc, asm=asm, bodies=bodies)
+            flags += _new_motion_flags(flags, f)
         where = {"assembly": asm["name"]}
     else:
         names = {f["id"]: f["name"] for f in s.studio["features"]}
         pn = {p["id"]: s.part_name(p["id"]) for p in s.result()["parts"]}
-        flags = host.check_studio(s.studio["features"], s.studio.get("rollback"), pn, names, a.get("overlaps", True))
+        flags = host.check_studio(s.studio["features"], s.studio.get("rollback"), pn, names, test_overlaps)
         if want_motion and live_joints(s.studio):
             f, _ = host.check_motion(s.doc, studio=dict(s.studio, partNames=pn))
             flags += _new_motion_flags(flags, f)
         where = {"part_studio": s.studio["name"]}
     n = {k: sum(1 for f in flags if f["severity"] == k) for k in ("error", "warning", "info")}
-    return dict(where, ok=not n["error"] and not n["warning"], counts=n, flags=flags)
+    return dict(where, ok=not n["error"] and not n["warning"], counts=n, flags=flags, overlaps_tested=test_overlaps)
 
 
 @tool("measure", "Exact measurements between parts or assembly instances: minimum distance (clearance; 0 = touching or "
