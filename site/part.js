@@ -97,22 +97,26 @@
     const rest = (a) => { for (const b of bobs) { b.p = [...turn(b.x, b.y, a), b.z - b.L]; b.v = [0, 0, 0]; } };
     // let go of each one slightly off centre, the way a hand would
     const release = () => bobs.forEach((b, i) => { const w = 1.3 + i * 2.4, k = 26 + 9 * ((i * 3) % 5); b.v[0] += k * Math.cos(w); b.v[1] += k * Math.sin(w); });
-    // The wind blows along the groma's x axis. PUSH is wind force over weight for one bob: half the air's density x 10 m/s
-    // squared x 200 mm2 x a drag coefficient of 0.7, over the 4.1 g it weighs in aluminium. That leans it about 12 degrees.
-    // The gusts on top are made up: a slow swell, and each bob's own flutter, mostly sideways as air peels off it in turns.
-    const PUSH = .21;
+    // The wind blows along the groma's x axis. A real 10 m/s would push a small aluminium weight with a fifth of its own
+    // weight and lean it 12 degrees; here the push is four times that, as at 20 m/s, so that the wind clearly holds them.
+    const PUSH = .84;
     let clock = 0;
     const step = (h, a, wind = 0) => {
       clock += h;
       const [wx, wy] = [Math.cos(a), Math.sin(a)];
       bobs.forEach((b, i) => {
         if (!wind) return;
-        const late = clock - b.x * .004, swell = .28 * Math.sin(late * 1.7) + .17 * Math.sin(late * 2.9 + 1), own = .16 * Math.sin(clock * (4.1 + .23 * i) + i * 2);
-        const along = G * PUSH * wind * (1 + swell + own), across = G * PUSH * wind * (.24 * Math.sin(clock * (4.6 + .19 * i) + i * 1.3) + .12 * Math.sin(late * 2.1 + 2));
-        const slow = Math.exp(-.9 * wind * h);                                       // moving air also calms a swing
+        const late = clock - b.x * .004, swell = .13 * Math.sin(late * 1.7) + .08 * Math.sin(late * 2.9 + 1), own = .07 * Math.sin(clock * (4.1 + .23 * i) + i * 2);
+        const along = G * PUSH * wind * (1 + swell + own), across = G * PUSH * wind * (.09 * Math.sin(clock * (4.6 + .19 * i) + i * 1.3) + .05 * Math.sin(late * 2.1 + 2));
+        const slow = Math.exp(-2.6 * wind * h);                                      // moving air also calms a swing
         b.v[0] = b.v[0] * slow + (wx * along - wy * across) * h; b.v[1] = b.v[1] * slow + (wy * along + wx * across) * h;
       });
       for (const b of bobs) {
+        if (b.to) {                        // in someone's hand: follow it closely, and keep the speed for when it is let go
+          const [x, y] = turn(b.x, b.y, a), c = [x, y, b.z], k = 1 - Math.exp(-28 * h), was = b.p;
+          const d = was.map((q, i) => q + (c[i] + b.to[i] * b.L - q) * k - c[i]), l = b.L / Math.hypot(...d);
+          b.p = d.map((q, i) => c[i] + q * l); b.v = b.p.map((q, i) => Math.max(-900, Math.min(900, (q - was[i]) / h))); continue;
+        }
         const [x, y] = turn(b.x, b.y, a), old = [...b.p], air = Math.exp(-AIR * h);
         b.v[2] -= G * h;
         for (let i = 0; i < 3; i++) { b.v[i] *= air; b.p[i] += b.v[i] * h; }
@@ -140,8 +144,12 @@
       const [x, y] = turn(b.x, b.y, a), [u, v] = turn(b.p[0] - x, b.p[1] - y, -a), k = (1 - apart) / b.L, X = u * k, Y = v * k;
       return [X, Y, -Math.sqrt(Math.max(.04, 1 - X * X - Y * Y))];
     });
-    const quiet = (a) => bobs.every((b) => { const [x, y] = turn(b.x, b.y, a); return Math.hypot(b.p[0] - x, b.p[1] - y) < .12 && Math.hypot(...b.v) < .6; });
-    return { rest, release, step, carry, lean, lines, quiet };
+    // Pick a weight up: `to` is the way its line should point, in the room (x to the viewer's right, z up); null lets go.
+    const hold = (i, to) => { bobs[i].to = to; };
+    const put = (i, a) => { const b = bobs[i], [x, y] = turn(b.x, b.y, a); b.p = [x + b.to[0] * b.L, y + b.to[1] * b.L, b.z + b.to[2] * b.L]; b.v = [0, 0, 0]; };
+    const root = (i) => [bobs[i].x, bobs[i].y, bobs[i].z], long = (i) => bobs[i].L;
+    const quiet = (a) => bobs.every((b) => { if (b.to) return false; const [x, y] = turn(b.x, b.y, a); return Math.hypot(b.p[0] - x, b.p[1] - y) < .12 && Math.hypot(...b.v) < .6; });
+    return { rest, release, step, carry, lean, lines, quiet, hold, put, root, long };
   };
 
   const start = async () => {
@@ -206,8 +214,8 @@
 
     const modes = ['model', 'assemble', 'test', 'air'];
     const setMode = (m, focus) => {
-      $('pull').classList.remove('held', 'hot'); mode = m; playing = false; glide = null; pull = null; back = false; canvas.style.cursor = '';
-      $('hint').textContent = m === 'test' ? 'Grab the cross and pull. Drag anywhere else to turn.' : 'A groma, the Roman surveying tool. Drag to turn it.';
+      $('pull').classList.remove('held', 'hot'); setDown(); mode = m; playing = false; glide = null; over = -1; pull = null; back = false; canvas.style.cursor = '';
+      $('hint').textContent = { model: 'Pick up a weight, or drag beside it to turn.', test: 'Grab the groma and pull, or drag beside it to turn.' }[m] || 'A groma, the Roman surveying tool. Drag to turn it.';
       for (const x of modes) { const on = x === m; $('m-' + x).setAttribute('aria-selected', on); $('m-' + x).tabIndex = on ? 0 : -1; $('v-' + x).hidden = !on; }
       if (focus) $('m-' + m).focus();
       if (m === 'model') pick(5), grow = 1;
@@ -258,12 +266,18 @@
     const pos = (e) => { const b = canvas.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; };
     const near = (e) => {                  // the point of the cross under the pointer, if there is one
       if (mode !== 'test' || !stress?.count) return null;
-      const [x, y] = pos(e), hub = nearest(HUB), a = spot(bent(HUB, hub, force)); let hit = null, d = e.pointerType === 'mouse' ? 18 : 32;
+      const [x, y] = pos(e), hub = nearest(HUB), a = spot(bent(HUB, hub, force)); let hit = null, d = e.pointerType === 'mouse' ? 18 : 36;
       for (const q of ENDS) {
         const b = spot(bent(q, nearest(q), force)), l = [b[0] - a[0], b[1] - a[1]], t = Math.max(0, Math.min(1, ((x - a[0]) * l[0] + (y - a[1]) * l[1]) / (l[0] ** 2 + l[1] ** 2 || 1)));
         const s = Math.hypot(x - a[0] - l[0] * t, y - a[1] - l[1] * t); if (s < d) d = s, hit = HUB.map((c, k) => c + (q[k] - c) * t);
       }
-      return hit;
+      if (hit) return hit;                 // the bracket and the staff work too: they pull on the middle of the cross
+      const rod = [[-22, 0, 164], [-22, 0, 100], [-22, 0, 30]].map((q) => spot(bent(q, nearest(q), force)));
+      for (const [f, g] of [[a, rod[0]], [rod[0], rod[1]], [rod[1], rod[2]]]) {
+        const l = [g[0] - f[0], g[1] - f[1]], t = Math.max(0, Math.min(1, ((x - f[0]) * l[0] + (y - f[1]) * l[1]) / (l[0] ** 2 + l[1] ** 2 || 1)));
+        if (Math.hypot(x - f[0] - l[0] * t, y - f[1] - l[1] * t) < (e.pointerType === 'mouse' ? 16 : 26)) return HUB;
+      }
+      return null;
     };
     // A pull is like a string from the cross to the pointer: it acts along that line, sideways as you see it or up and
     // down, on top of the weight, and is as strong as it takes to bring the cross that far. Past 150 MPa it gets harder
@@ -281,13 +295,35 @@
       }
       want = mix(t); told = [...want]; $('load').value = size3(told); say(); wake();
     };
+    // ---- picking up one weight, in the Model tab
+    let lift = null;
+    const bobAt = (i) => { const r = hang.root(i), l = hang.lines(yaw, 0), n = hang.long(i); return spot(r.map((c, k) => c + l[3 * i + k] * n)); };
+    const bobNear = (e) => {
+      if (mode !== 'model' || step !== 5 || grow < 1) return -1;
+      const [x, y] = pos(e); let hit = -1, d = e.pointerType === 'mouse' ? 22 : 36;
+      for (let i = 0; i < 5; i++) { const [a, b] = bobAt(i), s = Math.hypot(x - a, y - b); if (s < d) d = s, hit = i; }
+      return hit;
+    };
+    const carryTo = (e) => {               // the line stays tight, so the weight goes where the line points at the pointer
+      const r = hang.root(lift.i), right = [Math.cos(yaw), -Math.sin(yaw), 0], o = spot(r), u = spot(r.map((c, k) => c + 10 * right[k])), v = spot([r[0], r[1], r[2] - 10]), [x, y] = pos(e);
+      const dx = x - lift.by[0] - o[0], dy = y - lift.by[1] - o[1], a = [(u[0] - o[0]) / 10, (u[1] - o[1]) / 10], b = [(v[0] - o[0]) / 10, (v[1] - o[1]) / 10], det = a[0] * b[1] - a[1] * b[0];
+      const side = (dx * b[1] - dy * b[0]) / det, down = (a[0] * dy - a[1] * dx) / det, t = Math.max(-1.35, Math.min(1.35, Math.atan2(side, Math.max(down, 1))));
+      hang.hold(lift.i, [Math.sin(t), 0, -Math.cos(t)]); if (still) hang.put(lift.i, yaw); wake();
+    };
+    const setDown = () => { if (!lift) return; hang.hold(lift.i, null); if (still) hang.rest(yaw); lift = null; canvas.style.cursor = ''; wake(); };
     let held = +$('load').value;           // the weight on the slider, which it goes back to after a pull
     $('load').addEventListener('input', () => { held = +$('load').value; });
     const letGo = () => { if (!pull) return; pull = null; back = true; $('pull').classList.remove('held'); want = [0, 0, -held]; canvas.style.cursor = ''; wake(); };
 
     // ---- turning the part
-    let drag = null;
+    let drag = null, over = -1;             // over: the weight under the mouse
     canvas.addEventListener('pointerdown', (e) => {
+      if (pull || lift || drag) return;     // one finger at a time
+      const w = bobNear(e);
+      if (w >= 0) {
+        const a = bobAt(w), b = pos(e); lift = { i: w, by: [b[0] - a[0], b[1] - a[1]] }; spin = 0; touched = true; aim = yaw; aimPitch = pitch;
+        canvas.setPointerCapture(e.pointerId); canvas.style.cursor = 'grabbing'; carryTo(e); return;
+      }
       const p = near(e);
       if (p) {
         const i = nearest(p), a = spot(bent(p, i, force)), b = pos(e);
@@ -296,15 +332,18 @@
       }
       drag = [e.clientX, e.clientY]; touched = true; glide = null; aim = yaw; aimPitch = pitch; canvas.setPointerCapture(e.pointerId);
     });
-    // a finger on the cross pulls it; anywhere else, up and down still scrolls the page
-    for (const t of ['touchstart', 'touchmove']) canvas.addEventListener(t, (e) => { if (pull && e.cancelable) e.preventDefault(); }, { passive: false });
+    // a finger on the groma or on a weight moves that; anywhere else, up and down still scrolls the page
+    for (const t of ['touchstart', 'touchmove']) canvas.addEventListener(t, (e) => { if ((pull || lift) && e.cancelable) e.preventDefault(); }, { passive: false });
     canvas.addEventListener('pointermove', (e) => {
       if (pull) { const b = pos(e); pull.to = [b[0] - pull.by[0], b[1] - pull.by[1]]; tug(); return; }
-      if (!drag) { if (mode === 'test') { const on = !!near(e); canvas.style.cursor = on ? 'move' : ''; $('pull').classList.toggle('hot', on); } return; }
+      if (lift) { carryTo(e); return; }
+      if (!drag) {
+        if (mode === 'model') { const w = bobNear(e); canvas.style.cursor = w >= 0 ? 'move' : ''; if (w !== over) over = w, wake(); }
+        if (mode === 'test') { const on = !!near(e); canvas.style.cursor = on ? 'move' : ''; $('pull').classList.toggle('hot', on); } return; }
       const dx = e.clientX - drag[0], dy = e.clientY - drag[1]; drag = [e.clientX, e.clientY];
       aim += dx * .008; aimPitch = Math.min(1.35, Math.max(.05, aimPitch + dy * .006)); wake();
     });
-    const drop = () => { drag = null; letGo(); };
+    const drop = () => { drag = null; letGo(); setDown(); };
     canvas.addEventListener('pointerup', drop); canvas.addEventListener('pointercancel', drop);
 
     canvas.addEventListener('keydown', (e) => {
@@ -322,7 +361,7 @@
     const low = () => canvas.clientHeight < 520;     // on a phone the load panel covers more of the view
     const camera = (w, h) => {
       const cp = Math.cos(pitch), f = 1 / Math.tan(.2), wide = w / h;
-      const far = (775 + (mode === 'assemble' ? 270 * apart : mode === 'test' && low() ? 230 : mode === 'air' ? (low() ? 190 : 90) : mode === 'model' && canvas.clientHeight < 640 ? 100 : 0)) * Math.max(1, .74 / wide) * dist;
+      const far = (775 + (mode === 'assemble' ? 270 * apart : mode === 'test' && low() ? 230 : mode === 'air' ? (low() ? 210 : 130) : mode === 'model' && canvas.clientHeight < 640 ? 100 : 0)) * Math.max(1, .74 / wide) * dist;
       const e = [look[0] + far * cp * Math.sin(-yaw), look[1] - far * cp * Math.cos(yaw), look[2] + far * Math.sin(pitch)];
       const z = [e[0] - look[0], e[1] - look[1], e[2] - look[2]].map((v) => v / far);
       const xl = Math.hypot(z[1], z[0]), x = [-z[1] / xl, z[0] / xl, 0], y = [z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]];
@@ -402,15 +441,18 @@
         pitch = drag || touched ? ease(pitch, aimPitch, .0005) : pitch;
         // The groma has weight: it is pulled along by the pointer, and coasts to a stop when let go.
         const n = Math.max(1, Math.round(dt * 480)), h = dt / n, frozen = mode === 'air' && !blowing;
+        // In the wind the weights turn with the groma, so they stay streaming downwind and only a little of the turn shakes them.
         gale = mode === 'air' ? gale + (1 - gale) * (1 - Math.exp(-dt * 1.5)) * !frozen : 0;       // the wind picks up over a second or so
         for (let i = 0; i < n; i++) {
           spin += drag ? ((aim - yaw) * 700 - spin * 53) * h : glide !== null ? ((glide - yaw) * 16 - spin * 8) * h : (idle - spin) * 1.8 * h;
-          spin = Math.max(-4.5, Math.min(4.5, spin)); yaw += spin * h; if (!touched) turned += spin * h; if (frozen) hang.carry(spin * h); else hang.step(h, yaw, gale);
+          spin = Math.max(-4.5, Math.min(4.5, spin)); yaw += spin * h; if (!touched) turned += spin * h; if (frozen) hang.carry(spin * h); else { hang.carry(spin * h * .94 * gale); hang.step(h, yaw, gale); }
         }
         if (glide !== null) { busy = true; if (Math.abs(glide - yaw) < .002 && Math.abs(spin) < .01) glide = null; }
         if (Math.abs(spin) > .003 || drag && Math.abs(aim - yaw) > .0005 || !frozen && !hang.quiet(yaw)) busy = true; else spin = 0;
       }
       $('pull').toggleAttribute('hidden', mode !== 'test' || !stress?.count); draw();
+      const ring = lift ? lift.i : mode === 'model' && step === 5 ? over : -1; $('halo').toggleAttribute('hidden', ring < 0);
+      if (ring >= 0) { const [x, y] = bobAt(ring); $('haloRing').setAttribute('cx', x.toFixed(1)); $('haloRing').setAttribute('cy', y.toFixed(1)); }
       if (busy) wake();
     };
     const wake = () => { if (!queued && seen) { queued = true; requestAnimationFrame(tick); } };
@@ -420,7 +462,8 @@
     // where a point of the groma (mm) is on the canvas, 0 to 1 from the top left; for tests
     const where = (p) => { const m = camera(canvas.width, canvas.height)[0], c = [0, 1, 3].map((r) => m[r] * p[0] + m[4 + r] * p[1] + m[8 + r] * p[2] + m[12 + r]); return [.5 + c[0] / c[2] / 2, .5 - c[1] / c[2] / 2]; };
     say();
-    window.partView = { where, force: () => [force, want, told, peak(told)], cross: () => spot(bent(HUB, nearest(HUB), force)), heading: () => [yaw, pitch], lines: () => hang.lines(yaw, 0), setMode, pick: (i) => { playing = false; pick(i); grow = 1; } };
+    (window.requestIdleCallback || ((f) => setTimeout(f, 1500)))(() => loadStress());       // ready before anyone tries to pull
+    window.partView = { bobs: () => [0, 1, 2, 3, 4].map(bobAt), where, force: () => [force, want, told, peak(told)], cross: () => spot(bent(HUB, nearest(HUB), force)), heading: () => [yaw, pitch], lines: () => hang.lines(yaw, 0), setMode, pick: (i) => { playing = false; pick(i); grow = 1; } };
   };
 
   const plain = () => {      // no WebGL: a picture instead
