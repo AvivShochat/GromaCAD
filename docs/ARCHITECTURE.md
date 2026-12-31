@@ -88,17 +88,25 @@ rebuilt until it is back. Bundled plugins so far: `libraries` (Library tabs and 
 
 ## Organic shapes (plugins/organic, experimental)
 
-A flat face sculpted with brushes. Two engines, one shape: ui/clay.js is the sculpting engine in the window, a grid of
-points moved by brushes; engine/builder.py takes the same grid as the control points of one bicubic B-spline surface,
-trims it to the face's outline and swaps it into the exact solid. So there is no triangle mesh to join, later features
-work on it, and STEP keeps a smooth surface. What makes the swap safe is the lock: a control point only shapes the 4 x 4
-cells around it, so with every point that shapes a cell under the outline held still, the outline stays exactly flat
-(engine/grid.py). The grid is stored as displacements over the face's bounding rectangle; a resized face stretches it, and
-where a changed outline runs over sculpted cells the sculpt is eased back to flat. A sculpt that crosses itself or the rest
-of the part is refused by the kernel's self-intersection check.
+Faces of any shape sculpted with brushes. Two engines, one shape: ui/clay.js is the sculpting engine in the window, a grid
+of points per face, moved by brushes; engine/builder.py takes the same grid as the control points of one bicubic B-spline
+surface and swaps it into the exact solid. So there is no triangle mesh to join, later features work on it, and STEP keeps a
+smooth surface.
 
-While the dialog is open the feature has `live: true`: the engine only checks the sculpt and returns the grid's place on
-the face (`patterns[<feature id>]` of the rebuild), and the window draws the face itself, so strokes never wait.
+- **Grid** (engine/grid.py): laid over the face's parameter range, interpolating the face (error far below 0.01 mm, else
+  refused), and closed around tubes so that there is no seam. The document stores displacements in each point's own frame,
+  so the sculpt follows the face when an earlier dimension changes.
+- **Lock:** a control point only shapes the 4 x 4 cells around it. With every point that shapes a cell under the outline
+  held still, the outline stays where it is. Where a changed outline runs over sculpted cells the sculpt is eased back.
+- **Region:** only the box of cells that was sculpted is swapped; the rest keeps its original surface (a cylinder stays a
+  cylinder). If that box can't be cut out cleanly, the whole face is swapped.
+- **Edges that may move** (`softEdges`): two grids whose side rows are the same points share that row. Everything else
+  about them is separate.
+- A sculpt that crosses itself or the rest of the part is refused by the kernel's self-intersection check.
+
+While the dialog is open the feature has `live: {have: [keys]}`: the engine only checks the sculpt and returns the grids it
+does not have yet (`patterns[<feature id>]` of the rebuild), and the window draws those faces itself, so strokes never wait.
+A stroke that reaches a face without a grid is queued until the grid arrives.
 
 ## Engine API (engine/server.py)
 

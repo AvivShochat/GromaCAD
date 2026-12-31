@@ -1,5 +1,5 @@
 // The sculpting engine of the Organic shapes plugin: node tests/organic_clay.test.mjs
-import { Clay, basis, greville } from '../plugins/organic/ui/clay.js';
+import { Body, Clay, basis, greville } from '../plugins/organic/ui/clay.js';
 
 let failed = 0;
 const check = (name, ok, info = '') => { console.log((ok ? 'ok   ' : 'FAIL ') + name + (ok ? '' : `   ${info}`)); if (!ok) failed++; };
@@ -69,6 +69,60 @@ check('undo puts it back', c.p.every((x, k) => x === before[k]));
 c = make(); for (let i = 0; i < 8; i++) c.dab('clay', [50, 30, 0], 15, 0.5);
 const high = top(c); for (let i = 0; i < 30; i++) c.dab('erase', [50, 30, high], 30, 1);
 check('erase goes back to flat', top(c) < 0.05 * high, top(c));
+
+// ---- a tube: closed around u, 24 points at 1 cell each, radius 10
+const tube = () => {
+  const nu = 24, nv = 15, n = nu * nv, pts = new Float32Array(n * 9), gv = greville(nv), lock = [];
+  for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) {
+    const k = i * nv + j, a = i / nu * 2 * Math.PI;
+    pts.set([10 * Math.cos(a), 10 * Math.sin(a), gv[j] * 2.5], k * 3);
+    pts.set([-Math.sin(a), Math.cos(a), 0], (n + k) * 3);
+    pts.set([Math.cos(a), Math.sin(a), 0], (2 * n + k) * 3);
+    lock.push(+(j === 0 || j === nv - 1));
+  }
+  return new Clay({ grid: [nu, nv], wrap: [true, false], size: [62.8, 30], lock, points: pts });
+};
+let t = tube();
+const at = (q, i, j) => { const k = (i * q.mv + j) * 3; return [...q.pos.subarray(k, k + 3)]; };
+check('tube: it closes without a gap', at(t, 0, 5).every((x, a) => near(x, at(t, 24, 5)[a], 1e-5)));
+for (let i = 0; i < 6; i++) t.dab('inflate', [10, 0, 15], 8, 0.5, 1, [1, 0, 0]);
+check('tube: a brush on the seam works on both sides of it', at(t, 0, 6)[0] > 11 && near(at(t, 1, 6)[0], at(t, 23, 6)[0], 1e-4) && near(at(t, 0, 6)[0], at(t, 24, 6)[0], 1e-5), at(t, 0, 6));
+t = tube();
+t.dab('inflate', [10, 0, 15], 40, 0.5, 1, [1, 0, 0]);
+check('tube: a brush wider than the tube leaves its far side alone', near(Math.hypot(...at(t, 12, 6).slice(0, 2)), Math.hypot(...at(tube(), 12, 6).slice(0, 2)), 1e-6) && at(t, 0, 6)[0] > 10.5);
+t = tube(); t.dab('smooth', [10, 0, 15], 12, 1);
+check('tube: smoothing it leaves it round', t.encode().scale * 32767 < 1e-4, t.encode().scale * 32767);
+
+// ---- two faces of a box with the edge y = 0, z = 0 between them: a is the top (z = 0), b goes down from it (y = 0)
+const pair = (free) => {
+  const nu = 23, nv = 13, n = nu * nv, gu = greville(nu), gv = greville(nv);
+  const face = (f, tu, nn, row) => {
+    const pts = new Float32Array(n * 9), lock = [];
+    for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) {
+      const k = i * nv + j;
+      pts.set(f(gu[i], gv[j]), k * 3); pts.set(tu, (n + k) * 3); pts.set(nn, (2 * n + k) * 3);
+      lock.push(+(i === 0 || i === nu - 1 || j === (row ? 0 : nv - 1) || (!free && j === (row ? nv - 1 : 0))));
+    }
+    return new Clay({ grid: [nu, nv], size: [40, 20], lock, points: pts });
+  };
+  const body = new Body([face((x, y) => [x * 2, y * 2, 0], [1, 0, 0], [0, 0, 1], 0), face((x, y) => [x * 2, 0, y * 2 - 20], [1, 0, 0], [0, -1, 0], 1)]);
+  if (free) body.link([[0, 2, 1, 3, false]]);
+  return body;
+};
+const edge = (q) => { const [a, b] = q.clays; return [at(a, 10, 0), at(b, 10, b.mv - 1)]; };
+let two = pair(false);
+for (let i = 0; i < 6; i++) two.dab('clay', [20, 0, 0], 10, 0.5, 1, [0, 0, 1]);
+check('across a locked edge both faces are sculpted and the edge stays', two.clays.every((x) => x.encode().disp) && edge(two).flat().every((x, k) => near(x, [20, 0, 0][k % 3])));
+two = pair(true);
+for (let i = 0; i < 6; i++) two.dab('clay', [20, 0, 0], 10, 0.5, 1, [0, 0, 1]);
+let [ea, eb] = edge(two);
+check('across an edge that may move it moves, with no gap', ea[2] > 0.5 && ea[1] < -0.5 && ea.every((x, a) => near(x, eb[a], 1e-5)), [ea, eb]);
+two = pair(true);
+for (let i = 0; i < 6; i++) two.dab('smooth', [20, 0, 0], 10, 1, 1, [0, 0, 1]);
+[ea, eb] = edge(two);
+check('Smooth rounds an edge that may move', ea[2] < -0.3 && ea[1] > 0.3 && ea.every((x, a) => near(x, eb[a], 1e-5)), [ea, eb]);
+two.restore([]);
+check('back to the original surfaces', two.clays.every((x) => !x.encode().disp));
 
 const big = make(163, 103);
 const t0 = performance.now(); for (let i = 0; i < 20; i++) big.dab('clay', [50, 30, 0], 25, 0.2);

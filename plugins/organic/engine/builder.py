@@ -1,10 +1,16 @@
-"""Builds the "organic" feature: the flat face is swapped for the sculpted surface, and the part stays an exact solid.
-ctx is the rebuild (regen.Studio). Imported only by the FreeCAD engine.
+"""Builds the "organic" feature: the sculpted part of each face is swapped for a sculpted surface, and the part stays an
+exact solid. ctx is the rebuild (regen.Studio). Imported only by the FreeCAD engine.
 
-Feature fields: face (the flat face), cells (detail: cells along the longer side), flatRim, and what the window sculpted:
-grid [nu, nv], disp + scale (grid.py decode), dir (the grid's u direction in the world) and size (the face's size when it
-was sculpted, so that a resized face stretches the sculpt with it). live: the dialog is open; the shape is checked but the
-part is left as it was, because the window draws the sculpted face itself."""
+Feature fields: faces (the sculpted faces), patches (one per face: what the window sculpted), cells (detail: cells along
+the longer side of the first face), flatRim, softEdges (edges between two sculpted faces may move). A patch has
+grid [nu, nv], wrap [closed around u, around v], disp + scale (grid.py decode), size (the face's size when it was sculpted,
+so that a resized face stretches the sculpt with it) and, on a flat face, dir (the grid's u direction in the world).
+Version 0.1 had one flat face: face, and the patch's fields on the feature itself.
+
+live: the dialog is open. The shape is checked but the part is left as it was, because the window draws the sculpted faces
+itself. live.have: keys of the grids the window already has, whose points are not sent again."""
+import base64
+import hashlib
 import math
 
 import numpy as np
@@ -15,8 +21,11 @@ from groma_sdk import FeatureError, V, is_planar, plane_frame_from_face
 from . import grid
 
 SIDE_TOL = 1e-6
+FIT_TOL = 0.02          # how far (mm) the grid's own surface may be from a curved face before it is refused
+MOVED = 1e-6
 
 
+# ------------------------------------------------------------------ where a grid lies
 def _straight(e):
     return e.Curve.TypeId in ("Part::GeomLine", "Part::GeomLineSegment")
 
@@ -46,109 +55,373 @@ def _u_direction(face, n, want):
     return d if d[k] > 0 else d * -1.0
 
 
-def _loops(face, u, v, step):
-    """The outline as loops of points (x along u, y along v), curves sampled every `step` mm. -> (loops, straight sides)"""
-    loops, lines = [], []
-    for w in face.Wires:
-        pts = []
-        for e in w.OrderedEdges:
-            if _straight(e):
-                q = e.discretize(max(2, int(math.ceil(e.Length / step)) + 1))
-            else:
-                q = e.discretize(max(17, int(math.ceil(e.Length / step)) + 1))
-            xy = np.array([(p.dot(u), p.dot(v)) for p in q])
-            if e.Orientation == "Reversed":
+def _join(parts):
+    """The sampled edges of a wire as one loop; each piece is turned around where it was sampled the wrong way."""
+    out = []
+    for xy in parts:
+        gap = lambda p, q: np.hypot(*(p - q))
+        if out and gap(xy[0], out[-1][-1]) > gap(xy[-1], out[-1][-1]):
+            xy = xy[::-1]
+        if len(out) == 1 and gap(xy[0], out[0][-1]) > 1e-4:       # the first edge ran the wrong way
+            out[0] = out[0][::-1]
+            if gap(xy[0], out[0][-1]) > gap(xy[-1], out[0][-1]):
                 xy = xy[::-1]
-            if pts and np.hypot(*(xy[0] - pts[-1][-1])) > np.hypot(*(xy[-1] - pts[-1][-1])):
-                xy = xy[::-1]
-            if len(pts) == 1 and np.hypot(*(xy[0] - pts[0][-1])) > 1e-4:       # the first edge ran the wrong way
-                pts[0] = pts[0][::-1]
-                if np.hypot(*(xy[0] - pts[0][-1])) > np.hypot(*(xy[-1] - pts[0][-1])):
-                    xy = xy[::-1]
-            pts.append(xy)
-            if _straight(e):
-                lines.append(xy)
-        loops.append(np.concatenate([p[:-1] for p in pts]))
-    return loops, lines
+        out.append(xy)
+    return np.concatenate([p[:-1] for p in out])
 
 
-def layout(face, f):
-    """Where the grid lies on the face: frame, size, cells and locked points."""
-    n = face.normalAt(*[sum(face.ParameterRange[k:k + 2]) / 2.0 for k in (0, 2)])
-    n.normalize()
-    d = f.get("dir")
-    u = _u_direction(face, n, V(*d) if d else None)
-    v = n.cross(u)
-    diag = face.BoundBox.DiagonalLength
-    cells = int(f.get("cells") or 64)
-    loops, lines = _loops(face, u, v, max(diag / 1000.0, diag / cells / 6.0))
-    every = np.concatenate(loops)
-    lo, hi = every.min(axis=0), every.max(axis=0)
-    # a side made by a straight edge is exact; one that a curve bulges out to gets a little room
-    for k in (0, 1):
-        for side, sign in ((lo, -1), (hi, 1)):
-            if not any(np.abs(xy[:, k] - side[k]).max() < SIDE_TOL for xy in lines):
-                side[k] += sign * 0.01 * diag
-    size = hi - lo
-    if size.min() < 0.05:
-        raise FeatureError("This face is too narrow to sculpt")
-    g = f.get("grid")
-    su, sv = (int(g[0]) - 3, int(g[1]) - 3) if g and f.get("disp") else grid.cells_for(size[0], size[1], cells)
-    if not (grid.MIN_CELLS <= su <= grid.MAX_CELLS and grid.MIN_CELLS <= sv <= grid.MAX_CELLS):
-        raise FeatureError("The sculpted grid has a wrong size")
-    unit = np.array([su, sv]) / size
-    in_cells = [(lp - lo) * unit for lp in loops]
-    # snap to the sides, so that rounding can't put a straight side a hair inside
-    for lp in in_cells:
-        for k, s in ((0, su), (1, sv)):
+def _samples(e, step):
+    return max(2 if _straight(e) else 17, int(math.ceil(e.Length / step)) + 1)
+
+
+class Sheet:
+    """A face as the grid sees it: a map from the unit square to the face, its outline there, and its size in mm."""
+
+    def __init__(self, face, want, step):
+        self.face = face
+        self.flat = is_planar(face)
+        self.wrap = (False, False)
+        (self._plane if self.flat else self._curved)(want, step)
+        if self.size.min() < 0.05:
+            raise FeatureError("This face is too narrow to sculpt")
+
+    def _plane(self, want, step):
+        face = self.face
+        n = face.normalAt(*[sum(face.ParameterRange[k:k + 2]) / 2.0 for k in (0, 2)])
+        n.normalize()
+        u = _u_direction(face, n, want)
+        v = n.cross(u)
+        xy = lambda e: np.array([(p.dot(u), p.dot(v)) for p in e.discretize(_samples(e, step))])
+        loops, lines = [], []
+        for w in face.Wires:
+            parts = []
+            for e in w.OrderedEdges:
+                q = xy(e)
+                parts.append(q[::-1] if e.Orientation == "Reversed" else q)
+                if _straight(e):
+                    lines.append(q)
+            loops.append(_join(parts))
+        every = np.concatenate(loops)
+        lo, hi = every.min(axis=0), every.max(axis=0)
+        diag = face.BoundBox.DiagonalLength
+        # a side made by a straight edge is exact; one that a curve bulges out to gets a little room
+        for k in (0, 1):
+            for side, sign in ((lo, -1), (hi, 1)):
+                if not any(np.abs(q[:, k] - side[k]).max() < SIDE_TOL for q in lines):
+                    side[k] += sign * 0.01 * diag
+        self.size = hi - lo
+        o = u * float(lo[0]) + v * float(lo[1]) + n * face.CenterOfMass.dot(n)
+        self.dir = [u.x, u.y, u.z]
+        self.loops = [(lp - lo) / self.size for lp in loops]
+        self.edges = [(e, (xy(e) - lo) / self.size) for e in face.Edges]
+        O, U, W = (np.array([p.x, p.y, p.z]) for p in (o, u * float(self.size[0]), v * float(self.size[1])))
+        self.param = lambda p: (np.array([p.dot(u), p.dot(v)]) - lo) / self.size
+        self.at = lambda a, b: O + np.asarray(a)[:, None, None] * U + np.asarray(b)[None, :, None] * W
+
+    def _curved(self, want, step):
+        face = self.face
+        u0, u1, v0, v1 = face.ParameterRange
+        um, vm = (u0 + u1) / 2, (v0 + v1) / 2
+        S = face.Surface
+        d = S.normal(um, vm) if hasattr(S, "normal") else face.normalAt(um, vm)
+        self.dir = None
+        turn = d.dot(face.normalAt(um, vm)) < 0          # the grid's normal must point out of the part
+        lo, span = np.array([u0, v1 if turn else v0]), np.array([u1 - u0, v0 - v1 if turn else v1 - v0])
+        val = face.valueAt
+
+        def at(a, b):
+            U, W = lo[0] + np.asarray(a) * span[0], lo[1] + np.asarray(b) * span[1]
+            return np.array([[tuple(val(float(x), float(y))) for y in W] for x in U])
+        self.at = at
+        # where a point of the face is in the unit square (a closed direction may answer a turn off)
+        per = [S.UPeriod() if getattr(S, "isUPeriodic", lambda: False)() else 0, S.VPeriod() if getattr(S, "isVPeriodic", lambda: False)() else 0]
+
+        def param(p):
+            q = np.array(S.parameter(p))
+            for k, (a, b) in enumerate(((u0, u1), (v0, v1))):
+                if per[k]:
+                    q[k] = a + (q[k] - a) % per[k]
+            return (q - lo) / span
+        self.param = param
+        m = np.linspace(0, 1, 25)
+        q = at(m, m)
+        self.size = np.array([np.linalg.norm(np.diff(q, axis=0), axis=2).sum(0).max(), np.linalg.norm(np.diff(q, axis=1), axis=2).sum(1).max()])
+        self.wrap = tuple(self._closed(k) for k in (0, 1))
+
+        def uv(e):
+            c = face.curveOnSurface(e)
+            if not c:
+                raise FeatureError("This face's outline can't be read, so it can't be sculpted")
+            k = 17 if e.Length < 1e-9 else _samples(e, step)
+            return (np.array([(q.x, q.y) for q in (c[0].value(float(t)) for t in np.linspace(c[1], c[2], max(k, 9)))]) - lo) / span
+        self.loops = []
+        self.edges = [(e, uv(e)) for e in face.Edges]
+        for w in face.Wires:
+            self.loops.append(_join([uv(e)[::-1] if e.Orientation == "Reversed" else uv(e) for e in w.OrderedEdges]))
+
+    def _closed(self, k):
+        """Closed around direction k, and smooth across the seam."""
+        m, h = np.linspace(0.05, 0.95, 7), 1e-4
+        ends = lambda *t: (lambda q: q if k == 0 else q.swapaxes(0, 1))(self.at(t, m) if k == 0 else self.at(m, t))
+        a, b, y, z = ends(0, h, 1 - h, 1)
+        tol = 1e-5 + 1e-6 * self.size.max()
+        if np.abs(a - z).max() > tol:
+            return False
+        d0, d1 = b - a, z - y
+        big = max(np.linalg.norm(d0, axis=1).max(), 1e-12)
+        return bool(np.linalg.norm(d0 - d1, axis=1).max() < 0.02 * big)
+
+
+class Patch:
+    """A sculpted face: its sheet, the grid on it, the locked points and the sculpt."""
+
+    def __init__(self, sheet, cells, data):
+        self.sheet, self.cells, self.wrap, self.data = sheet, cells, sheet.wrap, data
+        self.size = sheet.size
+        unit = np.array(cells, float)
+        self.loops = [self._snap(lp * unit) for lp in sheet.loops]
+        self.edges = [(e, self._snap(q * unit)) for e, q in sheet.edges]
+        ev = lambda a, b: sheet.at(np.asarray(a) / cells[0], np.asarray(b) / cells[1])
+        self.base = grid.interpolate(ev, cells, self.wrap)
+        if not sheet.flat:
+            self.base_error(ev)
+        else:
+            self.err = 0.0
+        self.frame = grid.frames(self.base, cells, self.wrap)
+        self.cover = grid.side_cover(self.loops, cells)
+        self.free = {}           # side -> (other patch, its side, runs the other way), where the edge may move
+        self.plain = all(grid.on_sides(lp, cells).any(axis=0).all() for lp in self.loops)
+        self.disp = np.zeros(self.base.shape)
+
+    def base_error(self, ev):
+        a, b = (np.unique(np.round(np.linspace(0.5, s - 0.5, min(s, 40)) * 2) / 2) for s in self.cells)
+        self.err = float(np.abs(grid.evaluate(self.base, a, b, self.cells, self.wrap) - ev(a, b)).max())
+
+    def _snap(self, lp):
+        """Rounding must not put an outline along a side a hair inside it."""
+        for k, s in enumerate(self.cells):
             lp[np.abs(lp[:, k]) < 1e-5, k] = 0.0
             lp[np.abs(lp[:, k] - s) < 1e-5, k] = float(s)
-    lock = grid.lock_mask(in_cells, su, sv, bool(f.get("flatRim")))
-    h = face.CenterOfMass.dot(n)
-    o = u * float(lo[0]) + v * float(lo[1]) + n * h
-    plain = all((((lp == 0) | (lp == [su, sv])).any(axis=1)).all() for lp in in_cells)
-    return dict(o=o, u=u, v=v, n=n, size=size, cells=(su, sv), loops=in_cells, lock=lock, plain=plain)
+        return lp
+
+    def lock_points(self, flat_rim):
+        self.lock = grid.lock_mask(self.loops, *self.cells, flat_rim, self.wrap, self.free)
+
+    def row(self, side, A):
+        """The outer row of points at a side."""
+        return A[(0, -1)[side % 2]] if side < 2 else A[:, (0, -1)[side % 2]]
+
+    def load(self):
+        """The sculpt from the document, stretched to the face's present size. -> how many points had to be eased back"""
+        d = self.data
+        try:
+            disp = grid.decode(d.get("disp"), d.get("scale") or 0, *self.lock.shape)
+        except ValueError as e:
+            raise FeatureError(str(e))
+        was = d.get("size")
+        if was and min(was) > 0:
+            disp = disp * [self.size[0] / was[0], self.size[1] / was[1], 1.0]
+        self.disp, lost = grid.hold(disp, self.lock, self.wrap)
+        return lost
+
+    def surface(self, P):
+        S = Part.BSplineSurface()
+        knots, mults = [], []
+        for ax, s in enumerate(self.cells):
+            knots.append([float(i) for i in range(s + 1)])
+            mults.append([1] * (s + 1) if self.wrap[ax] else [4] + [1] * (s - 1) + [4])
+            if self.wrap[ax]:
+                P = np.roll(P, 1, axis=ax)       # the kernel's first point sits at knot -1
+        S.buildFromPolesMultsKnots([[V(*p) for p in r] for r in P.tolist()], *mults, *knots, *map(bool, self.wrap), 3, 3)
+        return S
+
+    def key(self):
+        h = hashlib.sha1(np.round(self.base, 4).tobytes() + self.lock.tobytes())
+        return h.hexdigest()[:16]
 
 
-def surface(lay, disp):
-    su, sv = lay["cells"]
-    P = grid.net(disp, *lay["size"])
-    o, u, v, n = lay["o"], lay["u"], lay["v"], lay["n"]
-    M = np.array([[u.x, u.y, u.z], [v.x, v.y, v.z], [n.x, n.y, n.z]])
-    W = (P @ M + np.array([o.x, o.y, o.z])).tolist()
-    s = Part.BSplineSurface()
-    s.buildFromPolesMultsKnots([[V(*p) for p in row] for row in W], [4] + [1] * (su - 1) + [4], [4] + [1] * (sv - 1) + [4],
-                               [float(i) for i in range(su + 1)], [float(i) for i in range(sv + 1)], False, False, 3, 3)
-    return s
+def _patches_of(f):
+    """[(face ref, data)] from the feature, also as version 0.1 wrote it."""
+    if f.get("faces") is None and f.get("face"):
+        return [(f["face"], f)]
+    data = f.get("patches") or []
+    return [(r, (data[k] if k < len(data) else None) or {}) for k, r in enumerate(f.get("faces") or [])]
 
 
-def sculpted_face(flat, lay, disp):
-    """The surface, trimmed to the flat face's outline (which lies exactly on it: its cells are locked flat)."""
-    whole = surface(lay, disp).toShape()
-    if lay["plain"]:
-        return whole
+def _corners(sh):
+    q = sh.at((0, 0.5, 1), (0, 0.5, 1))
+    return [q[0], q[2], q[:, 0], q[:, 2]]        # start, middle and end of each side
+
+
+def _same_side(a, b):
+    """0: not the same edge, 1: the same, -1: the same, running the other way"""
+    if np.abs(a - b).max() < 1e-4:
+        return 1
+    return -1 if np.abs(a - b[::-1]).max() < 1e-4 else 0
+
+
+def lay_out(items, f):
+    """The patches [Patch or FeatureError] for [(face, data)]. All grids have about the same cell size, and faces that share
+    a whole side get the same number of cells along it, which is what lets that edge move."""
+    detail = int(f.get("cells") or 64)
+    sheets, out, cell = [], [], None
+    for face, data in items:
+        try:
+            d = data.get("dir")
+            sheets.append(Sheet(face, V(*d) if d else None, face.BoundBox.DiagonalLength / min(1000.0, detail * 6.0)))
+        except FeatureError as e:
+            sheets.append(e)
+    done = []
+    order = sorted(range(len(items)), key=lambda k: not (items[k][1].get("grid") and items[k][1].get("disp")))
+    out = [None] * len(items)
+    first = next((s for s in sheets if isinstance(s, Sheet)), None)
+    if first is not None:
+        cell = first.size.max() / min(grid.MAX_CELLS, max(8, detail))
+    for k in order:
+        sh, data = sheets[k], items[k][1]
+        if not isinstance(sh, Sheet):
+            out[k] = sh
+            continue
+        g, was = data.get("grid"), data.get("wrap") or [False, False]
+        if g and data.get("disp"):
+            if [bool(x) for x in was] != list(sh.wrap):
+                out[k] = FeatureError("A sculpted face is no longer the same kind of face, so the sculpt can't be put on it")
+                continue
+            cells = [grid.cells_of(int(g[i]), sh.wrap[i]) for i in (0, 1)]
+        else:
+            cells = [int(min(grid.MAX_CELLS, max(8 if sh.wrap[i] else grid.MIN_CELLS, round(sh.size[i] / cell)))) for i in (0, 1)]
+            mine = _corners(sh)
+            for other, cs, theirs in done:
+                for a in range(4):
+                    for b in range(4):
+                        if _same_side(mine[a], theirs[b]) and sh.wrap[1 - a // 2] == other.wrap[1 - b // 2]:
+                            cells[1 - a // 2] = cs[1 - b // 2]
+        if not all(grid.MIN_CELLS <= c <= grid.MAX_CELLS for c in cells):
+            out[k] = FeatureError("The sculpted grid has a wrong size")
+            continue
+        done.append((sh, cells, _corners(sh)))
+        p = Patch(sh, tuple(cells), data)
+        if p.err > FIT_TOL:
+            p = FeatureError("This face bends too sharply for the grid: choose a finer detail")
+        out[k] = p
+    good = [p for p in out if isinstance(p, Patch)]
+    if f.get("softEdges"):
+        for i, p in enumerate(good):
+            for q in good[i + 1:]:
+                _link(p, q)
+    for p in good:
+        p.lock_points(bool(f.get("flatRim")))
+    # a shared edge moves only where both faces let it
+    for p in good:
+        for side, (q, qs, rev) in p.free.items():
+            a, b = p.row(side, p.lock), q.row(qs, q.lock)
+            a |= b[::-1] if rev else b
+            b |= a[::-1] if rev else a
+    return out
+
+
+def _link(p, q):
+    for a in range(4):
+        for b in range(4):
+            if a in p.free or b in q.free or min(p.cover[a], q.cover[b]) < 1 - 1e-6 or p.wrap[a // 2] or q.wrap[b // 2]:
+                continue
+            if p.wrap[1 - a // 2] != q.wrap[1 - b // 2]:
+                continue
+            x, y = p.row(a, p.base), q.row(b, q.base)
+            if len(x) != len(y):
+                continue
+            # a closed row starts at the seam: turned around it is point 0, last, last but one ...
+            for rev, z in ((False, y), (True, y[::-1])):
+                if not (rev and p.wrap[1 - a // 2]) and np.abs(x - z).max() < 1e-4:
+                    p.free[a], q.free[b] = (q, b, rev), (p, a, rev)
+                    return
+
+
+# ------------------------------------------------------------------ into the solid
+def _pieces(face, edges, tol):
+    """The face split by edges."""
+    _, m = face.generalFuse(edges, tol)
+    return [x for p in m[0] for x in p.Faces] if m else []
+
+
+def _inner(piece):
+    """A point well inside a piece of a face: the middle of its biggest triangle."""
+    pts, tri = piece.tessellate(max(piece.BoundBox.DiagonalLength / 200.0, 1e-4))
+    best = max(tri, key=lambda t: (pts[t[1]] - pts[t[0]]).cross(pts[t[2]] - pts[t[0]]).Length)
+    return (pts[best[0]] + pts[best[1]] + pts[best[2]]) * (1 / 3.0)
+
+
+def _in_grid(S, pt):
+    return np.array(S.parameter(pt))
+
+
+def new_faces(p, P, box, tol):
+    """The faces that replace p's face. box: (a0, a1, b0, b1) in cells, the part to swap; the rest of the face stays as it
+    is. None: swap the whole face."""
+    face, (su, sv) = p.sheet.face, p.cells
+    moving = [k for k in p.free if np.abs(p.row(k, p.disp)).max() > MOVED]
+    S = p.surface(P)
+    keep = []
+    # edges of the outline that the sculpt leaves alone; the seam of a tube is no outline
+    seam = lambda q: any(p.wrap[k // 2] and on.all() for k, on in enumerate(grid.on_sides(q, p.cells)))
+    fixed = [(e, q) for e, q in p.edges if e.Length > 1e-7 and not seam(q) and not any(grid.on_sides(q, p.cells)[k].all() for k in moving)]
+    if box is not None:
+        a0, a1, b0, b1 = box
+        S.segment(float(a0), float(a1), float(b0), float(b1))
+        whole = S.toShape()
+        base = p.surface(p.base)
+        base.segment(float(a0), float(a1), float(b0), float(b1))
+        on_side = [a0 == 0 and not p.wrap[0], a1 == su and not p.wrap[0], b0 == 0 and not p.wrap[1], b1 == sv and not p.wrap[1]]
+        iso = [base.uIso(float(a0)), base.uIso(float(a1)), base.vIso(float(b0)), base.vIso(float(b1))]
+        full = [p.wrap[k] and (b - a) == s for k, (a, b, s) in enumerate(((a0, a1, su), (b0, b1, sv)))]
+        cuts = [c.toShape() for k, c in enumerate(iso) if not full[k // 2] and not (on_side[k] and p.cover[k] > 1 - 1e-6)]
+        if not cuts:
+            return new_faces(p, P, None, tol)
+        for x in _pieces(face, cuts, tol):
+            a, b = p.sheet.param(_inner(x)) * [su, sv]
+            a, b = (a0 + (a - a0) % su if p.wrap[0] else a), (b0 + (b - b0) % sv if p.wrap[1] else b)
+            if not (a0 < a < a1 and b0 < b < b1):
+                keep.append(x)
+        if not keep:
+            raise FeatureError("The sculpted area could not be cut out of the face")
+        if len(keep) > 1 + any(full):            # it would leave the face in crumbs
+            return new_faces(p, P, None, tol)
+        near = lambda q: ((((q[:, 0] - a0) % su if p.wrap[0] else q[:, 0] - a0) < a1 - a0 - 1e-6) & (((q[:, 0] - a0) % su if p.wrap[0] else q[:, 0] - a0) > 1e-6)
+                          & (((q[:, 1] - b0) % sv if p.wrap[1] else q[:, 1] - b0) < b1 - b0 - 1e-6) & (((q[:, 1] - b0) % sv if p.wrap[1] else q[:, 1] - b0) > 1e-6)).any()
+        trim = [e for e, q in fixed if near(q)]
+    else:
+        whole = S.toShape()
+        trim = [] if p.plain else [e for e, _ in fixed]
+    if not trim:
+        return keep + whole.Faces
     # split by the outline's edges, not by a prism: a sculpt may hang over the outline
-    _, pieces = whole.generalFuse(flat.Edges, 1e-5)
-    faces = [x for p in pieces[0] for x in p.Faces] if pieces else []
-    # the piece that holds a cell in the middle of the face
-    su, sv = lay["cells"]
-    I, J = np.meshgrid(np.arange(su) + 0.5, np.arange(sv) + 0.5, indexing="ij")
-    pts = np.c_[I.ravel(), J.ravel()]
-    free = (~lay["lock"][1:-2, 1:-2]).ravel() & grid.inside(pts, lay["loops"])
-    for x, y in pts[free][:1]:
-        for fc in faces:
-            if fc.isPartOfDomain(float(x), float(y)):
-                return fc
-    raise FeatureError("The sculpted surface could not be fitted to the face's outline")
+    got = []
+    for x in _pieces(whole.Faces[0], trim, tol):
+        a, b = _in_grid(S, _inner(x))
+        if grid.inside(np.array([[a % su if p.wrap[0] else a, b % sv if p.wrap[1] else b]]), p.loops)[0]:
+            got.append(x)
+    if not got:
+        raise FeatureError("The sculpted surface could not be fitted to the face's outline")
+    return keep + got
 
 
-def swap_face(solid, flat, new):
-    """The solid with the flat face replaced by the new one, which has the same outline."""
+def swap_faces(solid, swaps, tol):
+    """The solid with faces replaced: swaps = [(face, its new faces)], which have the same outlines."""
     shells = []
     for sh in solid.Shells:
-        if any(x.isSame(flat) for x in sh.Faces):
-            c = Part.makeCompound([x for x in sh.Faces if not x.isSame(flat)] + [new])
-            c.sewShape(1e-5)
+        rest, new = list(sh.Faces), []
+        for old, faces in swaps:
+            n = len(rest)
+            rest = [x for x in rest if not x.isSame(old)]
+            if len(rest) < n:
+                new += faces
+        if new:
+            c = Part.makeCompound(rest + new)
+            c.sewShape(tol)
+            if len(c.Shells) != 1 or not c.Shells[0].isClosed():
+                # sewing can't join two rims that are each one closed edge (the end of a tube); a general fuse can
+                c = Part.makeCompound(new[0].generalFuse(new[1:] + rest, tol)[0].Faces)
+                c.sewShape(tol)
             if len(c.Shells) != 1 or not c.Shells[0].isClosed():
                 raise FeatureError("The sculpted surface does not close the part")
             shells.append(c.Shells[0])
@@ -159,6 +432,55 @@ def swap_face(solid, flat, new):
         s.reverse()
     s.limitTolerance(1e-6)       # an edge split from the surface can miss it by a hair more than the kernel's 1e-7
     return s
+
+
+def _boxes(patches):
+    """Which cells of each patch to swap: the sculpted ones. Two faces with a moved edge between them swap the same stretch
+    of it. None where that is (nearly) the whole face."""
+    use = []
+    for p in patches:
+        r = grid.reach(np.abs(p.disp).max(axis=2) > MOVED, p.wrap)
+        use.append([r.any(axis=1), r.any(axis=0)])
+    for _ in patches:
+        for i, p in enumerate(patches):
+            for side, (q, qs, rev) in p.free.items():
+                j = next((j for j, x in enumerate(patches) if x is q), None)
+                if j is None or not np.abs(p.row(side, p.disp)).max() > MOVED:
+                    continue
+                a, b = use[i][1 - side // 2], use[j][1 - qs // 2]
+                a |= b[::-1] if rev else b
+                b |= a[::-1] if rev else a
+    out = []
+    for p, u in zip(patches, use):
+        (a0, a1), (b0, b1) = (grid.span(x, w) for x, w in zip(u, p.wrap))
+        out.append(None if (a1 - a0) * (b1 - b0) > 0.8 * p.cells[0] * p.cells[1] else (a0, a1, b0, b1))
+    return out
+
+
+def sculpt(solid, patches):
+    """The solid with the patches' sculpts."""
+    nets = [grid.net(p.base, p.frame, p.disp) for p in patches]
+    for i, p in enumerate(patches):              # both faces must have exactly the same moved edge
+        for side, (q, qs, rev) in p.free.items():
+            j = next((j for j, x in enumerate(patches) if x is q), None)
+            if j is not None and j > i:
+                a, b = p.row(side, nets[i]), q.row(qs, nets[j])
+                m = (a + (b[::-1] if rev else b)) / 2
+                a[...] = m
+                b[...] = m[::-1] if rev else m
+    tol = max([1e-5] + [3 * p.err for p in patches])
+    boxes = _boxes(patches)
+    tries = [boxes, [None] * len(patches)] if any(boxes) else [boxes]
+    for k, bx in enumerate(tries):
+        try:
+            s = swap_faces(solid, [(p.sheet.face, new_faces(p, P, b, tol)) for p, P, b in zip(patches, nets, bx)], tol)
+            if s.isValid() or k == len(tries) - 1:
+                return s
+        except Exception as e:       # the kernel could not cut the sculpted area out: swap the whole face
+            if k == len(tries) - 1:
+                if isinstance(e, FeatureError):
+                    raise
+                raise FeatureError("The sculpted surface could not be fitted to the part here")
 
 
 def check(solid):
@@ -174,46 +496,69 @@ def check(solid):
         raise FeatureError("The sculpted surface does not make a clean solid here. Undo the last stroke or smooth it a little")
 
 
+# ------------------------------------------------------------------ the feature
+def _packed(*arrays):
+    return base64.b64encode(b"".join(np.asarray(a, "<f4").tobytes() for a in arrays)).decode()
+
+
+def _for_window(p, ref, have):
+    c = p.sheet.face.CenterOfMass
+    nu, nv = p.lock.shape
+    out = {"key": p.key(), "part": ref["part"], "c": [c.x, c.y, c.z], "size": [float(x) for x in p.size], "grid": [nu, nv],
+           "wrap": [bool(x) for x in p.wrap], "dir": p.sheet.dir}
+    if out["key"] not in have:
+        out.update(lock="".join("1" if x else "0" for x in p.lock.ravel()), points=_packed(p.base, p.frame[0], p.frame[2]),
+                   plain=p.plain, loops=[np.round(lp, 5).ravel().tolist() for lp in p.loops])
+    return out
+
+
 def f_organic(ctx, f):
-    ref = f.get("face")
-    if not ref:
-        raise FeatureError("Select a flat face to sculpt")
-    flat = ctx.resolve_face(ref)
-    if not is_planar(flat):
-        raise FeatureError("Only flat faces can be sculpted for now")
-    pid = ref["part"]
-    part = ctx.parts[pid]
-    solid = next((s for s in part.Solids if any(x.isSame(flat) for x in s.Faces)), None)
-    if solid is None:
-        raise FeatureError("Select a face of a solid part")
-    lay = layout(flat, f)
-    nu, nv = lay["cells"][0] + 3, lay["cells"][1] + 3
-    if f.get("live"):          # what the window needs to draw and sculpt the grid
-        c = flat.CenterOfMass
-        ctx.tools["#" + f["id"]] = {
-            "part": pid, "c": [c.x, c.y, c.z], "o": list(lay["o"]), "u": list(lay["u"]), "v": list(lay["v"]), "n": list(lay["n"]),
-            "size": [float(x) for x in lay["size"]], "grid": [nu, nv], "lock": "".join("1" if x else "0" for x in lay["lock"].ravel()),
-            "loops": [np.round(lp, 5).ravel().tolist() for lp in lay["loops"]]}
-    if lay["lock"].all():
-        raise FeatureError("The grid is too coarse for this face: choose a finer detail")
-    try:
-        disp = grid.decode(f.get("disp"), f.get("scale") or 0, nu, nv)
-    except ValueError as e:
-        raise FeatureError(str(e))
-    was = f.get("size")
-    if was and min(was) > 0:
-        disp = disp * [lay["size"][0] / was[0], lay["size"][1] / was[1], 1.0]
-    disp, lost = grid.hold(disp, lay["lock"])
-    if lost and f.get("live"):          # the window goes on from the eased sculpt
-        text, scale = grid.encode(disp)
-        ctx.tools["#" + f["id"]] = dict(ctx.tools["#" + f["id"]], eased={"disp": text, "scale": scale, "grid": [nu, nv]})
-    elif lost:
-        ctx.notes[f["id"]] = "The face's outline changed, so the sculpt was eased back to flat next to it. Open it to touch it up"
-    if not np.abs(disp).max() > 1e-6:
-        return
-    new = swap_face(solid, flat, sculpted_face(flat, lay, disp))
-    check(new)
-    if f.get("live"):
-        return
-    rest = [s for s in part.Solids if not s.isSame(solid)]
-    ctx.set_part_result(pid, Part.makeCompound([new] + rest) if rest else new)
+    items = _patches_of(f)
+    if not items:
+        if f.get("live"):
+            ctx.tools["#" + f["id"]] = {"patches": [], "links": [], "cells": int(f.get("cells") or 64)}
+            return
+        raise FeatureError("Brush on a part to sculpt it")
+    live = f.get("live")
+    have = set(live.get("have") or []) if isinstance(live, dict) else set()
+    faces = [ctx.resolve_face(ref) for ref, _ in items]
+    patches = lay_out([(fc, d) for fc, (_, d) in zip(faces, items)], f)
+    shown, eased = [], False
+    for p, (ref, d) in zip(patches, items):
+        bad = str(p) if isinstance(p, FeatureError) else "The grid is too coarse for this face: choose a finer detail" if p.lock.all() else None
+        if bad:
+            if not live and (d.get("disp") or len(items) == 1):
+                raise FeatureError(bad)
+            shown.append({"error": bad, "part": ref["part"]})
+            continue
+        lost = p.load()
+        w = _for_window(p, ref, have) if live else None
+        if lost and live:                 # the window goes on from the eased sculpt
+            text, scale = grid.encode(p.disp)
+            w["eased"] = {"disp": text, "scale": scale, "grid": list(p.lock.shape), "size": w["size"]}
+        eased |= bool(lost)
+        shown.append(w)
+    if live:
+        num = {id(p): k for k, p in enumerate(patches)}
+        links = [[k, a, num[id(q)], b, rev] for k, p in enumerate(patches) if isinstance(p, Patch) for a, (q, b, rev) in p.free.items() if num[id(q)] > k]
+        ctx.tools["#" + f["id"]] = {"patches": shown, "links": links, "cells": int(f.get("cells") or 64)}
+    elif eased:
+        ctx.notes[f["id"]] = "The face's outline changed, so the sculpt was eased back next to it. Open it to touch it up"
+    by_part = {}
+    for p, (ref, _) in zip(patches, items):
+        if isinstance(p, Patch) and np.abs(p.disp).max() > MOVED:
+            by_part.setdefault(ref["part"], []).append(p)
+    for pid, ps in by_part.items():
+        part = ctx.parts[pid]
+        solids, left = [], list(ps)
+        for s in part.Solids:
+            mine = [p for p in left if any(x.isSame(p.sheet.face) for x in s.Faces)]
+            left = [p for p in left if p not in mine]
+            if mine:
+                s = sculpt(s, mine)
+                check(s)
+            solids.append(s)
+        if left:
+            raise FeatureError("Only solid parts can be sculpted")
+        if not live:
+            ctx.set_part_result(pid, solids[0] if len(solids) == 1 else Part.makeCompound(solids))

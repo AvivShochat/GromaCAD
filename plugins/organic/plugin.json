@@ -1,9 +1,9 @@
 {
   "id": "organic",
   "name": "Organic shapes",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "api": "^1.1",
-  "description": "Experimental. Edit organically: sculpt a flat face like clay with brushes. The face's outline stays where it is, so the rest of the part and the features after it stay exact.",
+  "description": "Experimental. Edit organically: brush anywhere on a part to sculpt it like clay. Only what you touch changes, so the rest of the part and the features after it stay exact.",
   "provides": {
     "features": ["organic"],
     "toolbar": ["partStudio"]

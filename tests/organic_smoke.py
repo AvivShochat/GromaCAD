@@ -1,11 +1,12 @@
-"""Edit organically in the window (the Organic shapes plugin): pick the top of a block, sculpt it with the mouse, undo,
-accept, open it again, and drill a hole through it. Needs an engine at GROMA_URL / GROMA_PORT (default 8765). With --mock
+"""Edit organically in the window (the Organic shapes plugin): brush on the top of a block with the mouse, undo,
+accept, open it again, drill a hole through it, then sculpt a tube and across the edge of a block. Needs an engine at GROMA_URL / GROMA_PORT (default 8765). With --mock
 only the button, the dialog and the "needs the FreeCAD engine" answer are checked.
 
 Usage: python tests/organic_smoke.py [screenshot dir]      Exits 1 on a failed check or a page error.
 The test document is named "Organic smoke <time>"; move it to _to_delete/ afterwards.
 """
 import json
+from math import cos as c, sin as s_
 import os
 import sys
 import time
@@ -71,14 +72,14 @@ with sync_playwright() as p:
     check("the toolbar has Edit organically", btn.count() > 0)
     ev("const { startFeature } = await import('/js/dialogs.js'); startFeature('organic', %s)" % STUDIO)
     pg.wait_for_selector(".fdialog")
-    pg.mouse.click(*at([30, 20, 20]))
-    wait("activeDialog()?.f.face", "the top face is picked")
     if not REAL:
+        time.sleep(1)
+        pg.mouse.click(*at([30, 20, 20]))
         time.sleep(1)
         check("mock engine: it says it needs FreeCAD", "FreeCAD" in pg.locator(".fd-error").inner_text())
         shot("mock")
     else:
-        wait("vp.handlers && activeDialog().f.grid", "the grid is laid on the face")
+        wait("activeDialog()?.lastResult", "the dialog is ready")
         time.sleep(0.4)
         F = "activeDialog().f"
 
@@ -94,20 +95,21 @@ with sync_playwright() as p:
             pg.mouse.up()
             for k in keys:
                 pg.keyboard.up(k)
-            time.sleep(0.1)
+            wait(f"{F}.patches.length && {F}.patches.every(p => p?.grid)", "every brushed face has its grid")
+            time.sleep(0.15)
 
-        peak = lambda: ev(f"""const f = {F}; if (!f.disp) return [0, 0]; const s = atob(f.disp), b = new DataView(Uint8Array.from(s, c => c.charCodeAt(0)).buffer);
+        peak = lambda: ev(f"""const f = {F}.patches[0]; if (!f?.disp) return [0, 0]; const s = atob(f.disp), b = new DataView(Uint8Array.from(s, c => c.charCodeAt(0)).buffer);
             let hi = 0, lo = 0; for (let k = 4; k < s.length; k += 6) {{ const z = b.getInt16(k, true) * f.scale; hi = Math.max(hi, z); lo = Math.min(lo, z); }} return [hi, lo]""")
         stroke("clay", [[25, 30, 20], [75, 30, 20], [25, 30, 20]])
         hi1 = peak()[0]
         check("Clay raises the face", hi1 > 1, hi1)
         stroke("clay", [[80, 15, 20], [80, 45, 20]], ["Control"])
         check("Ctrl pushes in", peak()[1] < -0.3, peak())
-        d2 = ev(f"return {F}.disp")
+        d2 = ev(f"return {F}.patches[0].disp")
         pg.keyboard.press("Control+z")
-        check("Ctrl+Z takes back one stroke", ev(f"return {F}.disp") != d2 and peak()[1] > -0.2, peak())
+        check("Ctrl+Z takes back one stroke", ev(f"return {F}.patches[0].disp") != d2 and peak()[1] > -0.2, peak())
         pg.keyboard.press("Control+y")
-        check("Ctrl+Y does it again", ev(f"return {F}.disp") == d2)
+        check("Ctrl+Y does it again", ev(f"return {F}.patches[0].disp") == d2)
         # Grab, straight up on the screen
         pg.locator('[data-brush="grab"]').click()
         x, y = at([40, 30, 20 + hi1])
@@ -118,12 +120,12 @@ with sync_playwright() as p:
         time.sleep(1.5)
         check("the engine accepts the sculpt", pg.locator(".fd-error").is_hidden(), pg.locator(".fd-error").inner_text())
         shot("sculpting")
-        g0 = ev(f"return {F}.grid")
+        g0 = ev(f"return {F}.patches[0].grid")
         pg.locator(".fdialog select").select_option("128")
-        wait(f"{F}.disp && {F}.grid[0] > {g0[0]}", "a finer grid is laid")
+        wait(f"{F}.patches[0]?.disp && {F}.patches[0].grid[0] > {g0[0]}", "a finer grid is laid")
         check("finer detail keeps the shape", abs(peak()[0] - hi2) < 0.25 * hi2, (peak(), hi2))
         pg.locator(".fdialog select").select_option("64")
-        wait(f"{F}.disp && {F}.grid[0] === {g0[0]}", "back to the medium grid")
+        wait(f"{F}.patches[0]?.disp && {F}.patches[0].grid[0] === {g0[0]}", "back to the medium grid")
         time.sleep(1)
         shown = ev("const g = vp.parts.children[0]; return [g.children.filter(m => !m.visible).length, vp.scene.children.length]")
         check("the flat face is hidden while sculpting", shown[0] == 1, shown)
@@ -131,7 +133,7 @@ with sync_playwright() as p:
         wait("!activeDialog()", "the dialog closes")
         wait(f"(app.results[app.activeTabId]?.parts?.[0]?.bbox?.[5] || 0) > 25", "the rebuilt part has the sculpt")
         f = ev(f"return {STUDIO}.features.at(-1)")
-        check("the feature is saved without the live mark", f["type"] == "organic" and "live" not in f and f["disp"], list(f))
+        check("the feature is saved without the live mark", f["type"] == "organic" and "live" not in f and len(f["faces"]) == 1 and f["patches"][0]["disp"], list(f))
         check("no errors in the model", not ev("return Object.keys(app.results[app.activeTabId].errors).length"))
         check("the sculpting mesh is gone", ev("return vp.scene.children.length") == shown[1] - 1)
         time.sleep(0.5)
@@ -146,13 +148,49 @@ with sync_playwright() as p:
         time.sleep(0.8)
         shot("hole")
         ev(f"const m = await import('/js/dialogs.js'); const st = {STUDIO}; m.editFeature(st, st.features.findIndex(x => x.type === 'organic'))")
-        wait("vp.handlers && activeDialog()?.f.live", "it opens again")
+        wait("vp.handlers && activeDialog()?.f.patches[0]?.dir", "it opens again")
         time.sleep(1.2)
-        check("opened again it has the sculpt", ev(f"return {F}.disp.length") > 1000 and peak()[0] > 0.7 * hi2, peak())
+        check("opened again it has the sculpt", ev(f"return {F}.patches[0]?.disp?.length || 0") > 1000 and peak()[0] > 0.7 * hi2, peak())
         shot("reopened")
         pg.keyboard.press("Escape")
         wait("!activeDialog()", "Esc closes it")
-        check("cancel changes nothing", ev(f"return {STUDIO}.features.find(x => x.type === 'organic').disp") == f["disp"])
+        check("cancel changes nothing", ev(f"return {STUDIO}.features.find(x => x.type === 'organic').patches[0].disp") == f["patches"][0]["disp"])
+        # a tube: brush straight on its side, all the way round; and an edge that may move
+        call("create_sketch", document=DOC, plane="Top", name="Round", entities=[{"type": "circle", "cx": 200, "cy": 0, "r": 20}])
+        call("extrude", document=DOC, sketch="Round", depth=60)
+        call("create_sketch", document=DOC, plane="Top", name="Square", entities=[{"type": "rect", "x": 260, "y": -20, "w": 50, "h": 40}])
+        r = call("extrude", document=DOC, sketch="Square", depth=40)
+        check("a tube and a block", r.get("ok"), r)
+        wait("app.results[app.activeTabId]?.parts?.length === 3", "both parts are shown")
+        ev("vp.fit(false)")
+        time.sleep(0.8)
+        eye = ev("return vp.camera.getWorldDirection(vp.camera.position.clone()).toArray()")
+        ev("const { startFeature } = await import('/js/dialogs.js'); startFeature('organic', %s)" % STUDIO)
+        wait("activeDialog()?.lastResult", "the dialog is ready again")
+        h = (eye[0] ** 2 + eye[1] ** 2) ** 0.5
+        front = lambda a, z: [200 + 20 * (-eye[0] * c(a) + eye[1] * s_(a)) / h, 20 * (-eye[1] * c(a) - eye[0] * s_(a)) / h, z]
+        stroke("clay", [front(-0.8, 30), front(0, 30), front(0.8, 30), front(0, 30)])
+        p0 = ev(f"return {F}.patches[0]")
+        check("one stroke on the tube, with no face picked first", p0.get("disp") and p0["wrap"] == [True, False] and peak()[0] > 0.8, (p0.get("wrap"), peak()))
+        shot("tube")
+        pg.locator(".fdialog label.check", has_text="Let edges").click()
+        time.sleep(1)
+        side = -20 if eye[1] > 0 else 20          # the long side that faces the viewer
+        stroke("clay", [[275, side * 0.9, 40], [295, side * 0.9, 40]] * 2)
+        time.sleep(1.5)
+        n = ev(f"return {F}.patches.filter(p => p.disp).length")
+        check("a stroke along an edge sculpts both faces", n >= 3, n)
+        check("the engine accepts it", pg.locator(".fd-error").is_hidden(), pg.locator(".fd-error").inner_text())
+        shot("edge")
+        pg.locator(".fd-btn.ok").click()
+        wait("!activeDialog() && app.results[app.activeTabId]?.parts?.length === 3", "accepted")
+        time.sleep(1.5)
+        check("no errors in the model with both", not ev("return Object.keys(app.results[app.activeTabId].errors).length"), ev("return app.results[app.activeTabId].errors"))
+        surf = ev("return app.results[app.activeTabId].parts.map(p => p.faces.map(f => f.surf + (f.planar ? ' flat' : '')))")
+        check("the rest of the tube is still a cylinder", any("cylinder" in x for x in surf[1]), surf)
+        top_z = ev("return Math.max(...app.results[app.activeTabId].parts[2].verts.filter((_, i) => i % 3 === 2))")
+        check("the block's edge has moved up", top_z > 41, top_z)
+        shot("both")
     check("no page errors", not errors, errors[:3])
     b.close()
 print("\n%d failed" % len(fails) if fails else "\nall passed")

@@ -1,11 +1,13 @@
-// The sculpting engine: a grid of control points over a flat face, moved by brushes. No three.js and no DOM in here, so
-// it can be tested on its own (tests/organic_clay.test.mjs).
+// The sculpting engine: grids of control points over the faces of a part, moved by brushes. No three.js and no DOM in here,
+// so it can be tested on its own (tests/organic_clay.test.mjs).
 //
-// Everything is in the face's own frame in mm: x and y along the face, z out of it. The points are the control points of
-// one bicubic B-spline surface (knots at 0, 1, 2 ... cells, clamped ends), the same surface plugins/organic/engine/grid.py
-// hands to the exact engine. What is drawn are the surface's points at the knots, so the view shows the real surface.
+// Everything is in mm in the part's own coordinates. A Clay is one face: its points are the control points of one bicubic
+// B-spline surface (knots at 0, 1, 2 ... cells, clamped ends, or closed around a tube), the same surface
+// plugins/organic/engine/grid.py hands to the exact engine. What is drawn are the surface's points at the knots, so the view
+// shows the real surface. A Body is all the sculpted faces together: brushes work on it by distance, across faces.
 
-export function greville(n) {
+export function greville(n, wrap = false) {
+  if (wrap) return Float64Array.from({ length: n }, (_, i) => i);
   const s = n - 3, k = [0, 0, 0];
   for (let i = 0; i <= s; i++) k.push(i);
   k.push(s, s, s);
@@ -37,31 +39,59 @@ export function basis(t, s) {
   return { i, N, D };
 }
 
+// the same for either kind of direction: k = the 4 point numbers
+function weights(t, n, wrap) {
+  if (!wrap) { const b = basis(t, n - 3); return { k: [0, 1, 2, 3].map((a) => b.i + a), N: b.N, D: b.D }; }
+  const i = Math.floor(t), x = t - i, y = 1 - x;
+  return { k: [0, 1, 2, 3].map((a) => (((i - 1 + a) % n) + n) % n),
+    N: [y * y * y / 6, (3 * x * x * x - 6 * x * x + 4) / 6, (-3 * x * x * x + 3 * x * x + 3 * x + 1) / 6, x * x * x / 6],
+    D: [-y * y / 2, (3 * x * x - 4 * x) / 2, (-3 * x * x + 2 * x + 1) / 2, x * x / 2] };
+}
+
 const smooth = (t) => { const s = Math.max(0, 1 - t * t); return s * s; };       // 1 in the middle of the brush, 0 at its rim
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+
+function floats(text) {
+  const raw = atob(text);
+  return new Float32Array(Uint8Array.from(raw, (c) => c.charCodeAt(0)).buffer);
+}
 
 export class Clay {
-  // grid: [nu, nv]; size: [length, width] in mm; lock: truthy for the points that must stay
-  constructor({ grid, size, lock }) {
+  // grid: [nu, nv]; wrap: closed around u / v; size: [length, width] in mm; lock: truthy for the points that must stay;
+  // points: what the engine sent, the unsculpted control points, their u directions and normals. Without it: a flat face.
+  constructor({ grid, size, lock, points, wrap }) {
     [this.nu, this.nv] = grid;
     [this.L, this.W] = size;
+    this.wrap = wrap ? [!!wrap[0], !!wrap[1]] : [false, false];
     const { nu, nv } = this, n = nu * nv;
     this.lock = Uint8Array.from({ length: n }, (_, k) => (+lock[k] ? 1 : 0));
-    this.gu = greville(nu).map((x) => x / (nu - 3) * this.L);
-    this.gv = greville(nv).map((x) => x / (nv - 3) * this.W);
-    this.p = new Float64Array(n * 3);            // the control points
-    this.reset();
-    this.mu = nu - 2; this.mv = nv - 2;          // drawn points: one per knot
-    this.bu = Array.from({ length: this.mu }, (_, i) => basis(i, nu - 3));
-    this.bv = Array.from({ length: this.mv }, (_, j) => basis(j, nv - 3));
+    this.links = [];           // sides shared with another face, see Body
+    if (points) {
+      const f = typeof points === 'string' ? floats(points) : points;
+      this.base = Float64Array.from(f.subarray(0, n * 3)); this.tu = f.slice(n * 3, n * 6); this.n = f.slice(n * 6, n * 9);
+    } else {
+      const gu = greville(nu), gv = greville(nv);
+      this.base = new Float64Array(n * 3); this.tu = new Float32Array(n * 3); this.n = new Float32Array(n * 3);
+      for (let k = 0; k < n; k++) {
+        this.base[k * 3] = gu[(k / nv) | 0] / (nu - 3) * this.L; this.base[k * 3 + 1] = gv[k % nv] / (nv - 3) * this.W;
+        this.tu[k * 3] = 1; this.n[k * 3 + 2] = 1;
+      }
+    }
+    this.p = this.base.slice();            // the control points
+    this.mu = this.wrap[0] ? nu + 1 : nu - 2; this.mv = this.wrap[1] ? nv + 1 : nv - 2;          // drawn points: one per knot
+    this.bu = Array.from({ length: this.mu }, (_, i) => weights(i, nu, this.wrap[0]));
+    this.bv = Array.from({ length: this.mv }, (_, j) => weights(j, nv, this.wrap[1]));
     this.pos = new Float32Array(this.mu * this.mv * 3);
     this.nrm = new Float32Array(this.mu * this.mv * 3);
     this.update();
   }
 
-  reset() {
-    for (let i = 0, k = 0; i < this.nu; i++) for (let j = 0; j < this.nv; j++, k += 3) {
-      this.p[k] = this.gu[i]; this.p[k + 1] = this.gv[j]; this.p[k + 2] = 0;
-    }
+  reset() { this.p.set(this.base); }
+
+  // the direction across the grid at a point (n x tu)
+  tv(k) {
+    const a = this.n, b = this.tu, q = k * 3;
+    return [a[q + 1] * b[q + 2] - a[q + 2] * b[q + 1], a[q + 2] * b[q] - a[q] * b[q + 2], a[q] * b[q + 1] - a[q + 1] * b[q]];
   }
 
   triangles() {
@@ -74,20 +104,28 @@ export class Clay {
     return idx;
   }
 
+  // which drawn rows (of m) the points a..b (of n) shape
+  drawn(a, b, n, m, wrap) {
+    if (!wrap) return [Math.max(0, a - 3), Math.min(m - 1, b)];
+    return a < 2 || b > n - 3 ? [0, m - 1] : [a - 1, b + 1];
+  }
+
   // drawn points and normals from the control points, all or only those the points in box [i0, i1, j0, j1] shape
   update(box = [0, this.nu - 1, 0, this.nv - 1]) {
+    if (box[1] < box[0]) return;
+    this.dirty = true;         // for whoever saves or draws it
     const { p, nv, mu, mv, bu, bv, pos, nrm } = this;
-    const i0 = Math.max(0, box[0] - 3), i1 = Math.min(mu - 1, box[1]), j0 = Math.max(0, box[2] - 3), j1 = Math.min(mv - 1, box[3]);
+    const [i0, i1] = this.drawn(box[0], box[1], this.nu, mu, this.wrap[0]), [j0, j1] = this.drawn(box[2], box[3], nv, mv, this.wrap[1]);
     for (let i = i0; i <= i1; i++) {
       const A = bu[i];
       for (let j = j0; j <= j1; j++) {
         const B = bv[j];
         let x = 0, y = 0, z = 0, ax = 0, ay = 0, az = 0, bx = 0, by = 0, bz = 0;
         for (let a = 0; a < 4; a++) {
-          const na = A.N[a], da = A.D[a];
+          const na = A.N[a], da = A.D[a], row = A.k[a] * nv;
           if (!na && !da) continue;
           for (let b = 0; b < 4; b++) {
-            const k = ((A.i + a) * nv + B.i + b) * 3, w = na * B.N[b], wu = da * B.N[b], wv = na * B.D[b];
+            const k = (row + B.k[b]) * 3, w = na * B.N[b], wu = da * B.N[b], wv = na * B.D[b];
             const X = p[k], Y = p[k + 1], Z = p[k + 2];
             x += w * X; y += w * Y; z += w * Z;
             ax += wu * X; ay += wu * Y; az += wu * Z;
@@ -104,142 +142,241 @@ export class Clay {
 
   // the drawn normal nearest to control point (i, j)
   normalAt(i, j) {
-    const k = (Math.min(this.mu - 1, Math.max(0, i - 1)) * this.mv + Math.min(this.mv - 1, Math.max(0, j - 1))) * 3;
+    const a = this.wrap[0] ? i : Math.min(this.mu - 1, Math.max(0, i - 1)), b = this.wrap[1] ? j : Math.min(this.mv - 1, Math.max(0, j - 1));
+    const k = (a * this.mv + b) * 3;
     return [this.nrm[k], this.nrm[k + 1], this.nrm[k + 2]];
   }
 
-  // unlocked points within r of c: { k: [point numbers], w: [weights], box }
-  near(c, r) {
+  // the unsculpted face's normal at a drawn point
+  baseNormal(m) {
+    const i = (m / this.mv) | 0, j = m % this.mv;
+    const k = (((this.wrap[0] ? i % this.nu : i + 1) * this.nv) + (this.wrap[1] ? j % this.nv : j + 1)) * 3;
+    return [this.n[k], this.n[k + 1], this.n[k + 2]];
+  }
+
+  // Unlocked points within r of c: { k: [point numbers], w: [weights], box }. n: the unsculpted normal under the brush;
+  // a surface that faces the other way (the back of a thin wall, the far side of a tube) is left alone.
+  near(c, r, n = null) {
     const { p, nu, nv, lock } = this, k = [], w = [], box = [nu, -1, nv, -1], r2 = r * r;
-    for (let i = 0, n = 0; i < nu; i++) for (let j = 0; j < nv; j++, n++) {
-      if (lock[n]) continue;
-      const dx = p[n * 3] - c[0], dy = p[n * 3 + 1] - c[1], dz = p[n * 3 + 2] - c[2], d2 = dx * dx + dy * dy + dz * dz;
+    for (let i = 0, m = 0; i < nu; i++) for (let j = 0; j < nv; j++, m++) {
+      if (lock[m]) continue;
+      const q = m * 3, dx = p[q] - c[0], dy = p[q + 1] - c[1], dz = p[q + 2] - c[2], d2 = dx * dx + dy * dy + dz * dz;
       if (d2 >= r2) continue;
-      k.push(n); w.push(smooth(Math.sqrt(d2) / r));
+      let f = 1;
+      if (n) {
+        f = Math.min(1, (n[0] * this.n[q] + n[1] * this.n[q + 1] + n[2] * this.n[q + 2] + 0.5) * 2);
+        if (f <= 0) continue;
+      }
+      k.push(m); w.push(f * smooth(Math.sqrt(d2) / r));
       if (i < box[0]) box[0] = i; if (i > box[1]) box[1] = i; if (j < box[2]) box[2] = j; if (j > box[3]) box[3] = j;
     }
     return { k, w, box };
   }
 
-  // One touch of a brush at c (mm, on the surface). s: strength 0..1, sign: -1 pushes in.
-  dab(brush, c, r, s, sign = 1) {
-    const at = this.near(c, r), { p, nv } = this;
-    if (!at.k.length) return null;
-    const n = [0, 0, 0], mid = [0, 0, 0];
-    let W = 0;
-    const normals = at.k.map((k) => this.normalAt((k / nv) | 0, k % nv));
-    at.k.forEach((k, m) => {
-      const w = at.w[m]; W += w;
-      for (let a = 0; a < 3; a++) { n[a] += w * normals[m][a]; mid[a] += w * p[k * 3 + a]; }
-    });
-    const l = Math.hypot(...n) || 1;
-    for (let a = 0; a < 3; a++) { n[a] /= l; mid[a] /= W || 1; }
-    const step = 0.12 * r * s * sign;
-    if (brush === 'smooth') this.relax(at, s, 2, true);
-    else at.k.forEach((k, m) => {
-      const w = at.w[m], q = k * 3;
-      if (brush === 'clay') for (let a = 0; a < 3; a++) p[q + a] += w * step * n[a];
-      else if (brush === 'inflate') for (let a = 0; a < 3; a++) p[q + a] += w * step * normals[m][a];
-      else if (brush === 'flatten') {
-        const h = (p[q] - mid[0]) * n[0] + (p[q + 1] - mid[1]) * n[1] + (p[q + 2] - mid[2]) * n[2];
-        for (let a = 0; a < 3; a++) p[q + a] -= w * 0.5 * s * h * n[a];
-      } else if (brush === 'crease') {      // pinch towards the middle and pull a ridge (sign -1: cut a groove)
-        const d = [c[0] - p[q], c[1] - p[q + 1], c[2] - p[q + 2]], h = d[0] * n[0] + d[1] * n[1] + d[2] * n[2];
-        for (let a = 0; a < 3; a++) p[q + a] += w * (0.12 * s * (d[a] - h * n[a]) + w * step * 0.6 * n[a]);
-      } else if (brush === 'erase') {
-        const i = (k / nv) | 0, j = k % nv, e = w * s * 0.4;
-        p[q] += (this.gu[i] - p[q]) * e; p[q + 1] += (this.gv[j] - p[q + 1]) * e; p[q + 2] -= p[q + 2] * e;
-      }
-    });
-    if (brush === 'clay' || brush === 'inflate') this.relax(at, 0.25, 1, false);
-    this.update(at.box);
-    return at.box;
+  // the point next to k in direction (di, dj): [clay, number], on the other face where k is on a shared side; null at a locked rim
+  beside(k, di, dj) {
+    let i = ((k / this.nv) | 0) + di, j = k % this.nv + dj;
+    if (this.wrap[0]) i = (i + this.nu) % this.nu;
+    if (this.wrap[1]) j = (j + this.nv) % this.nv;
+    if (i >= 0 && i < this.nu && j >= 0 && j < this.nv) return [this, i * this.nv + j];
+    const side = i < 0 ? 0 : i >= this.nu ? 1 : j < 0 ? 2 : 3, l = this.links.find((x) => x.side === side);
+    if (!l) return null;
+    return [l.to, l.to.onSide(l.toSide, l.turn(side < 2 ? j : i), 1)];
   }
 
-  // Move points towards the middle of their neighbours: all of the way for the Smooth brush, or (full: false) only
-  // along the surface, which spreads stretched points out again and keeps the shape.
-  relax(at, s, rounds, full) {
-    const { p, nv } = this, out = new Float64Array(at.k.length * 3);
-    for (let round = 0; round < rounds; round++) {
-      at.k.forEach((k, m) => {
-        // an unlocked point is never in the outer row, so it has all four neighbours. Uneven spacing at the ends (the
-        // clamped knots) must not pull a flat face out of shape, so the flat grid's own offsets are taken off.
-        const i = (k / nv) | 0, j = k % nv, q = k * 3, u = (k - nv) * 3, d = (k + nv) * 3, l = q - 3, r = q + 3;
-        const rest = [(this.gu[i - 1] + this.gu[i + 1] - 2 * this.gu[i]) / 4, (this.gv[j - 1] + this.gv[j + 1] - 2 * this.gv[j]) / 4, 0];
-        const e = [0, 1, 2].map((a) => (p[u + a] + p[d + a] + p[l + a] + p[r + a]) / 4 - p[q + a] - rest[a]);
-        if (!full) {
-          const N = this.normalAt(i, j), h = e[0] * N[0] + e[1] * N[1] + e[2] * N[2];
-          for (let a = 0; a < 3; a++) e[a] -= h * N[a];
-        }
-        for (let a = 0; a < 3; a++) out[m * 3 + a] = p[q + a] + e[a] * s * at.w[m];
-      });
-      at.k.forEach((k, m) => { for (let a = 0; a < 3; a++) p[k * 3 + a] = out[m * 3 + a]; });
-    }
+  // number of the m-th point of a side's row, `deep` rows in
+  onSide(side, m, deep = 0) {
+    const { nu, nv } = this;
+    return side === 0 ? deep * nv + m : side === 1 ? (nu - 1 - deep) * nv + m : side === 2 ? m * nv + deep : m * nv + nv - 1 - deep;
+  }
+  along(side) { return side < 2 ? this.nv : this.nu; }
+  sideOf(k) {
+    const i = (k / this.nv) | 0, j = k % this.nv;
+    return this.links.find((l) => (l.side === 0 ? i === 0 : l.side === 1 ? i === this.nu - 1 : l.side === 2 ? j === 0 : j === this.nv - 1));
   }
 
-  // Grab: take hold at c, then pull(d) moves what was held by d (from where it was at the start)
-  hold(c, r) {
-    const at = this.near(c, r);
-    return { ...at, from: at.k.map((k) => [this.p[k * 3], this.p[k * 3 + 1], this.p[k * 3 + 2]]) };
-  }
-
-  // several holds at once (mirrored): pulls = [[hold, d], ...]; their moves add up where they overlap
-  pull(pulls) {
-    for (const [h] of pulls) h.k.forEach((k, m) => { for (let a = 0; a < 3; a++) this.p[k * 3 + a] = h.from[m][a]; });
-    for (const [h, d] of pulls) h.k.forEach((k, m) => { for (let a = 0; a < 3; a++) this.p[k * 3 + a] += h.w[m] * d[a]; });
-    for (const [h] of pulls) if (h.k.length) this.update(h.box);
-  }
-
-  // the end of a grab: spread the stretched points out along the surface
-  settle(h) {
-    if (!h.k.length) return;
-    for (let i = 0; i < 4; i++) { this.relax(h, 0.5, 1, false); this.update(h.box); }
-  }
-
-  snapshot() { return this.p.slice(); }
-  restore(p) { this.p.set(p); this.update(); }
-
-  // ---- the document's form: displacements from the flat grid as int16 steps (grid.py decode / encode)
+  // ---- the document's form: displacements from the unsculpted points, in each point's own frame (along u, across, out),
+  // as int16 steps (grid.py decode / encode)
   encode() {
-    const { p, nu, nv } = this, d = new Float64Array(p.length);
+    const { p, base, tu, n } = this, d = new Float64Array(p.length);
     let m = 0;
-    for (let i = 0, k = 0; i < nu; i++) for (let j = 0; j < nv; j++, k += 3) {
-      d[k] = p[k] - this.gu[i]; d[k + 1] = p[k + 1] - this.gv[j]; d[k + 2] = p[k + 2];
-      m = Math.max(m, Math.abs(d[k]), Math.abs(d[k + 1]), Math.abs(d[k + 2]));
+    for (let k = 0; k < p.length / 3; k++) {
+      const q = k * 3, e = [p[q] - base[q], p[q + 1] - base[q + 1], p[q + 2] - base[q + 2]];
+      if (!e[0] && !e[1] && !e[2]) continue;
+      d[q] = dot(e, [tu[q], tu[q + 1], tu[q + 2]]); d[q + 1] = dot(e, this.tv(k)); d[q + 2] = dot(e, [n[q], n[q + 1], n[q + 2]]);
+      m = Math.max(m, Math.abs(d[q]), Math.abs(d[q + 1]), Math.abs(d[q + 2]));
     }
-    if (m < 1e-9) return { disp: '', scale: 0 };
+    const at = { grid: [this.nu, this.nv], wrap: this.wrap, size: [this.L, this.W] };
+    if (m < 1e-6) return { disp: '', scale: 0, ...at };
     const scale = m / 32767, b = new DataView(new ArrayBuffer(d.length * 2));
     d.forEach((x, k) => b.setInt16(k * 2, Math.round(x / scale), true));
     const bytes = new Uint8Array(b.buffer);
     let s = '';
     for (let k = 0; k < bytes.length; k += 8192) s += String.fromCharCode(...bytes.subarray(k, k + 8192));
-    return { disp: btoa(s), scale };
+    return { disp: btoa(s), scale, ...at };
   }
 
-  // from: the feature { disp, scale, grid, size }; another grid is resampled, another size stretches along the face
+  // from: { disp, scale, grid, wrap, size }; another grid is resampled, another size stretches along the face
   load(from) {
     this.reset();
     if (from?.disp && from.grid) {
-      const [nu, nv] = from.grid, raw = atob(from.disp);
-      if (raw.length === nu * nv * 6) {
+      const [nu, nv] = from.grid, wrap = from.wrap || [false, false], raw = atob(from.disp);
+      if (raw.length === nu * nv * 6 && !!wrap[0] === this.wrap[0] && !!wrap[1] === this.wrap[1]) {
         const b = new DataView(Uint8Array.from(raw, (c) => c.charCodeAt(0)).buffer);
         const k0 = [from.scale * this.L / (from.size?.[0] || this.L), from.scale * this.W / (from.size?.[1] || this.W), from.scale];
-        const d = (i, j, a) => b.getInt16((i * nv + j) * 6 + a * 2, true) * k0[a];
         const same = nu === this.nu && nv === this.nv;
-        const gu = greville(this.nu), gv = greville(this.nv);
-        for (let i = 0, n = 0; i < this.nu; i++) for (let j = 0; j < this.nv; j++, n++) {
-          if (this.lock[n]) continue;
-          if (same) { for (let a = 0; a < 3; a++) this.p[n * 3 + a] += d(i, j, a); continue; }
-          // the old surface at this point's place on the face
-          const A = basis(gu[i] / (this.nu - 3) * (nu - 3), nu - 3), B = basis(gv[j] / (this.nv - 3) * (nv - 3), nv - 3);
+        const place = (n, m, w) => Array.from(greville(n, w), (g) => weights(w ? g / n * m : g / (n - 3) * (m - 3), m, w));
+        const gu = same ? null : place(this.nu, nu, wrap[0]), gv = same ? null : place(this.nv, nv, wrap[1]);
+        for (let i = 0, k = 0; i < this.nu; i++) for (let j = 0; j < this.nv; j++, k++) {
+          if (this.lock[k]) continue;
+          const d = [0, 0, 0];
           for (let a = 0; a < 3; a++) {
-            let s = 0;
-            for (let x = 0; x < 4; x++) for (let y = 0; y < 4; y++) s += A.N[x] * B.N[y] * d(A.i + x, B.i + y, a);
-            this.p[n * 3 + a] += s;
+            if (same) d[a] = b.getInt16(k * 6 + a * 2, true) * k0[a];
+            // the old sculpt at this point's place on the face
+            else for (let x = 0; x < 4; x++) for (let y = 0; y < 4; y++) d[a] += gu[i].N[x] * gv[j].N[y] * b.getInt16((gu[i].k[x] * nv + gv[j].k[y]) * 6 + a * 2, true) * k0[a];
           }
+          const v = this.tv(k);
+          for (let a = 0; a < 3; a++) this.p[k * 3 + a] += d[0] * this.tu[k * 3 + a] + d[1] * v[a] + d[2] * this.n[k * 3 + a];
         }
       }
     }
     this.update();
   }
+
+  // the brushes on this face alone
+  get body() { return (this._body ||= new Body([this])); }
+  dab(...a) { return this.body.dab(...a); }
+  hold(...a) { return this.body.hold(...a); }
+  pull(...a) { return this.body.pull(...a); }
+  settle(...a) { return this.body.settle(...a); }
+  snapshot() { return this.p.slice(); }
+  restore(p) { this.p.set(p); this.update(); }
+}
+
+export class Body {
+  constructor(clays = []) { this.clays = clays; }      // may have gaps (null): faces the engine has not answered for yet
+
+  // links from the engine: [clay, side, other clay, its side, runs the other way]. The two rows are one edge that may move.
+  link(links) {
+    for (const c of this.clays) if (c) c.links = [];
+    for (const [a, sa, b, sb, rev] of links) {
+      const A = this.clays[a], B = this.clays[b];
+      if (!A || !B || A.along(sa) !== B.along(sb)) continue;
+      const turn = rev ? (m) => A.along(sa) - 1 - m : (m) => m;
+      A.links.push({ side: sa, to: B, toSide: sb, turn });
+      B.links.push({ side: sb, to: A, toSide: sa, turn });
+    }
+  }
+
+  // both faces of a moved edge get the same points
+  sew() {
+    for (const c of this.clays) for (const l of c?.links || []) {
+      if (this.clays.indexOf(l.to) < this.clays.indexOf(c)) continue;
+      for (let m = 0; m < c.along(l.side); m++) {
+        const a = c.onSide(l.side, m) * 3, b = l.to.onSide(l.toSide, l.turn(m)) * 3;
+        for (let x = 0; x < 3; x++) c.p[a + x] = l.to.p[b + x] = (c.p[a + x] + l.to.p[b + x]) / 2;
+      }
+    }
+  }
+
+  near(c, r, n = null) {
+    return this.clays.map((clay) => (clay ? { clay, ...clay.near(c, r, n) } : null)).filter((at) => at?.k.length);
+  }
+
+  update(ats) {
+    this.sew();
+    for (const at of ats) {
+      const { box } = at, c = at.clay;
+      // the normals across a moved edge belong to both faces
+      c.update(c.links.length ? [Math.max(0, box[0] - 1), Math.min(c.nu - 1, box[1] + 1), Math.max(0, box[2] - 1), Math.min(c.nv - 1, box[3] + 1)] : box);
+    }
+  }
+
+  // One touch of a brush at c (mm, on the surface). s: strength 0..1, sign: -1 pushes in, face: the unsculpted normal there.
+  dab(brush, c, r, s, sign = 1, face = null) {
+    const ats = this.near(c, r, face);
+    if (!ats.length) return null;
+    const n = [0, 0, 0], mid = [0, 0, 0];
+    let W = 0;
+    for (const at of ats) {
+      const { clay } = at, { p, nv } = clay;
+      at.normals = at.k.map((k) => clay.normalAt((k / nv) | 0, k % nv));
+      at.k.forEach((k, m) => {
+        const w = at.w[m]; W += w;
+        for (let a = 0; a < 3; a++) { n[a] += w * at.normals[m][a]; mid[a] += w * p[k * 3 + a]; }
+      });
+    }
+    const l = Math.hypot(...n) || 1;
+    for (let a = 0; a < 3; a++) { n[a] /= l; mid[a] /= W || 1; }
+    const step = 0.12 * r * s * sign;
+    if (brush === 'smooth') this.relax(ats, s, 2, true);
+    else for (const at of ats) {
+      const { p, base } = at.clay;
+      at.k.forEach((k, m) => {
+        const w = at.w[m], q = k * 3;
+        if (brush === 'clay') for (let a = 0; a < 3; a++) p[q + a] += w * step * n[a];
+        else if (brush === 'inflate') for (let a = 0; a < 3; a++) p[q + a] += w * step * at.normals[m][a];
+        else if (brush === 'flatten') {
+          const h = (p[q] - mid[0]) * n[0] + (p[q + 1] - mid[1]) * n[1] + (p[q + 2] - mid[2]) * n[2];
+          for (let a = 0; a < 3; a++) p[q + a] -= w * 0.5 * s * h * n[a];
+        } else if (brush === 'crease') {      // pinch towards the middle and pull a ridge (sign -1: cut a groove)
+          const d = [c[0] - p[q], c[1] - p[q + 1], c[2] - p[q + 2]], h = dot(d, n);
+          for (let a = 0; a < 3; a++) p[q + a] += w * (0.12 * s * (d[a] - h * n[a]) + w * step * 0.6 * n[a]);
+        } else if (brush === 'erase') for (let a = 0; a < 3; a++) p[q + a] += (base[q + a] - p[q + a]) * w * s * 0.4;
+      });
+    }
+    this.sew();
+    if (brush === 'clay' || brush === 'inflate') this.relax(ats, 0.25, 1, false);
+    this.update(ats);
+    return ats;
+  }
+
+  // Move points towards the middle of their neighbours: all of the way for the Smooth brush, or (full: false) only
+  // along the surface, which spreads stretched points out again and keeps the shape.
+  relax(ats, s, rounds, full) {
+    for (let round = 0; round < rounds; round++) {
+      const outs = ats.map((at) => {
+        const { clay } = at, { p, base, nv } = clay, out = new Float64Array(at.k.length * 3);
+        at.k.forEach((k, m) => {
+          const q = k * 3, e = [0, 0, 0], round_ = [clay.beside(k, -1, 0), clay.beside(k, 1, 0), clay.beside(k, 0, -1), clay.beside(k, 0, 1)];
+          if (round_.some((x) => !x)) { out.set([p[q], p[q + 1], p[q + 2]], m * 3); return; }
+          // The unsculpted face's own bend (and the uneven spacing at clamped ends) is taken off, so smoothing leads back
+          // to the face and not to a flat sheet. On an edge that may move it is not: there Smooth rounds the edge.
+          const edge = full && clay.links.length && clay.sideOf(k);
+          for (const [c, j] of round_) for (let a = 0; a < 3; a++) e[a] += (c.p[j * 3 + a] - (edge ? 0 : c.base[j * 3 + a])) / 4;
+          for (let a = 0; a < 3; a++) e[a] -= p[q + a] - (edge ? 0 : base[q + a]);
+          if (!full) {
+            const N = clay.normalAt((k / nv) | 0, k % nv), h = dot(e, N);
+            for (let a = 0; a < 3; a++) e[a] -= h * N[a];
+          }
+          for (let a = 0; a < 3; a++) out[m * 3 + a] = p[q + a] + e[a] * s * at.w[m];
+        });
+        return out;
+      });
+      ats.forEach((at, x) => at.k.forEach((k, m) => { for (let a = 0; a < 3; a++) at.clay.p[k * 3 + a] = outs[x][m * 3 + a]; }));
+      this.sew();
+    }
+  }
+
+  // Grab: take hold at c, then pull(d) moves what was held by d (from where it was at the start)
+  hold(c, r, face = null) {
+    const ats = this.near(c, r, face);
+    for (const at of ats) at.from = at.k.map((k) => [at.clay.p[k * 3], at.clay.p[k * 3 + 1], at.clay.p[k * 3 + 2]]);
+    return ats;
+  }
+
+  // several holds at once (mirrored): pulls = [[hold, d], ...]; their moves add up where they overlap
+  pull(pulls) {
+    for (const [h] of pulls) for (const at of h) at.k.forEach((k, m) => { for (let a = 0; a < 3; a++) at.clay.p[k * 3 + a] = at.from[m][a]; });
+    for (const [h, d] of pulls) for (const at of h) at.k.forEach((k, m) => { for (let a = 0; a < 3; a++) at.clay.p[k * 3 + a] += at.w[m] * d[a]; });
+    for (const [h] of pulls) this.update(h);
+  }
+
+  // the end of a grab: spread the stretched points out along the surface
+  settle(h) {
+    for (let i = 0; i < 4 && h.length; i++) { this.relax(h, 0.5, 1, false); this.update(h); }
+  }
+
+  snapshot() { return this.clays.map((c) => c?.snapshot()); }
+  restore(all) { this.clays.forEach((c, k) => { if (!c) return; if (all[k]?.length === c.p.length) c.p.set(all[k]); else c.reset(); c.update(); }); }
 }
