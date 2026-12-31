@@ -69,7 +69,12 @@ def as_region(shape):
     fs = [f for f in faces_of(shape) if f.Area > 1e-6]
     if not fs:
         return None
-    return fs[0] if len(fs) == 1 else Part.makeCompound(fs)
+    res = fs[0] if len(fs) == 1 else Part.makeCompound(fs)
+    try:
+        res.ElementMap = {}      # FreeCAD's element names: unused here, and they double with every further cut
+    except Exception:
+        pass
+    return res
 
 
 def cut2d(region, tool):

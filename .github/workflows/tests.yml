@@ -162,6 +162,8 @@ jobs:
         run: $PY tests/sheetmetal_engine.py
       - name: Surfaces, Helix and Thicken
         run: $PY tests/surface_features_engine.py
+      - name: Long feature lists stay fast
+        run: $PY tests/long_feature_list_engine.py
       - name: Groma Script language and geometry
         run: $PY tests/custom_features_smoke.py
       - name: Plugin features in the real rebuild
