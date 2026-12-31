@@ -546,6 +546,7 @@ function run(action, e) {
       if (app.simDialog) { app.simDialog.cancel(); return true; }
       app.selection = []; app.emit('selection'); return true;
     case 'accept':
+      if (sketch.active?.placedRef) { sketch.active.placedRef = null; return true; } // Enter right after a reference dimension
       if (sketch.active?.tool === 'spline' && sketch.active.pts.length >= 2) { sketchTool('spline'); return true; } // Enter finishes a spline, like Esc
       if (sectionDialog()) { sectionDialog().ok(); return true; }
       if (d) { d.ok(); return true; }

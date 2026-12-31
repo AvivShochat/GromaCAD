@@ -1140,6 +1140,8 @@ function createDim(k, pos, ev) {
     solve(sk);
     toast('Other dimensions already fix that size, so this one is for reference', 3500);
     changed();
+    sketch.active.placedRef = k.id; // no size box opens, so the Enter people press out of habit must not finish the sketch
+    addEventListener('pointerdown', () => { if (sketch.active) sketch.active.placedRef = null; }, { once: true, capture: true });
     return;
   }
   changed();
