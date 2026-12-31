@@ -35,6 +35,38 @@ function setPartNormals(geo, p) {
   else geo.computeVertexNormals();
 }
 
+// The buffers of a part, made once per engine result and shared by every instance of it in an assembly.
+// (Disposing them only frees the graphics memory; three.js uploads them again if another instance still draws them.)
+const partGeos = new WeakMap();
+function partGeometry(p) {
+  let G = partGeos.get(p);
+  if (G) return G;
+  // one position and one normal buffer for the whole part, shared by every face. (Computing normals per face
+  // made a full-size normal array for each face: a circuit board with 5000 faces needed gigabytes.)
+  const posAttr = new THREE.BufferAttribute(new Float32Array(p.verts), 3);
+  const all = new THREE.BufferGeometry();
+  all.setAttribute('position', posAttr);
+  all.setIndex(p.idx);
+  setPartNormals(all, p);
+  const nrmAttr = all.getAttribute('normal');
+  const idxArr = p.idx.length > 65535 * 3 || p.verts.length / 3 > 65535 ? Uint32Array : Uint16Array;
+  const faces = p.groups.map(([start, count]) => {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', posAttr);
+    geo.setAttribute('normal', nrmAttr);
+    geo.setIndex(new THREE.BufferAttribute(idxArr.from(p.idx.slice(start * 3, (start + count) * 3)), 1));
+    return geo;
+  });
+  const edges = p.edges.map((e) => {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(e.p), 3));
+    return geo;
+  });
+  G = { all, faces, edges };
+  partGeos.set(p, G);
+  return G;
+}
+
 class Viewport {
   constructor() { this.onViewChange = []; }
 
@@ -315,21 +347,10 @@ class Viewport {
   buildPart(p, color, ident, matrix) {
     if (p.groups.length > BIG_PART_FACES) return this.buildBigPart(p, color, ident, matrix);
     const g = new THREE.Group();
-    // one position and one normal buffer for the whole part, shared by every face. (Computing normals per face
-    // made a full-size normal array for each face: a circuit board with 5000 faces needed gigabytes.)
-    const posAttr = new THREE.BufferAttribute(new Float32Array(p.verts), 3);
-    const all = new THREE.BufferGeometry();
-    all.setAttribute('position', posAttr);
-    all.setIndex(p.idx);
-    setPartNormals(all, p);
-    const nrmAttr = all.getAttribute('normal');
-    const idxArr = p.idx.length > 65535 * 3 || p.verts.length / 3 > 65535 ? Uint32Array : Uint16Array;
+    const { all, faces: faceGeos, edges: edgeGeos } = partGeometry(p);
     const baseColor = color != null ? new THREE.Color(color) : new THREE.Color(p.surface ? THEME.surface : THEME.part);
-    for (const [start, count, fi] of p.groups) {
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', posAttr);
-      geo.setAttribute('normal', nrmAttr);
-      geo.setIndex(new THREE.BufferAttribute(idxArr.from(p.idx.slice(start * 3, (start + count) * 3)), 1));
+    p.groups.forEach(([, , fi], gi) => {
+      const geo = faceGeos[gi];
       // colours from the imported file, unless the part was given a colour in Groma
       const fc = color == null && p.faceColors?.[fi] != null ? new THREE.Color(p.faceColors[fi]) : baseColor;
       const mat = new THREE.MeshPhongMaterial({ color: fc, shininess: 25, specular: 0x1a1a1a,
@@ -339,10 +360,9 @@ class Viewport {
       m.userData = { kind: 'face', ...ident, faceIndex: fi, c: f.c, n: f.n, planar: f.planar, axis: f.axis, axisPt: f.axisPt, area: f.area, surf: f.surf, r: f.r, center: f.center, cone: f.angle,
         key: `f|${ident.inst || ident.part}|${fi}`, baseColor: fc.getHex() };
       g.add(m);
-    }
+    });
     p.edges.forEach((e, i) => {
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(e.p), 3));
+      const geo = edgeGeos[i];
       const l = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: THEME.edge }));
       l.userData = { kind: 'edge', ...ident, edgeIndex: i, c: e.c, key: `e|${ident.inst || ident.part}|${i}`, baseColor: THEME.edge,
         curve: e.kind, center: e.center, axis: e.axis, r: e.r, a: e.a, b: e.b, len: e.len };
@@ -544,6 +564,12 @@ class Viewport {
   setAssembly(instances, partLookup, matrices) {
     this.clearGroup(this.parts);
     this.clearGroup(this.sketches);
+    // keep what is already drawn of an instance whose part and colour didn't change (not one faded by a design check:
+    // that starts from a fresh one)
+    const drawn = new Map();
+    for (const g of [...this.asm.children]) {
+      if (g.userData.src && !drawn.has(g.userData.inst) && !g.children.some((o) => o.userData.checkFade)) { drawn.set(g.userData.inst, g); this.asm.remove(g); }
+    }
     this.clearGroup(this.asm);
     this.clearGroup(this.datums);
     this.planes.visible = false;
@@ -551,8 +577,20 @@ class Viewport {
       const p = partLookup(inst);
       if (!p || inst.hidden) continue;
       const m = matrices?.get(inst.id) || placementMatrix(inst.placement);
-      this.asm.add(this.buildPart(p.data, p.color, { inst: inst.id, part: inst.part, studio: inst.studio, ...(inst.owner ? { owner: inst.owner } : {}) }, m));
+      const old = drawn.get(inst.id), u = old?.userData;
+      if (old && u.src === p.data && u.srcColor === p.color && u.part === inst.part && u.studio === inst.studio && u.owner === inst.owner) {
+        drawn.delete(inst.id);
+        old.matrixAutoUpdate = false; old.matrix.copy(m); old.matrixWorldNeedsUpdate = true;
+        this.asm.add(old);
+        continue;
+      }
+      const g = this.buildPart(p.data, p.color, { inst: inst.id, part: inst.part, studio: inst.studio, ...(inst.owner ? { owner: inst.owner } : {}) }, m);
+      g.userData.src = p.data; g.userData.srcColor = p.color;
+      this.asm.add(g);
     }
+    const gone = new THREE.Group();
+    gone.add(...drawn.values());
+    this.clearGroup(gone);
     this.applySection();
     this.rebuildPickables();
     this.applyHighlight();

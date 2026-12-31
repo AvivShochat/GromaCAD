@@ -22,8 +22,9 @@ so the UI is a separate web front end and FreeCAD is used purely as the geometry
 Anything the engine needs that FreeCAD's Python API can't do would need a FreeCAD fork; nothing so far has.
 
 The UI owns the document. Geometry is rebuilt statelessly: the engine gets a Part Design's feature list, rebuilds
-it and returns the result (it caches rebuilt prefixes for speed, but the same list in always gives the same
-result out). The engine also stores documents (JSON files in `documents/`) and runs the long jobs
+it and returns the result (it caches rebuilt prefixes for speed, and keeps finished results on disk in
+`documents/_built/` so opening a document doesn't rebuild it, engine/savedmodels.py; the same list in always gives the
+same result out). The engine also stores documents (JSON files in `documents/`) and runs the long jobs
 (simulations, generative parts, motion checks).
 
 ## Document model (ui/js/state.js)

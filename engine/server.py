@@ -26,6 +26,7 @@ AI agents (see /llms.txt and docs/AGENT_API.md):
 Run with FreeCAD's Python (see scripts/run.bat) or `python server.py --mock`.
 """
 import base64
+import gzip
 import json
 import os
 import re
@@ -106,6 +107,7 @@ else:
     ENGINE_NAME = "freecad"
     ENGINE_VERSION = ".".join(FreeCAD.Version()[:3])
 
+import savedmodels  # noqa: E402   built models kept on disk, so opening a document doesn't rebuild them
 import plugins  # noqa: E402   plugin host (engine/plugins.py, docs/PLUGINS.md)
 plugins.ENGINE_LOCK = ENGINE_LOCK
 plugins.ENGINE_INFO.update(mock=MOCK, name=ENGINE_NAME)
@@ -1869,6 +1871,19 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def send_gzip_json(self, data):
+        """data: JSON that is already gzipped"""
+        gz = "gzip" in (self.headers.get("Accept-Encoding") or "")
+        body = data if gz else gzip.decompress(data)
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        if gz:
+            self.send_header("Content-Encoding", "gzip")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
     def read_json(self):
         n = int(self.headers.get("Content-Length", 0))
         return json.loads(self.rfile.read(n) or b"{}")
@@ -2217,13 +2232,28 @@ class Handler(BaseHTTPRequestHandler):
                 if key is not None and seq is not None:
                     with REGEN_LOCK:
                         REGEN_LATEST[key] = max(REGEN_LATEST.get(key, -1), seq)
+                feats, preview = req.get("features", []), str(key or "").endswith(":p")
+                skey = None if MOCK or preview else savedmodels.key(feats, req.get("rollback"), engine.import_files_dir())
+                hit = savedmodels.load(skey)       # built before: the full-detail result, whatever detail was asked for
+                if hit is not None:
+                    self._note = " [saved]"
+                    return self.send_gzip_json(hit)
                 with ENGINE_LOCK:
                     # a newer rebuild of the same Part Design arrived while this one waited: skip the work
                     if key is not None and seq is not None and REGEN_LATEST.get(key, -1) > seq:
                         return self.send_json({"stale": True, "parts": [], "sketches": [], "planes": [], "errors": {}, "engine": ENGINE_NAME})
-                    res = engine.regenerate(req.get("features", []), req.get("rollback"), req.get("detail") or "fine")
+                    res = engine.regenerate(feats, req.get("rollback"), req.get("detail") or "fine")
                 res["engine"] = ENGINE_NAME
+                if res.get("detail") == "fine":
+                    savedmodels.store(skey, res)
                 return self.send_json(res)
+            if u.path == "/api/regen/warm":
+                # the window shows a saved model of this Part Design: build its shapes now, so the first edit is quick
+                req = self.read_json()
+                if not MOCK:
+                    with ENGINE_LOCK:
+                        engine.Studio(req.get("features", []), req.get("rollback")).run()
+                return self.send_json({"ok": True})
             if u.path == "/api/measure":
                 req = self.read_json()
                 return self.send_json(Host().measure_refs(req.get("items", [])))
@@ -2561,6 +2591,9 @@ try:
 except Exception:                           # never stop the engine over this: the plugins stay as they were
     logs.warn("plugin updates not applied:\n%s", traceback.format_exc())
 plugins.load_all(ROOT)
+if not MOCK:
+    savedmodels.setup(DOC_DIR, ENGINE_VERSION, [os.path.dirname(os.path.abspath(__file__))]
+                      + sorted(p.path for p in plugins.PLUGINS.values() if p.loaded), logs.warn)
 
 
 def main():

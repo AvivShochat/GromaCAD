@@ -226,13 +226,43 @@ export function engineFeatures(features) {
 let seq = 0;
 const latest = {};
 const requested = {};   // studio id -> the features + rollback its last rebuild was asked for
+const inFlight = {};    // studio id -> { sig, promise } of the rebuild that is still on its way
 
 // unchanged: when the Part Design is exactly what was last sent, keep its result instead of rebuilding
 // (an edit in one tab used to rebuild and redraw every tab). Parts derived from other documents are always re-read.
-export async function regenStudio(st, { features, rollback, preview = false, unchanged = false } = {}) {
+// The same goes for one that was asked for and hasn't answered yet: a big assembly asks for its missing Part Designs
+// every time one of them arrives, which used to replace (and so restart) the rebuilds that were already waiting.
+export function regenStudio(st, { features, rollback, preview = false, unchanged = false } = {}) {
   const body = { features: engineFeatures(features || st.features), rollback: rollback ?? rollbackIndex(st) };
   const sig = preview ? null : JSON.stringify(body);
-  if (unchanged && sig === requested[st.id] && app.results[st.id] && !body.features.some((f) => f.type === 'derived')) return app.results[st.id];
+  if (unchanged && sig === requested[st.id]) {
+    if (inFlight[st.id]?.sig === sig) return inFlight[st.id].promise;
+    if (app.results[st.id] && !body.features.some((f) => f.type === 'derived')) return Promise.resolve(app.results[st.id]);
+  }
+  const promise = runRegen(st, body, sig, preview);
+  if (!preview) {
+    const mine = inFlight[st.id] = { sig, promise };
+    const done = () => { if (inFlight[st.id] === mine) delete inFlight[st.id]; };
+    promise.then(done, done);
+  }
+  return promise;
+}
+
+// A model that came from disk has no shapes in the engine yet. Build them once the user looks at that Part Design
+// (not for every part of an assembly), so the first edit only rebuilds what it changes.
+const cold = {};        // studio id -> the rebuild to do when its tab is opened
+function warm(st, body) {
+  cold[st.id] = { features: body.features, rollback: body.rollback };
+  warmActive();
+}
+export function warmActive() {
+  const id = app.activeTabId, b = cold[id];
+  if (!b) return;
+  delete cold[id];
+  api('/api/regen/warm', b).catch(() => {});
+}
+
+async function runRegen(st, body, sig, preview) {
   const my = ++seq;
   const lk = st.id + (preview ? ':p' : '');
   latest[lk] = my;
@@ -275,6 +305,8 @@ export async function regenStudio(st, { features, rollback, preview = false, unc
   } finally {
     app.emit('busy', false);
   }
+  if (res.saved) { warm(st, body); return res; }     // built before: this already is the full detail
+  delete cold[st.id];
   // 2. then the full-detail mesh in the background (the model itself is already built and cached)
   if (res.engine !== 'mock' && (res.parts || []).length) {
     api('/api/regen', { ...body, seq: my + 0.5, detail: 'fine' }).then((fine) => {
