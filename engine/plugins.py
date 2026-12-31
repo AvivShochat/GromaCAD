@@ -45,7 +45,7 @@ class PluginError(Exception):
 CORE_FEATURE_TYPES = (
     "sketch", "extrude", "revolve", "fillet", "chamfer", "plane", "shell", "mirror", "linearPattern", "circularPattern",
     "transform", "boolean", "sweep", "loft", "helix", "thicken", "offsetSurface", "fillSurface", "knit", "deleteFace",
-    "trimSurface", "split", "custom", "import", "derived",
+    "trimSurface", "split", "hole", "draft", "rib", "custom", "import", "derived",
 )
 
 # Official plugins and the feature types / tab kinds they provide, so a document can say which plugin it needs

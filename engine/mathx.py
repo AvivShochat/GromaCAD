@@ -420,7 +420,7 @@ def field_number(v, kind=None, what="value"):
 
 
 # keys of feature fields that are angles or plain numbers (any other field takes a length or an angle)
-ANGLE_FIELDS = {"angle", "angle2", "twist", "draftAngle", "taper"}
+ANGLE_FIELDS = {"angle", "angle2", "twist", "draftAngle", "taper", "csAngle", "tipAngle"}
 NUMBER_FIELDS = {"count", "count2", "position", "maxTriangles", "samples", "scale", "kFactor"}
 
 
