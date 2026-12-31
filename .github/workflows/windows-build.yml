@@ -195,7 +195,7 @@ jobs:
       - name: Summary
         if: always()
         run: |
-          for p in old full trim; do echo "== $p"; grep -h "^=== \(PASS\|FAIL\)" "$OUT/$p/tests.txt" 2>/dev/null || true; done | tee "$OUT/summary.txt"
+          for p in old full trim; do echo "== $p"; grep -h "^=== \(PASS\|FAIL\)\|^FAIL " "$OUT/$p/tests.txt" 2>/dev/null || true; done | tee "$OUT/summary.txt"
           cat "$OUT/sizes.txt" "$OUT/install.txt" 2>/dev/null | tee -a "$OUT/summary.txt"
           cat "$OUT/summary.txt" >> "$GITHUB_STEP_SUMMARY"
 

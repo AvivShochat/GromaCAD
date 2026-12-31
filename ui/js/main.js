@@ -16,6 +16,7 @@ import { loadSlicers, startInsert, startTransform } from './actions.js';
 import { clearFlow } from './flowviz.js';
 import { runCheck } from './checks.js';
 import { startUpdateChecks } from './updates.js';
+import { hideWelcome, showWelcome } from './welcome.js';
 import { initEngineControls } from './enginectl.js';
 import { engineCrashed, engineErrors } from './report.js';
 import { exitSection, sectionDialog, sectionFromSpec, sectionOf, startSection, syncSection } from './section.js';
@@ -87,7 +88,7 @@ let asmHandlers = null;
 function refreshAssembly(as) {
   const missing = [...new Set(as.instances.map((i) => i.studio))].filter((sid) => !app.results[sid] && tabById(sid));
   missing.forEach((sid) => regenStudio(tabById(sid), { unchanged: true }));
-  const { mats } = solveAssembly(as, app.asmPreviewMate);
+  const { mats } = solveAssembly(app.asmPreview?.id === as.id ? app.asmPreview : as);
   app.asmMats = mats;
   vp.setAssembly(flatInstances(as), (inst) => {
     const st = tabById(inst.studio);
@@ -475,6 +476,7 @@ function onContext(e, hit) {
 
 // ------------------------------------------------------------ actions / shortcuts
 function run(action, e) {
+  if (action.startsWith('tool.')) hideWelcome();
   const t = activeTab();
   const d = activeDialog();
   {   // a plugin tab may take any action first (the drawing sheet takes escape / delete / fit and refuses 3D views)
@@ -831,6 +833,7 @@ async function showRemoteAgentSetup() {
   if (tls) env.GROMA_CA = '<full path of the downloaded GromaCAD .crt file>';
   const desktop = JSON.stringify({ mcpServers: { groma: { command: 'python3', args: ['<full path of the downloaded groma_mcp.py>'], env } } }, null, 2);
   const cc = `claude mcp add groma ${Object.entries(env).map(([k, v]) => `-e ${k}="${v}"`).join(' ')} -- python3 "<full path of groma_mcp.py>"`;
+  const codex = `codex mcp add groma ${Object.entries(env).map(([k, v]) => `--env ${k}="${v}"`).join(' ')} -- python3 "<full path of groma_mcp.py>"`;
   const body = el('div', { class: 'agent-setup' },
     el('p', {}, 'This window runs GromaCAD from another computer. An AI app on this computer can use it too: it connects over the network with the access code, and everything it makes shows up live here.'),
     el('div', { class: 'sim-sec' }, '1. Download'),
@@ -838,6 +841,7 @@ async function showRemoteAgentSetup() {
       tls ? [' and ', el('a', { href: r.ca }, 'the server’s certificate'), ' (a .crt file)'] : '', '. Put them in a folder that stays, not Downloads.'),
     el('div', { class: 'sim-sec' }, '2. Add it to your AI app, with the real file paths'),
     block('Claude Code', 'Run in a terminal on this computer', cc),
+    block('ChatGPT desktop app and Codex', 'Run in a terminal on this computer (they share this setting), then restart the app', codex),
     block('Claude Desktop', 'Settings › Developer › Edit Config (claude_desktop_config.json), then quit and reopen Claude', desktop),
     el('details', { class: 'sim-adv' }, el('summary', {}, 'Apps that take an MCP address directly'),
       el('p', { class: 'muted' }, tls ? 'They must trust the server’s certificate (installed in this computer’s system or in the app).' : ''),
@@ -852,7 +856,7 @@ async function showAgentSetup() {
   let s, cl;
   try { [s, cl] = await Promise.all([api('/api/agent/setup'), api('/api/agent/clients')]); } catch (e) { toast(e.message); return; }
   const body = el('div', { class: 'agent-setup' },
-    el('p', {}, 'Claude, Cursor, Gemini, Grok and other AI tools can build and edit models here. Everything they make is a normal, editable feature that shows up live in this window (Ctrl+Z undoes each step).'));
+    el('p', {}, 'Claude, ChatGPT, Codex, Cursor, Gemini, Grok and other AI tools can build and edit models here. Everything they make is a normal, editable feature that shows up live in this window (Ctrl+Z undoes each step).'));
   // one click: Groma writes itself into the AI app's MCP settings
   const list = el('div', { class: 'ai-apps' });
   const paint = (clients) => {
@@ -866,7 +870,8 @@ async function showAgentSetup() {
           paint(r.clients);
           const me = r.clients.find((x) => x.id === c.id);
           if (me?.error) toast(me.error);
-          else toast(c.id === 'claude' ? 'Added. Quit Claude completely (tray icon › Quit) and open it again.' : `Added to ${c.name}. Restart it to load Groma.`);
+          else toast(c.id === 'claude' ? 'Added. Quit Claude completely (tray icon › Quit) and open it again.'
+            : c.id === 'codex' ? 'Added. Restart the ChatGPT app, or start a new Codex session, then ask it to build something in Groma.' : `Added to ${c.name}. Restart it to load Groma.`);
         } catch (e) { toast(e.message); btn.disabled = false; }
       } }, c.added ? 'Add again' : 'Add');
       list.append(el('div', { class: 'ai-app' }, el('b', {}, c.name), status, btn,
@@ -1162,6 +1167,7 @@ async function boot() {
     setDoc(newDoc(), 'Untitled document');
     scheduleSave();
   }
+  showWelcome(docs.length, { run, openProject });
   loadSlicers();
   loadSimCatalog().then(() => { if (activeTab().type === 'simulation') renderPanel(); });
   app.switchTab = switchTab;

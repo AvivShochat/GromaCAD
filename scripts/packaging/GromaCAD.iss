@@ -6,8 +6,9 @@
 ; A small Setup: it carries the program files and downloads the trimmed FreeCAD engine (the runtime zip of the
 ; release) only when the user picks that option and it isn't installed already. Per user, no admin rights:
 ; %LOCALAPPDATA%\GromaCAD, the same folder as the older zip installs, so it installs over them and keeps
-; documents, exports and settings. Options: download FreeCAD or use the FreeCAD 1.1 already on the computer,
-; desktop shortcut, .groma file type, launch at the end.
+; documents, exports and settings. Pages: folder (new installs only), options, install, finish. Options: desktop
+; shortcut, .groma file type, launch at the end, and, only when the computer has a FreeCAD of its own, whether to
+; use that one instead of downloading GromaCAD's. No licence page: the GPL doesn't need accepting to run a program.
 ; Command line: /RUNTIMEZIP=<path> installs the engine from a local runtime zip instead of downloading it (tests,
 ; offline installs); Inno's usual /SILENT, /VERYSILENT, /DIR=, /TASKS= work too.
 ; setup.json in the install folder tells Groma.vbs that Setup made the shortcuts (it then leaves them alone) and the
@@ -33,8 +34,8 @@ AppUpdatesURL=https://github.com/AvivShochat/GromaCAD/releases
 DefaultDirName={localappdata}\GromaCAD
 DefaultGroupName=GromaCAD
 DisableProgramGroupPage=yes
+DisableReadyPage=yes
 PrivilegesRequired=lowest
-LicenseFile={#SourcePath}\..\..\LICENSE
 SetupIconFile={#SourcePath}\..\..\ui\groma.ico
 UninstallDisplayIcon={app}\ui\groma.ico
 UninstallDisplayName=GromaCAD
@@ -51,10 +52,11 @@ RestartApplications=no
 
 [Messages]
 WelcomeLabel2=This will install GromaCAD {#AppVer}, a free parametric CAD app, on your computer.%n%nIt installs for you only and needs no administrator rights. Your designs are kept when you update or uninstall.
+SelectTasksLabel2=Click Install to start. Setup also downloads the FreeCAD geometry engine that GromaCAD builds models with (about 140 MB), unless it is already here.
 
 [Tasks]
-Name: "enginedl"; Description: "Download the FreeCAD geometry engine (about 120 MB, recommended)"; GroupDescription: "FreeCAD engine (GromaCAD needs FreeCAD 1.1 to build models):"; Flags: exclusive
-Name: "enginesys"; Description: "Use the FreeCAD 1.1 already installed on this computer"; GroupDescription: "FreeCAD engine (GromaCAD needs FreeCAD 1.1 to build models):"; Flags: exclusive unchecked; Check: HasSystemFreeCAD
+Name: "enginedl"; Description: "Download GromaCAD's own copy (about 140 MB, recommended)"; GroupDescription: "FreeCAD geometry engine:"; Flags: exclusive; Check: HasSystemFreeCAD
+Name: "enginesys"; Description: "Use the FreeCAD 1.1 already installed on this computer"; GroupDescription: "FreeCAD geometry engine:"; Flags: exclusive unchecked; Check: HasSystemFreeCAD
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 Name: "fileassoc"; Description: "Open .groma project files with GromaCAD"; GroupDescription: "File types:"
 
@@ -162,9 +164,10 @@ begin
     LoadStringFromFile(ExpandConstant('{app}\freecad\runtime-id.txt'), Id) and (Trim(String(Id)) = RuntimeId);
 end;
 
+// the download is the default: without a FreeCAD on the computer there is no choice to show
 function NeedRuntime(): Boolean;
 begin
-  Result := WizardIsTaskSelected('enginedl') and not RuntimeInstalled();
+  Result := not WizardIsTaskSelected('enginesys') and not RuntimeInstalled();
 end;
 
 function OnDownloadProgress(const Url, FileName: String; const Progress, ProgressMax: Int64): Boolean;
@@ -178,27 +181,25 @@ begin
     'GromaCAD builds its models with a trimmed copy of FreeCAD 1.1.', @OnDownloadProgress);
 end;
 
-function NextButtonClick(CurPageID: Integer): Boolean;
+// Returns '' or what went wrong; Setup shows it and Back leads to the options to try again.
+function DownloadRuntime(): String;
 begin
-  Result := True;
-  if (CurPageID = wpReady) and NeedRuntime() and (LocalRuntimeZip() = '') then begin
-    DownloadPage.Clear;
-    DownloadPage.Add(RuntimeUrl, 'GromaCAD-runtime.zip', RuntimeSha256);
-    DownloadPage.Show;
+  Result := '';
+  DownloadPage.Clear;
+  DownloadPage.Add(RuntimeUrl, 'GromaCAD-runtime.zip', RuntimeSha256);
+  DownloadPage.Show;
+  try
     try
-      try
-        DownloadPage.Download;
-      except
-        if DownloadPage.AbortedByUser then
-          Log('Download aborted by the user')
-        else
-          SuppressibleMsgBox('The FreeCAD engine could not be downloaded:' + #13#10 + GetExceptionMessage + #13#10#13#10 +
-            'Check the internet connection and try again.', mbCriticalError, MB_OK, IDOK);
-        Result := False;
-      end;
-    finally
-      DownloadPage.Hide;
+      DownloadPage.Download;
+    except
+      if DownloadPage.AbortedByUser then
+        Result := 'The download was stopped. Go back and click Install to try again.'
+      else
+        Result := 'The FreeCAD engine could not be downloaded:' + #13#10 + GetExceptionMessage + #13#10#13#10 +
+          'Check the internet connection, then go back and click Install to try again.';
     end;
+  finally
+    DownloadPage.Hide;
   end;
 end;
 
@@ -223,6 +224,11 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
+  // the download comes first, so a failed one leaves the running copy alone
+  if NeedRuntime() and (LocalRuntimeZip() = '') then
+    Result := DownloadRuntime();
+  if Result <> '' then
+    Exit;
   if EngineRunning() then begin
     if SuppressibleMsgBox('GromaCAD is running. Setup will close it to continue (your designs are saved automatically).',
         mbConfirmation, MB_OKCANCEL, IDOK) = IDOK then

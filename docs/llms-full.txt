@@ -1366,6 +1366,11 @@ is reported there.
   the slot, rz), planar (tx, ty, rz: faces stay on each other), ball (rz, ry, rx about the connector point),
   parallel (tx, ty, tz, rz: axes stay parallel), screw (rz; moves lead mm along the axis per turn).
   value / min / max set the first motion listed; values {dof: v} and limits {dof: [min, max]} any of them.
+- Mates may form closed loops (four-bar linkage, crank slider, scissor lift). Add the mates in order around the loop;
+  the last one closes it (closes_loop in get_assembly) and the other joints turn to fit. Leave flip out on that one
+  and the way that fits is used. Pins of one loop must be parallel, and the parts must meet along the pin
+  too: if a revolute cannot hold ("off by ... mm" in flags), use cylindrical or ball for one of them. Set one mate's value
+  (edit_assembly) and the whole loop follows; a note says when the loop cannot reach it.
 - add_mate_relation {type "gear"|"rack", driver, driven, ratio, reverse} ties two mates: gear = driven turns
   ratio times per driver turn (reverse for meshing gears); rack = one pinion turn slides the rack ratio mm
   (pi x pitch diameter). Nothing jumps when it is added; get_assembly lists relations and marks driven motions.

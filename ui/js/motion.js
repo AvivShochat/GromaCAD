@@ -5,7 +5,7 @@ import { app, commit, displayResult, partName, tabById } from './state.js';
 import { clone, contextMenu, el, ico, parseAngle, parseLength, prompt, toast, uid } from './util.js';
 import { icons } from './icons.js';
 import { vp } from './viewport.js';
-import { dofGet, dofKey, dofLabel, dofPut, dofUnit, dofValue, drivingRelation, JOINT_TYPES, jointLimits, jointNum, jointValue, liveJoints, mateDofs, solveAssembly, studioPoseMats } from './assembly.js';
+import { dofGet, dofKey, dofLabel, dofUnit, dofValue, drivingRelation, JOINT_TYPES, jointLimits, jointNum, jointValue, liveJoints, mateDofs, poseDrivers, solveAssembly, studioPoseMats } from './assembly.js';
 
 const fmtV = (v, unit) => `${+(+v).toFixed(unit === 'deg' ? 1 : 2)} ${unit === 'deg' ? '°' : 'mm'}`;
 const parseV = (txt, unit) => {
@@ -332,21 +332,26 @@ function drivers(as) {
 export function startAnimate(as, only) {
   if (anim) { anim.close(); if (!only) return; }
   const list = drivers(as);
+  // in a closed loop one motion drives the others: tick only the first
+  const { linked } = solveAssembly(as);
+  let first = false;
+  for (const d of list) if (d.kind === 'mate' && linked.has(d.id) && d.on) { if (first) d.on = false; first = true; }
   if (only) for (const d of list) d.on = d.key === only;     // play just this joint (the others can be ticked back on)
   if (!list.length) { toast('Nothing to animate: add a mate that moves (revolute, slider, cylindrical, planar…), or insert a whole Part Design that has joints', 4500); return; }
   app.miniDialog?.cancel?.();
   import('./checks.js').then((c) => c.closeCheck());     // its red volumes and pose belong to the parts at rest
-  const saved = clone({ mates: as.mates || [], joints: as.instances.map((i) => [i.id, i.joints || null]) });
+  const saved = clone({ mates: as.mates || [], joints: as.instances.map((i) => [i.id, i.joints || null]), at: as.instances.map((i) => i.placement) });
   const st = { t: 0, playing: false, dur: 2, mode: 'bounce', last: 0, phase: 0, raf: 0 };
   const apply = (t) => {
     st.t = t;
+    const vals = [];
     for (const d of list) {
       if (!d.on) continue;
       const v = d.from + (d.to - d.from) * t;
-      if (d.kind === 'mate') { const m = as.mates.find((x) => x.id === d.id); if (m) dofPut(m, d.dof, v); }
-      else { const i = as.instances.find((x) => x.id === d.inst); if (i) i.joints = { ...(i.joints || {}), [d.id]: Math.round(v * 1000) / 1000 }; }
+      vals.push([d.key, v]);
     }
-    const { mats } = solveAssembly(as);
+    const { mats, blocked } = poseDrivers(as, vals);     // closed loops follow; stops where the mechanism cannot go on
+    stuck.hidden = !blocked;
     app.asmMats = mats;
     vp.moveAssembly(mats);
     scrub.value = Math.round(t * 1000);
@@ -354,6 +359,7 @@ export function startAnimate(as, only) {
   };
   const restore = () => {
     as.mates = clone(saved.mates);
+    as.instances.forEach((i, n) => { i.placement = clone(saved.at[n]); });
     for (const [id, j] of saved.joints) { const i = as.instances.find((x) => x.id === id); if (i) { if (j) i.joints = j; else delete i.joints; } }
   };
   const tick = (now) => {
@@ -382,6 +388,7 @@ export function startAnimate(as, only) {
   };
   playBtn.addEventListener('click', () => setPlaying(!st.playing));
   const scrub = el('input', { type: 'range', min: 0, max: 1000, value: 0, class: 'motion-range anim-scrub' });
+  const stuck = el('div', { class: 'fd-note mate-warn', hidden: true }, 'The mechanism cannot go further: these values are outside what its closed loop allows.');
   const pct = el('span', { class: 'motion-val' }, '0%');
   scrub.addEventListener('input', () => { setPlaying(false); st.phase = +scrub.value / 1000; apply(st.phase); });
 
@@ -411,7 +418,7 @@ export function startAnimate(as, only) {
   host.innerHTML = '';
   const close = (keep) => {
     setPlaying(false);
-    const pose = keep && { mates: clone(as.mates || []), joints: as.instances.map((i) => [i.id, i.joints ? clone(i.joints) : null]) };
+    const pose = keep && { mates: clone(as.mates || []), joints: as.instances.map((i) => [i.id, i.joints ? clone(i.joints) : null]), at: as.instances.map((i) => clone(i.placement)) };
     restore();
     anim = null;
     app.miniDialog = null;
@@ -420,6 +427,7 @@ export function startAnimate(as, only) {
     if (pose) commit(() => {
       const a = tabById(as.id);
       a.mates = pose.mates;
+      a.instances.forEach((i, n) => { i.placement = pose.at[n]; });
       for (const [id, j] of pose.joints) { const i = a.instances.find((x) => x.id === id); if (i) { if (j) i.joints = j; else delete i.joints; } }
     }, { regen: false });
     app.emit('dialog', null);
@@ -439,6 +447,7 @@ export function startAnimate(as, only) {
       el('div', { class: 'field' }, el('label', {}, 'Time'), el('div', { class: 'grow' }, durInp)),
       el('div', { class: 'field' }, el('label', {}, 'Repeat'), el('div', { class: 'grow' }, modeSel)),
       el('div', { class: 'anim-bar' }, playBtn, scrub, pct),
+      stuck,
       el('button', { class: 'btn anim-check', title: 'Run this motion from start to end and list every pair of parts that collide on the way',
         onclick: () => checkCollisions() }, 'Check collisions'),
       el('div', { class: 'fd-note' }, 'Space plays and pauses. Closing puts every part back; ✓ keeps the pose shown.'))));

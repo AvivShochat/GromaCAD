@@ -51,7 +51,7 @@ Part Design gaps, roughly cheapest first:
 3. Hole feature (simple, counterbore, countersink, tapped, standard sizes); draft; rib.
 4. Variable-radius fillet; 3D curves; loft guide curves, sweep twist and scale; more pattern types.
 5. Fillet radius drag handle.
-6. Mates: tangent (needs contact solving), closed loops (the mate solver is a tree).
+6. Mates: tangent (the solver supports contacts; the mate itself is being added).
 
 ## FreeCAD fork
 Not needed yet: everything so far is plain FreeCAD Python API. The fork starts when the
