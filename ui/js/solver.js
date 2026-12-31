@@ -372,6 +372,9 @@ export function toEngineEntities(sk) {
       out.push({ ...base, type: 'arc', c: C, r, a0, a1 });
     }
   }
+  for (const [id, p] of Object.entries(sk.points)) {      // points drawn on their own (hole positions, pattern points)
+    if (p.standalone) out.push({ id, type: 'point', p: [p.x, p.y] });
+  }
   return out;
 }
 
