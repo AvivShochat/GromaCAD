@@ -94,7 +94,7 @@ the cylinders, cones, spheres and tori that facets lie on: a seed of two or thre
 neighbours whose corners fit, and is refitted. The first pass asks for the precision of the file, two later ones are looser.
 `Body` moves the corners onto the surfaces that meet there and works out each border as a line, circle or spline. The found
 faces go to the kernel as STEP text, so they share their edges; when it calls some invalid, the round faces at fault go back
-to triangles and it tries again. Triangles that belong to no surface are added to the result as BREP text on the same edges
+to triangles and it tries again, building only the faces around the change (`try_out`) until those are right. Triangles that belong to no surface are added to the result as BREP text on the same edges
 (`with_triangles`), which takes seconds where sewing took minutes. `convert(P, T, tol, most)` is the entry point: points and
 triangles in, `(shape, kind of each face, report)` per piece out. Results are kept in `documents/_built/faces`.
 

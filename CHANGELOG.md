@@ -27,6 +27,7 @@
   triangles. "Tolerance" helps with scans and rough meshes. Imports made before keep their triangles: edit one and choose
   "Find faces" to switch it over.
   - Dense meshes come in much faster, and a mesh whose parts touch along an edge or that is hollow inside becomes proper solids.
+  - Finding the faces of a very dense mesh (60,000 triangles, 800 round faces) takes about half the time it did at first.
   - AI agents: import_model has `faces` and `tolerance`. Engine: engine/meshfaces.py. Tests: tests/mesh_faces_engine.py.
 
 ## v0.32-dev, "0.32 Preview" — 2026-12-31

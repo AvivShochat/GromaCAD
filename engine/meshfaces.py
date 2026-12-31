@@ -948,7 +948,7 @@ class Finder:
 
     def patch(self, seed):
         """rounded(), letting go of the facets that fit worst (a patch can reach over the border of its surface)."""
-        for _ in range(3):
+        for _ in range(2):
             r = self.rounded(seed, True, True)
             if r:
                 return self.better(*r)
@@ -1620,7 +1620,9 @@ def with_triangles(old, P, polys, shell_of_old, closed):
         shells.setdefault(sh, []).append(["+", base + len(shapes)])
         shapes.append(("Fa\n0  1e-07 %d 0\n\n0101000\n" % ((old.nsurf if old else 0) + len(surfs)), wires))
     if old:
-        face_outward(old, shells, shapes, base)
+        clash = face_outward(old, shells, shapes, base)
+        if clash and closed:
+            raise Clash(clash)
     top = []
     for sh in sorted(shells):
         top.append(("+", base + len(shapes)))
@@ -1714,7 +1716,8 @@ def loosen(shape, whole=True):
 
 def face_outward(old, shells, shapes, base):
     """The kernel turns the found faces to agree with each other, but not across gaps. Two faces must run along a shared
-    edge in opposite directions: starting from the triangles, turn the others to match."""
+    edge in opposite directions: starting from the triangles, turn the others to match. Returns the pairs of face numbers
+    that can't both be right, None for a triangle."""
     sign = {"+": 1, "-": -1}
     refs = lambda j: old.refs[j] if j < base else shapes[j - base][1]
     uses, turn = {}, {}
@@ -1750,6 +1753,8 @@ def face_outward(old, shells, shapes, base):
         todo.append(nxt[0])
     for f in faces:
         f[0] = "+" if turn[f[1]] > 0 else "-"
+    return {tuple(x if x < base else None for x in (i, j)) for i, to in side.items() for j, same in to
+            if turn[i] * same != turn[j]}
 
 
 def lost_sides(old, body, only=None, invalid=()):
@@ -1849,7 +1854,7 @@ def assemble(body, tol, shell_of, closed, fine=()):
             if np.linalg.norm(n) < 1e-14:
                 raise MeshProblem("a triangle has no area")
             polys.append((sh, [c.tolist()], P[c[0]], unit(n)))
-    own = []
+    own, region = [], {}
     if old:
         # which region each face is: by its corners and kind of surface. That gives its shell and which
         code = {"plane": "1", "cyl": "2", "cone": "3", "sphere": "4", "torus": "5"}
@@ -1865,13 +1870,18 @@ def assemble(body, tol, shell_of, closed, fine=()):
                     if code[body.surfs[r].kind] == old.code.get(j):
                         hits[r] = hits.get(r, 0) + 1
             r = max(hits, key=lambda r: (hits[r], -len(body.rows[r]), -r)) if hits else None
+            region[j] = r
             if r is None:
                 if len(order) > 1:
                     raise MeshProblem("a face could not be placed")
                 own.append(order[0])
             else:
                 own.append(int(shell_of[body.first[r][0]]))
-    out = with_triangles(old, P, polys, own, closed)
+    try:
+        out = with_triangles(old, P, polys, own, closed)
+    except Clash as e:
+        pairs = [[r for r in map(region.get, x) if r is not None] for x in e.pairs]
+        raise Bad([], body, {min(rs, key=lambda r: (body.surfs[r].kind == "plane", body.area[r], r)) for rs in pairs if rs})
     kinds = []
     for sh, shell in zip(sorted(set(own) | {p[0] for p in polys}), out.Shells):
         fs, n = shell.Faces, own.count(sh)
@@ -1911,6 +1921,14 @@ def outline(T):
             b = nxt.pop(b)
         loops.append(lp)
     return loops
+
+
+class Clash(MeshProblem):
+    """Pairs of faces that run along their shared edge the same way, so one of them is inside out."""
+
+    def __init__(self, pairs):
+        super().__init__("some faces are inside out")
+        self.pairs = pairs
 
 
 class Bad(MeshProblem):
