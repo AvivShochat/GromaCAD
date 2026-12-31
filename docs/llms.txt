@@ -20,7 +20,7 @@ The engine runs at http://127.0.0.1:8765 (only on the user's machine). Units are
 ## Docs
 
 - [Full guide for LLMs](http://127.0.0.1:8765/llms-full.txt): conventions, every tool with arguments, worked examples, pitfalls
-- [Agent API for people](docs/AGENT_API.md): setup for Claude, Cursor, Gemini, Grok and others
+- [Agent API for people](docs/AGENT_API.md): setup for Claude, ChatGPT, Codex, Cursor, Gemini, Grok and others
 
 ## The 30-second version
 

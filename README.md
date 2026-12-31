@@ -121,6 +121,7 @@ python tests/openfoam_linux_test.py
 python tests/custom_features_smoke.py   # Groma Script language (its geometry part needs FreeCAD's Python)
 python tests/plugins_test.py        # plugin host: manifests, versions, loading, missing plugins
 python tests/plugin_updates_test.py # official plugin updates: signatures, install, rollback, a core update that breaks a plugin
+python tests/codex_setup_test.py    # adding Groma to Codex's config.toml
 ```
 
 With `python engine/server.py --mock` running: `tests/math_smoke.py`, `tests/agent_smoke.py`, `tests/sim_smoke.py`,
@@ -159,11 +160,11 @@ Found a bug? In the app, the engine menu > **Report a problem** fills in a GitHu
 
 ## AI agents
 
-Claude, Cursor, Gemini, Grok and other AI tools can build and edit models in Groma through MCP or
+Claude, ChatGPT and Codex, Cursor, Gemini, Grok and other AI tools can build and edit models in Groma through MCP or
 plain HTTP; what they make is ordinary, editable, fully dimensioned features. They can do what you
 can (assemblies, versions, simulations and their results) and have math tools on top: a calculator,
 equation curves, airfoils and a maximum-efficiency propeller designer. In Groma open the
-document menu > "Connect an AI agent", or see [docs/AGENT_API.md](docs/AGENT_API.md).
+document menu > "Connect an AI agent" and click **Add** next to your AI app, or see [docs/AGENT_API.md](docs/AGENT_API.md).
 
 ## License
 
