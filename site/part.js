@@ -11,11 +11,15 @@
 
   const VS = `#version 300 es
   layout(location=0) in vec3 p; layout(location=1) in vec3 n; layout(location=2) in vec3 f; layout(location=3) in vec3 ux; layout(location=4) in vec3 s; layout(location=5) in vec3 uy; layout(location=6) in vec3 uz; layout(location=7) in vec3 r;
-  uniform mat4 vp; uniform float grow; uniform vec3 force, off, hang[5]; uniform float hung; out vec3 N, W; out float S;
+  uniform mat4 vp; uniform float grow, solo, reach; uniform vec3 force, off, hang[5]; uniform float hung; out vec3 N, W; out float S;
   void main(){ vec3 q = mix(f, p, grow) / 100., m = n;
     if (hung > .5) {        // turn each plumb line and its bob about the point it hangs from
       vec2 r = p.xy / 100. - vec2(22., 0.); int i = length(r) < 20. ? 4 : (r.x > 0. ? 0 : 1) + (r.y > 0. ? 0 : 2);
       vec3 at = i == 4 ? vec3(22., 0., 152.) : vec3(vec2(22., 0.) + sign(r) * 45.25, 168.), d = hang[i], w = vec3(d.y, -d.x, 0.), v = q - at;
+      if (solo > .5) {      // the stress test keeps only the middle line (solo 1) and its bob (2), and the line stretches to any length
+        if (i != 4) { gl_Position = vec4(0., 0., 9., 1.); return; }
+        if (solo > 1.5) v.z += 121. - reach; else if (v.z < 0.) v.z *= (reach - 7.) / 114.;
+      }
       if (v.z < 0.) { q = at + v + cross(w, v) + cross(w, cross(w, v)) / (1. - d.z); m = n + cross(w, n) + cross(w, cross(w, n)) / (1. - d.z); }
     }
     // Any pull is a mix of the three solved ones: movements add up, and von Mises stress combines through r, how alike two of them are.
@@ -39,11 +43,11 @@
     o = vec4(c * alpha, alpha); }`;
   // the ground: a soft shadow under the part and a fine grid that fades out
   const GS = `#version 300 es
-  precision highp float; in vec3 N, W; in float S; out vec4 o; uniform float alpha, dots; uniform vec3 hang[5];
+  precision highp float; in vec3 N, W; in float S; out vec4 o; uniform float alpha, dots, only; uniform vec3 hang[5];
   void main(){ vec2 g = abs(fract(W.xy / 20. - .5) - .5) / fwidth(W.xy / 20.); float r = length(W.xy);
     float a = (1. - min(min(g.x, g.y), 1.)) * .30 * smoothstep(230., 60., r);
     float sh = .42 * smoothstep(62., 24., length(W.xy - vec2(-20., 3.))) * alpha;
-    for (int i = 0; i < 5; i++) {                                                    // and one under each bob
+    for (int i = only > .5 ? 4 : 0; i < 5; i++) {                                    // and one under each bob
       vec2 at = i == 4 ? vec2(22., 0.) : vec2(22., 0.) + 45.25 * vec2(i % 2 == 0 ? 1. : -1., i < 2 ? 1. : -1.);
       sh = max(sh, .42 * smoothstep(12., 1., length(W.xy - at - hang[i].xy * (i == 4 ? 121. : 137.))) * dots);
     }
@@ -214,13 +218,13 @@
 
     const modes = ['model', 'assemble', 'test', 'air'];
     const setMode = (m, focus) => {
-      $('pull').classList.remove('held', 'hot'); setDown(); mode = m; playing = false; glide = null; over = -1; pull = null; back = false; canvas.style.cursor = '';
-      $('hint').textContent = { model: 'Pick up a weight, or drag beside it to turn.', test: 'Grab the groma and pull, or drag beside it to turn.' }[m] || 'A groma, the Roman surveying tool. Drag to turn it.';
+      $('hint').classList.remove('off'); setDown(); mode = m; playing = false; glide = null; over = -1; pull = null; back = false; canvas.style.cursor = '';
+      $('hint').textContent = { model: 'Pick up a weight, or drag beside it to turn.', test: 'Pull the weight, or drag beside it to turn.' }[m] || 'A groma, the Roman surveying tool. Drag to turn it.';
       for (const x of modes) { const on = x === m; $('m-' + x).setAttribute('aria-selected', on); $('m-' + x).tabIndex = on ? 0 : -1; $('v-' + x).hidden = !on; }
       if (focus) $('m-' + m).focus();
       if (m === 'model') pick(5), grow = 1;
       if (m === 'assemble') { apart = still ? goal.apart : 0; }
-      if (m === 'test') { apart = 0; rush = [0, 0, 0]; $('load').value = held; weigh(); force = still ? [...want] : [0, 0, 0]; loadStress(); }
+      if (m === 'test') { apart = 0; rush = [0, 0, 0]; $('load').value = held; weigh(); force = still ? [...want] : [0, 0, 0]; bob.p = null; loadStress(); }
       if (m === 'air') {         // turn so that the wind blows across the view
         height = still ? goal.height : 8; loadWind();
         const to = -.42 + Math.round((yaw + .42) / (2 * Math.PI)) * 2 * Math.PI; if (still) aim = to; else glide = to;
@@ -264,6 +268,45 @@
     const bent = (p, i, f) => p.map((c, k) => c + 5 * stress.u.reduce((t, u, a) => t + u[i + k] * f[a], 0) / 2500 / 400);      // drawn 5 times larger
     const spot = (p) => { const [x, y] = where(p); return [x * canvas.clientWidth, y * canvas.clientHeight]; };
     const pos = (e) => { const b = canvas.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; };
+    // One weight stays on the groma in the stress test, on a line from the middle of the cross: it is what you pull.
+    // It has the same gravity as the five in Model. In the hand its line stretches to the pointer.
+    const FROM = [22, 0, 152], LINE = 95, bob = { p: null, v: [0, 0, 0], L: LINE, tip: null };      // p, v and tip are in the room, like the plumb lines
+    const spin3 = ([x, y, z], a) => [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a), z];
+    const eyelet = () => { const b = bent(HUB, nearest(HUB), force); return FROM.map((c, k) => c + b[k] - HUB[k]); };        // where the line is tied, on the bent groma
+    const bobSpot = () => spot(spin3(bob.p, -yaw));
+    // the point facing the viewer, straight across from c, that is seen at a place on the canvas
+    const across = (c, [x, y]) => {
+      const right = [Math.cos(yaw), -Math.sin(yaw), 0]; let q = [...c];
+      for (let n = 0; n < 4; n++) {
+        const o = spot(q), u = spot(q.map((v, k) => v + right[k])), w = spot([q[0], q[1], q[2] + 1]), a = [u[0] - o[0], u[1] - o[1]], b = [w[0] - o[0], w[1] - o[1]], dx = x - o[0], dy = y - o[1], det = a[0] * b[1] - a[1] * b[0];
+        const s = (dx * b[1] - dy * b[0]) / det, t = (a[0] * dy - a[1] * dx) / det; q = q.map((v, k) => v + s * right[k] + (k === 2 ? t : 0));
+      }
+      return q;
+    };
+    const sway = (dt) => {                 // true while it moves
+      const tip = spin3(eyelet(), yaw), was = bob.tip || tip; bob.tip = tip;
+      if (!bob.p) { bob.L = LINE; bob.p = [tip[0], tip[1], tip[2] - LINE]; bob.v = still ? [0, 0, 0] : [190, 40, 0]; }      // it swings once when the tab opens
+      if (pull?.bob) {
+        const c = eyelet(), q = spin3(across(c, pull.at), yaw), d = q.map((v, k) => v - tip[k]), side = Math.hypot(d[0], d[1]) || 1e-6;
+        // the line is always tight: lifted, the weight swings up round the cross, and pulled away it stretches the line
+        const t = Math.min(1.35, Math.atan2(side, Math.max(-d[2], 1))), L = Math.max(LINE, Math.hypot(side, Math.max(-d[2], 0)));
+        const to = [tip[0] + d[0] / side * Math.sin(t) * L, tip[1] + d[1] / side * Math.sin(t) * L, Math.max(17, tip[2] - Math.cos(t) * L)], k = still ? 1 : 1 - Math.exp(-28 * dt), old = bob.p;
+        bob.p = old.map((v, i) => v + (to[i] - v) * k); bob.v = bob.p.map((v, i) => still ? 0 : Math.max(-900, Math.min(900, (v - old[i]) / dt)));
+        bob.L = Math.hypot(...bob.p.map((v, i) => v - tip[i])); return size3(to.map((v, i) => v - bob.p[i])) > .1;
+      }
+      if (still) { bob.p = [tip[0], tip[1], tip[2] - LINE]; bob.L = LINE; return false; }
+      const n = Math.max(1, Math.round(dt * 480)), h = dt / n, [sx, sy] = spin3([-22, 0, 0], yaw);
+      for (let i = 1; i <= n; i++) {
+        const c = tip.map((v, k) => was[k] + (v - was[k]) * i / n), old = bob.p, air = Math.exp(-.9 * h);
+        bob.L = LINE + (bob.L - LINE) * Math.exp(-14 * h); bob.v[2] -= 3200 * h;
+        const d = bob.p.map((v, k) => v + bob.v[k] * air * h - c[k]), l = bob.L / Math.hypot(...d); let q = d.map((v, k) => c[k] + v * l);
+        const x = q[0] - sx, y = q[1] - sy, r = Math.hypot(x, y) || 1, hit = r < 15; if (hit) q = [sx + x / r * 15, sy + y / r * 15, q[2]];
+        bob.v = q.map((v, k) => Math.max(-900, Math.min(900, (v - old[k]) / h))); bob.p = q;
+        if (hit) { const w = (bob.v[0] * x + bob.v[1] * y) / r; if (w < 0) { bob.v[0] -= 1.4 * w * x / r; bob.v[1] -= 1.4 * w * y / r; } }
+      }
+      return Math.hypot(bob.p[0] - tip[0], bob.p[1] - tip[1]) > .12 || size3(bob.v) > .6 || Math.abs(bob.L - LINE) > .1;
+    };
+    const onBob = (e) => { if (mode !== 'test' || !stress?.count || !bob.p) return false; const [x, y] = pos(e), [a, b] = bobSpot(); return Math.hypot(x - a, y - b) < (e.pointerType === 'mouse' ? 22 : 36); };
     const near = (e) => {                  // the point of the cross under the pointer, if there is one
       if (mode !== 'test' || !stress?.count) return null;
       const [x, y] = pos(e), hub = nearest(HUB), a = spot(bent(HUB, hub, force)); let hit = null, d = e.pointerType === 'mouse' ? 18 : 36;
@@ -285,7 +328,7 @@
     const tug = () => {
       const { p, i, to } = pull, rest = [0, 0, -held], o = spot(bent(p, i, rest)), dx = to[0] - o[0], dy = to[1] - o[1], d = Math.hypot(dx, dy) || 1e-6;
       const way = [Math.cos(yaw) * dx / d, -Math.sin(yaw) * dx / d, -dy / d], q = spot(bent(p, i, rest.map((v, k) => v + 50 * way[k])));
-      const give = ((q[0] - o[0]) * dx + (q[1] - o[1]) * dy) / d / 50, N = d / Math.max(give, .01);              // pixels per newton, then newtons
+      const give = ((q[0] - o[0]) * dx + (q[1] - o[1]) * dy) / d / 50, N = d / Math.max(give, .01) * (pull.bob ? .5 : 1);      // a line gives, so the cross follows the weight only half way; pixels per newton, then newtons
       const mix = (t) => rest.map((v, k) => v + t * N * way[k]), s = peak(mix(1));
       let t = 1;
       if (s > 150) {
@@ -313,7 +356,7 @@
     const setDown = () => { if (!lift) return; hang.hold(lift.i, null); if (still) hang.rest(yaw); lift = null; canvas.style.cursor = ''; wake(); };
     let held = +$('load').value;           // the weight on the slider, which it goes back to after a pull
     $('load').addEventListener('input', () => { held = +$('load').value; });
-    const letGo = () => { if (!pull) return; pull = null; back = true; $('pull').classList.remove('held'); want = [0, 0, -held]; canvas.style.cursor = ''; wake(); };
+    const letGo = () => { if (!pull) return; pull = null; back = true; $('hint').classList.remove('off'); want = [0, 0, -held]; canvas.style.cursor = ''; wake(); };
 
     // ---- turning the part
     let drag = null, over = -1;             // over: the weight under the mouse
@@ -324,22 +367,24 @@
         const a = bobAt(w), b = pos(e); lift = { i: w, by: [b[0] - a[0], b[1] - a[1]] }; spin = 0; touched = true; aim = yaw; aimPitch = pitch;
         canvas.setPointerCapture(e.pointerId); canvas.style.cursor = 'grabbing'; carryTo(e); return;
       }
-      const p = near(e);
+      const w2 = onBob(e), p = w2 ? HUB : near(e);
       if (p) {
-        const i = nearest(p), a = spot(bent(p, i, force)), b = pos(e);
-        pull = { p, i, by: [b[0] - a[0], b[1] - a[1]], to: a }; back = false; spin = 0; glide = null; touched = true; aim = yaw; aimPitch = pitch;
-        $('pull').classList.add('used', 'held'); canvas.setPointerCapture(e.pointerId); canvas.style.cursor = 'grabbing'; tug(); return;
+        const i = nearest(p), a = spot(bent(p, i, force)), b = pos(e), c = w2 && bobSpot();
+        pull = { p, i, by: [b[0] - a[0], b[1] - a[1]], to: a, bob: w2, off: w2 && [b[0] - c[0], b[1] - c[1]], at: c, y: a[1] }; back = false; spin = 0; glide = null; touched = true; aim = yaw; aimPitch = pitch;
+        $('hint').classList.add('off'); canvas.setPointerCapture(e.pointerId); canvas.style.cursor = 'grabbing'; tug(); return;
       }
       drag = [e.clientX, e.clientY]; touched = true; glide = null; aim = yaw; aimPitch = pitch; canvas.setPointerCapture(e.pointerId);
     });
     // a finger on the groma or on a weight moves that; anywhere else, up and down still scrolls the page
     for (const t of ['touchstart', 'touchmove']) canvas.addEventListener(t, (e) => { if ((pull || lift) && e.cancelable) e.preventDefault(); }, { passive: false });
     canvas.addEventListener('pointermove', (e) => {
-      if (pull) { const b = pos(e); pull.to = [b[0] - pull.by[0], b[1] - pull.by[1]]; tug(); return; }
+      if (pull) { const b = pos(e); pull.to = [b[0] - pull.by[0], b[1] - pull.by[1]];
+        if (pull.bob) pull.at = [b[0] - pull.off[0], b[1] - pull.off[1]], pull.to[1] = Math.max(pull.y, pull.to[1]);      // a line can pull but not push
+        tug(); return; }
       if (lift) { carryTo(e); return; }
       if (!drag) {
-        if (mode === 'model') { const w = bobNear(e); canvas.style.cursor = w >= 0 ? 'move' : ''; if (w !== over) over = w, wake(); }
-        if (mode === 'test') { const on = !!near(e); canvas.style.cursor = on ? 'move' : ''; $('pull').classList.toggle('hot', on); } return; }
+        if (mode === 'model') { const w = bobNear(e); canvas.style.cursor = w >= 0 ? 'grab' : ''; if (w !== over) over = w, wake(); }
+        if (mode === 'test') { canvas.style.cursor = onBob(e) || near(e) ? 'grab' : ''; } return; }
       const dx = e.clientX - drag[0], dy = e.clientY - drag[1]; drag = [e.clientX, e.clientY];
       aim += dx * .008; aimPitch = Math.min(1.35, Math.max(.05, aimPitch + dy * .006)); wake();
     });
@@ -371,6 +416,7 @@
       return [mul(P, V), e];
     };
     const draw = () => {
+      const solo = mode === 'test' && stress?.count && bob.p, tie = solo && eyelet(), line = solo && spin3(bob.p, -yaw).map((v, k) => v - tie[k]);
       const dpr = Math.min(devicePixelRatio || 1, 2), w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr);
       if (!w || !h) return;
       if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
@@ -380,14 +426,15 @@
       gl.disable(gl.DEPTH_TEST);
       gl.useProgram(ground.p); gl.uniformMatrix4fv(ground.u.vp, false, vp); gl.uniform1f(ground.u.grow, 1);
       gl.uniform3f(ground.u.off, 0, 0, -.2); gl.uniform1f(ground.u.alpha, step === 0 && mode === 'model' ? Math.min(1, grow * 1.4) : 1);
-      const dirs = still && mode === 'air' ? hang.lean() : hang.lines(yaw, mode === 'assemble' ? apart : 0); gl.uniform3fv(ground.u.hang, dirs); gl.uniform1f(ground.u.hung, 0); gl.uniform1f(ground.u.dots, mode === 'test' ? 0 : mode === 'air' ? 1 : mode === 'assemble' ? 1 - .6 * apart : step === 5 ? grow : 0);
+      const dirs = still && mode === 'air' ? hang.lean() : hang.lines(yaw, mode === 'assemble' ? apart : 0); if (solo) dirs.splice(12, 3, (tie[0] + line[0] - 22) / 121, (tie[1] + line[1]) / 121, -1);
+      gl.uniform1f(ground.u.only, solo ? 1 : 0); gl.uniform3fv(ground.u.hang, dirs); gl.uniform1f(ground.u.hung, 0); gl.uniform1f(ground.u.dots, mode === 'test' ? (solo ? 1 : 0) : mode === 'air' ? 1 : mode === 'assemble' ? 1 - .6 * apart : step === 5 ? grow : 0);
       gl.bindVertexArray(quad); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       gl.enable(gl.DEPTH_TEST); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1, 1);
       const u = main.u;
       gl.useProgram(main.p); gl.uniformMatrix4fv(u.vp, false, vp); gl.uniform3fv(u.eye, eye); gl.uniform3fv(u.hang, dirs); gl.uniform1f(u.alpha, 1);
-      const put = (m, k, lift = 0, pale) => {
+      const put = (m, k, lift = 0, pale, off) => {
         const [col, up] = PARTS[m.name], hangs = m.name === 'Lines' || m.name === 'Bobs';
-        gl.uniform3f(u.off, 0, 0, up * lift); gl.uniform1f(u.hung, hangs ? 1 : 0); gl.uniform1f(u.grow, k); gl.uniform1f(u.heat, -1); gl.uniform1f(u.line, 0); gl.uniform3fv(u.col, pale && m.name !== 'Lines' ? [.84, .87, .91] : col);
+        gl.uniform3f(u.off, ...(off || [0, 0, up * lift])); gl.uniform1f(u.hung, hangs ? 1 : 0); gl.uniform1f(u.grow, k); gl.uniform1f(u.heat, -1); gl.uniform1f(u.line, 0); gl.uniform3fv(u.col, pale && m.name !== 'Lines' ? [.84, .87, .91] : col);
         gl.bindVertexArray(m.face); gl.drawElements(gl.TRIANGLES, m.count, gl.UNSIGNED_SHORT, 0);
         gl.uniform1f(u.line, 1); gl.uniform3f(u.col, .03, .08, .2); gl.uniform1f(u.alpha, .75);
         gl.bindVertexArray(m.edge); gl.drawArrays(gl.LINES, 0, m.lines); gl.uniform1f(u.alpha, 1);
@@ -396,8 +443,11 @@
         gl.uniform3f(u.off, 0, 0, 0); gl.uniform1f(u.hung, 0); gl.uniform1f(u.grow, 1); gl.uniform1f(u.line, 0);
         gl.uniform3fv(u.force, force.map((c) => c / 400)); gl.uniform1f(u.heat, 1 / HOT);
         gl.bindVertexArray(stress.face); gl.drawElements(gl.TRIANGLES, stress.count, gl.UNSIGNED_SHORT, 0);
-        const p = pull?.p || HUB, [x, y] = spot(bent(p, pull ? pull.i : nearest(HUB), force)), [a, b] = pull ? pull.to : [x, y];
-        $('ring').setAttribute('transform', `translate(${x.toFixed(1)} ${y.toFixed(1)})`); $('cord').setAttribute('d', pull ? `M${x.toFixed(1)} ${y.toFixed(1)}L${a.toFixed(1)} ${b.toFixed(1)}` : '');
+        if (solo) {
+          const L = size3(line); gl.uniform3f(u.force, 0, 0, 0); gl.uniform1f(u.reach, L); dirs.splice(12, 3, ...line.map((v) => v / L)); gl.uniform3fv(u.hang, dirs);
+          for (const m of steps) if (m.name === 'Lines' || m.name === 'Bobs') { gl.uniform1f(u.solo, m.name === 'Lines' ? 1 : 2); put(m, 1, 0, false, tie.map((v, k) => v - FROM[k])); }
+          gl.uniform1f(u.solo, 0);
+        }
       } else if (mode === 'air') {
         steps.forEach((m) => put(m, 1, 0, true));       // pale, so that the air has the colour
         if (wind?.count) {
@@ -450,7 +500,8 @@
         if (glide !== null) { busy = true; if (Math.abs(glide - yaw) < .002 && Math.abs(spin) < .01) glide = null; }
         if (Math.abs(spin) > .003 || drag && Math.abs(aim - yaw) > .0005 || !frozen && !hang.quiet(yaw)) busy = true; else spin = 0;
       }
-      $('pull').toggleAttribute('hidden', mode !== 'test' || !stress?.count); draw();
+      if (mode === 'test' && stress?.count && sway(dt)) busy = true;
+      draw();
       const ring = lift ? lift.i : mode === 'model' && step === 5 ? over : -1; $('halo').toggleAttribute('hidden', ring < 0);
       if (ring >= 0) { const [x, y] = bobAt(ring); $('haloRing').setAttribute('cx', x.toFixed(1)); $('haloRing').setAttribute('cy', y.toFixed(1)); }
       if (busy) wake();
@@ -463,7 +514,7 @@
     const where = (p) => { const m = camera(canvas.width, canvas.height)[0], c = [0, 1, 3].map((r) => m[r] * p[0] + m[4 + r] * p[1] + m[8 + r] * p[2] + m[12 + r]); return [.5 + c[0] / c[2] / 2, .5 - c[1] / c[2] / 2]; };
     say();
     (window.requestIdleCallback || ((f) => setTimeout(f, 1500)))(() => loadStress());       // ready before anyone tries to pull
-    window.partView = { bobs: () => [0, 1, 2, 3, 4].map(bobAt), where, force: () => [force, want, told, peak(told)], cross: () => spot(bent(HUB, nearest(HUB), force)), heading: () => [yaw, pitch], lines: () => hang.lines(yaw, 0), setMode, pick: (i) => { playing = false; pick(i); grow = 1; } };
+    window.partView = { weight: () => bob.p && [...bobSpot(), bob.L, (bob.p[0] - bob.tip[0]) / bob.L], bobs: () => [0, 1, 2, 3, 4].map(bobAt), where, force: () => [force, want, told, peak(told)], cross: () => spot(bent(HUB, nearest(HUB), force)), heading: () => [yaw, pitch], lines: () => hang.lines(yaw, 0), setMode, pick: (i) => { playing = false; pick(i); grow = 1; } };
   };
 
   const plain = () => {      // no WebGL: a picture instead
