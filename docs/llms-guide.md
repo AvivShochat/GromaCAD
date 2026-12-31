@@ -440,6 +440,11 @@ is reported there.
   the slot, rz), planar (tx, ty, rz: faces stay on each other), ball (rz, ry, rx about the connector point),
   parallel (tx, ty, tz, rz: axes stay parallel), screw (rz; moves lead mm along the axis per turn).
   value / min / max set the first motion listed; values {dof: v} and limits {dof: [min, max]} any of them.
+- add_mate type "tangent" keeps two faces in touch: {instance, face} on both sides (flat, round, ball, cone) or a straight
+  edge. A curved or round side face counts with its whole smooth outline, so picking any face of a cam or slot is
+  enough ("outline": false in the connector: only that face). flip = the other side. A tangent mate places nothing by
+  itself: first give each part its guide (cam: revolute, follower: slider), then add it, then set the cam's angle.
+- Mates stay on their face or edge when a part changes size; connectors given as {origin, z} do not.
 - Mates may form closed loops (four-bar linkage, crank slider, scissor lift). Add the mates in order around the loop;
   the last one closes it (closes_loop in get_assembly) and the other joints turn to fit. Leave flip out on that one
   and the way that fits is used. Pins of one loop must be parallel, and the parts must meet along the pin
