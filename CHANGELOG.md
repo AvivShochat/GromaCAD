@@ -11,6 +11,48 @@
 - **Variable-radius fillet**: a start and an end radius along each edge, with a drag arrow at both ends.
 - Agent tools for all of it: `hole`, `draft`, `rib`, `extrude` (up_to_next, up_to_face, second, start_offset,
   draft_angle) and `fillet` (end_radius). Tests: tests/part_tools_engine.py and tests/part_tools_smoke.py, both in CI.
+- **Simpler setup.** Getting from the download to a first part takes fewer steps.
+  - Windows Setup has two pages before it installs (folder, options) instead of four; updating shows only the options.
+    The licence and summary pages are gone, and it asks about FreeCAD only when the computer already has one to use.
+    A failed engine download can be tried again without losing the copy that is installed.
+  - A new install opens with a start card: watch a first part being made, start a sketch, or open a .groma file.
+    It goes away once you start something. (ui/js/welcome.js, tests/welcome_smoke.py)
+  - The first start may take up to 90 seconds before GromaCAD says the engine didn't start (it was 20, which a slow
+    disk or a virus scan could exceed right after installing).
+  - CI: windows-setup.yml installs, opens and uninstalls a freshly built Setup on Windows whenever it changes.
+  - README: installing is one step per system; the details moved below it.
+  - A website with one download button that fits your computer: https://avivshochat.github.io/GromaCAD/ (site/).
+- **Tangent mate.** Two faces stay in touch and roll or slide on each other: a roller or ball on a flat face, a pin in
+  a slot, a follower on a cam. It is with the other mates in the assembly toolbar; pick a face of each part.
+  - Touching pairs: flat, round (outside or inside of a hole), ball, cone on flat, a sharp straight edge, and any
+    extruded side face. **Follow the smooth outline** carries on from the picked face onto the ones it runs into
+    smoothly, all the way round a cam or a slot. **Other side** switches between outside and inside.
+  - Tangent mates work with dragging, typed values, Animate, Check design and AI agents (add_mate type "tangent").
+  - Engine: engine/outline.py cuts and samples the outline (POST /api/outline). Tests: tests/outline_engine.py and
+    tests/tangent_engine.py, both in CI.
+- **Mates follow their part.** When a part changes size, its mates stay on the same face or edge: a part fastened on top
+  of a plate goes up when the plate gets thicker, and mates on a hole follow the hole. They used to stay at the old
+  spot. A mate picks up on this the first time the assembly is shown with the part unchanged.
+- A mate on a round face now sits on the axis of the cylinder or hole. It used to point out of the side of it.
+- **Closed-loop mechanisms.** Mates may now form loops: four-bar linkages, crank sliders, scissor lifts, clamps. The
+  last mate closes the loop and every joint in it moves together, in the window and in the engine alike.
+  - Drag any part and the point you grabbed follows the mouse; all joints on the way give. This is also how parts on
+    single revolute, slider and screw mates, and parts fastened to a moving part, drag now.
+  - Type a value in a mate, animate it, or run Check design: the rest of the loop follows in small steps, so it never
+    jumps to its other way of closing. Where a mechanism can go no further it stops and says so.
+  - A new mate that closes a loop turns its connector round by itself when only the other way fits.
+  - Mates that cannot all hold are red in the Mates list, with how far they are off, and the mate dialog says it
+    while you edit. The other mates stay in place.
+  - Agents: get_assembly marks closes_loop, edit_assembly notes when a value is out of reach, check_design adds
+    motion_blocked.
+  - The solver is ui/js/matesolver.js with a Python twin, engine/matesolver.py; tests/mates_cases.json runs through
+    both and compares the poses. Tests: tests/mates.test.mjs, mates_test.py and mechanism_smoke.py, all in CI.
+- **One click adds Groma to ChatGPT and Codex.** Document menu > Connect an AI agent… now has **ChatGPT desktop app and
+  Codex** with an Add button. One click covers the ChatGPT desktop app, the Codex CLI and the Codex IDE extension, which share
+  one settings file. Your other settings and comments in it stay as they were, and a backup is kept.
+  - Groma's tools now say what they do (only read, or make an ordinary edit you can undo), so Codex doesn't ask before
+    every step. It still asks before tools that delete, restore, write files, download or start another program.
+  - The steps for GromaCAD on another computer include Codex too. (engine/codexconfig.py, tests/codex_setup_test.py)
 - **Sketch points can be picked in the 3D view**, for hole positions and as the point of a plane. Points drawn with
   the sketch Point tool reach the engine as `{type: 'point'}` entities, and agents can draw them (`{type:'point', x, y}`).
 - **Much faster rebuilds of parts with many features.** Every Add, Remove or Union on the same part used to take

@@ -16,6 +16,8 @@ import math
 import re
 import uuid
 
+import connectors
+import matesolver
 import mathx
 
 
@@ -2883,6 +2885,7 @@ MATE_DOFS = {
     "ball": [("rz", "a", "Spin"), ("ry", "a", "Tilt Y"), ("rx", "a", "Tilt X")],
     "parallel": [("tx", "d", "X"), ("ty", "d", "Y"), ("tz", "d", "Gap (Z)"), ("rz", "a", "Angle")],
     "screw": [("rz", "a", "Angle")],
+    "tangent": [],
 }
 # the document spells pin slot "pinSlot" (the UI's key); agents use "pin_slot"
 MATE_TYPE_DOC = {"pin_slot": "pinSlot"}
@@ -3078,6 +3081,8 @@ class AsmMats(dict):
     """instance id -> world matrix; '<instance>/<part>' gives a part of a whole instance, moved by its joints"""
     doc = None
     insts = None
+    # filled in when mates close a loop or touch (see solve_assembly)
+    failed, loops, q, floats, linked = {}, frozenset(), {}, (), frozenset()
 
     def __missing__(self, key):
         pid = sub_part(key)
@@ -3100,8 +3105,13 @@ class AsmMats(dict):
             return d
 
 
-def solve_assembly(asm, doc=None):
-    """Python twin of ui/js/assembly.js solveAssembly: instance id (or '<instance>/<part>') -> world matrix."""
+CONTACT_TYPES = ("tangent",)       # mates that only make two faces touch: they never place a part on their own
+
+
+def solve_assembly(asm, doc=None, held=(), search=False):
+    """Python twin of ui/js/assembly.js solveAssembly: instance id (or '<instance>/<part>') -> world matrix.
+    held: 'mate id|dof' keys whose values must stay. Mates that close a loop are solved together (matesolver.py); the
+    result then also has failed {mate id: mm off}, loops, q {mate id: {dof: value}}, floats and linked."""
     insts = asm.get("instances", [])
     byid = {i["id"]: i for i in insts}
 
@@ -3114,10 +3124,17 @@ def solve_assembly(asm, doc=None):
         L = inst and part_local(studio_by_id(doc, inst["studio"]), pid, inst.get("joints"))
         return m_mul(L, M) if L else M
 
-    mates = [m for m in apply_relations(asm, asm.get("mates", [])) if not m.get("suppressed") and node_of((m.get("a") or {}).get("inst")) in byid
-             and node_of((m.get("b") or {}).get("inst")) in byid and node_of(m["a"]["inst"]) != node_of(m["b"]["inst"])]
+    def alive(m):
+        a, b = node_of((m.get("a") or {}).get("inst")), node_of((m.get("b") or {}).get("inst"))
+        return (not m.get("suppressed") and a in byid and b in byid and a != b
+                and not byid[a].get("suppressed") and not byid[b].get("suppressed"))
+
+    live = [m for m in asm.get("mates", []) if alive(m)]
+    contacts = [m for m in live if m["type"] in CONTACT_TYPES]
+    mates = [m for m in apply_relations(asm, asm.get("mates", [])) if alive(m) and m["type"] not in CONTACT_TYPES]
     mats = AsmMats()
     mats.doc, mats.insts = doc, byid
+    order, loose = [], set()
     roots = [i for i in insts if i.get("fixed")] or insts[:1]
     for r in roots:
         mats[r["id"]] = placement_matrix(r.get("placement"))
@@ -3132,17 +3149,145 @@ def solve_assembly(asm, doc=None):
             T = m_mul(m_mul(cm(m["a"]), mate_transform(m)), m_inv(cm(m["b"])))
             if A is not None:
                 mats[nb] = m_mul(A, T)
+                order.append({"mate": m["id"], "child": nb, "parent": na})
             else:
                 mats[na] = m_mul(B, m_inv_full(T))
+                order.append({"mate": m["id"], "child": na, "parent": nb})
             progress = True
         if not progress:
-            loose = next((i for i in insts if not dict.__contains__(mats, i["id"]) and any(node_of(m["a"]["inst"]) == i["id"] or node_of(m["b"]["inst"]) == i["id"] for m in mates)), None)
-            if loose:
-                mats[loose["id"]] = placement_matrix(loose.get("placement"))
+            free = next((i for i in insts if not dict.__contains__(mats, i["id"]) and any(node_of(m["a"]["inst"]) == i["id"] or node_of(m["b"]["inst"]) == i["id"] for m in mates)), None)
+            if free:
+                mats[free["id"]] = placement_matrix(free.get("placement"))
+                loose.add(free["id"])
                 progress = True
     for i in insts:
-        mats.setdefault(i["id"], placement_matrix(i.get("placement")))
+        if not dict.__contains__(mats, i["id"]):
+            mats[i["id"]] = placement_matrix(i.get("placement"))
+            loose.add(i["id"])
+    if len(order) < len(mates) or contacts:
+        _solve_loops(asm, doc, mats, [m for m in live if m["type"] not in CONTACT_TYPES], contacts, order, loose, cm, held, search)
     return mats
+
+
+def _solve_loops(asm, doc, mats, mates, contacts, order, loose, cm, held, search):
+    up = {e["child"]: e["parent"] for e in order}
+
+    def root(i):
+        while i in up:
+            i = up[i]
+        return i
+
+    # a loose part (or loose group) that touches something is moved by that contact
+    flt = {r for m in contacts for r in (root(node_of(m["a"]["inst"])), root(node_of(m["b"]["inst"]))) if r in loose}
+    hold = set(held)
+    # a value that follows the assembly's configuration is not the solver's to change
+    hold |= {"%s|%s" % (m["id"], mate_dofs(m)[0][0]) for m in mates if m.get("valueExpr") and mate_dofs(m)}
+    rows = lambda M: [float(x) for r in M[:3] for x in r]
+    sm = []
+    for m in mates:
+        ds = {d[0]: dof_get(m, d[0]) for d in mate_dofs(m)}
+        sm.append({"id": m["id"], "a": node_of(m["a"]["inst"]), "b": node_of(m["b"]["inst"]), "Ca": rows(cm(m["a"])), "Cb": rows(cm(m["b"])),
+                   "type": MATE_TYPE_DOC.get(m["type"], m["type"]), "rot": m.get("rot") or 0, "flip": bool(m.get("flip")), "lead": float(m.get("lead") or 0),
+                   "q": {k: float(d.get("value") or 0) for k, d in ds.items()}, "lim": {k: [_num(d.get("min")), _num(d.get("max"))] for k, d in ds.items()}})
+    sol = matesolver.solve_mechanism({
+        "bodies": {i["id"]: {"M": rows(dict.__getitem__(mats, i["id"])), "float": i["id"] in flt} for i in asm["instances"]},
+        "order": order, "mates": sm, "held": hold,
+        "contacts": [{"id": m["id"], "a": node_of(m["a"]["inst"]), "b": node_of(m["b"]["inst"]), "sa": _contact_surface(asm, doc, m["a"]),
+                      "sb": _contact_surface(asm, doc, m["b"]), "flip": bool(m.get("flip"))} for m in contacts],
+        "ties": [{"a": "%s|%s" % (r["a"]["mate"], r["a"]["dof"]), "b": "%s|%s" % (r["b"]["mate"], r["b"]["dof"]), "k": relation_k(r),
+                  "off": float(r.get("offset") or 0)} for r in live_relations(asm)]}, search=search)
+    for i, M in sol["bodies"].items():
+        mats[i] = [M[0:4], M[4:8], M[8:12], [0, 0, 0, 1]]
+    mats.failed = {i: e for i, e in sol["err"].items() if not e < matesolver.HOLDS}
+    mats.loops, mats.q, mats.floats, mats.linked = sol["loops"], sol["q"], sol["floats"], sol["linked"]
+
+
+def _contact_surface(asm, doc, c):
+    """the face or edge a tangent mate touches, in its instance's frame"""
+    s = dict({"t": "plane"}, **(c.get("surf") or {}))
+    s.update(o=c["o"], z=c["z"])
+    pid = sub_part(c["inst"])
+    if pid is not None and doc is not None:
+        inst = next((i for i in asm["instances"] if i["id"] == node_of(c["inst"])), None)
+        L = inst and part_local(studio_by_id(doc, inst["studio"]), pid, inst.get("joints"))
+        if L:
+            turn = lambda v: [sum(L[r][k] * v[k] for k in range(3)) for r in range(3)]
+            s["o"] = [x + L[r][3] for r, x in enumerate(turn(s["o"]))]
+            s["z"] = turn(s["z"])
+            if s.get("x"):
+                s["x"] = turn(s["x"])
+    return s
+
+
+def write_solved(asm, mats):
+    """twin of writeSolved: store what a solve moved, so the next one starts from this pose"""
+    for m in asm.get("mates", []):
+        q = mats.q.get(m["id"])
+        if q is None or m["id"] in mats.failed:
+            continue
+        for d in mate_dofs(m):
+            k = d[0]
+            if k in q and not driving_relation(asm, m["id"], k) and abs(q[k] - dof_value(m, k)) > 2e-6:
+                dof_put(m, k, round(q[k], 6))
+    for i in asm.get("instances", []):
+        if i["id"] in mats.floats:
+            i["placement"] = matrix_placement(mats[i["id"]])
+
+
+def pose_drivers(asm, doc, vals):
+    """Twin of poseDrivers: move motions to new values ([(key, value)], keys "M|mate", "M|mate|dof", "J|instance|joint")
+    and let the rest of the mechanism follow, a closed loop in small steps. Changes asm. Returns (mats, blocked)."""
+    ds = []
+    for key, v in vals:
+        p = key.split("|")
+        if p[0] == "M":
+            m = next((m for m in asm.get("mates", []) if m["id"] == p[1]), None)
+            k = p[2] if len(p) > 2 else (mate_dofs(m)[0][0] if m is not None and mate_dofs(m) else None)
+            if k:
+                ds.append((m, k, float(v)))
+        else:
+            i = next((i for i in asm.get("instances", []) if i["id"] == p[1]), None)
+            if i is not None:
+                ds.append((i, "J|" + p[2], float(v)))
+    held = {"%s|%s" % (o["id"], k) for o, k, _ in ds if not k.startswith("J|")}
+
+    def put(o, k, v):
+        if k.startswith("J|"):
+            o["joints"] = dict(o.get("joints") or {}, **{k[2:]: v})
+        else:
+            dof_put(o, k, v)
+
+    def now(o, k):
+        if not k.startswith("J|"):
+            return dof_value(o, k)
+        st = studio_by_id(doc, o["studio"]) if doc is not None else None
+        j = next((j for j in live_joints(st) if j["id"] == k[2:]), None)
+        return joint_value(j, st, o.get("joints")) if j else 0.0
+
+    mats = solve_assembly(asm, doc)
+    if not mats.loops:
+        for o, k, v in ds:
+            put(o, k, v)
+        return solve_assembly(asm, doc), False
+    write_solved(asm, mats)
+    before = len(mats.failed)
+    start = [now(o, k) for o, k, _ in ds]
+    go = lambda t: [put(o, k, a + (v - a) * t) for (o, k, v), a in zip(ds, start)]
+    n = min(120, max(1, math.ceil(max([abs(v - a) for (o, k, v), a in zip(ds, start)] or [0]) / 5)))
+    at, dt = 0.0, 1.0 / n
+    while at < 1 - 1e-9:
+        t = min(1.0, at + dt)
+        go(t)
+        nxt = solve_assembly(asm, doc, held)
+        if len(nxt.failed) > before:          # too far: a smaller step, down to about 0.01 degree
+            go(at)
+            dt /= 4
+            if dt * n < 1 / 300.0:
+                return solve_assembly(asm, doc, held), True
+            continue
+        at, mats = t, nxt
+        write_solved(asm, mats)
+    return mats, False
 
 
 def studio_parts(host, st):
@@ -3173,6 +3318,45 @@ def m_inv_full(M):
 
 
 def find_asm(s, sel):
+    asm = _find_asm(s, sel)
+    follow_connectors(s, asm)
+    return asm
+
+
+def follow_connectors(s, asm):
+    """keep mates on their faces and edges when parts changed size (connectors.py), as the window does after a rebuild"""
+    got = {}
+    insts = {i["id"]: i for i in asm.get("instances", [])}
+
+    def parts(sid):
+        if sid not in got:
+            st = studio_by_id(s.doc, sid)
+            res = None
+            if st is not None and (st.get("rollback") is None or st["rollback"] >= len(st["features"])):
+                try:
+                    res = s.host.regen(st["features"], None)
+                except Exception:
+                    res = None
+            got[sid] = {} if not res or res.get("errors") else {p["id"]: p for p in res.get("parts", [])}
+        return got[sid]
+
+    for m in asm.get("mates", []):
+        for c in (m.get("a"), m.get("b")):
+            inst = insts.get(node_of((c or {}).get("inst")))
+            if inst is None or not (c.get("ref") or c.get("label") in ("Face center", "Circular edge", "Edge midpoint")):
+                continue
+            p = parts(inst["studio"]).get(sub_part(c["inst"]) or inst.get("part"))
+            if p is not None:
+                connectors.follow(m, c, p, lambda i, inst=inst, p=p: _outline(s, inst["studio"], p, i))
+
+
+def _outline(s, sid, part, index):
+    st = studio_by_id(s.doc, sid)
+    fn = getattr(s.host, "face_outline", None)
+    return fn(st["features"], None, part["id"], index, part["faces"][index]["c"]) if fn else None
+
+
+def _find_asm(s, sel):
     asms = [t for t in s.doc["tabs"] if t["type"] == "assembly"]
     if not asms:
         raise AgentError("This document has no Assembly. Call create_tab type 'assembly'.")
@@ -3221,6 +3405,9 @@ def t_getasm(host, a):
     s = Session(host, a)
     asm = find_asm(s, a.get("assembly"))
     mats = solve_assembly(asm, s.doc)
+    if mats.loops:                 # show the values the mates have in the solved pose
+        asm = dict(asm, mates=[dict(m) for m in asm.get("mates", [])], instances=[dict(i) for i in asm["instances"]])
+        write_solved(asm, mats)
     names = {t["id"]: t["name"] for t in s.doc["tabs"]}
     insts = []
     for i in asm["instances"]:
@@ -3243,6 +3430,7 @@ def t_getasm(host, a):
                       "position": pl["t"], "rotation_deg": pl["r"]}, **extra))
     mates = [{"id": m["id"], "name": m.get("name"), "type": MATE_TYPE_AGENT.get(m["type"], m["type"]), "value": m.get("value"), "flip": bool(m.get("flip")),
               "quarter_turns": m.get("rot", 0), "suppressed": bool(m.get("suppressed")),
+              **({"closes_loop": True} if m["id"] in mats.loops and m["type"] not in CONTACT_TYPES else {}),
               "first": conn_summary(s, asm, m["a"]), "second": conn_summary(s, asm, m["b"]),
               **({"min": m["min"]} if m.get("min") is not None else {}), **({"max": m["max"]} if m.get("max") is not None else {}),
               **({"value_expression": m["valueExpr"]} if m.get("valueExpr") else {}),
@@ -3427,7 +3615,7 @@ def t_xform(host, a):
     return t_getasm(host, {k: a.get(k) for k in ("document", "assembly")})
 
 
-def connector_for(host, s, asm, spec):
+def connector_for(host, s, asm, spec, tangent=False):
     if not isinstance(spec, dict) or not spec.get("instance"):
         raise AgentError("A mate connector is {'instance': name, 'face': selector} or {'instance': name, 'edge': selector}")
     inst = find_inst(asm, spec["instance"])
@@ -3442,8 +3630,33 @@ def connector_for(host, s, asm, spec):
                              % (inst["name"], ", ".join(ps.part_name(p["id"]) for p in ps.result()["parts"])))
         part = ps.find_part(spec["part"])["id"]
         iid = "%s/%s" % (inst["id"], part)
+    if tangent:
+        return dict(touch_from_spec(ps, part, spec), inst=iid)
     ax = axis_from_spec(ps, part, spec, "mate connector")
     return dict(ax, inst=iid)
+
+
+def touch_from_spec(ps, part, spec):
+    """what a tangent mate touches: a face (flat, round, ball, cone; or its smooth outline) or a straight edge"""
+    kind = "face" if spec.get("face") is not None else "edge" if spec.get("edge") is not None else None
+    if kind is None:
+        raise AgentError("A tangent mate needs a face (flat, round, ball, cone or a cam's side) or a straight edge of each instance")
+    p = ps.find_part(part)
+    ref = (ps.face_refs if kind == "face" else ps.edge_refs)(part, spec[kind])[0]
+    i = int(ref["key"].split("|")[-1])
+    e = p["faces" if kind == "face" else "edges"][i]
+    c = connectors.touch_of(kind, e)
+    if c is None:
+        raise AgentError("Use a face or a straight edge for a tangent mate")
+    c["ref"] = connectors.ref_of(kind, e)
+    want = spec.get("outline")
+    if kind == "face" and want is not False and (want or c["surf"] is None or c["ref"]["t"] == "cylinder"):
+        o = _outline(ps, ps.studio["id"], p, i)
+        if o and (c["surf"] is None or len(o["faces"]) > 1):
+            c.update(o=o["o"], z=o["z"], surf=o["surf"], stamp=connectors.stamp(p))
+    if c["surf"] is None:
+        raise AgentError("That face is neither flat, round nor a ball, and not the side of an extrusion, so nothing can roll along it")
+    return c
 
 
 def axis_from_spec(ps, part, spec, what):
@@ -3453,12 +3666,16 @@ def axis_from_spec(ps, part, spec, what):
         F = ps.find_part(part)["faces"][int(f["key"].split("|")[-1])]
         if what == "joint" and F.get("axis") and F.get("axisPt"):
             return {"o": F["axisPt"], "z": F["axis"], "label": "Cylinder axis"}
+        if what == "mate connector":
+            return dict(connectors.frame_of("face", F), ref=connectors.ref_of("face", F))
         return {"o": f["c"], "z": f["n"], "label": "Face center" if f.get("planar") else "Face"}
     if spec.get("edge") is not None:
         p = ps.find_part(part)
         e = ps.edge_refs(part, spec["edge"])[0]
         idx = int(e["key"].split("|")[-1])
         E = p["edges"][idx]
+        if what == "mate connector" and connectors.frame_of("edge", E):
+            return dict(connectors.frame_of("edge", E), ref=connectors.ref_of("edge", E))
         if E.get("kind") == "circle":
             return {"o": E["center"], "z": E["axis"], "label": "Circular edge"}
         if E.get("kind") == "line":
@@ -3496,11 +3713,14 @@ def _set_dofs(m, values=None, limits=None):
       "fastened = rigid; revolute = turns about the connector axis (value = angle, deg); slider = slides along it (value = mm); "
       "cylindrical = turns and slides on the axis; pin_slot = slides along the first connector's X axis and turns about Z; "
       "planar = slides in the connector plane (X, Y) and turns about Z; ball = turns any way about the connector point; "
-      "parallel = axes stay parallel, moves in X, Y, Z and turns about Z; screw = turning moves it along the axis by `lead` mm per turn. "
+      "parallel = axes stay parallel, moves in X, Y, Z and turns about Z; screw = turning moves it along the axis by `lead` mm per turn; "
+      "tangent = two faces stay in touch and roll or slide on each other (roller or ball on a flat face, pin in a slot, follower on a cam): give "
+      "a flat, round, ball or cone face or a straight edge of each; a round or curved side face counts with its whole smooth outline (a cam), "
+      "unless the connector has outline: false; flip = the other side. It places nothing by itself: give the parts their guides (slider, revolute...) first. "
       "value / min / max are for the first free motion (revolute, screw, cylindrical, ball: rz; slider: tz; pin_slot, planar, parallel: tx); "
       "the others go in values {dof: value} and limits {dof: [min, max]} (dof keys tx, ty, tz in mm, rx, ry, rz in deg). "
       "Tie two mates together with add_mate_relation (gears, rack and pinion).",
-      {"assembly": ASM, "type": {"type": "string", "enum": ["fastened", "revolute", "slider", "cylindrical", "pin_slot", "planar", "ball", "parallel", "screw"]},
+      {"assembly": ASM, "type": {"type": "string", "enum": ["fastened", "revolute", "slider", "cylindrical", "pin_slot", "planar", "ball", "parallel", "screw", "tangent"]},
        "first": CONNECTOR, "second": CONNECTOR,
        "value": {"type": "number"}, "flip": {"type": "boolean"}, "quarter_turns": {"type": "integer", "description": "Extra 90-degree turns about the axis (pin_slot: turns the slot direction)"},
        "min": {"type": "number", "description": "lowest value of the first free motion (dragging and Animate stay inside)"}, "max": {"type": "number"},
@@ -3511,8 +3731,11 @@ def _set_dofs(m, values=None, limits=None):
 def t_mate(host, a):
     s = Session(host, a)
     asm = find_asm(s, a.get("assembly"))
-    A = connector_for(host, s, asm, a["first"])
-    B = connector_for(host, s, asm, a["second"])
+    A = connector_for(host, s, asm, a["first"], a["type"] in CONTACT_TYPES)
+    B = connector_for(host, s, asm, a["second"], a["type"] in CONTACT_TYPES)
+    if a["type"] in CONTACT_TYPES and not matesolver.can_touch(A["surf"], B["surf"]):
+        raise AgentError("A cone can only touch a flat face" if "cone" in (A["surf"]["t"], B["surf"]["t"]) else
+                         "Two outlines cannot touch each other: give one side as a flat, round or ball face (outline: false)")
     if node_of(A["inst"]) == node_of(B["inst"]):
         raise AgentError("Pick connectors on two different instances (parts of one whole instance move with its joints instead)")
     typ = MATE_TYPE_DOC.get(a["type"], a["type"])
@@ -3533,6 +3756,21 @@ def t_mate(host, a):
             m[k] = float(a[k])
     _set_dofs(m, a.get("values"), a.get("limits"))
     asm.setdefault("mates", []).append(m)
+    # closing a loop: what was asked for stays, the rest of the mechanism follows; connectors can face either way
+    given = [dof_key(m, d[0]) for d in mate_dofs(m) if d[0] in (a.get("values") or {}) or (a.get("value") is not None and d is mate_dofs(m)[0])]
+    vals = [(k, dof_value(m, (k.split("|") + [mate_dofs(m)[0][0]])[2])) for k in given]
+    mats = solve_assembly(asm, s.doc, search=True)
+    if m["id"] in mats.failed and a.get("flip") is None:
+        m["flip"] = not m.get("flip")
+        other = solve_assembly(asm, s.doc, search=True)
+        if len(other.failed) < len(mats.failed):
+            mats = other
+        else:
+            m["flip"] = not m["flip"]
+    if mats.loops:
+        write_solved(asm, mats)
+        if vals:
+            pose_drivers(asm, s.doc, vals)
     s.save()
     return t_getasm(host, {k: a.get(k) for k in ("document", "assembly")})
 
@@ -3615,10 +3853,16 @@ def t_relation(host, a):
 def t_editasm(host, a):
     s = Session(host, a)
     asm = find_asm(s, a.get("assembly"))
+    blocked = False
     if a.get("mate"):
         m = next((m for m in asm.get("mates", []) if a["mate"] in (m["id"], m.get("name"))), None)
         if m is None:
             raise AgentError("Mate %r not found" % a["mate"])
+        was = {d[0]: dof_value(m, d[0]) for d in mate_dofs(m)}
+        kind = m["type"]
+        mats = solve_assembly(asm, s.doc)
+        if mats.loops:                    # nothing jumps when a mate of a closed loop goes away
+            write_solved(asm, mats)
         if a.get("delete"):
             asm["mates"].remove(m)
             if asm.get("relations"):
@@ -3626,6 +3870,8 @@ def t_editasm(host, a):
         ch = dict(a.get("changes") or {})
         if ch.get("type"):
             ch["type"] = MATE_TYPE_DOC.get(ch["type"], ch["type"])
+            if (ch["type"] in CONTACT_TYPES) != (m["type"] in CONTACT_TYPES):
+                raise AgentError("A tangent mate touches faces, other mates sit on connectors: delete it and add_mate the new one")
             if MATE_TYPE_AGENT.get(ch["type"], ch["type"]) not in MATE_DOFS:
                 raise AgentError("Unknown mate type %r" % ch["type"])
             if ch["type"] == "screw" and m.get("lead") is None:
@@ -3664,6 +3910,16 @@ def t_editasm(host, a):
                     m.pop("suppressedWhen", None)
         if not a.get("delete") and (dv or dl):
             _set_dofs(m, dv, dl)
+        if not a.get("delete") and mats.loops:
+            # a new value: walk there from the present one and let the loop follow
+            now_ = {d[0]: dof_value(m, d[0]) for d in mate_dofs(m)} if m["type"] == kind else {}
+            asked = [k for k in now_ if k in (dv or {}) or ("value" in ch and mate_dofs(m)[0][0] == k)]
+            if asked and not m.get("valueExpr"):
+                for k in asked:
+                    dof_put(m, k, was[k])
+                blocked = pose_drivers(asm, s.doc, [(dof_key(m, k), now_[k]) for k in asked])[1]
+            else:
+                write_solved(asm, solve_assembly(asm, s.doc, search=True))
     elif a.get("instance"):
         i = find_inst(asm, a["instance"])
         if a.get("delete"):
@@ -3710,6 +3966,8 @@ def t_editasm(host, a):
     out = t_getasm(host, {k: a.get(k) for k in ("document", "assembly")})
     if errs:
         out["errors"] = errs
+    if blocked:
+        out["note"] = "The mechanism cannot reach that value (its closed loop ends before it); it stopped as close as it gets"
     return out
 
 
@@ -4289,17 +4547,10 @@ def asm_flags(s, asm):
             flags.append({"severity": "error", "code": "missing_source", "instance": i["name"], "message": "%s's Part Design or Library model was deleted" % i["name"]})
     # mates that disagree with the solved positions (a loop of mates that cannot all hold)
     mats = solve_assembly(asm, s.doc)
-    for m in apply_relations(asm, asm.get("mates", [])):
-        if m.get("suppressed") or m["a"]["inst"] not in mats or m["b"]["inst"] not in mats:
-            continue
-        # connectors on parts of whole instances: compare the parts' matrices (they carry the joint poses)
-        T = m_mul(m_mul(connector_matrix(m["a"]), mate_transform(m)), m_inv(connector_matrix(m["b"])))
-        want = m_mul(mats[m["a"]["inst"]], T)
-        got = mats[m["b"]["inst"]]
-        err = max(abs(want[r][c] - got[r][c]) * (1 if c == 3 else 50) for r in range(3) for c in range(4))
-        if err > 0.05:
-            flags.append({"severity": "warning", "code": "mate_not_satisfied", "message": "Mate %s cannot hold together with the other mates (off by about %.2g mm)"
-                          % (m.get("name", m["id"]), err)})
+    names = {m["id"]: m.get("name", m["id"]) for m in asm.get("mates", [])}
+    for i, err in mats.failed.items():
+        flags.append({"severity": "warning", "code": "mate_not_satisfied", "message": "Mate %s cannot hold together with the other mates (off by about %.2g mm)"
+                      % (names[i], err)})
     return flags
 
 
@@ -4427,5 +4678,41 @@ def call(host, name, args):
     return t["fn"](host, args or {})
 
 
+# What a tool can do, for apps that ask the user before a tool runs (Codex asks before every tool that says nothing).
+# Tools in neither list, and get_* / list_* aside, say nothing, so the app asks: they delete, restore, write files,
+# download, or start other programs.
+READ_TOOLS = {"project_file_status", "get_part_geometry", "max_edge_size", "screenshot", "compute", "design_propeller",
+              "simulation_status", "check_design", "measure", "read_log"}
+EDIT_TOOLS = {   # ordinary edits of the open document: visible in the window and undone with Ctrl+Z
+    "create_document", "create_sketch", "update_sketch", "extrude", "revolve", "hole", "draft", "rib", "fillet", "chamfer", "shell",
+    "create_plane",
+    "linear_pattern", "circular_pattern", "transform", "mirror", "boolean", "split", "sweep", "loft", "helix", "thicken",
+    "offset_surface", "fill_surface", "knit", "delete_face", "trim_surface", "update_feature", "move_feature", "set_rollback",
+    "set_part_properties", "set_variable", "set_configuration_inputs", "set_configuration", "build_blade", "build_propeller",
+    "create_tab", "add_instance", "transform_instance", "add_mate", "add_mate_relation", "add_joint", "set_joint_value",
+    "create_library_item", "set_library_parameters", "create_simulation", "add_simulation_load", "set_flow_openings",
+    "set_spinning_part", "update_simulation", "run_simulation",
+    # bundled plugins
+    "sheet_metal_base", "edge_flange", "fold", "flat_pattern", "create_drawing", "set_drawing_sheet", "add_drawing_view",
+    "add_drawing_dimension", "add_drawing_note", "add_balloons", "move_drawing_item", "create_generative_part",
+    "set_generative_part", "add_generative_load", "run_generative_part"}
+
+
+def annotations(name):
+    """MCP tool annotations, None for a tool the user should be asked about."""
+    if name in READ_TOOLS or name.startswith(("get_", "list_")):
+        return {"readOnlyHint": True, "openWorldHint": False}
+    if name in EDIT_TOOLS:
+        return {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False}
+    return None
+
+
 def tool_list():
-    return [{k: v for k, v in t.items() if k != "fn"} for t in all_tools()]
+    out = []
+    for t in all_tools():
+        d = {k: v for k, v in t.items() if k != "fn"}
+        a = annotations(t["name"])
+        if a:
+            d["annotations"] = a
+        out.append(d)
+    return out
