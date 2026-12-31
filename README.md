@@ -115,6 +115,7 @@ python tests/updater_test.py        # self-update against a fake release feed
 python tests/openfoam_linux_test.py
 python tests/custom_features_smoke.py   # Groma Script language (its geometry part needs FreeCAD's Python)
 python tests/plugins_test.py        # plugin host: manifests, versions, loading, missing plugins
+python tests/plugin_contract_test.py # plugin API: names, SDK, a third-party plugin, what bundled plugins may import
 python tests/plugin_updates_test.py # official plugin updates: signatures, install, rollback, a core update that breaks a plugin
 python tests/codex_setup_test.py    # adding Groma to Codex's config.toml
 ```

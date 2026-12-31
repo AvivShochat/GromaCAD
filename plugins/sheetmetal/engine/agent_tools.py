@@ -1,6 +1,6 @@
 """Agent tools of the Sheet metal plugin: sheet_metal_base, edge_flange, fold, flat_pattern, export_flat_pattern.
 Moved from engine/agent.py unchanged; register() in __init__.py hands them to the plugin host."""
-from agent import EDGES, PART, PARTS, REGIONS, AgentError, Session, curve_refs, next_name, uid
+from groma_sdk import EDGES, PART, PARTS, REGIONS, AgentError, Session, curve_refs, next_name, uid
 
 TOOLS = []
 

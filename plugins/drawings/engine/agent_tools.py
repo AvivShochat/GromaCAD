@@ -3,7 +3,7 @@ add_drawing_dimension, add_drawing_note, add_balloons, delete_drawing_item, move
 Moved from engine/agent.py unchanged; register() in __init__.py hands them to the plugin host."""
 import math
 
-from agent import AgentError, Session, find_tab, library_items, studio_by_id, uid
+from groma_sdk import AgentError, Session, find_tab, library_items, studio_by_id, uid
 
 TOOLS = []
 

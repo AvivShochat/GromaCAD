@@ -22,7 +22,7 @@ import numpy as np
 from scipy import ndimage
 
 import sim
-from usererror import UserError
+from groma_sdk import UserError
 
 from . import topopt
 
