@@ -58,6 +58,17 @@
   - Groma's tools now say what they do (only read, or make an ordinary edit you can undo), so Codex doesn't ask before
     every step. It still asks before tools that delete, restore, write files, download or start another program.
   - The steps for GromaCAD on another computer include Codex too. (engine/codexconfig.py, tests/codex_setup_test.py)
+- **Groundwork for plugins as a feature later.** Nothing changes in use, and plugins from other people still do not
+  run. Plugin API 1.1 (additive):
+  - Plugins import from a small stable toolkit (engine/groma_sdk.py, ui/js/plugin-sdk.js) instead of the core's own
+    modules, so the core can change without breaking them. The bundled plugins use it.
+  - A third-party plugin's features, tabs and tools must start with its id, so names saved in documents never clash
+    and a document always says which plugin it needs.
+  - New for plugins: background jobs with progress and Cancel, toolbar actions, shortcuts and Help guides.
+  - A plugin that fails to start leaves nothing behind in the window, and plugins start in a fixed order.
+  - `python scripts/new_plugin.py <id> "<name>"` makes a working plugin to start from. docs/PLUGINS.md lists what is
+    left before other people's plugins can be offered.
+  - Tests: tests/plugin_contract_test.py, and third-party plugins in tests/plugins_ui_smoke.py.
 - **Sketch points can be picked in the 3D view**, for hole positions and as the point of a plane. Points drawn with
   the sketch Point tool reach the engine as `{type: 'point'}` entities, and agents can draw them (`{type:'point', x, y}`).
 - **Much faster rebuilds of parts with many features.** Every Add, Remove or Union on the same part used to take

@@ -8,7 +8,7 @@ def register(groma):
     @groma.feature("standard")
     def build_standard(ctx, f):
         """a standard part from the catalogue for Library tabs"""
-        from regen import set_face_colours     # FreeCAD only: the rebuild imports it, never the mock engine
+        from groma_sdk import set_face_colours     # FreeCAD only: the rebuild imports it, never the mock engine
         try:
             shape, cols, name = standards.build(f)
         except ValueError as e:

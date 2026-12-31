@@ -35,6 +35,7 @@ import tempfile
 import threading
 import time
 import traceback
+import types
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -1590,20 +1591,11 @@ def gen_mod():
     return generative
 
 
-def start_gen(req):
-    """A Generative Part study: topology optimisation + smooth surface (+ strength check), stored like a simulation."""
-    req["_lock"] = ENGINE_LOCK
-    req["features"] = to_engine(req.get("features") or [])
-    doc, tab = req.pop("doc", None), req.pop("tab", None)
-    req["_docKey"] = re.sub(r"[^\w\-]", "_", doc or "doc")
-    req["_tabKey"] = re.sub(r"[^\w\-]", "_", tab or "tab")
-    gen = gen_mod()
-
-    def run_and_store(job, eng, r):
-        ENGINE_LOCK.label("generative part %s" % job.id)
-        res = gen.run(job, eng, r)
-        res["sig"] = r.get("sig")
-        res["checkLevel"] = res["summary"].get("level")
+def start_stored_job(kind, run, req, doc=None, tab=None):
+    """Run run(job, req) as a background job (sim.JOBS: progress, Cancel, /api/sim/job). With a document and tab its
+    result is stored like a simulation's, so it is there after a restart. Offered to plugins as groma.start_job."""
+    def run_and_store(job, r):
+        res = run(job, r)
         if doc and tab:
             try:
                 os.makedirs(SIM_DIR, exist_ok=True)
@@ -1615,11 +1607,28 @@ def start_gen(req):
             except Exception:
                 traceback.print_exc()
         return res
-    job = sim.start("generative", run_and_store, engine, req)
-    job.preview = None
+    job = sim.start(kind, run_and_store, req)
     if doc and tab:
         SIM_RUNS[(doc, tab)] = job.id
     return job
+
+
+def start_gen(req):
+    """A Generative Part study: topology optimisation + smooth surface (+ strength check), stored like a simulation."""
+    req["_lock"] = ENGINE_LOCK
+    req["features"] = to_engine(req.get("features") or [])
+    doc, tab = req.pop("doc", None), req.pop("tab", None)
+    req["_docKey"] = re.sub(r"[^\w\-]", "_", doc or "doc")
+    req["_tabKey"] = re.sub(r"[^\w\-]", "_", tab or "tab")
+    gen = gen_mod()
+
+    def run(job, r):
+        ENGINE_LOCK.label("generative part %s" % job.id)
+        res = gen.run(job, engine, r)
+        res["sig"] = r.get("sig")
+        res["checkLevel"] = res["summary"].get("level")
+        return res
+    return start_stored_job("generative", run, req, doc, tab)
 
 
 # ---------------------------------------------------------------- slicers
@@ -2577,6 +2586,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 plugins.provide_core("geometry", _DrawCtx())
+plugins.provide_core("jobs", types.SimpleNamespace(start=start_stored_job))
 
 
 def _apply_plugin_updates():
