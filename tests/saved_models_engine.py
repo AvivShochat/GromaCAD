@@ -93,6 +93,45 @@ try:
     wait_entries(4)
     stop(eng)
     eng = None
+    # an update: only a change to the code that builds shapes builds again, and then the old model can be shown meanwhile
+    os.remove(os.path.join(root, "engine"))
+    shutil.copytree(os.path.join(REPO, "engine"), os.path.join(root, "engine"), ignore=shutil.ignore_patterns("__pycache__"))
+    look = lambda f: json.loads(post("/api/regen/look", {"features": f})[0])
+    for name in ("sim.py", "server.py", "openfoam_mac.py", "hostos.py"):
+        with open(os.path.join(root, "engine", name), "a") as fh:
+            fh.write("\n# changed\n")
+    eng = start()
+    check("an update that builds shapes the same way keeps the models", regen(model()).get("saved"))
+    stop(eng)
+    with open(os.path.join(root, "engine", "meshfaces.py"), "a") as fh:
+        fh.write("\n# changed\n")
+    eng = start()
+    check("the old model is there to look at", plain(look(model())) == plain(a))
+    check("only for the same features", look(model(8)).get("none"))
+    check("a changed builder builds again", not regen(model()).get("saved"))
+    # how far a long rebuild is, and the parts so far
+    pegs = [f for k in range(110) for f in (
+        {"id": "P%d" % k, "type": "sketch", "plane": "Top", "entities": [{"type": "circle", "c": [k * 3, 5], "r": 1}]},
+        {"id": "A%d" % k, "type": "extrude", "op": "add", "endType": "blind", "depth": 9, "regions": [{"kind": "region", "sketch": "P%d" % k, "c": [k * 3, 5, 0]}]})]
+    long = [{"id": "S", "type": "sketch", "plane": "Top", "entities": [{"type": "rect", "p1": [-5, 0], "p2": [340, 10]}]}, dict(model()[1])] + pegs
+    seen, rev = [], 0
+    with concurrent.futures.ThreadPoolExecutor(1) as ex:
+        job = ex.submit(lambda: regen(long, "coarse", key="w|long", seq=1, grow=True))
+        while not job.done():
+            q = json.loads(urllib.request.urlopen(URL + "/api/regen/progress?key=w%%7Clong&rev=%d" % rev).read())
+            if q["n"]:
+                seen.append(q)
+                rev = q["rev"]
+            time.sleep(0.05)
+    steps = [q["i"] for q in seen]
+    check("a long rebuild says how far it is", len(set(steps)) > 5 and steps == sorted(steps) and seen[0]["n"] == len(long), steps[:20])
+    looks = [q["parts"] for q in seen if q.get("parts")]
+    check("and shows the parts so far", looks and all(p[0]["id"] == "B.0" and p[0]["verts"] for p in looks), len(looks))
+    check("nothing is left of it afterwards", json.loads(urllib.request.urlopen(URL + "/api/regen/progress?key=w%7Clong").read()) == {"n": 0})
+    grown, straight = job.result(), regen(long[:-2] + [dict(long[-2], entities=[{"type": "circle", "c": [327, 5], "r": 1}]), long[-1]], "coarse")
+    check("looking on changes nothing in the result", not grown["errors"] and plain(grown) == plain(straight))
+    stop(eng)
+    eng = None
     # several Part Designs at once, in helper processes
     eng = start(GROMA_SAVED_MODELS="0", GROMA_BUILD_WORKERS="2")
     many = [model(3 + k) for k in range(6)] + [model(5, 50)]
@@ -101,7 +140,7 @@ try:
     check("helpers build in full detail", all(r.get("saved") and r["detail"] == "fine" for r in side))
     check("exactly what the engine builds", all(plain(r) == plain(regen(f)) for r, f in zip(side, many)))
     check("errors come back too", list(side[-1]["errors"]) == ["F"], side[-1]["errors"])
-    r = regen(model(12), background=True)
+    r = regen(model(12), helper=True)
     check("a tab nobody looks at is built in a helper", r.get("saved") and r["parts"])
     s = json.loads(urllib.request.urlopen("http://127.0.0.1:%d/api/status" % PORT).read())
     check("the window is told how many to ask for", s["build"]["front"] == 2 and s["build"]["back"] >= 1, s.get("build"))
@@ -116,19 +155,19 @@ try:
     import buildpool, savedmodels
     os.environ.pop("GROMA_BUILD_WORKERS", None)
     n = [tuple(buildpool.slots(c, m).values()) for c, m in ((2, 8000), (2, 1700), (4, 8000), (16, 16000))]
-    check("two cores: one helper for the background; too little memory: none", n == [(1, 1), (1, 0), (3, 1), (3, 3)], n)
+    check("two cores: two helpers for the open assembly, one for the background; too little memory: none", n == [(2, 1), (0, 0), (3, 1), (3, 3)], n)
     n = [buildpool.how_many(c, m) for c, m in ((2, 8000), (4, 1800), (4, 2400), (4, 8000), (16, 16000))]
     check("fewer helpers on weaker computers", n == [0, 0, 2, 3, 6], n)
     savedmodels.DIR = BUILT
     n = entries()
     savedmodels.prune()
     check("tidying keeps entries within the limit", entries() == n and n >= 4, (n, entries()))
-    old = next(os.path.join(d, f) for d, _, fs in os.walk(BUILT) for f in fs)
+    old = next(os.path.join(d, f) for d, _, fs in os.walk(BUILT) for f in fs if f.endswith(".json.gz"))
     os.utime(old, (time.time() - 90 * 86400,) * 2)
     savedmodels.prune()
     check("and drops one not used for 90 days", entries() == n - 1 and not os.path.exists(old), entries())
     savedmodels.prune(0)
-    check("and all of them at a limit of 0", entries() == 0, entries())
+    check("and all of them at a limit of 0", entries() == 0 and not [f for _, _, fs in os.walk(BUILT) for f in fs], entries())
     eng = start(GROMA_SAVED_MODELS="0")
     regen(model())
     time.sleep(0.5)

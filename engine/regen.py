@@ -1169,7 +1169,8 @@ class Studio(AdvancedShapes):
             self.add_part("%s~%d" % (pid, k), s)
 
     # -- run
-    def run(self):
+    def run(self, on_step=None):
+        """on_step(studio, i, n): called before feature i is built, and once more at the end with i == n"""
         n = min(self.rollback, len(self.features))
         keys = []
         h = "studio"
@@ -1191,6 +1192,8 @@ class Studio(AdvancedShapes):
         blocked = self._blocked_from(n)
         for i in range(start, n):
             f = self.features[i]
+            if on_step:
+                on_step(self, i, n)
             if blocked and i > blocked[0] and not f.get("suppressed"):
                 # an earlier feature has no builder (its plugin is missing or off): later ones would build on a
                 # model that is not what the user made, so they wait. Their data is untouched.
@@ -1208,6 +1211,8 @@ class Studio(AdvancedShapes):
                 _PREFIX[keys[i]] = self.snapshot()
                 while len(_PREFIX) > _PREFIX_MAX:
                     _PREFIX.popitem(last=False)
+        if on_step:
+            on_step(self, n, n)
         return self
 
     def _blocked_from(self, n):
@@ -3198,9 +3203,33 @@ def max_edge_size(features, index, budget=20.0):
         return {"error": "Search failed: %s" % e}
 
 
-def regenerate(features, rollback=None, detail="fine"):
+class Progress:
+    """How far a rebuild is, for /api/regen/progress. With grow, it also keeps a rough look at the parts so far, so a
+    Part Design that takes long can be watched growing. That may cost about a tenth of the time, no more."""
+    def __init__(self, grow=False):
+        self.i = self.n = self.rev = 0
+        self.feature, self.parts, self.grow = None, [], grow
+        self._next = _time.time() + 0.7
+
+    def __call__(self, st, i, n):
+        self.i, self.n = i, n
+        self.feature = st.features[i].get("id") if i < n else None
+        now = _time.time()
+        if not self.grow or now < self._next or i >= n or not st.part_order:
+            return
+        try:
+            parts = [{"id": pid, "verts": d["verts"], "idx": d["idx"], "norms": d.get("norms")}
+                     for pid in st.part_order for d in (tessellate_part(st.parts[pid].copy(), "coarse"),)]
+            self.parts, self.rev = parts, self.rev + 1
+        except Exception:
+            self.grow = False            # only a look: the rebuild goes on without it
+        done = _time.time()
+        self._next = done + max(0.6, 10 * (done - now))
+
+
+def regenerate(features, rollback=None, detail="fine", on_step=None):
     t0 = _time.time()
-    st = Studio(features, rollback).run()
+    st = Studio(features, rollback).run(on_step)
     t1 = _time.time()
     parts = []
     for pid in st.part_order:

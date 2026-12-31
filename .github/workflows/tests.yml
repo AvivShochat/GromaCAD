@@ -99,6 +99,8 @@ jobs:
         run: python tests/assembly_open_smoke.py
       - name: UI - the open tab is built first, the rest in the background
         run: python tests/open_tab_smoke.py shots
+      - name: UI - something to look at while parts are built, out of reach of the mouse
+        run: python tests/standins_smoke.py shots
       - name: UI - simulation tab
         run: python tests/sim_smoke.py shots
       - name: UI - an AI agent builds a part while the window is open

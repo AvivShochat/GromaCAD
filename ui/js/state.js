@@ -250,7 +250,7 @@ export function regenStudio(st, { features, rollback, preview = false, unchanged
     }
     if (app.results[st.id] && !body.features.some((f) => f.type === 'derived')) return Promise.resolve(app.results[st.id]);
   }
-  const job = { id: st.id, now };
+  const job = { id: st.id, now, cost: preview ? 0 : costOf(body.features) };
   const promise = runRegen(st, body, sig, preview, job);
   if (!preview) {
     const mine = inFlight[st.id] = { sig, promise, job };
@@ -265,9 +265,10 @@ export function regenStudio(st, { features, rollback, preview = false, unchanged
 // quietly: few at a time, in helper processes that give way to the window and the engine (engine/buildpool.py).
 // Opening a tab moves what it shows to the front. Previews and the open Part Design never wait in this line.
 // A browser sends about 6 requests at a time to one address: the line keeps some of them free for edits and saving.
-app.slots = { front: 3, back: 1 };      // how many at once, from /api/status; back 0: no helpers, only while the user pauses
-const line = [];                        // jobs that wait for their turn: { id, now, fine, go }
-const running = { front: 0, back: 0 };
+// The parts of an open assembly are built quickest first, so most of it is there soon.
+app.slots = { front: 3, back: 1 };      // helpers, from /api/status; back 0: none, then only while the user pauses
+const line = [];                        // jobs that wait for their turn: { id, now, cost, go }
+const running = { engine: 0, front: 0, back: 0, big: 0 };
 let sweep = [];                         // ids of the other Part Designs still to look at
 let lastInput = 0, pumpTimer = 0;
 if (typeof addEventListener === 'function') {
@@ -279,29 +280,49 @@ export function neededIds() {
   const t = activeTab(), as = t.type === 'assembly' ? t : t.assembly && tabById(t.assembly);
   return new Set([t.id, ...(as ? (as.instances || []).map((i) => i.studio) : t.studio ? [t.studio] : [])]);
 }
+let pumpDue = false;       // once all jobs of this moment are in the line, so it can be put in order
+function pumpSoon() { if (!pumpDue) { pumpDue = true; queueMicrotask(() => { pumpDue = false; pump(); }); } }
 function turn(job) {
   if (job.id === activeTab().id) return Promise.resolve(() => {});
-  return new Promise((go) => { job.go = go; line.push(job); pump(); });
+  return new Promise((go) => { job.go = go; line.push(job); pumpSoon(); });
 }
-function start(job, kind) {
+/** a guess at how long a Part Design takes (100 is about a second), only to put them in order. Booleans, fillets and
+ *  shells on curved shapes (lofts, sweeps, imports) take many times longer than on flat ones. */
+const WEIGHT = { sketch: 0.2, plane: 0, variable: 0, configuration: 0, extrude: 1, revolve: 1, fillet: 3, chamfer: 3, shell: 5, thicken: 5, loft: 2, sweep: 4, helix: 4, import: 30 };
+const CURVED = new Set(['loft', 'sweep', 'helix', 'import', 'fillSurface', 'offsetSurface']);
+const QUICK = 30;
+function costOf(features) {
+  let sum = 0, hard = 1;
+  features.forEach((f, i) => {
+    if (f.suppressed) return;
+    sum += (WEIGHT[f.type] ?? 3) * (1 + i / 60) * (f.type === 'sketch' ? 1 : hard) + (f.entities?.length || 0) / 10;
+    if (CURVED.has(f.type)) hard = 20;
+  });
+  return sum;
+}
+function start(job, kind, big = false) {
   line.splice(line.indexOf(job), 1);
   running[kind]++;
+  if (big) running.big++;
   job.back = kind === 'back';
-  job.helper = job.back && app.slots.back > 0;
+  job.helper = kind === 'front' || (job.back && app.slots.back > 0);
   let open = true;
-  job.go(() => { if (open) { open = false; running[kind]--; pump(); } });
+  job.go(() => { if (open) { open = false; running[kind]--; if (big) running.big--; pump(); } });
 }
 const resting = () => !app.isEditing() && performance.now() - lastInput > 1500;
 function pump() {
   if (!app.doc) return;
   const need = neededIds(), wanted = (j) => j.now || need.has(j.id);
-  for (const j of line.filter((x) => x.id === activeTab().id)) start(j, 'front');
-  while (running.front < Math.max(app.slots.front, 1) && running.front + running.back < 4) {
-    const j = line.find((x) => wanted(x) && !x.fine) || line.find(wanted);     // every part roughly, then in full detail
-    if (!j) break;
-    start(j, 'front');
+  for (const j of line.filter((x) => x.id === activeTab().id)) start(j, 'engine');
+  const todo = line.filter(wanted).sort((a, b) => a.cost - b.cost);
+  // only quick ones for the engine: while it is inside one long operation it answers nobody
+  if (todo.length && !running.engine && (todo[0].cost < QUICK || !app.slots.front)) start(todo.shift(), 'engine');
+  while (todo.length && running.front < app.slots.front && running.front + running.back < 3) {
+    // one that takes longer than an even share of all the work left would hold up the end: it starts now
+    const left = todo.reduce((s, j) => s + j.cost, 0), big = !running.big && todo[todo.length - 1].cost * (app.slots.front + 1) > left;
+    start(big ? todo.pop() : todo.shift(), 'front', big);
   }
-  if ((line.length || sweep.length) && !running.front && !line.some(wanted) && running.back < Math.max(app.slots.back, 1)) {
+  if ((line.length || sweep.length) && !running.front && !running.engine && !line.some(wanted) && running.back < Math.max(app.slots.back, 1)) {
     if (app.slots.back < 1 && !resting()) later(500);
     else if (line.length) { start(line[0], 'back'); pump(); }
     else if (sweep.length) later(0);
@@ -314,7 +335,7 @@ function later(ms) {
   if (pumpTimer) return;
   pumpTimer = setTimeout(() => {
     pumpTimer = 0;
-    if (!ms && !line.length && !running.front) {
+    if (!ms && !line.length && !running.front && !running.engine) {
       const st = tabById(sweep.shift());
       if (st) regenStudio(st, { unchanged: true }).catch(() => {});
     }
@@ -363,16 +384,17 @@ async function runRegen(st, body, sig, preview, job) {
   };
   const free = preview ? () => {} : await turn(job);
   if (latest[lk] !== my || doc !== docSeq) { free(); return null; }      // replaced while it waited
-  const quiet = job.back;
-  if (quiet) body.background = true;
-  // how many parts of the open assembly have no result yet: when it is several, the engine builds them side by side
-  else if (!preview && st.id !== activeTab().id && !app.results[st.id]) body.missing = Math.max(1 + line.length, [...neededIds()].filter((id) => !app.results[id]).length);
+  const quiet = job?.back, whole = !preview && st.id !== activeTab().id;      // not the open Part Design: full detail at once
+  if (job?.helper) body.helper = true;
+  const first = !preview && !whole && !app.results[st.id];
+  if (first) body.grow = true;
   if (!quiet) app.emit('busy', true);
   let res;
+  const seen = whole || preview ? null : app.watchBuild?.(st.id, body.key, first);
   try {
-    // 1. fast: a light display mesh, so the model responds right away (in the background: full detail at once)
+    // 1. fast: a light display mesh, so the model responds right away
     const t0 = performance.now();
-    res = await api('/api/regen', { ...body, detail: quiet ? 'fine' : 'coarse' });
+    res = await api('/api/regen', { ...body, detail: whole ? 'fine' : 'coarse' });
     const dt = (performance.now() - t0) / 1000;
     if (dt > 10) log('warn', `rebuild of "${st.name}" took ${dt.toFixed(1)} s${res.stale ? ' (replaced by a newer one)' : ''}`);
     if (!res.stale && !preview) {
@@ -392,19 +414,16 @@ async function runRegen(st, body, sig, preview, job) {
     setEngineState('down', e.message);
     return null;
   } finally {
+    seen?.();
     if (!quiet) app.emit('busy', false);
     free();
   }
   if (res.saved) { warm(st, body); return res; }     // built before: this already is the full detail
   delete cold[st.id];
-  if (quiet) return res;
+  if (whole) return res;
   // 2. then the full-detail mesh in the background (the model itself is already built and cached)
   if (res.engine !== 'mock' && (res.parts || []).length) {
-    const fineJob = { id: st.id, now: job.now, fine: true };
-    (preview ? Promise.resolve(() => {}) : turn(fineJob)).then((done) => {
-      if (latest[lk] !== my || doc !== docSeq) { done(); return { stale: true }; }
-      return api('/api/regen', { ...body, seq: my + 0.5, detail: 'fine' }).finally(done);
-    }).then((fine) => {
+    api('/api/regen', { ...body, seq: my + 0.5, detail: 'fine' }).then((fine) => {
       if (latest[lk] !== my || fine.stale || doc !== docSeq) return;
       if (preview && app.preview?.studioId !== st.id) return;   // the dialog closed meanwhile
       apply(fine);
@@ -532,6 +551,7 @@ export function setDoc(d, name) {
   for (const k of Object.keys(requested)) delete requested[k];
   for (const k of Object.keys(cold)) delete cold[k];
   sweep = [];
+  app.emit('newdoc');
   app.doc = d;
   app.docName = name;
   app.rev = 0;
