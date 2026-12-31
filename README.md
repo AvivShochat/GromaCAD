@@ -110,6 +110,8 @@ These run with plain Python 3 and Node, no FreeCAD needed:
 
 ```sh
 node tests/solver.test.mjs          # sketch constraint solver
+node tests/mates.test.mjs           # closed loops of mates and contacts
+python tests/mates_test.py          # the same cases in the engine's twin
 node tests/measure.test.mjs         # Measure panel math
 node tests/units_test.mjs           # units and expressions (UI)
 python tests/units_test.py          # the same cases in the engine
