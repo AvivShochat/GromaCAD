@@ -23,6 +23,7 @@ export const KEYMAP = {
     'l': 'sk.line', 'p': 'sk.point', 'r': 'sk.rect', 'c': 'sk.circle', 'a': 'sk.arc', 'd': 'sk.dimension',
     'q': 'sk.construction', 'u': 'sk.use', 'o': 'sk.offset', 'delete': 'sk.delete', 'backspace': 'sk.delete',
     'shift+r': 'sk.centerRect', 'shift+k': 'sk.toggleConstraints', 'shift+d': 'sk.toggleDimensions',
+    'shift+f': 'sk.fillet', 'shift+c': 'sk.chamfer', 'shift+t': 'sk.text',
   },
   simulation: {
     'ctrl+enter': 'sim.run', 'delete': 'delete',
@@ -47,7 +48,7 @@ export const SHORTCUT_HELP = [
     ['Chamfer', 'Shift+C'], ['Hole', 'Shift+H'], ['Shortcut toolbar', 'S'], ['Show / hide planes', 'Y'], ['Delete', 'Delete']]],
   ['Sketch', [['Point', 'P'], ['Line', 'L'], ['Corner rectangle', 'R'], ['Center rectangle', 'Shift+R'], ['Circle', 'C'],
     ['Arc (3-point)', 'A'], ['Dimension', 'D'], ['Construction', 'Q'], ['Use (project part edges)', 'U'], ['Coincident', 'I'], ['Horizontal / Vertical', 'H / V'], ['Drag a point without snapping', 'Hold Shift'],
-    ['Equal', 'E'], ['Tangent arc', 'T'], ['Offset', 'O'], ['Polygon sides', '3–9 while drawing'], ['Dimension a line / circle', 'D, then click it once'],
+    ['Equal', 'E'], ['Tangent arc', 'T'], ['Offset', 'O'], ['Polygon sides', '3–9 while drawing'], ['Exact size while drawing', 'Type it, then Enter'], ['Fillet / Chamfer a corner', 'Shift+F / Shift+C'], ['Text', 'Shift+T'], ['Dimension a line / circle', 'D, then click it once'],
     ['Dimension between two items', 'D, then Shift+click, click'], ['Edit a dimension', 'Double-click it'], ['Show / hide constraints', 'Shift+K'], ['Show / hide dimensions', 'Shift+D'], ['Finish tool', 'Esc'], ['Accept sketch', 'Enter']]],
   ['Assembly', [['Insert', 'I'], ['Fastened mate', 'J'], ['Transform', 'T'], ['Move a part', 'Left drag it'],
     ['Rotate / slide a mated part', 'Left drag it']]],

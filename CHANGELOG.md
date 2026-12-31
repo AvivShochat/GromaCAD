@@ -11,6 +11,63 @@
 - **Variable-radius fillet**: a start and an end radius along each edge, with a drag arrow at both ends.
 - Agent tools for all of it: `hole`, `draft`, `rib`, `extrude` (up_to_next, up_to_face, second, start_offset,
   draft_angle) and `fillet` (end_radius). Tests: tests/part_tools_engine.py and tests/part_tools_smoke.py, both in CI.
+- **The first open is faster too.** Part Designs that were never built are now built side by side on several processor
+  cores, straight in full detail (engine/buildpool.py). The helpers stop 45 s after the last one is done. One core
+  stays free for the window, and a computer with two cores or little free memory gets fewer helpers or none.
+  GROMA_BUILD_WORKERS sets the number (0: off).
+- **Preparing the 3D view takes about 25% less time**, with the same triangles and shading (engine/regen.py, numpy).
+- **The overlap check only runs when you ask for it.** It used to run by itself after every edit an AI agent made (Part
+  Designs up to 25 parts, assemblies up to 20). Now it runs from Check design, from Check collisions in Animate, or
+  when an agent is asked for it (check_design with `overlaps: true`; its answer says `overlaps_tested`).
+- **Faster overlap checks in assemblies.** The same two parts in the same position to each other, like a bolt in each
+  hole, are tested once, and moving a whole group tests nothing again. (tests/overlap_repeats_engine.py)
+- **Documents open without rebuilding.** A Part Design that was built before is read from disk instead, in full
+  detail: a test assembly of 60 Part Designs and 500 parts opens in about a second instead of 26. Models are kept in
+  documents/_built (at most 300 MB; the ones used longest ago go first) and are only used while the features, imported
+  files, FreeCAD and GromaCAD's own code are the same, so an old result is never shown. The shapes needed for editing
+  are built in the background when you open a Part Design's tab. Part Designs with Derived parts or errors are still
+  rebuilt. Deleting the folder is safe; GROMA_SAVED_MODELS=0 turns it off. (engine/savedmodels.py)
+- **Big assemblies no longer get stuck opening.** Each Part Design that arrived made the window ask again for all the
+  missing ones, which restarted the rebuilds already waiting: after 95 s, 4 of 60 were there. Each is now asked for
+  once, parts used many times share their drawing data, and only what changed is redrawn.
+- **Sketch fillet and chamfer.** Click a corner (Shift+F / Shift+C), or the two lines or arcs that make it, and type
+  the size. The next corners get the same size and follow the first one's dimension. Select a whole shape first and
+  the tool does all its corners. Chamfers can have equal distances, two distances, or a distance and an angle. Sizes
+  you gave the shape stay corner to corner, so a 100 mm plate stays 100 mm when its corners are rounded. Lines that
+  cross or stop short of each other are cut or extended to the corner. (ui/js/sketchcorners.js)
+- **Sketch text** (Shift+T). Letters to extrude, engrave or cut through, with a live preview while you type. The whole
+  text is one area to pick, and its holes (O, A, 8) are real holes. Its box can be dimensioned and constrained like
+  any rectangle; the height is that of a capital letter. Uses the TrueType fonts of the computer plus three that come
+  with GromaCAD: Heebo regular and bold (Latin and Hebrew) and a stencil font for cutting letters out of sheet.
+  Hebrew runs right to left. The outlines are stored in the document, so it looks the same without the font.
+  (engine/textoutline.py, ui/js/sketchtext.js)
+- **Better sketching.** Type an exact size while drawing a line, circle or rectangle ("60, 40" and Enter). A dimension
+  of something already fixed is added as a reference, in brackets, instead of being refused; right-click a dimension to
+  switch it. The sketch dialog says whether the sketch is fully defined and how much is still free. New: circle through
+  3 points, aligned rectangle, polygons with their sides on the circle, tangent between two arcs or circles, two lines
+  in line with each other (Coincident), Concentric with a point.
+  - Trimming or extending a dimensioned line no longer keeps its old length, which made the sketch jump at the next
+    drag. A line snapped onto a spline or ellipse no longer gets a constraint the solver cannot follow.
+  - Agents: `text`, `fillet` and `chamfer` in create_sketch / update_sketch.
+  - Tests: tests/sketch_corners.test.mjs, sketch_agent.test.mjs, sketch_text_engine.py and sketch_corners_smoke.py, all in CI.
+- **Linux and Mac: technical drawings work in the installed app.** Their bundled FreeCAD was trimmed before drawings
+  existed and had no TechDraw, so every view failed (Windows was fixed in v0.29-dev.2). The Linux package is now built
+  and checked by .github/workflows/linux-build.yml like the other two: a drawing is made and exported on the trimmed
+  copy and on the installed one.
+- **Drawings on the phone.** The phone viewer lists a document's drawings next to its Part Designs and assemblies and
+  shows the sheet: one finger moves it, a pinch zooms, a double tap fits. View only. A plugin can add its own kind of
+  sheet there with a `ui/phone.js` (docs/PLUGINS.md). Test: tests/phone_drawing_smoke.py.
+- **Measure: hover ΔX, ΔY or ΔZ to see what it measures.** The model shows the way between the two points along the axes,
+  with the hovered part thick, in its axis colour and labelled. Also for a point's or a circle centre's X, Y, Z (from
+  the origin), a part's size and the span of several picks.
+- **Patterns of parts in an assembly.** Right-click a part (or select it and use the toolbar) for a linear or circular
+  pattern: pick an edge or face for the direction, or X, Y, Z. The copies are held to the first part and move with it.
+  - The pattern is one row in the Mates list: double-click to change the count or spacing. A deleted copy stays out;
+    Bring back deleted copies undoes that. Deleting the first part leaves the copies where they are.
+  - Agents: pattern_instance makes, changes and removes them; get_assembly lists `patterns`.
+- **Duplicate** in a part's right-click menu puts a free copy next to it.
+- **Exploded view** in the assembly toolbar pulls the parts apart along the mates that hold them, with a slider. Only the
+  picture changes. (ui/js/asmpattern.js, tests/pattern_smoke.py)
 - **Simpler setup.** Getting from the download to a first part takes fewer steps.
   - Windows Setup has two pages before it installs (folder, options) instead of four; updating shows only the options.
     The licence and summary pages are gone, and it asks about FreeCAD only when the computer already has one to use.
@@ -70,6 +127,7 @@
   about twice as long as the one before it, because FreeCAD kept a hidden history name on each face and edge that
   doubled in length every time. Groma never uses those names, so the engine now drops them. A plate with 20 pegs and
   20 holes builds in 0.4 s instead of 13 s, and one with 40 of each, which ran out of memory, builds in about 2.5 s.
+  Finding out which parts an Add or Remove touches is quicker too (engine/regen.py shares_point).
   The geometry is unchanged. (engine/elementnames.py, tests/long_feature_list_engine.py)
 - **Generative Parts are a plugin.** The topology optimisation and smooth-surface code (generative.py, topopt.py), the
   Generative Part tab (panel, 3D view, picking, right-click menu, toolbar, the + menu entry) and its six agent tools

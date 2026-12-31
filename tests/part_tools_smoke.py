@@ -166,6 +166,8 @@ if REAL:
         except SystemExit as e:
             check("agent: %s refuses missing input" % name, "needs" in str(e), e)
 
+# The UI tests that follow draw in the document used last: leave them an empty one
+call("create_document", name=DOC + " end")
 check("no page errors", not errors, errors[:3])
 print("%d failed" % len(fails) if fails else "all part tool dialog checks passed")
 sys.exit(1 if fails else 0)

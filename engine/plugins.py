@@ -5,6 +5,7 @@ A plugin is a folder with a plugin.json manifest (docs/PLUGINS.md has the full c
     plugins/<id>/plugin.json      id, name, version, api, requires, provides, permissions
     plugins/<id>/engine/          optional Python package; its register(groma) is called at engine start
     plugins/<id>/ui/main.js       optional ES module; the window calls its activate(groma)
+    plugins/<id>/ui/phone.js      optional ES module for the phone viewer (view only)
     plugins/<id>/icons/, guides/  optional files the plugin's UI can load
 
 Plugins come from two places:
@@ -424,8 +425,9 @@ class PluginInfo:
         self.order = None           # place in the load order: a plugin comes after the ones it requires
         self.source = "bundled" if official else "user"     # bundled | update (an official update) | user
 
-    def has_ui(self):
-        return os.path.isfile(os.path.join(self.path, "ui", "main.js"))
+    def ui_url(self, name):
+        """The address of the plugin's ui/<name>, or None when it has none or is not loaded."""
+        return "/plugins/%s/ui/%s" % (self.id, name) if self.loaded and os.path.isfile(os.path.join(self.path, "ui", name)) else None
 
     def status_text(self):
         if self.loaded:
@@ -439,7 +441,7 @@ class PluginInfo:
                 "official": self.official, "enabled": self.enabled, "loaded": self.loaded, "error": self.error,
                 "requires": self.requires, "provides": self.provides, "permissions": self.permissions, "source": self.source,
                 "order": self.order,
-                "ui": ("/plugins/%s/ui/main.js" % self.id) if self.loaded and self.has_ui() else None}
+                "ui": self.ui_url("main.js"), "phone": self.ui_url("phone.js")}
 
 
 def _user_base():

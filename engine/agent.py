@@ -108,7 +108,7 @@ class SketchBuilder:
         self.located[pid] = True
 
     # -- shapes
-    EXPR_KEYS = {"type", "naca", "fx", "fy", "f", "name", "as"}
+    EXPR_KEYS = {"type", "naca", "fx", "fy", "f", "name", "as", "text", "font", "align"}
 
     def numbers(self, v, key=None):
         """Entity values may be numbers or expressions ("=2*r", "r/2", "sind(30)*L") over variables."""
@@ -130,7 +130,7 @@ class SketchBuilder:
         fn = getattr(self, "s_" + str(t), None)
         if fn is None:
             raise AgentError("Unknown sketch entity type %r. Use rect, circle, line, polyline, arc, polygon, slot, ellipse, spline, point, "
-                             "airfoil, parametric or function." % t)
+                             "text, fillet, chamfer, airfoil, parametric or function." % t)
         fn(e, cons)
 
     def s_rect(self, e, cons):
@@ -358,6 +358,127 @@ class SketchBuilder:
         self.curve(type="spline", pts=ids, closed=bool(e.get("closed")) and len(ids) >= 3, construction=cons)
         for p in ids:
             self.locate(p)
+
+    def s_text(self, e, cons):
+        """{type:'text', text, x, y, height, font, angle, align:'left'|'center'}: x, y on the baseline"""
+        import textoutline
+        from usererror import UserError
+        try:
+            o = textoutline.outline(e.get("text"), e.get("font"))
+        except UserError as err:
+            raise AgentError(str(err))
+        if o.get("missing"):
+            raise AgentError("No font %r on this computer. Use one of: %s" % (e.get("font"), ", ".join(f["id"] for f in textoutline.fonts()[:40])))
+        x, y, h, ang = float(e.get("x", 0)), float(e.get("y", 0)), float(e.get("height", 10)), math.radians(float(e.get("angle", 0)))
+        if h <= 0:
+            raise AgentError("text needs a positive height")
+        w, co, si = h * o["w"] / o["h"], math.cos(ang), math.sin(ang)
+        ctr = None
+        if e.get("align") == "center":
+            ctr = self.pt(x, y)
+            x, y = x - w / 2 * co, y - w / 2 * si
+        ids = [self.pt(x, y), self.pt(x + w * co, y + w * si), self.pt(x + w * co - h * si, y + w * si + h * co), self.pt(x - h * si, y + h * co)]
+        cv = self.curve(type="text", pts=ids, text=" ".join(str(e["text"]).split("\n")), font=o["font"], outline=o, construction=cons)
+        box = [self.curve(type="line", p1=ids[i], p2=ids[(i + 1) % 4], construction=True, box=cv["id"]) for i in range(4)]
+        if abs(si) < 1e-9:
+            self.con(type="horizontal", l=box[0]["id"])
+        elif abs(co) < 1e-9:
+            self.con(type="vertical", l=box[0]["id"])
+        else:
+            axis = self.curve(type="line", p1=ids[0], p2=self.pt(x + max(w / 4, 1), y), construction=True)
+            self.con(type="horizontal", l=axis["id"])
+            self.dim((x + w / 4, y), type="length", l=axis["id"], value=max(w / 4, 1))
+            self.located[axis["p2"]] = True
+            a = math.degrees(math.atan2(abs(si), abs(co)))
+            self.dim((x + w / 3 * co, y + w / 6 * si), type="angle", l1=axis["id"], l2=box[0]["id"], value=a)
+        self.dim((x - h * 0.6 * co - h / 2 * si, y - h * 0.6 * si + h / 2 * co), type="length", l=box[3]["id"], value=h)
+        if ctr:
+            self.con(type="midpoint", pt=ctr, l=box[0]["id"])
+            self.locate(ctr)
+        else:
+            self.locate(ids[0])
+        for p in ids:
+            self.located[p] = True
+
+    # -- corners: the Python side of ui/js/sketchcorners.js, for two straight lines
+    def corners(self, e, cut):
+        at = e.get("at")
+        if not at:
+            raise AgentError("%s needs at: [x, y] of a corner, or a list of them" % e["type"])
+        for x, y in (at if isinstance(at[0], list) else [at]):
+            pid = min(self.points, key=lambda i: math.hypot(self.points[i]["x"] - x, self.points[i]["y"] - y))
+            X = (self.points[pid]["x"], self.points[pid]["y"])
+            ends = [(c, k) for c in self.curves if c["type"] == "line" and not c.get("construction") for k in ("p1", "p2") if c[k] == pid]
+            if math.hypot(X[0] - x, X[1] - y) > 1e-3 or len(ends) != 2:
+                raise AgentError("There is no corner of two straight lines at [%g, %g] (add %s after the shape it changes)" % (x, y, e["type"]))
+            far = [self.points[c["p2" if k == "p1" else "p1"]] for c, k in ends]
+            L = [math.hypot(f["x"] - X[0], f["y"] - X[1]) for f in far]
+            u = [((f["x"] - X[0]) / l, (f["y"] - X[1]) / l) for f, l in zip(far, L)]
+            turn = abs(u[0][0] * u[1][1] - u[0][1] * u[1][0])
+            if turn < 1e-4:
+                raise AgentError("The two lines at [%g, %g] run straight into each other" % (x, y))
+            half = math.atan2(turn, u[0][0] * u[1][0] + u[0][1] * u[1][1]) / 2
+            d = cut(half)
+            if min(d) <= 0 or d[0] >= L[0] - 1e-9 or d[1] >= L[1] - 1e-9:
+                raise AgentError("That %s is too big for the corner at [%g, %g]" % (e["type"], x, y))
+            # sizes written on the lines stay sizes between their corner points
+            for c, _ in ends:
+                for k in self.cons:
+                    if k["type"] == "length" and k.get("l") == c["id"]:
+                        del k["l"]
+                        k.update(type="distance", p=c["p1"], q=c["p2"])
+                    elif k["type"] == "midpoint" and k.get("l") == c["id"]:
+                        del k["l"]
+                        k.update(p1=c["p1"], p2=c["p2"])
+                    elif k["type"] == "equal" and c["id"] in (k["c1"], k["c2"]):
+                        a, b = (next(q for q in self.curves if q["id"] == i) for i in (k.pop("c1"), k.pop("c2")))
+                        k.update(type="equalDistance", p=a["p1"], q=a["p2"], p1=b["p1"], p2=b["p2"])
+            T = []
+            for (c, k), uu, dd in zip(ends, u, d):
+                T.append(uid("p"))
+                self.points[T[-1]] = {"x": X[0] + uu[0] * dd, "y": X[1] + uu[1] * dd}
+                self.located[T[-1]] = True
+                c[k] = T[-1]
+            if pid != "O":
+                self.points[pid]["sharp"] = True
+            for c, _ in ends:
+                self.con(type="onLine", pt=pid, l=c["id"], quiet=True)
+            yield pid, X, ends, u, half, T
+
+    def s_fillet(self, e, cons):
+        r, first = float(e["r"]), None
+        for pid, X, ends, u, half, T in self.corners(e, lambda h: (r / math.tan(h),) * 2):
+            m = (u[0][0] + u[1][0], u[0][1] + u[1][1])
+            k = r / math.sin(half) / math.hypot(*m)
+            C = (X[0] + m[0] * k, X[1] + m[1] * k)
+            c = uid("p")
+            self.points[c] = {"x": C[0], "y": C[1]}
+            self.located[c] = True
+            a, b = self.points[T[0]], self.points[T[1]]
+            ccw = (a["x"] - C[0]) * (b["y"] - C[1]) - (a["y"] - C[1]) * (b["x"] - C[0]) > 0
+            arc = self.curve(type="arc", c=c, s=T[0] if ccw else T[1], e=T[1] if ccw else T[0])
+            for ln, _ in ends:
+                self.con(type="tangent", l=ln["id"], c=arc["id"])
+            if first:
+                self.con(type="equal", c1=first, c2=arc["id"])
+            else:
+                first = arc["id"]
+                self.dim((X[0] - m[0] * k * 0.35, X[1] - m[1] * k * 0.35), type="radius", c=arc["id"], value=r)
+
+    def s_chamfer(self, e, cons):
+        d1 = float(e.get("d1", e.get("d", 0)))
+        d2 = float(e.get("d2", d1))
+        first = None
+        for pid, X, ends, u, half, T in self.corners(e, lambda h: (d1, d2)):
+            ln = self.curve(type="line", p1=T[0], p2=T[1], corner=pid)
+            for i, d in enumerate((d1, d2)):
+                if first:
+                    self.con(type="equalDistance", p=first[0], q=first[1][i], p1=pid, p2=T[i])
+                elif i and d1 == d2:
+                    self.con(type="equalDistance", p=pid, q=T[0], p1=pid, p2=T[1])
+                else:
+                    self.dim((X[0] + u[i][0] * d / 2 - u[1 - i][0] * 4, X[1] + u[i][1] * d / 2 - u[1 - i][1] * 4), type="distance", p=pid, q=T[i], value=d)
+            first = first or (pid, T)
 
     # -- generated curves (math): a spline through computed points, held by a Fix constraint (delete it to edit freely)
     def fitted(self, pts, cons, closed, source, as_polyline=False):
@@ -742,12 +863,13 @@ class Session:
         bad = [{"feature": f["name"], "error": errs[f["id"]]} for f in self.studio["features"] if f["id"] in errs]
         if bad:
             out["feature_errors"] = bad
-        # after an edit: flag new overlaps / non-solids right away, so no screenshot or extra call is needed
+        # after an edit: flag bad geometry right away, so no screenshot or extra call is needed. Never overlaps: that
+        # test can take long, so it only runs when it is asked for (check_design with overlaps, or the window's button)
         if feature and 1 < len(res["parts"]) <= 25 and hasattr(self.host, "check_studio"):
             try:
                 pn = {p["id"]: self.part_name(p["id"]) for p in res["parts"]}
-                fl = [f for f in self.host.check_studio(self.studio["features"], self.studio.get("rollback"), pn, None)
-                      if f["code"] in ("overlap", "not_solid", "invalid")]
+                fl = [f for f in self.host.check_studio(self.studio["features"], self.studio.get("rollback"), pn, None, False)
+                      if f["code"] in ("not_solid", "invalid")]
                 if fl:
                     out["flags"] = [f["message"] for f in fl]
             except Exception:
@@ -1188,7 +1310,11 @@ SKETCH_ENTITY_DOC = (
     "{type:'circle', cx, cy, r} (or d); {type:'line', x1, y1, x2, y2}; "
     "{type:'polyline', points:[[x,y],...], closed:true}; {type:'arc', cx, cy, r, start, end} (degrees, counter-clockwise); "
     "{type:'polygon', cx, cy, r, sides, rotation}; {type:'slot', x1, y1, x2, y2, width}; "
-    "{type:'ellipse', cx, cy, rx, ry, angle}; {type:'spline', points:[[x,y],...], closed}; {type:'point', x, y} (e.g. a hole position). "
+    "{type:'ellipse', cx, cy, rx, ry, angle}; {type:'spline', points:[[x,y],...], closed}; {type:'point', x, y} (e.g. a hole position); "
+    "{type:'text', text, x, y (start of the baseline), height (of a capital letter), font:'Heebo|Regular' (also 'Heebo|Bold', "
+    "'Allerta Stencil|Regular' or any TrueType font of the computer as 'Family|Style'), angle, align:'left'|'center'}: the whole text is one region. "
+    "Corner cuts, listed after the shape they change: {type:'fillet', at:[x,y] or [[x,y],...], r} rounds corners of straight lines, "
+    "{type:'chamfer', at, d} (or d1, d2) cuts them off; other sizes stay corner to corner. "
     "Math curves: {type:'airfoil', naca:'2412' (4-digit) or coords:[[x,y],...] (any .dat order), chord, x, y (pivot position), "
     "angle (deg, CCW), pivot (fraction of chord, default 0.25), mirror (leading edge toward +x; default it points to -x)}; "
     "{type:'parametric', fx:'expr of t', fy:'expr of t', t0, t1, samples, closed}; {type:'function', f:'expr of x', x0, x1, samples}. "
@@ -3400,7 +3526,7 @@ def _mate_motion_summary(asm, m):
 
 
 @tool("get_assembly", "Instances (part, studio, solved world position/rotation, fixed), mates and their values, and flags for "
-      "interfering instances or mate mistakes.", {"assembly": ASM})
+      "mate mistakes.", {"assembly": ASM})
 def t_getasm(host, a):
     s = Session(host, a)
     asm = find_asm(s, a.get("assembly"))
@@ -3438,6 +3564,11 @@ def t_getasm(host, a):
               **_mate_motion_summary(asm, m)}
              for m in asm.get("mates", [])]
     out = {"assembly": asm["name"], "instances": insts, "mates": mates}
+    if asm.get("patterns"):       # the fastened mates of a pattern's copies are its own business
+        own = {m["id"] for m in asm["mates"] if m.get("pattern")}
+        out["mates"] = [m for m in mates if m["id"] not in own]
+        nm = {i["id"]: i["name"] for i in asm["instances"]}
+        out["patterns"] = [{"name": p["name"], "type": p["type"], "of": nm.get(p["seed"]), "count": p["count"], "step": p["step"]} for p in asm["patterns"]]
     if asm.get("relations"):
         mn = {m["id"]: m.get("name") or m["id"] for m in asm.get("mates", [])}
         out["relations"] = [{"id": r["id"], "name": r.get("name"), "type": r["type"], "driver": mn.get((r.get("a") or {}).get("mate"), "(deleted)"),
@@ -3471,12 +3602,9 @@ def conn_summary(s, asm, c):
 
 
 def quick_asm_flags(host, s, asm):
-    """problems worth telling an agent at once: interference and mate/fix mistakes (not the 'info' ones)"""
+    """problems worth telling an agent at once: mate/fix mistakes (not the 'info' ones, and never the slow overlap test)"""
     try:
-        fl = [f for f in asm_flags(s, asm) if f["severity"] != "info"]
-        if 1 < len(asm["instances"]) <= 20 and hasattr(host, "check_bodies"):
-            fl += [f for f in host.check_bodies(asm_bodies(s, asm)) if f["code"] == "overlap"]
-        return [f["message"] for f in fl]
+        return [f["message"] for f in asm_flags(s, asm) if f["severity"] != "info"]
     except Exception:
         return []
 
@@ -3588,6 +3716,97 @@ def add_whole_instance(host, s, asm, a):
     s.save()
     return {"assembly": asm["name"], "instance": inst["name"], "id": inst["id"], "joints": [joint_summary(j, st, inst) for j in live_joints(st)],
             "note": "Mate it through one of its parts: connector {'instance': name, 'part': part name, 'face'|'edge': selector}"}
+
+
+def apply_pattern(asm, p, doc):
+    """make the instances and mates of an assembly match a pattern; twin of applyPattern in ui/js/asmpattern.js"""
+    seed = next(i for i in asm["instances"] if i["id"] == p["seed"])
+    S = solve_assembly(asm, doc)[p["seed"]]
+    old = {i["nth"]: i for i in asm["instances"] if i.get("pattern") == p["id"]}
+    want = [n for n in range(1, p["count"]) if n not in (p.get("skip") or [])]
+    gone = {i["id"] for n, i in old.items() if n not in want}
+    node = lambda c: str((c or {}).get("inst") or "").split("/")[0]
+    asm["instances"] = [i for i in asm["instances"] if i["id"] not in gone]
+    asm["mates"] = [m for m in asm.get("mates") or [] if m.get("pattern") != p["id"] and node(m.get("a")) not in gone and node(m.get("b")) not in gone]
+    base, used, q = re.sub(r" <\d+>$", "", seed["name"]), {i["name"] for i in asm["instances"]}, 2
+    names = []
+    for n in want:
+        M = joint_matrix({"type": "slider" if p["type"] == "linear" else "revolute", "axis": p["axis"]}, p["step"] * n)
+        c = old.get(n)
+        if not c:
+            while "%s <%d>" % (base, q) in used:
+                q += 1
+            c = dict(copy.deepcopy(seed), id=uid("I"), name="%s <%d>" % (base, q), pattern=p["id"], nth=n)
+            c.pop("fixed", None)
+            used.add(c["name"])
+            asm["instances"].append(c)
+        c["placement"] = matrix_placement(m_mul(S, M))
+        names.append(c["name"])
+        x, z, o = ([M[r][j] for r in range(3)] for j in (0, 2, 3))
+        asm["mates"].append({"id": uid("M"), "type": "fastened", "name": "%s %d" % (p["name"], n + 1), "pattern": p["id"], "value": 0, "flip": True,
+                             "a": {"inst": seed["id"], "o": o, "x": x, "z": z, "label": "Pattern"},
+                             "b": {"inst": c["id"], "o": [0, 0, 0], "x": [1, 0, 0], "z": [0, 0, 1], "label": "Pattern"}})
+    return names
+
+
+@tool("pattern_instance", "Repeat an instance in a row (linear: step mm along the direction) or round an axis (circular: step deg, default a full "
+      "circle). The copies are fastened to it and move with it. axis gives the direction or centre line: a connector ({'instance', 'face'|'edge'}; a hole's "
+      "edge = its axis) or {'z': [dx, dy, dz], 'origin': [x, y, z]} in assembly coordinates. To change or remove one, give pattern (its name) with a new "
+      "count, step or axis, or delete: true, which removes its copies.",
+      {"assembly": ASM, "instance": {"type": "string"}, "type": {"type": "string", "enum": ["linear", "circular"]}, "axis": {"type": "object"},
+       "count": {"type": "integer", "description": "how many in all, the first one included"}, "step": {"type": "number"}, "name": {"type": "string"},
+       "pattern": {"type": "string", "description": "an existing pattern to change"}, "delete": {"type": "boolean"}}, [])
+def t_patinst(host, a):
+    s = Session(host, a)
+    asm = find_asm(s, a.get("assembly"))
+    pats = asm.setdefault("patterns", [])
+    if a.get("pattern"):
+        p = next((x for x in pats if a["pattern"] in (x["name"], x["id"])), None)
+        if not p:
+            raise AgentError("No pattern '%s'. Patterns: %s" % (a["pattern"], ", ".join(x["name"] for x in pats) or "none"))
+        if not any(i["id"] == p["seed"] for i in asm["instances"]):
+            raise AgentError("The part this pattern repeats is gone")
+    else:
+        lack = [k for k in ("instance", "type", "axis", "count") if not a.get(k)]
+        if lack:
+            raise AgentError("pattern_instance needs " + ", ".join(lack))
+        if a["type"] not in ("linear", "circular"):
+            raise AgentError("type is linear or circular")
+        p = {"id": uid("P"), "name": a.get("name") or "%s pattern %d" % (a["type"].capitalize(), len(pats) + 1), "type": a["type"],
+             "seed": find_inst(asm, a["instance"])["id"]}
+        pats.append(p)
+    n = 1 if a.get("delete") else int(a.get("count") or p["count"])
+    if not a.get("delete") and not 2 <= n <= 200:
+        raise AgentError("count must be from 2 to 200")
+    if a.get("axis"):
+        ax, mats = a["axis"], solve_assembly(asm, s.doc)
+        if ax.get("instance"):
+            c = connector_for(host, s, asm, ax)
+            W, p["label"] = m_mul(mats[c["inst"]], connector_matrix(c)), c["label"]
+        elif ax.get("z") and norm(ax["z"]) > 1e-9:
+            W = connector_matrix({"o": [float(v) for v in ax.get("origin") or [0, 0, 0]], "z": [float(v) for v in ax["z"]]})
+            p["label"] = "Direction"
+        else:
+            raise AgentError("axis is {'instance': name, 'edge'|'face': selector} or {'z': [dx, dy, dz], 'origin': [x, y, z]}")
+        L = m_mul(m_inv(mats[p["seed"]]), W)
+        p["axis"] = {"o": [L[r][3] for r in range(3)], "z": [L[r][2] for r in range(3)]}
+    full = p["type"] == "circular" and (p.get("step") is None or abs(p["step"] * p["count"] - 360) < 1e-6)
+    if a.get("step") is not None:
+        p["step"] = float(a["step"])
+    elif full and n > 1:
+        p["step"] = 360.0 / n
+    if not p.get("step"):
+        raise AgentError("step (mm between two copies) is required for a linear pattern and must not be 0")
+    p["count"] = n
+    names = apply_pattern(asm, p, s.doc)
+    if a.get("delete"):
+        asm["patterns"] = [x for x in pats if x is not p]
+    s.save()
+    out = {"assembly": asm["name"], "pattern": p["name"], "copies": names}
+    if a.get("delete"):
+        out["deleted"] = True
+    fl = quick_asm_flags(host, s, asm)
+    return dict(out, flags=fl) if fl else out
 
 
 @tool("transform_instance", "Move/rotate an instance (absolute placement), or fix/unfree it. Mated instances follow their mates instead.",
@@ -3923,6 +4142,19 @@ def t_editasm(host, a):
     elif a.get("instance"):
         i = find_inst(asm, a["instance"])
         if a.get("delete"):
+            pose_ = solve_assembly(asm, s.doc)
+            for x in asm["instances"]:             # nothing that hung on it jumps
+                x["placement"] = matrix_placement(pose_[x["id"]])
+            for p in asm.get("patterns") or []:
+                if p["seed"] == i["id"]:           # its copies stay, free
+                    for x in asm["instances"]:
+                        if x.get("pattern") == p["id"]:
+                            x.pop("pattern", None)
+                            x.pop("nth", None)
+                elif i.get("pattern") == p["id"]:
+                    p["skip"] = sorted(set(p.get("skip") or []) | {i["nth"]})
+            if asm.get("patterns"):
+                asm["patterns"] = [p for p in asm["patterns"] if p["seed"] != i["id"]]
             asm["instances"].remove(i)
             asm["mates"] = [m for m in asm.get("mates", []) if i["id"] not in (node_of(m["a"]["inst"]), node_of(m["b"]["inst"]))]
         else:
@@ -4560,38 +4792,40 @@ def _new_motion_flags(flags, motion_flags):
     return [f for f in motion_flags if not (f.get("whole_range") and frozenset((f.get("a"), f.get("b"))) in static)]
 
 
-@tool("check_design", "Find problems without screenshots: in a Part Design, failed features, parts that overlap (intersect), "
-      "surfaces that are not solids, invalid geometry; in an Assembly, instances that interfere (overlap volume and region), "
-      "more than one fixed part, floating parts, broken or conflicting mates. Run it after a series of edits.",
+@tool("check_design", "Find problems without screenshots: in a Part Design, failed features, surfaces that are not "
+      "solids, invalid geometry; in an Assembly, more than one fixed part, floating parts, broken or conflicting mates. Run it "
+      "after a series of edits. Overlapping parts and collisions are only tested with overlaps: true, which can take minutes "
+      "in a big model: use it when the user asks whether parts overlap, collide or fit, not as a routine check.",
       {"part_studio": {"type": "string"}, "assembly": {"type": "string", "description": "Check this assembly instead (empty string = the active or first one)"},
-       "overlaps": {"type": "boolean", "description": "Test for overlaps (default true; slower with many parts)"},
+       "overlaps": {"type": "boolean", "description": "Also test every pair of parts for overlap: volume and region of each (default false; slow with many parts)"},
        "motion": {"type": "boolean", "description": "Also move every joint and limited revolute/slider mate through its range and report "
-                  "parts that collide on the way (motion_collision flags with the ranges where they hit; default true when "
-                  "something can move). Only moving parts are tested, and the test cannot step over a collision between samples."}}, [])
+                  "parts that collide on the way (motion_collision flags with the ranges where they hit; default: the same as "
+                  "overlaps, when something can move). Only moving parts are tested, and the test cannot step over a collision between samples."}}, [])
 def t_check(host, a):
     s = Session(host, a)
-    want_motion = a.get("motion", True) and a.get("overlaps", True) and hasattr(host, "check_motion")
+    test_overlaps = bool(a.get("overlaps", False))      # only when asked for: it can take long
+    want_motion = a.get("motion", test_overlaps) and hasattr(host, "check_motion")
     if a.get("assembly") is not None:
         asm = find_asm(s, a.get("assembly"))
         flags = asm_flags(s, asm)
-        if a.get("overlaps", True):
-            bodies = asm_bodies(s, asm)
+        bodies = asm_bodies(s, asm) if test_overlaps or want_motion else []
+        if test_overlaps:
             flags += host.check_bodies(bodies)
-            if want_motion and (any(mate_dofs(m) and not m.get("suppressed") for m in asm.get("mates", []))
-                                or any(i.get("whole") for i in asm["instances"])):
-                f, _ = host.check_motion(s.doc, asm=asm, bodies=bodies)
-                flags += _new_motion_flags(flags, f)
+        if want_motion and (any(mate_dofs(m) and not m.get("suppressed") for m in asm.get("mates", []))
+                            or any(i.get("whole") for i in asm["instances"])):
+            f, _ = host.check_motion(s.doc, asm=asm, bodies=bodies)
+            flags += _new_motion_flags(flags, f)
         where = {"assembly": asm["name"]}
     else:
         names = {f["id"]: f["name"] for f in s.studio["features"]}
         pn = {p["id"]: s.part_name(p["id"]) for p in s.result()["parts"]}
-        flags = host.check_studio(s.studio["features"], s.studio.get("rollback"), pn, names, a.get("overlaps", True))
+        flags = host.check_studio(s.studio["features"], s.studio.get("rollback"), pn, names, test_overlaps)
         if want_motion and live_joints(s.studio):
             f, _ = host.check_motion(s.doc, studio=dict(s.studio, partNames=pn))
             flags += _new_motion_flags(flags, f)
         where = {"part_studio": s.studio["name"]}
     n = {k: sum(1 for f in flags if f["severity"] == k) for k in ("error", "warning", "info")}
-    return dict(where, ok=not n["error"] and not n["warning"], counts=n, flags=flags)
+    return dict(where, ok=not n["error"] and not n["warning"], counts=n, flags=flags, overlaps_tested=test_overlaps)
 
 
 @tool("measure", "Exact measurements between parts or assembly instances: minimum distance (clearance; 0 = touching or "

@@ -35,6 +35,38 @@ function setPartNormals(geo, p) {
   else geo.computeVertexNormals();
 }
 
+// The buffers of a part, made once per engine result and shared by every instance of it in an assembly.
+// (Disposing them only frees the graphics memory; three.js uploads them again if another instance still draws them.)
+const partGeos = new WeakMap();
+function partGeometry(p) {
+  let G = partGeos.get(p);
+  if (G) return G;
+  // one position and one normal buffer for the whole part, shared by every face. (Computing normals per face
+  // made a full-size normal array for each face: a circuit board with 5000 faces needed gigabytes.)
+  const posAttr = new THREE.BufferAttribute(new Float32Array(p.verts), 3);
+  const all = new THREE.BufferGeometry();
+  all.setAttribute('position', posAttr);
+  all.setIndex(p.idx);
+  setPartNormals(all, p);
+  const nrmAttr = all.getAttribute('normal');
+  const idxArr = p.idx.length > 65535 * 3 || p.verts.length / 3 > 65535 ? Uint32Array : Uint16Array;
+  const faces = p.groups.map(([start, count]) => {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', posAttr);
+    geo.setAttribute('normal', nrmAttr);
+    geo.setIndex(new THREE.BufferAttribute(idxArr.from(p.idx.slice(start * 3, (start + count) * 3)), 1));
+    return geo;
+  });
+  const edges = p.edges.map((e) => {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(e.p), 3));
+    return geo;
+  });
+  G = { all, faces, edges };
+  partGeos.set(p, G);
+  return G;
+}
+
 class Viewport {
   constructor() { this.onViewChange = []; }
 
@@ -315,21 +347,10 @@ class Viewport {
   buildPart(p, color, ident, matrix) {
     if (p.groups.length > BIG_PART_FACES) return this.buildBigPart(p, color, ident, matrix);
     const g = new THREE.Group();
-    // one position and one normal buffer for the whole part, shared by every face. (Computing normals per face
-    // made a full-size normal array for each face: a circuit board with 5000 faces needed gigabytes.)
-    const posAttr = new THREE.BufferAttribute(new Float32Array(p.verts), 3);
-    const all = new THREE.BufferGeometry();
-    all.setAttribute('position', posAttr);
-    all.setIndex(p.idx);
-    setPartNormals(all, p);
-    const nrmAttr = all.getAttribute('normal');
-    const idxArr = p.idx.length > 65535 * 3 || p.verts.length / 3 > 65535 ? Uint32Array : Uint16Array;
+    const { all, faces: faceGeos, edges: edgeGeos } = partGeometry(p);
     const baseColor = color != null ? new THREE.Color(color) : new THREE.Color(p.surface ? THEME.surface : THEME.part);
-    for (const [start, count, fi] of p.groups) {
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', posAttr);
-      geo.setAttribute('normal', nrmAttr);
-      geo.setIndex(new THREE.BufferAttribute(idxArr.from(p.idx.slice(start * 3, (start + count) * 3)), 1));
+    p.groups.forEach(([, , fi], gi) => {
+      const geo = faceGeos[gi];
       // colours from the imported file, unless the part was given a colour in Groma
       const fc = color == null && p.faceColors?.[fi] != null ? new THREE.Color(p.faceColors[fi]) : baseColor;
       const mat = new THREE.MeshPhongMaterial({ color: fc, shininess: 25, specular: 0x1a1a1a,
@@ -339,10 +360,9 @@ class Viewport {
       m.userData = { kind: 'face', ...ident, faceIndex: fi, c: f.c, n: f.n, planar: f.planar, axis: f.axis, axisPt: f.axisPt, area: f.area, surf: f.surf, r: f.r, center: f.center, cone: f.angle, inner: f.inner,
         key: `f|${ident.inst || ident.part}|${fi}`, baseColor: fc.getHex() };
       g.add(m);
-    }
+    });
     p.edges.forEach((e, i) => {
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(e.p), 3));
+      const geo = edgeGeos[i];
       const l = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: THEME.edge }));
       l.userData = { kind: 'edge', ...ident, edgeIndex: i, c: e.c, key: `e|${ident.inst || ident.part}|${i}`, baseColor: THEME.edge,
         curve: e.kind, center: e.center, axis: e.axis, r: e.r, a: e.a, b: e.b, len: e.len };
@@ -512,13 +532,13 @@ class Viewport {
   // Entities -> line segments in world space
   entityLines(frame, entities, color, sketchId, sketchName) {
     const g = new THREE.Group();
-    const add = (pts2d, construction) => {
+    const add = (pts2d, construction, pairs) => {
       const pts = pts2d.map((p) => this.sk2w(frame, p));
       const geo = new THREE.BufferGeometry().setFromPoints(pts);
       const mat = construction
         ? new THREE.LineDashedMaterial({ color: THEME.construction, dashSize: 2, gapSize: 1.5, depthTest: false, transparent: true })
         : new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true });
-      const l = new THREE.Line(geo, mat);
+      const l = pairs ? new THREE.LineSegments(geo, mat) : new THREE.Line(geo, mat);
       if (construction) l.computeLineDistances();
       l.renderOrder = 5;
       g.add(l);
@@ -536,7 +556,7 @@ class Viewport {
       }
       const pts = entityPolyline(e);
       if (!pts) continue;
-      const l = add(pts, e.construction);
+      const l = add(e.type === 'text' ? textLoops(e).flatMap((p) => p.slice(1).flatMap((q, i) => [p[i], q])) : pts, e.construction, e.type === 'text');
       l.userData = { entity: e.id };
       if (sketchId && e.type === 'line') {
         l.userData = { kind: 'skline', sketch: sketchId, entity: e.id, a: e.a, b: e.b, key: `l|${sketchId}|${e.id}`,
@@ -553,6 +573,12 @@ class Viewport {
   setAssembly(instances, partLookup, matrices) {
     this.clearGroup(this.parts);
     this.clearGroup(this.sketches);
+    // keep what is already drawn of an instance whose part and colour didn't change (not one faded by a design check:
+    // that starts from a fresh one)
+    const drawn = new Map();
+    for (const g of [...this.asm.children]) {
+      if (g.userData.src && !drawn.has(g.userData.inst) && !g.children.some((o) => o.userData.checkFade)) { drawn.set(g.userData.inst, g); this.asm.remove(g); }
+    }
     this.clearGroup(this.asm);
     this.clearGroup(this.datums);
     this.planes.visible = false;
@@ -560,8 +586,20 @@ class Viewport {
       const p = partLookup(inst);
       if (!p || inst.hidden) continue;
       const m = matrices?.get(inst.id) || placementMatrix(inst.placement);
-      this.asm.add(this.buildPart(p.data, p.color, { inst: inst.id, part: inst.part, studio: inst.studio, ...(inst.owner ? { owner: inst.owner } : {}) }, m));
+      const old = drawn.get(inst.id), u = old?.userData;
+      if (old && u.src === p.data && u.srcColor === p.color && u.part === inst.part && u.studio === inst.studio && u.owner === inst.owner) {
+        drawn.delete(inst.id);
+        old.matrixAutoUpdate = false; old.matrix.copy(m); old.matrixWorldNeedsUpdate = true;
+        this.asm.add(old);
+        continue;
+      }
+      const g = this.buildPart(p.data, p.color, { inst: inst.id, part: inst.part, studio: inst.studio, ...(inst.owner ? { owner: inst.owner } : {}) }, m);
+      g.userData.src = p.data; g.userData.srcColor = p.color;
+      this.asm.add(g);
     }
+    const gone = new THREE.Group();
+    for (const g of drawn.values()) gone.add(g);
+    this.clearGroup(gone);
     this.applySection();
     this.rebuildPickables();
     this.applyHighlight();
@@ -1234,6 +1272,10 @@ export function entityPolyline(e) {
     return Array.from({ length: n + 1 }, (_, i) => { const t = i / n * 2 * Math.PI; return [e.c[0] + u[0] * Math.cos(t) + w[0] * Math.sin(t), e.c[1] + u[1] * Math.cos(t) + w[1] * Math.sin(t)]; });
   }
   if (e.type === 'spline') return splinePolyline(e.pts, e.closed);
+  if (e.type === 'text') {     // its box; textLoops gives the letters
+    const { o, u, v, outline: { w, h } } = e, X = [u[0] * w, u[1] * w], Y = [v[0] * h, v[1] * h];
+    return [o, [o[0] + X[0], o[1] + X[1]], [o[0] + X[0] + Y[0], o[1] + X[1] + Y[1]], [o[0] + Y[0], o[1] + Y[1]], o];
+  }
   if (e.type === 'arc') {
     const n = 48;
     return Array.from({ length: n + 1 }, (_, i) => {
@@ -1242,6 +1284,25 @@ export function entityPolyline(e) {
     });
   }
   return null;
+}
+
+// The letters of a text entity as closed polylines in sketch coordinates (contour format: engine/textoutline.py)
+export function textLoops(e) {
+  const { o, u, v } = e;
+  const at = (x, y) => [o[0] + x * u[0] + y * v[0], o[1] + x * u[1] + y * v[1]];
+  return e.outline.c.map((c) => {
+    const out = [at(c[0][0], c[0][1])];
+    let [x0, y0] = c[0];
+    for (const q of c.slice(1)) {
+      if (q.length === 4) {
+        for (let i = 1; i < 6; i++) { const t = i / 6, a = (1 - t) * (1 - t), b = 2 * t * (1 - t), d = t * t; out.push(at(a * x0 + b * q[0] + d * q[2], a * y0 + b * q[1] + d * q[3])); }
+      }
+      [x0, y0] = q.slice(-2);
+      out.push(at(x0, y0));
+    }
+    out.push(out[0]);
+    return out;
+  });
 }
 
 // Interpolating spline through the points: a C2 cubic spline with chord-length parameters and

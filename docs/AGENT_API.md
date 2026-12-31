@@ -75,7 +75,7 @@ fill_surface, knit, delete_face, trim_surface (extrude/revolve/sweep/loft also t
 sheet_metal_base, edge_flange, fold, flat_pattern, export_flat_pattern (sheet metal and foam board), update_feature,
 delete_feature, move_feature, set_rollback, set_part_properties, export_part, screenshot (any tab).
 
-Checks: check_design (overlaps, collisions while moving), measure, read_log.
+Checks: check_design (with `overlaps: true` also overlaps and collisions while moving), measure, read_log.
 
 Library (standard parts): list_library, create_library_item, set_library_parameters.
 
@@ -87,7 +87,7 @@ Configurations: set_configuration_inputs (List / Number / Checkbox inputs of a P
 assembly), set_configuration (pick the values), get_configurations. Features, instances and mates
 take a "Suppress when" expression; instances pick a configuration or bind it to the assembly's inputs.
 
-Assemblies and document: get_assembly, add_instance, transform_instance, add_mate, add_mate_relation,
+Assemblies and document: get_assembly, add_instance, pattern_instance, transform_instance, add_mate, add_mate_relation,
 edit_assembly, add_joint, edit_joint, set_joint_value, create_tab, edit_tab, versions, open_in_slicer.
 
 Project files (docs/PROJECT_FORMAT.md): project_file_status, save_project_file, open_project_file,

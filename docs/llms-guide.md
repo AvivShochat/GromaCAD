@@ -79,6 +79,10 @@ of regions).
 | slot | x1, y1, x2, y2 (arc centres), width | straight slot, tangent arcs, radius + centre distance dimensions |
 | ellipse | cx, cy, rx, ry, angle | major/minor dimensions |
 | spline | points [[x,y],...], closed | interpolating spline through the points |
+| point | x, y | a point of its own, located from the origin (e.g. a hole position) |
+| text | text, x, y (start of the baseline), height (of a capital letter), font ("Heebo\|Regular", "Heebo\|Bold", "Allerta Stencil\|Regular" or an installed "Family\|Style"), angle, align ("left" or "center" on x, y) | one region for the whole text, with a construction box, height dimension; Hebrew supported |
+| fillet | at [x,y] or [[x,y],...] (corners of straight lines made earlier in the list), r | rounded corners sharing one radius dimension; other sizes stay corner to corner |
+| chamfer | at, d (or d1, d2) | corners cut off, dimensioned from the corner |
 | airfoil | naca "2412" (4-digit) or coords [[x,y],...] (any chord, Selig or Lednicer order), chord, x, y (pivot position), angle (deg, CCW), pivot (fraction of chord, default 0.25), mirror | closed airfoil section: spline + trailing-edge line, held by a Fix constraint |
 | parametric | fx, fy (expressions of t), t0, t1, samples, closed, as ("spline" or "polyline") | curve x = fx(t), y = fy(t) |
 | function | f (expression of x), x0, x1, samples | curve y = f(x) |
@@ -191,10 +195,10 @@ plane normal points to is removed ("flip": true removes the other side), and cut
 Use "origin"/"normal" instead of "plane" for any other cut. The user can do the same from the view-cube menu.
 
 Checking your work (cheaper than screenshots): check_design returns flags for the Part Design (failed
-features, parts that overlap with the overlap volume and region, surfaces that are not solids, invalid
-geometry) or, with assembly, for the Assembly (interfering instances, several fixed parts, floating parts,
-mates that cannot hold). Edit tools already add "flags" to their result when parts overlap, and
-get_assembly / add_instance add flags for interference. measure gives the exact clearance between two
+features, surfaces that are not solids, invalid geometry) or, with assembly, for the Assembly (several fixed
+parts, floating parts, mates that cannot hold). Overlapping parts are tested only with "overlaps": true (volume
+and region of each overlap, and collisions while something moves). That can take minutes in a big model, so do it
+when the user asks whether parts overlap, collide or fit, not after every edit. measure gives the exact clearance between two
 parts or instances (0 = touching or overlapping) with the closest points, plus volume, area, size and
 centre of mass. Overlaps inside a Part Design are sometimes intended (before a boolean); in an assembly
 they almost always mean a part is in the wrong place.
@@ -449,6 +453,8 @@ is reported there.
   and the way that fits is used. Pins of one loop must be parallel, and the parts must meet along the pin
   too: if a revolute cannot hold ("off by ... mm" in flags), use cylindrical or ball for one of them. Set one mate's value
   (edit_assembly) and the whole loop follows; a note says when the loop cannot reach it.
+- pattern_instance {instance, type "linear"|"circular", axis, count, step} repeats a part; the copies follow it. Give
+  pattern (its name) to change count, step or axis, or with delete: true to remove the copies.
 - add_mate_relation {type "gear"|"rack", driver, driven, ratio, reverse} ties two mates: gear = driven turns
   ratio times per driver turn (reverse for meshing gears); rack = one pinion turn slides the rack ratio mm
   (pi x pitch diameter). Nothing jumps when it is added; get_assembly lists relations and marks driven motions.
@@ -475,7 +481,7 @@ is reported there.
   set_joint_value {instance, joint, value, locked} poses it; get_assembly lists each whole instance's joints.
   Mate to a part of it with a connector {instance, part, face|edge}: things mated to the horn follow it.
 - Every free motion of a mate takes min / max too. In the app, Animate plays every joint and limited mate
-  motion through its range together; check_design moves each one through its range looking for collisions
+  motion through its range together; check_design with "overlaps": true moves each one through its range looking for collisions
   (motions a relation drives follow their driver).
 
 ## Good habits

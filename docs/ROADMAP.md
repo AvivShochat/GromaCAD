@@ -20,7 +20,7 @@
   min / max distance with ΔX ΔY ΔZ (exact from the engine), parallel / axis / center distance, angle.
 - Assemblies: insert linked instances, fix, transform, mate connectors inferred from faces and
   edges, fastened / revolute / slider / cylindrical / pin slot / planar / ball / parallel / screw / tangent mates, closed loops,
-  gear and rack-and-pinion relations, drag parts along their free motion.
+  gear and rack-and-pinion relations, drag parts along their free motion, linear / circular part patterns, exploded view.
   Studio edits flow into assemblies.
 - Export STEP / STL per part.
 - AI agent API (v0.8): MCP + HTTP tools, fully dimensioned sketches, live sync, LLM docs.
@@ -28,7 +28,7 @@
   fill, knit, trim, delete face), sheet metal and foam board (base flange, edge flange, fold, flat pattern),
   derived parts, 3D model import (STEP, IGES, STL, OBJ, 3MF...), chamfer types, more plane types.
 - Sketch: slot, polygon, ellipse, spline, tangent and centre-point arcs, offset, mirror, patterns, trim, extend,
-  split, symmetric / normal / pierce constraints.
+  split, symmetric / normal / pierce constraints, points, corner fillet and chamfer, text, reference dimensions.
 - Variables and `=expr` fields with units, configurations, custom features (Groma Script).
 - Assemblies: joints, motion and animation, collision checks while moving, standard parts library.
 - Simulation tab (stress with Gmsh + CalculiX, airflow with OpenFOAM), generative parts (topology optimisation),
@@ -46,10 +46,9 @@
 
 ## Next
 Part Design gaps, roughly cheapest first:
-1. Sketch corner fillet and chamfer, sketch text.
-2. 3D curves; loft guide curves, sweep twist and scale; more pattern types.
-3. Fillet radius drag handle.
-4. Mates: outline on outline contact (two cams, gear teeth); contact that respects the ends of a face.
+1. 3D curves; loft guide curves, sweep twist and scale; more pattern types.
+2. Fillet radius drag handle.
+3. Mates: outline on outline contact (two cams, gear teeth); contact that respects the ends of a face.
 
 ## FreeCAD fork
 Not needed yet: everything so far is plain FreeCAD Python API. The fork starts when the

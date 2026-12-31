@@ -2,7 +2,8 @@
 // bottom-right corner — lengths, radius and diameter, areas, volumes, and between two picks the min / max
 // distance with its ΔX ΔY ΔZ, the parallel or axis distance, the angle and the center distance.
 // Values come from the display meshes at once (ui/js/measuremath.js); when the FreeCAD engine is running,
-// the min distance is then replaced by its exact value (POST /api/measure).
+// the min distance is then replaced by its exact value (POST /api/measure). Hovering a distance row draws its
+// line, and hovering an X, Y or Z row draws what it measures along that axis.
 import * as THREE from '../vendor/three/three.module.js';
 import { activeTab, app, displayResult, engineFeatures, rollbackIndex, tabById } from './state.js';
 import { measureRows } from './measuremath.js';
@@ -143,7 +144,7 @@ const exactCache = new Map();   // selection signature -> {d, a, b} | false
 
 // ------------------------------------------------------------ panel and overlay
 const fmt = (v) => (Math.abs(v) < 5e-5 ? 0 : +v).toFixed(3);
-let timer = null, hoverKind = null, lastLines = {};
+let timer = null, hover = null, lastLines = {};     // hover: the panel row under the mouse
 
 export function scheduleMeasure() {
   clearTimeout(timer);
@@ -155,11 +156,14 @@ export function updateMeasure() {
   const t = activeTab();
   const off = !box || !['partStudio', 'assembly'].includes(t?.type) || !!sketch.active;
   const list = off ? [] : app.selection.map(entityOf).filter(Boolean);
-  if (!list.length) { if (box) box.hidden = true; drawOverlay({}, []); return; }
+  if (!list.length) { if (box) box.hidden = true; hover = null; drawOverlay({}, []); return; }
   const sig = selectionSig();
   const exact = exactCache.get(sig) || null;
   const { rows, lines } = measureRows(list, exact);
   lastLines = lines;
+  // the rows are made anew (the exact distance arrived, another pick): keep showing the row under the mouse
+  const id = (r) => `${r.kind || ''} ${r.label}`;
+  hover = (hover && rows.find((r) => id(r) === id(hover))) || null;
   box.hidden = !rows.length;
   box.innerHTML = '';
   const head = document.createElement('div');
@@ -168,7 +172,8 @@ export function updateMeasure() {
   box.appendChild(head);
   for (const r of rows) {
     const row = document.createElement('div');
-    row.className = 'mrow' + (r.sub ? ' msub' : '') + (r.kind && r.kind !== 'self' ? ' mline' : '');
+    row.className = 'mrow' + (r.sub ? ' msub' : '') + (r.path || (r.kind && r.kind !== 'self') ? ' mline' : '');
+    if (r.path) row.style.setProperty('--axis', '#' + AXIS_COLOR[r.axis].toString(16));
     const val = r.text ?? `${r.approx && !exact && r.kind === 'min' ? '≈ ' : ''}${fmt(r.value)} ${r.unit || ''}`;
     row.innerHTML = '<span></span><b></b>';
     row.firstChild.textContent = r.label;
@@ -178,9 +183,9 @@ export function updateMeasure() {
       const text = r.text ?? fmt(r.value);
       navigator.clipboard?.writeText(text).then(() => toast(`Copied ${r.label}: ${text}`), () => {});
     });
-    if (r.kind && r.kind !== 'self') {
-      row.addEventListener('mouseenter', () => { hoverKind = r.kind; drawOverlay(lastLines, list); });
-      row.addEventListener('mouseleave', () => { hoverKind = null; drawOverlay(lastLines, list); });
+    if (r.path || (r.kind && r.kind !== 'self')) {
+      row.addEventListener('mouseenter', () => { hover = r; drawOverlay(lastLines, list); });
+      row.addEventListener('mouseleave', () => { hover = null; drawOverlay(lastLines, list); });
     }
     box.appendChild(row);
   }
@@ -221,12 +226,45 @@ const MAT = {
   max: new THREE.LineBasicMaterial({ color: 0x7048e8, depthTest: false, transparent: true }),
   center: new THREE.LineBasicMaterial({ color: 0x1c7ed6, depthTest: false, transparent: true }),
 };
-for (const m of Object.values(MAT)) m.shared = true;
+const AXIS_COLOR = [0xd4443b, 0x3aa346, 0x2f6fd6];      // X, Y, Z as in the view cube
+const LEG = AXIS_COLOR.map((color) => new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true, opacity: 0.6 }));
+const LEG_ON = AXIS_COLOR.map((color) => new THREE.MeshBasicMaterial({ color, depthTest: false, transparent: true }));
+for (const m of [...Object.values(MAT), ...LEG, ...LEG_ON]) m.shared = true;
+
+// Hovering an X, Y or Z row: the way from one point to the other along the axes, this row's leg thick with its value
+function drawLegs(g, r) {
+  const P = r.path.map((p) => new THREE.Vector3(...p));
+  const anchor = P[r.axis].clone().add(P[r.axis + 1]).multiplyScalar(0.5);
+  const tag = document.createElement('div');
+  tag.className = 'measure-tag';
+  tag.style.background = '#' + AXIS_COLOR[r.axis].toString(16);
+  tag.textContent = `${r.label} ${fmt(r.value)}`;
+  vp.labels.append(tag);
+  for (let k = 0; k < 3; k++) {
+    const L = P[k].distanceTo(P[k + 1]);
+    if (L < 1e-9) continue;
+    let o;
+    if (k === r.axis) {        // a rod with the same thickness on screen at any zoom
+      o = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 10), LEG_ON[k]);
+      o.position.copy(anchor);
+      o.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), P[k + 1].clone().sub(P[k]).divideScalar(L));
+      o.onBeforeRender = () => { const w = vp.worldPerPixel() * 1.6; o.scale.set(w, L, w); o.updateMatrixWorld(); };
+      o.frustumCulled = false;
+      o.renderOrder = 43;
+    } else {
+      o = new THREE.Line(new THREE.BufferGeometry().setFromPoints([P[k], P[k + 1]]), LEG[k]);
+      o.renderOrder = 42;
+    }
+    g.add(o);
+  }
+  return () => { const p = vp.project(anchor); tag.style.left = p.x + 'px'; tag.style.top = p.y + 'px'; };
+}
 
 function drawOverlay(lines, list) {
   const g = vp.measureGroup;
   if (!g) return;
   vp.clearGroup(g);
+  vp.labels.querySelectorAll('.measure-tag').forEach((n) => n.remove());
   const dots = [];
   const add = (kind) => {
     const L = lines[kind];
@@ -237,12 +275,15 @@ function drawOverlay(lines, list) {
     dots.push(...L);
   };
   add('min');
-  if (hoverKind && hoverKind !== 'min') add(hoverKind);
+  if (hover?.kind && hover.kind !== 'min') add(hover.kind);
+  let place = null;
+  if (hover?.path) { place = drawLegs(g, hover); dots.push(hover.path[0], hover.path[3]); }
   for (const e of list) if (e.kind === 'vertex') dots.push(e.point);
   if (dots.length) {
     const pm = new THREE.Points(new THREE.BufferGeometry().setFromPoints(dots.map((p) => new THREE.Vector3(...p))),
       new THREE.PointsMaterial({ color: 0xe8590c, size: 7, sizeAttenuation: false, depthTest: false }));
     pm.renderOrder = 41;
+    if (place) { pm.frustumCulled = false; pm.onBeforeRender = place; }      // the value follows the view
     g.add(pm);
   }
   vp.requestRender();

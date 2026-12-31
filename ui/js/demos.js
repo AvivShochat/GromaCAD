@@ -482,8 +482,8 @@ const aiDemo = {
     await step('It rounds the four vertical corners.', 'fillet', { edges: 'vertical', radius: 6 }, 3);
     await step('A boss on the top face…', 'create_sketch', { plane: { part: 'last', face: 'top' }, name: 'Boss', entities: [{ type: 'circle', cx: 0, cy: 0, r: 10 }, { type: 'circle', cx: 0, cy: 0, r: 2.5 }] }, 4);
     await step('…extruded up 20 mm and merged into the plate.', 'extrude', { sketch: 'Boss', regions: [[6, 0]], depth: 20, operation: 'add' }, 5);
-    await t.say('Agents check their own work: <b>check_design</b> finds overlaps and failed features without needing a picture.', { at: '#viewport', spot: false, code: 'check_design {}', wait: 1800 });
-    const r = await agent('check_design', {});
+    await t.say('Agents check their own work: <b>check_design</b> finds overlaps and failed features without needing a picture.', { at: '#viewport', spot: false, code: 'check_design {"overlaps": true}', wait: 1800 });
+    const r = await agent('check_design', { overlaps: true });
     const flags = r?.flags || [];
     await t.say(flags.length ? `It found ${flags.length} thing${flags.length > 1 ? 's' : ''} to look at.` : 'No problems found.', { at: '#viewport', spot: false, wait: 1800 });
     await t.say('Every step is a normal feature in the list, as if you had made it. Double-click to edit, or <b>Ctrl+Z</b> to undo.', { at: '#leftPanel', dim: true });

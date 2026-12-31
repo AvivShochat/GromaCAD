@@ -1292,7 +1292,10 @@ FEATURES.sketch = {
   defaults: () => ({ plane: null, sketch: emptySketch(), visible: true }),
   build(d) {
     d.selField('Sketch plane', 'planeRef', ['plane', 'face'], { single: true, filter: planarFace, placeholder: 'Select a plane or planar face…' });
+    d.sketchPanel = el('div', { class: 'sk-panel' });      // options of the tool in use: filled by sketch.js
+    d.body.append(d.sketchPanel);
     d.note('Sketch tools are in the toolbar. Press Enter or the green check to finish.');
+    app.emit('sketch:panel', d);
   },
   onOpen(d) {
     if (!d.f.planeRef && d.f.plane) {
