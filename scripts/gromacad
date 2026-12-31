@@ -111,7 +111,8 @@ if ! engine_up; then
   i=0
   until engine_up; do
     i=$((i + 1))
-    [ $i -gt 80 ] && fail "The engine didn't start. Details are in $ROOT/engine.log"
+    # the first start after installing is slow (cold disk): wait up to 90 seconds
+    [ $i -gt 360 ] && fail "The engine didn't start. Details are in $ROOT/engine.log"
     sleep 0.25
   done
 fi
