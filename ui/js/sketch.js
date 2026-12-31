@@ -5,8 +5,11 @@ import { app } from './state.js';
 import { icons } from './icons.js';
 import { el, fmt, parseLength, prompt, toast, uid } from './util.js';
 import { dimKind, parseField, refreshDimValues } from './mathx.js';
-import { entityPolyline, vp } from './viewport.js';
-import { analyze, curveById, curveDetermined, emptySketch, solve, toEngineEntities } from './solver.js';
+import { entityPolyline, textLoops, vp } from './viewport.js';
+import { analyze, curveById, curveDetermined, emptySketch, solve, textRatio, toEngineEntities } from './solver.js';
+import { addChamfer, addFillet, chamferGeom, cornerAt, cornerBetween, cornersAmong, dropSizeCons, filletGeom, pruneSharps } from './sketchcorners.js';
+import { focusText, optValue, opts, paintPanel, setOpt, textError } from './sketchpanel.js';
+import { textOutline } from './sketchtext.js';
 
 const PLANE_FRAMES = {
   Top: { o: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], n: [0, 0, 1] },
@@ -83,8 +86,8 @@ export const sketch = { active: null };
 const S = () => sketch.active;
 const SK = () => sketch.active.d.f.sketch;
 
-const DRAW_TOOLS = ['point', 'line', 'rect', 'centerRect', 'circle', 'arc', 'centerArc', 'tangentArc', 'slot', 'polygon', 'ellipse', 'spline'];
-const PICK_TOOLS = ['use', 'mirror', 'trim', 'extend', 'split'];
+const DRAW_TOOLS = ['point', 'line', 'rect', 'centerRect', 'alignedRect', 'circle', 'circle3', 'arc', 'centerArc', 'tangentArc', 'slot', 'polygon', 'ellipse', 'spline', 'text'];
+const PICK_TOOLS = ['use', 'mirror', 'trim', 'extend', 'split', 'fillet', 'chamfer'];
 const CONS_TOOLS = ['coincident', 'horizontal', 'vertical', 'parallel', 'perpendicular', 'equal', 'midpoint', 'concentric', 'tangent', 'fix', 'symmetric', 'normal', 'pierce'];
 const ACTIONS = ['offset', 'linearPattern', 'circularPattern'];
 
@@ -184,6 +187,7 @@ export function sketchTool(name) {
     return;
   }
   if (name === 'delete') { deleteSelected(); return; }
+  if (name === 'toggleDriven') { toggleDriven(); return; }
   if (ACTIONS.includes(name)) { runAction(name); return; }
   if (s.tool === 'spline' && s.pts.length >= 2) finishSpline();
   if (name === 'toggleConstraints') { setSkVis('constraints', !skVis.constraints); return; }
@@ -200,6 +204,10 @@ export function sketchTool(name) {
   s.tool = (DRAW_TOOLS.includes(name) || PICK_TOOLS.includes(name) || name === 'dimension') && s.tool !== name ? name : null;
   s.pts = [];
   s.chainStart = null;
+  s.like = null;
+  s.trimHover = null;
+  if (s.tool === 'fillet' || s.tool === 'chamfer') cornerSelection();
+  if (s.tool === 'text') { s.selected.clear(); loadToolText(); }
   if (s.tool === 'mirror') { s.mirrorAxis = null; s.mirrorSel = selectionItems().filter((i) => i.kind === 'cv'); s.selected.clear(); }
   app.emit('sketch:tool');
   draw();
@@ -209,11 +217,19 @@ export function sketchTool(name) {
 const P = (id) => { const p = SK().points[id]; return p ? [p.x, p.y] : [0, 0]; };
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+// put the sketch back as it was at the last snapshot, and forget that snapshot
+function restoreSnapshot() { S().d.f.sketch = JSON.parse(S().undo.pop()); }
 const tolW = (px = 8) => vp.worldPerPixel() * px;
 
 function curvePolyline(c) {
   const e = toEngineEntities({ points: SK().points, curves: [c] })[0];
-  return entityPolyline(e);
+  return e ? entityPolyline(e) : [];
+}
+// what is drawn and clicked: one line, or a text's letters
+function curvePolylines(c) {
+  if (c.type !== 'text') return [curvePolyline(c)];
+  const e = curveGeom(c);
+  return e ? textLoops(e) : [];
 }
 
 function segDist(p, a, b) {
@@ -242,8 +258,7 @@ function hitCurve(p, exclude) {
   let best = null, bd = tolW(6);
   for (const c of SK().curves) {
     if (exclude?.has(c.id)) continue;
-    const pl = curvePolyline(c);
-    for (let i = 0; i + 1 < pl.length; i++) {
+    for (const pl of curvePolylines(c)) for (let i = 0; i + 1 < pl.length; i++) {
       const { d, q } = segDist(p, pl[i], pl[i + 1]);
       if (d < bd) { bd = d; best = { c, q }; }
     }
@@ -303,7 +318,7 @@ function intersect(e1, e2) {
 }
 
 function intersectionNear(raw, tol, excludeCurves) {
-  const cs = SK().curves.filter((c) => !excludeCurves?.has(c.id));
+  const cs = SK().curves.filter((c) => c.type !== 'text' && !excludeCurves?.has(c.id));
   const geo = cs.map(curveGeom);
   let best = null, bd = tol;
   for (let i = 0; i < cs.length; i++) for (let j = i + 1; j < cs.length; j++) {
@@ -327,7 +342,8 @@ function snap(raw, fromId, excludePts, excludeCurves, refExclude, extraRefs) {
     const m = mid(P(c.p1), P(c.p2));
     if (dist(raw, m) < tol) return { p: m, midOf: c.id };
   }
-  const hc = hitCurve(raw, excludeCurves);
+  const letters = SK().curves.filter((c) => c.type === 'text').map((c) => c.id);
+  const hc = hitCurve(raw, letters.length ? new Set([...(excludeCurves || []), ...letters]) : excludeCurves);
   if (hc) return { p: hc.q, onCurve: hc.c.id };
   let out = { p: raw };
   if (fromId) {
@@ -367,7 +383,8 @@ function clickMakesPoint(s) {
   const n = s.pts.length;
   switch (s.tool) {
     case 'circle': case 'polygon': return n === 0;
-    case 'slot': case 'ellipse': case 'arc': case 'centerArc': return n < 2;
+    case 'slot': case 'ellipse': case 'arc': case 'centerArc': case 'alignedRect': return n < 2;
+    case 'circle3': return false;
     case 'tangentArc': return n === 1;
     default: return true;
   }
@@ -492,6 +509,7 @@ const handlers = {
     if (s.tool === 'trim') { trimClick(raw); return; }
     if (s.tool === 'extend') { extendClick(raw); return; }
     if (s.tool === 'split') { splitClick(raw); return; }
+    if (s.tool === 'fillet' || s.tool === 'chamfer') { cornerClick(raw, e); return; }
     if (s.tool === 'pierce') { pierceClick(e, raw); return; }
     if (DRAW_TOOLS.includes(s.tool)) { toolClick(raw); return; }
     if (CONS_TOOLS.includes(s.tool)) { constraintToolClick(raw); return; }
@@ -525,6 +543,10 @@ const handlers = {
       vp.setHover(hit ? hit.obj : null);
       vp.canvas.style.cursor = hit ? 'pointer' : 'default';
       return;
+    } else if (s.tool === 'fillet' || s.tool === 'chamfer') {
+      s.cursor = { p: raw };
+      s.hover = null;
+      cornerHover(raw);
     } else if (s.tool === 'trim' || s.tool === 'extend' || s.tool === 'split') {
       s.cursor = { p: raw };
       s.hover = null;
@@ -557,6 +579,7 @@ const handlers = {
       const raw = vp.screenToPlane(e.clientX, e.clientY, s.frame);
       const hc = hitCurve(raw);
       if (hc && hc.c.type === 'spline' && !hitPoint(raw)) { insertSplinePoint(hc.c, hc.q); return; }
+      if (hc?.c.type === 'text') { s.selected.clear(); s.selected.add('cv:' + hc.c.id); drawNow(); focusText(s.d.sketchPanel); return; }
       if (hc && hc.c.type !== 'line') { s.tool = 'dimension'; s.pts = []; app.emit('sketch:tool'); dimensionClick(raw, e); }
     }
   },
@@ -582,11 +605,13 @@ function insertSplinePoint(c, q) {
   changed();
 }
 
-function toolClick(raw) {
+// exact: a snap result to use as it is (a size typed while drawing) instead of snapping at raw
+function toolClick(raw, exact) {
   const s = S();
   const sk = SK();
   const fromId = s.tool === 'line' ? s.pts[s.pts.length - 1]?.id : null;
-  const sn = clickMakesPoint(s) ? snap(raw, fromId) : stripAlign(snap(raw, fromId));
+  const free = exact || autoSnap(snap(raw, fromId));
+  const sn = clickMakesPoint(s) ? free : stripAlign(free);
   const c = s.construction || undefined;
   if (!s.pts.length) snapshot();
   switch (s.tool) {
@@ -627,6 +652,35 @@ function toolClick(raw) {
         addRect(sk, a, cc, c, ctr);
       }
       s.pts = [];
+      resolveAndDraw(); s.d.preview();
+      break;
+    }
+    case 'text': { placeText(sn); return; }
+    case 'alignedRect': {
+      s.pts.push({ p: sn.p, sn });
+      if (s.pts.length < 3) break;
+      const [a, b, m] = s.pts;
+      s.pts = [];
+      const g = alignedRectGeom(a.p, b.p, m.p);
+      if (!g) { s.undo.pop(); break; }
+      const ids = [pointFromSnap(a.sn), pointFromSnap(b.sn), newPoint(g[2]), newPoint(g[3])];
+      const l = ids.map((p, i) => ({ id: uid('c'), type: 'line', p1: p, p2: ids[(i + 1) % 4], construction: c }));
+      sk.curves.push(...l);
+      sk.cons.push({ id: uid('k'), type: 'perpendicular', l1: l[0].id, l2: l[1].id }, { id: uid('k'), type: 'parallel', l1: l[0].id, l2: l[2].id },
+        { id: uid('k'), type: 'parallel', l1: l[1].id, l2: l[3].id });
+      resolveAndDraw(); s.d.preview();
+      break;
+    }
+    case 'circle3': {
+      s.pts.push({ p: sn.p, sn });
+      if (s.pts.length < 3) break;
+      const pts = s.pts;
+      s.pts = [];
+      const g = arcFrom3(pts[0].p, pts[1].p, pts[2].p);
+      if (!g) { s.undo.pop(); toast('Those three points are in one line'); break; }
+      const curve = { id: uid('c'), type: 'circle', c: newPoint(g.c), r: dist(g.c, pts[0].p), construction: c };
+      sk.curves.push(curve);
+      for (const q of pts) if (q.sn.point) sk.cons.push({ id: uid('k'), type: 'onCircle', pt: q.sn.point, c: curve.id });
       resolveAndDraw(); s.d.preview();
       break;
     }
@@ -672,6 +726,7 @@ function toolClick(raw) {
       sk.curves.push(curve);
       const prev = tangentCurve(st.id, curve.id);
       if (prev?.type === 'line') sk.cons.push({ id: uid('k'), type: 'tangent', l: prev.id, c: curve.id });
+      else if (prev) sk.cons.push({ id: uid('k'), type: 'tangent', c1: prev.id, c2: curve.id });
       resolveAndDraw(); s.d.preview();
       break;
     }
@@ -689,7 +744,7 @@ function toolClick(raw) {
       const ctr = s.pts[0];
       s.pts = [];
       if (dist(ctr.p, sn.p) < 1e-9) break;
-      addPolygon(sk, ctr, sn.p, s.polySides || 6, c);
+      addPolygon(sk, ctr, sn.p, opts.sides, c, opts.around);
       resolveAndDraw(); s.d.preview();
       break;
     }
@@ -740,7 +795,7 @@ function startDrag(item, raw) {
     const c = curveById(SK(), id);
     drag.curve = c;
     if (c.type === 'circle') drag.mode = 'radius';
-    else drag.pts = (c.type === 'line' ? [c.p1, c.p2] : c.type === 'spline' ? [...new Set(c.pts)] : c.type === 'ellipse' ? [c.c, c.a] : [c.c, c.s, c.e])
+    else drag.pts = (c.type === 'line' ? [c.p1, c.p2] : c.type === 'spline' || c.type === 'text' ? [...new Set(c.pts)] : c.type === 'ellipse' ? [c.c, c.a] : [c.c, c.s, c.e])
       .filter((pid) => pid && pid !== 'O' && !SK().points[pid]?.fixed).map((pid) => [pid, ...P(pid)]);
   }
   s.drag = drag;
@@ -808,14 +863,16 @@ function deleteSelected() {
       if (keep.length >= (c.closed ? 3 : 2)) { c.pts = keep; continue; }
       delCurves.add(c.id);
     }
-    if ([c.p1, c.p2, c.c, c.s, c.e, c.a].some((p) => delPts.has(p))) delCurves.add(c.id);
+    if ([c.p1, c.p2, c.c, c.s, c.e, c.a].some((p) => delPts.has(p)) || (c.type === 'text' && c.pts.some((p) => delPts.has(p)))) delCurves.add(c.id);
   }
+  for (const c of sk.curves) if (c.box && delCurves.has(c.box)) delCurves.add(c.id); // a text takes its box along
   sk.curves = sk.curves.filter((c) => !delCurves.has(c.id));
   for (const id of Object.keys(sk.points)) if (id !== 'O' && !pointUsed(id)) delPts.add(id);
   const refs = (k) => Object.values(k).flat();
   for (const k of sk.cons) if ((k.type === 'fixMarker' || k.type === 'pierce') && delCons.has(k.id)) k.pts.forEach((p) => { if (sk.points[p]) delete sk.points[p].fixed; });
   sk.cons = sk.cons.filter((k) => !delCons.has(k.id) && !refs(k).some((v) => delCurves.has(v) || delPts.has(v)));
   for (const id of delPts) delete sk.points[id];
+  pruneSharps(sk);
   s.selected.clear();
   changed();
 }
@@ -884,6 +941,10 @@ function applyConstraint(type, items) {
       if (pts.length === 2) k({ type: 'coincident', p: pts[0].id, q: pts[1].id });
       else if (pts.length === 1 && lines.length === 1) k({ type: 'onLine', pt: pts[0].id, l: lines[0].id });
       else if (pts.length === 1 && rounds.length === 1) k({ type: 'onCircle', pt: pts[0].id, c: rounds[0].id });
+      else if (lines.length === 2 && !pts.length) { // in line with each other
+        const [l1, l2] = lines.map((l) => curveById(sk, l.id));
+        for (const p of [l2.p1, l2.p2]) if (p !== l1.p1 && p !== l1.p2) k({ type: 'onLine', pt: p, l: l1.id });
+      }
       break;
     case 'parallel': case 'perpendicular':
       if (lines.length === 2) k({ type, l1: lines[0].id, l2: lines[1].id });
@@ -897,9 +958,14 @@ function applyConstraint(type, items) {
       break;
     case 'concentric':
       if (rounds.length === 2) k({ type, c1: rounds[0].id, c2: rounds[1].id });
+      else if (rounds.length === 1 && pts.length === 1) k({ type: 'coincident', p: curveById(sk, rounds[0].id).c, q: pts[0].id });
       break;
     case 'tangent':
       if (lines.length === 1 && rounds.length === 1) k({ type, l: lines[0].id, c: rounds[0].id });
+      else if (rounds.length === 2) {
+        const [a, b] = rounds.map((x) => curveGeom(curveById(sk, x.id)));
+        k({ type, c1: rounds[0].id, c2: rounds[1].id, ...(dist(a.c, b.c) < Math.max(a.r, b.r) ? { inside: true } : {}) });
+      }
       break;
     case 'symmetric':
       if (pts.length === 2 && lines.length === 1) k({ type, p: pts[0].id, q: pts[1].id, l: lines[0].id });
@@ -1067,22 +1133,50 @@ function createDim(k, pos, ev) {
   k.pos = pos;
   if (!skVis.dimensions) setSkVis('dimensions', true); // a new dimension must be seen
   snapshot();
+  const free = analyze(sk).dof;
   sk.cons.push(k);
-  const r = solve(sk);
-  if (!r.ok) {
-    sk.cons.pop();
-    S().undo.pop();
-    toast('That dimension would over-define the sketch');
-    draw();
+  if (!solve(sk).ok || analyze(sk).dof === free) {      // the sketch fixes that size already
+    k.driven = true;
+    solve(sk);
+    toast('Other dimensions already fix that size, so this one is for reference', 3500);
+    changed();
+    sketch.active.placedRef = k.id; // no size box opens, so the Enter people press out of habit must not finish the sketch
+    addEventListener('pointerdown', () => { if (sketch.active) sketch.active.placedRef = null; }, { once: true, capture: true });
     return;
   }
   changed();
   editDim(k, ev, true);
 }
 
+// the one selected dimension: 'driving', 'driven' (a reference dimension) or null
+const selectedDim = () => {
+  const s = S();
+  const id = s?.selected.size === 1 ? [...s.selected][0] : '';
+  return id.startsWith('cn:') ? SK().cons.find((k) => 'cn:' + k.id === id && isDim(k)) : null;
+};
+export function dimensionRole() { const k = selectedDim(); return k ? (k.driven ? 'driven' : 'driving') : null; }
+function toggleDriven() {
+  const k = selectedDim();
+  if (!k) return;
+  const sk = SK();
+  snapshot();
+  if (!k.driven) { k.driven = true; delete k.expr; changed(); return; }
+  const free = analyze(sk).dof;
+  k.value = measure(k);
+  delete k.driven;
+  if (!solve(sk).ok || analyze(sk).dof === free) {
+    restoreSnapshot();
+    toast('Other dimensions already fix that size. Delete one of them, or make it a reference, first', 4000);
+    draw();
+    return;
+  }
+  changed();
+}
+
 // a dimension's label: its value, and the formula when it has one ("L*2 = 100 mm")
 function dimText(k) {
   const v = k.type === 'angle' ? `${+k.value.toFixed(3)}°` : fmt(k.value);
+  if (k.driven) return `(${v})`;
   return k.expr ? `${k.expr.replace(/^=/, '')} = ${v}` : v;
 }
 // variables and configuration inputs the sketch can use (those above it in the feature list)
@@ -1090,6 +1184,7 @@ const sketchEnv = () => S()?.d?.env?.() || {};
 
 function editDim(k, ev, isNew) {
   closeDimInput();
+  if (k.driven) { toast('A reference dimension only shows a size. Right-click it to make it drive the sketch', 3500); return; }
   const r = vp.canvas.getBoundingClientRect();
   const sp = vp.project(vp.sk2w(S().frame, k.pos || [0, 0]));
   const shown = k.expr ? k.expr.replace(/^=/, '') : k.type === 'angle' ? `${+k.value.toFixed(4)} deg` : fmt(k.value);
@@ -1119,6 +1214,7 @@ function editDim(k, ev, isNew) {
       return false;
     }
     closeDimInput();
+    toolDimEdited(kk);
     changed();
     return true;
   };
@@ -1165,19 +1261,21 @@ function drawNow() {
       g.add(l);
     }
   };
+  paintToolPanel();
   const hov = s.hover;
   for (const c of sk.curves) {
     const key = 'cv:' + c.id;
     let color = c.construction ? SK_COLORS.construction : curveDetermined(sk, c, det) ? SK_COLORS.defined : SK_COLORS.under;
     const sel = s.selected.has(key);
     if (sel) color = SK_COLORS.selected; else if (hov === key) color = SK_COLORS.hover;
-    addLine(curvePolyline(c), color, c.construction, sel || hov === key);
+    for (const pl of curvePolylines(c)) addLine(pl, color, c.construction, sel || hov === key);
   }
-  const ptsDef = [], ptsUnder = [], ptsSel = [];
+  const ptsDef = [], ptsUnder = [], ptsSel = [], ptsSharp = [];
   for (const [id, p] of Object.entries(sk.points)) {
     if (!pointUsed(id)) continue;
     const w = W([p.x, p.y]);
     if (s.selected.has('pt:' + id) || hov === 'pt:' + id) ptsSel.push(w);
+    else if (p.sharp) ptsSharp.push(w);
     else if (det.has(id)) ptsDef.push(w); else ptsUnder.push(w);
   }
   const addPts = (arr, color, size) => {
@@ -1187,6 +1285,7 @@ function drawNow() {
     m.renderOrder = 11;
     g.add(m);
   };
+  addPts(ptsSharp, SK_COLORS.construction, 4);
   addPts(ptsDef, SK_COLORS.defined, 5);
   addPts(ptsUnder, SK_COLORS.under, 5);
   addPts(ptsSel, SK_COLORS.selected, 8);
@@ -1231,6 +1330,7 @@ function drawNow() {
       document.getElementById('labels').append(tag); labelEls.push(tag);
     }
   }
+  if (s.tool === 'text' && cur && s.toolText) for (const pl of toolTextLoops(cur)) addLine(pl, SK_COLORS.preview);
   if (s.tool === 'point' && s.cursor && !s.cursor.point) addPts([W(s.cursor.p)], SK_COLORS.preview, 7);
   const al = s.drag?.snap || (DRAW_TOOLS.includes(s.tool) ? s.cursor : null);
   if (al && (al.alignH || al.alignV)) { // dashed line from the reference point, and H / V beside it
@@ -1252,7 +1352,7 @@ function drawNow() {
     tag.style.left = sp.x + 14 + 'px'; tag.style.top = sp.y - 14 + 'px';
     document.getElementById('labels').append(tag); labelEls.push(tag);
   }
-  if ((s.tool === 'trim' || s.tool === 'extend' || s.tool === 'split') && s.trimHover) {
+  if (PICK_TOOLS.includes(s.tool) && s.trimHover) {
     const th = s.trimHover;
     if (th.pl) addLine(th.pl, th.color, th.dashed, true);
     if (th.pt) addPts([W(th.pt)], SK_COLORS.snap, 10);
@@ -1281,7 +1381,8 @@ function liveLabel(cur) {
   if (s.tool === 'rect') txt = `${fmt(Math.abs(cur[0] - a[0]))} × ${fmt(Math.abs(cur[1] - a[1]))}`;
   if (s.tool === 'centerRect') txt = `${fmt(2 * Math.abs(cur[0] - a[0]))} × ${fmt(2 * Math.abs(cur[1] - a[1]))}`;
   if (s.tool === 'circle') txt = 'Ø ' + fmt(2 * dist(a, cur));
-  if (s.tool === 'polygon') txt = `${s.polySides || 6} sides (press 3–9) · R ${fmt(dist(a, cur))}`;
+  if (s.tool === 'alignedRect') txt = fmt(s.pts.length === 1 ? dist(a, cur) : segLineDist(cur, P0(s.pts[0]), P0(s.pts[1])));
+  if (s.tool === 'polygon') txt = `${opts.sides} sides (press 3–9) · R ${fmt(dist(a, cur))}`;
   if (s.tool === 'slot' && s.pts.length === 2) txt = 'Width ' + fmt(2 * segDist(cur, P0(s.pts[0]), P0(s.pts[1])).d);
   if (!txt) return;
   const p = vp.project(vp.sk2w(s.frame, cur));
@@ -1305,6 +1406,7 @@ function drawDimensions(g, previewOnly) {
   const list = previewOnly ? [] : sk.cons;
   for (const k of s.dimPreview ? [...list, s.dimPreview] : list) {
     if (!isDim(k)) continue;
+    if (k.driven) k.value = measure(k);
     let pos = k.pos;
     try {
       if (['distance', 'hDistance', 'vDistance', 'length'].includes(k.type)) {
@@ -1353,7 +1455,7 @@ function drawDimensions(g, previewOnly) {
     k.pos = pos;
     const sp = vp.project(vp.sk2w(s.frame, pos));
     const sel = s.selected.has('cn:' + k.id);
-    const lab = el('div', { class: 'dim-label' + (sel ? ' sel' : '') + (k.id === 'preview' ? ' preview' : ''), title: 'Drag to move, double-click to edit' }, DIM_TEXT[k.type](k));
+    const lab = el('div', { class: 'dim-label' + (sel ? ' sel' : '') + (k.id === 'preview' ? ' preview' : '') + (k.driven ? ' driven' : ''), title: k.driven ? 'Reference dimension: shows a size the sketch already fixes' : 'Drag to move, double-click to edit' }, DIM_TEXT[k.type](k));
     lab.style.left = sp.x + 'px'; lab.style.top = sp.y + 'px';
     if (k.id === 'preview') { host.append(lab); labelEls.push(lab); continue; }
     lab.addEventListener('mousedown', (ev) => {
@@ -1400,7 +1502,7 @@ const GLYPH = {
   perpendicular: ['cPerpendicular', 'Perpendicular'], equal: ['cEqual', 'Equal'], midpoint: ['cMidpoint', 'Midpoint'],
   concentric: ['cConcentric', 'Concentric'], tangent: ['cTangent', 'Tangent'], coincident: ['cCoincident', 'Coincident'],
   onLine: ['cCoincident', 'Coincident (on line)'], onCircle: ['cCoincident', 'Coincident (on curve)'], fixMarker: ['cFix', 'Fix'],
-  symmetric: ['cSymmetric', 'Symmetric'], normal: ['cNormal', 'Normal'], pierce: ['cPierce', 'Pierce'] };
+  equalDistance: ['cEqual', 'Equal'], symmetric: ['cSymmetric', 'Symmetric'], normal: ['cNormal', 'Normal'], pierce: ['cPierce', 'Pierce'] };
 
 // the point and curve ids a constraint refers to
 const NOT_REFS = new Set(['id', 'type', 'value', 'pos', 'quiet', 'expr', 'formula']);
@@ -1458,6 +1560,7 @@ function drawConstraintGlyphs() {
     if (!skVis.constraints && !hl) continue;
     let a = null, b = null;
     if (k.type === 'midpoint' && k.pt) a = P(k.pt);
+    else if (k.type === 'equalDistance') { a = mid(P(k.p), P(k.q)); b = mid(P(k.p1), P(k.p2)); }
     else if (k.l) a = lineMid(k.l);
     else if (k.l1) { a = lineMid(k.l1); b = lineMid(k.l2); }
     else if (k.c1) { a = lineMid(k.c1) || roundAnchor(k.c1); b = lineMid(k.c2) || roundAnchor(k.c2); }
@@ -1471,11 +1574,15 @@ function drawConstraintGlyphs() {
 
 vp.onViewChange.push(() => { if (sketch.active) draw(); });
 
-// Polygon tool: number keys 3-9 set the side count
+// Polygon tool: number keys 3-9 set the side count. Line, circle and rectangles: typing a number while drawing
+// sets the exact size (see typeSize).
 window.addEventListener('keydown', (e) => {
   const s = S();
   if (s?.tool === 'polygon' && /^[3-9]$/.test(e.key) && !e.ctrlKey && document.activeElement?.tagName !== 'INPUT') {
-    s.polySides = +e.key; e.stopPropagation(); e.preventDefault(); draw();
+    setOpt('sides', +e.key); e.stopPropagation(); e.preventDefault(); draw();
+  } else if (/^[0-9.]$/.test(e.key) && !e.ctrlKey && !e.altKey && !e.metaKey && s && TYPED[s.tool] && s.pts.length && s.cursor
+    && !['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement?.tagName)) {
+    e.stopPropagation(); e.preventDefault(); typeSize(e.key);
   }
 }, true);
 
@@ -1547,10 +1654,12 @@ function polygonPoints(C, V, n) {
   return Array.from({ length: n }, (_, i) => [C[0] + r * Math.cos(a + 2 * Math.PI * i / n), C[1] + r * Math.sin(a + 2 * Math.PI * i / n)]);
 }
 
-function addPolygon(sk, ctr, V, n, construction) {
+// around: the sides touch the circle (V is the middle of one), else the corners lie on it (V is one)
+function addPolygon(sk, ctr, M, n, construction, around) {
   const C = P0(ctr);
+  const V = around ? aroundCorner(C, M, n) : M;
   const cId = pointFromSnap(ctr.sn);
-  const circ = { id: uid('c'), type: 'circle', c: cId, r: dist(C, V), construction: true };
+  const circ = { id: uid('c'), type: 'circle', c: cId, r: dist(C, M), construction: true };
   sk.curves.push(circ);
   const ids = polygonPoints(C, V, n).map((p) => { const id = uid('p'); sk.points[id] = { x: p[0], y: p[1] }; return id; });
   const lines = ids.map((p, i) => ({ id: uid('c'), type: 'line', p1: p, p2: ids[(i + 1) % n], construction }));
@@ -1596,8 +1705,20 @@ function previewNew(s, p0, cur) {
         }
       }
       break;
+    case 'alignedRect': {
+      if (n === 1) add([p0, cur]);
+      const g = n === 2 && alignedRectGeom(p0, P0(s.pts[1]), cur);
+      if (g) add([...g, g[0]]);
+      break;
+    }
+    case 'circle3': {
+      if (n === 1) add([p0, cur], true);
+      const g = n === 2 && arcFrom3(p0, P0(s.pts[1]), cur);
+      if (g) add(entityPolyline({ type: 'circle', c: g.c, r: dist(g.c, p0) }));
+      break;
+    }
     case 'polygon':
-      if (n === 1 && dist(p0, cur) > 1e-9) { const pts = polygonPoints(p0, cur, s.polySides || 6); add([...pts, pts[0]]); add(entityPolyline({ type: 'circle', c: p0, r: dist(p0, cur) }), true); }
+      if (n === 1 && dist(p0, cur) > 1e-9) { const pts = polygonPoints(p0, opts.around ? aroundCorner(p0, cur, opts.sides) : cur, opts.sides); add([...pts, pts[0]]); add(entityPolyline({ type: 'circle', c: p0, r: dist(p0, cur) }), true); }
       break;
     case 'ellipse':
       if (n === 1) add([p0, cur], true);
@@ -1612,6 +1733,21 @@ function previewNew(s, p0, cur) {
       break;
   }
   return out;
+}
+
+const aroundCorner = (C, M, n) => {
+  const k = 1 / Math.cos(Math.PI / n), a = Math.PI / n, d = [M[0] - C[0], M[1] - C[1]];
+  return [C[0] + k * (d[0] * Math.cos(a) - d[1] * Math.sin(a)), C[1] + k * (d[0] * Math.sin(a) + d[1] * Math.cos(a))];
+};
+// how far p is from the (endless) line through a and b
+const segLineDist = (p, a, b) => Math.abs((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])) / (dist(a, b) || 1);
+// corners of a rectangle with side a-b, reaching to m
+function alignedRectGeom(a, b, m) {
+  const L = dist(a, b);
+  if (L < 1e-9) return null;
+  const n = [-(b[1] - a[1]) / L, (b[0] - a[0]) / L], w = (m[0] - a[0]) * n[0] + (m[1] - a[1]) * n[1];
+  if (Math.abs(w) < 1e-9) return null;
+  return [a, b, [b[0] + n[0] * w, b[1] + n[1] * w], [a[0] + n[0] * w, a[1] + n[1] * w]];
 }
 
 // ------------------------------------------------------------ Trim / Extend / Split
@@ -1676,7 +1812,8 @@ function cleanupSketch() {
   const ids = new Set(sk.curves.map((c) => c.id));
   for (const id of Object.keys(sk.points)) if (id !== 'O' && !pointUsed(id) && !sk.cons.some((k) => (k.type === 'fixMarker' || k.type === 'pierce') && k.pts?.includes(id))) delete sk.points[id];
   const has = (v) => typeof v !== 'string' || ids.has(v) || sk.points[v] || !/^(c|p)/.test(v) || v === 'O';
-  sk.cons = sk.cons.filter((k) => Object.entries(k).every(([f, v]) => f === 'id' || f === 'type' || f === 'value' || f === 'pos' || (Array.isArray(v) ? v.every(has) : has(v))));
+  pruneSharps(sk);
+  sk.cons = sk.cons.filter((k) => Object.entries(k).every(([f, v]) => f === 'id' || f === 'expr' || f === 'type' || f === 'value' || f === 'pos' || (Array.isArray(v) ? v.every(has) : has(v))));
 }
 // constraints that describe a line's direction carry over to a new piece of it
 function copyLineCons(from, to) {
@@ -1717,7 +1854,7 @@ function trimClick(raw) {
   const hc = hitCurve(raw);
   if (!hc) return;
   const c = hc.c;
-  if (c.type === 'spline' || c.type === 'ellipse') { toast('Trim works on lines, arcs and circles'); return; }
+  if (c.type === 'spline' || c.type === 'ellipse' || c.type === 'text') { toast('Trim works on lines, arcs and circles'); return; }
   const pc = pieceAround(c, hc.q);
   if (!pc) return;
   snapshot();
@@ -1731,6 +1868,7 @@ function trimClick(raw) {
     c.type = 'arc'; c.s = s; c.e = en; delete c.r;
     stickTo(s, pc.hiWith); stickTo(en, pc.loWith);
   } else if (e.type === 'line') {
+    dropSizeCons(sk, c.id);           // its length is no longer what was dimensioned
     if (pc.atStart) { const id = ownEnd(c, 'p1'); Object.assign(sk.points[id], xy(pointAt(e, pc.hi))); stickTo(id, pc.hiWith); }
     else if (pc.atEnd) { const id = ownEnd(c, 'p2'); Object.assign(sk.points[id], xy(pointAt(e, pc.lo))); stickTo(id, pc.loWith); }
     else {
@@ -1851,6 +1989,7 @@ function extendClick(raw) {
   if (!tg) return;
   if (tg.none) { toast('Nothing to extend to in that direction'); return; }
   snapshot();
+  if (tg.c.type === 'line') dropSizeCons(SK(), tg.c.id);
   const id = ownEnd(tg.c, tg.endKey);
   Object.assign(SK().points[id], xy(tg.p));
   stickTo(id, tg.with);
@@ -1878,20 +2017,24 @@ function trimHover(raw) {
 }
 
 // ---- copying curves (mirror / pattern)
-function copyCurves(curves, mapPoint, { flip = false } = {}) {
+function copyCurves(picked, mapPoint, { flip = false } = {}) {
   const sk = SK();
   const made = [];
+  // a text goes with its box
+  const curves = [...new Set(picked.flatMap((c) => (c.type === 'text' ? [c, ...sk.curves.filter((l) => l.box === c.id)] : [c])))];
   for (const c of curves) {
     const n = { ...c, id: uid('c') };
     if (c.type === 'line') { n.p1 = mapPoint(c.p1); n.p2 = mapPoint(c.p2); }
     if (c.type === 'circle') n.c = mapPoint(c.c);
     if (c.type === 'ellipse') { n.c = mapPoint(c.c); n.a = mapPoint(c.a); }
     if (c.type === 'arc') { n.c = mapPoint(c.c); [n.s, n.e] = flip ? [mapPoint(c.e), mapPoint(c.s)] : [mapPoint(c.s), mapPoint(c.e)]; }
-    if (c.type === 'spline') n.pts = c.pts.map(mapPoint);
-    delete n.used;
+    if (c.type === 'spline' || c.type === 'text') n.pts = c.pts.map(mapPoint);
+    if (c.type === 'text' && flip) n.mirror = !c.mirror;
+    delete n.used; delete n.corner;
     sk.curves.push(n);
     made.push([c, n]);
   }
+  for (const [, n] of made) if (n.box) { const t = made.find(([o]) => o.id === n.box); if (t) n.box = t[1].id; else delete n.box; }
   return made;
 }
 
@@ -2117,4 +2260,263 @@ function offsetCurves(curves, d) {
     });
   }
   solve(sk);
+}
+
+// ============================================================ corner fillets and chamfers
+// Size of the corner tool in use, from the panel: { value, expr? } fields; null (with a message) if a formula fails
+function cornerSpec() {
+  const env = sketchEnv(), g = (k) => optValue(k, env);
+  const s = S().tool === 'fillet' ? { r: g('radius') } : { d1: g('d1'), ...(opts.chamfer === 'two' ? { d2: g('d2') } : opts.chamfer === 'angle' ? { angle: g('angle') } : {}) };
+  return Object.values(s).every(Boolean) ? s : null;
+}
+function cornerPreview(corner) {
+  const sp = cornerSpec();
+  if (!sp) return null;
+  if (sp.r) {
+    const g = filletGeom(SK(), corner, sp.r.value);
+    if (g.error) return g;
+    const ccw = (g.T[0][0] - g.C[0]) * (g.T[1][1] - g.C[1]) - (g.T[0][1] - g.C[1]) * (g.T[1][0] - g.C[0]) > 0;
+    return { pl: arcPolyline(g.C, g.T[0], g.T[1], ccw) };
+  }
+  const g = chamferGeom(SK(), corner, { d1: sp.d1.value, d2: sp.d2?.value, angle: sp.angle?.value });
+  return g.error ? g : { pl: g.T };
+}
+// Apply the tool to one corner. The first one of a run gets the dimension, the rest stay equal to it.
+function doCorner(corner) {
+  const s = S(), sp = cornerSpec();
+  if (!sp) return { error: 'The size in the panel does not work here' };
+  const r = sp.r ? addFillet(SK(), corner, sp.r, s.like) : addChamfer(SK(), corner, sp, s.like);
+  if (!r.error) s.like ||= r.curve;
+  return r;
+}
+function cornerSelection() {
+  const s = S(), items = selectionItems();
+  const curves = items.filter((i) => i.kind === 'cv').map((i) => curveById(SK(), i.id)).filter(Boolean);
+  const at = [...new Set([...items.filter((i) => i.kind === 'pt' && cornerAt(SK(), i.id)).map((i) => i.id), ...cornersAmong(SK(), curves)])];
+  s.selected.clear();
+  if (!at.length) return;
+  snapshot();
+  let made = 0, error = null;
+  for (const id of at) {
+    const c = cornerAt(SK(), id);
+    const r = c ? doCorner(c) : null;
+    if (r?.error) error = r.error; else if (r) made++;
+  }
+  if (!made) s.undo.pop();
+  if (error) toast(made ? `${made} of ${at.length} corners done. ${error}` : error, 4000);
+  if (made) { showNewDims(); changed(); }
+}
+const showNewDims = () => { if (!skVis.dimensions) setSkVis('dimensions', true); };
+
+function cornerClick(raw, ev) {
+  const s = S(), sk = SK();
+  const pid = hitPoint(raw);
+  let corner = pid && !s.pts.length ? cornerAt(sk, pid) : null;
+  if (!corner) {
+    const hc = hitCurve(raw);
+    if (!hc || !['line', 'arc'].includes(hc.c.type)) { if (pid || hc) toast('Click a corner where two lines or arcs meet'); return; }
+    if (!s.pts.length) {
+      s.pts = [{ id: hc.c.id, near: hc.q }];
+      s.selected.clear(); s.selected.add('cv:' + hc.c.id);
+      draw();
+      return;
+    }
+    const [a] = s.pts;
+    if (hc.c.id === a.id) return;
+    corner = cornerBetween(sk, curveById(sk, a.id), a.near, hc.c, hc.q);
+    s.pts = [];
+    s.selected.clear();
+    if (!corner) { toast('Those two do not meet in a corner'); draw(); return; }
+  }
+  const first = !s.like;
+  snapshot();
+  const r = doCorner(corner);
+  if (r.error) { s.undo.pop(); toast(r.error, 3500); draw(); return; }
+  s.trimHover = null;
+  showNewDims();
+  changed();
+  if (first) { const k = toolDims()[0]; if (k) editDim(k, ev, true); }   // type the size right away, as with a dimension
+}
+
+// the dimensions that belong to the run of corners being made
+function toolDims() {
+  const s = S(), c = s.like && curveById(SK(), s.like);
+  if (!c) return [];
+  if (c.type === 'arc') return SK().cons.filter((k) => k.type === 'radius' && k.c === c.id);
+  return SK().cons.filter((k) => (k.type === 'distance' && k.p === c.corner && (k.q === c.p1 || k.q === c.p2)) || (k.type === 'angle' && k.l2 === c.id));
+}
+// a size typed on the sketch becomes the tool's size for the next corners
+function toolDimEdited(k) {
+  const s = S();
+  if (!['fillet', 'chamfer'].includes(s.tool) || !toolDims().includes(k)) return;
+  const c = curveById(SK(), s.like);
+  setOpt(k.type === 'radius' ? 'radius' : k.type === 'angle' ? 'angle' : k.q === c.p1 ? 'd1' : 'd2', k.expr || k.value);
+  const inp = s.d.sketchPanel?.querySelector(`[data-opt="${k.type === 'radius' ? 'radius' : k.type === 'angle' ? 'angle' : k.q === c.p1 ? 'd1' : 'd2'}"]`);
+  if (inp) inp.value = k.expr ? k.expr.replace(/^=/, '') : k.type === 'angle' ? `${+k.value.toFixed(4)} deg` : fmt(k.value);
+}
+
+function cornerHover(raw) {
+  const s = S(), sk = SK();
+  s.trimHover = null;
+  const pid = s.pts.length ? null : hitPoint(raw);
+  let corner = pid && cornerAt(sk, pid);
+  if (!corner) {
+    const hc = hitCurve(raw);
+    if (hc) s.hover = 'cv:' + hc.c.id;
+    if (hc && s.pts.length && hc.c.id !== s.pts[0].id && ['line', 'arc'].includes(hc.c.type)) corner = cornerBetween(sk, curveById(sk, s.pts[0].id), s.pts[0].near, hc.c, hc.q);
+  }
+  if (!corner) return;
+  const g = cornerPreview(corner);
+  s.trimHover = { pt: corner.p ? P(corner.p) : corner.x, ...(g?.pl ? { pl: g.pl, color: SK_COLORS.preview } : {}) };
+}
+
+// ============================================================ text
+const selectedText = () => {
+  const s = S();
+  const cv = s ? [...s.selected].filter((k) => k.startsWith('cv:')).map((k) => curveById(SK(), k.slice(3))) : [];
+  return cv.length === 1 && cv[0]?.type === 'text' ? cv[0] : null;
+};
+
+async function loadToolText() {
+  const s = S();
+  try {
+    const o = await textOutline(opts.text, opts.font);
+    if (S() !== s) return;
+    s.toolText = o;
+    textError(s.d.sketchPanel, null);
+  } catch (e) { if (S() === s) { s.toolText = null; textError(s.d.sketchPanel, e.message); } }
+  draw();
+}
+function toolTextLoops(at) {
+  const o = S().toolText, h = optValue('height', sketchEnv())?.value;
+  if (!(h > 0)) return [];
+  const k = h / o.h;
+  return textLoops({ o: at, u: [k, 0], v: [0, k], outline: o });
+}
+
+function placeText(sn) {
+  const s = S(), sk = SK();
+  const o = s.toolText, h = optValue('height', sketchEnv());
+  if (!o || !(h?.value > 0)) { s.undo.pop(); toast(o ? 'The height does not work here' : 'Type a text that this font can draw first'); return; }
+  const a = pointFromSnap(sn), A = P(a), H = h.value, w = H * o.w / o.h;
+  const ids = [a, newPoint([A[0] + w, A[1]]), newPoint([A[0] + w, A[1] + H]), newPoint([A[0], A[1] + H])];
+  const c = { id: uid('c'), type: 'text', pts: ids, text: opts.text, font: opts.font, outline: o, construction: s.construction || undefined };
+  // its box as construction lines: what the text is dimensioned and constrained by
+  const box = ids.map((p, i) => ({ id: uid('c'), type: 'line', p1: p, p2: ids[(i + 1) % 4], construction: true, box: c.id }));
+  sk.curves.push(c, ...box);
+  sk.cons.push({ id: uid('k'), type: 'horizontal', l: box[0].id }, { id: uid('k'), type: 'length', l: box[3].id, ...h, pos: [A[0] - Math.max(H * 0.5, tolW(18)), A[1] + H / 2] });
+  s.tool = null;
+  s.pts = [];
+  s.cursor = null;
+  s.selected.clear();
+  s.selected.add('cv:' + c.id);
+  showNewDims();
+  resolveAndDraw(); s.d.preview();
+  app.emit('sketch:tool');
+  drawNow();
+  focusText(s.d.sketchPanel);
+}
+
+let textSeq = 0;
+// typing in the panel: a new text's preview, or the selected text itself
+async function textEdited({ text, font }) {
+  const s = S(), c = selectedText();
+  if (!c) {
+    if (text != null) setOpt('text', text);
+    if (font) setOpt('font', font);
+    loadToolText();
+    return;
+  }
+  const want = { text: text ?? c.text, font: font ?? c.font }, my = ++textSeq;
+  let o;
+  try { o = await textOutline(want.text, want.font); } catch (e) { if (S() === s && my === textSeq) textError(s.d.sketchPanel, e.message); return; }
+  if (S() !== s || my !== textSeq) return;
+  const t = curveById(SK(), c.id);
+  if (!t) return;
+  textError(s.d.sketchPanel, null);
+  if (s.textUndo !== t.id) { snapshot(); s.textUndo = t.id; } // one undo step for one visit to the field
+  const before = JSON.stringify(SK());
+  Object.assign(t, want, { outline: o });
+  // grow from the start of the baseline; constraints (a centred text, a fixed width) then have their say
+  const [A, , , D] = t.pts.map(P), up = [D[0] - A[0], D[1] - A[1]], q = textRatio(t) * (t.mirror ? -1 : 1);
+  const move = (id, p) => { if (id !== 'O' && !SK().points[id].fixed) Object.assign(SK().points[id], xy(p)); };
+  move(t.pts[1], [A[0] + q * up[1], A[1] - q * up[0]]);
+  move(t.pts[2], [A[0] + q * up[1] + up[0], A[1] - q * up[0] + up[1]]);
+  if (!solve(SK()).ok) {
+    s.d.f.sketch = JSON.parse(before);
+    textError(s.d.sketchPanel, 'The text’s dimensions leave no room for that. Delete its width or its height');
+    draw();
+    return;
+  }
+  setOpt('font', want.font);
+  changed();
+}
+
+function paintToolPanel() {
+  const s = S(), text = selectedText();
+  if (!text) s.textUndo = null;
+  paintPanel(s.d.sketchPanel, { tool: s.tool, text, dof: SK().curves.length || Object.keys(SK().points).length > 1 ? s.analysis?.dof : null, env: sketchEnv,
+    onText: textEdited, onOption: (k) => { if (k !== 'height') s.like = null; draw(); } });
+}
+app.on('sketch:panel', (d) => { if (S()?.d === d) draw(); });
+
+// ============================================================ sizes typed while drawing
+const TYPED = { line: 'Length', circle: 'Diameter', rect: 'Width, height', centerRect: 'Width, height' };
+function typeSize(key) {
+  closeDimInput();
+  const s = S(), tool = s.tool, cur = s.cursor.p;
+  const sp = vp.project(vp.sk2w(s.frame, cur));
+  const inp = dimInput = el('input', { class: 'dim-input', type: 'text', value: key, title: `${TYPED[tool]}. Enter draws it, Esc goes back to the mouse`, 'data-typed': tool });
+  inp.style.left = sp.x + 'px'; inp.style.top = sp.y - 20 + 'px';
+  document.getElementById('labels').append(inp);
+  inp.focus();
+  inp.setSelectionRange(1, 1);
+  inp.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Escape') { closeDimInput(); return; }
+    if (e.key !== 'Enter' && !(e.key === 'Tab' && /Rect|rect/.test(tool))) return;
+    e.preventDefault();
+    if (e.key === 'Tab') { if (!inp.value.includes(',')) inp.value += ', '; return; }
+    const v = splitValues(inp.value).map((t) => { const r = parseField(t, 'length', sketchEnv()); return r.error || !(r.value > 0) ? null : { value: r.value, ...(typeof r.stored === 'string' ? { expr: r.stored } : {}) }; });
+    if (v.includes(null) || v.length > (/rect/i.test(tool) ? 2 : 1)) { inp.style.borderColor = 'var(--error)'; return; }
+    if (S() !== s || s.tool !== tool || !s.pts.length) { closeDimInput(); return; }
+    closeDimInput();
+    drawTyped(tool, cur, v);
+  });
+}
+// 'a, b' as two values; a comma inside brackets belongs to its formula
+function splitValues(t) {
+  const out = [''];
+  let deep = 0;
+  for (const ch of t) { if (ch === '(') deep++; if (ch === ')') deep--; if (ch === ',' && !deep) out.push(''); else out[out.length - 1] += ch; }
+  return out.map((x) => x.trim()).filter(Boolean);
+}
+function drawTyped(tool, cur, [a, b = a]) {
+  const s = S(), sk = SK();
+  const from = s.pts[s.pts.length - 1].id ? P(s.pts[s.pts.length - 1].id) : s.pts[0].p;
+  const n = sk.curves.length;
+  const dir = dist(cur, from) > 1e-9 ? unit([cur[0] - from[0], cur[1] - from[1]]) : [1, 0];
+  const sg = [cur[0] < from[0] ? -1 : 1, cur[1] < from[1] ? -1 : 1];
+  const k = tool === 'centerRect' ? 0.5 : 1;
+  const to = tool === 'line' ? [from[0] + dir[0] * a.value, from[1] + dir[1] * a.value]
+    : tool === 'circle' ? [from[0] + dir[0] * a.value / 2, from[1] + dir[1] * a.value / 2]
+      : [from[0] + sg[0] * a.value * k, from[1] + sg[1] * b.value * k];
+  toolClick(to, { p: to, ...(tool === 'line' && s.cursor?.hv ? { hv: s.cursor.hv } : {}) });
+  const made = sk.curves.slice(n).filter((c) => !c.construction || s.construction);
+  const off = tolW(24);
+  const size = (con, val, pos) => {     // skipped when the sketch fixes it already
+    const free = analyze(sk).dof, was = JSON.stringify(sk.points);
+    const c = { id: uid('k'), ...con, ...val, pos };
+    sk.cons.push(c);
+    if (!solve(sk).ok || analyze(sk).dof === free) { sk.cons.pop(); sk.points = JSON.parse(was); }
+  };
+  if (tool === 'line' && made[0]) size({ type: 'length', l: made[0].id }, a, [(from[0] + to[0]) / 2 - dir[1] * off, (from[1] + to[1]) / 2 + dir[0] * off]);
+  if (tool === 'circle' && made[0]) size({ type: 'diameter', c: made[0].id }, a, [from[0] + a.value * 0.4 + off, from[1] + a.value * 0.4 + off]);
+  if (made.length >= 4) {
+    const [m0, m1] = [made[0], made[1]].map((l) => mid(P(l.p1), P(l.p2)));
+    size({ type: 'length', l: made[0].id }, a, [m0[0], m0[1] - sg[1] * off]);
+    size({ type: 'length', l: made[1].id }, b, [m1[0] + sg[0] * off, m1[1]]);
+  }
+  showNewDims();
+  changed();
 }
