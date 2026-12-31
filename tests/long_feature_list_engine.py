@@ -51,4 +51,17 @@ want = 200 * 60 * 8 + 40 * (math.pi * 3.5 ** 2 * 12 - math.pi * 1.5 ** 2 * 20)
 check("all 162 features build", not st.errors, st.errors)
 check("the volume is right", abs(sh.Volume - want) < 0.01, (sh.Volume, want))
 check("it takes seconds, not minutes (%.1f s)" % dt, dt < 30, dt)
+
+# the quick "do they touch" answer must agree with the exact distance
+import Part  # noqa: E402
+V = FreeCAD.Vector
+plate = Part.makeBox(100, 100, 10)
+ring = Part.makeCylinder(10, 10, V(50, 50, 0)).cut(Part.makeCylinder(8, 30, V(50, 50, -5)))
+for name, a, b, want in (
+        ("a hole through the plate", Part.makeCylinder(4, 40, V(50, 50, -20)), plate, True),
+        ("a box standing on the plate", Part.makeBox(5, 5, 5, V(10, 10, 10)), plate, True),
+        ("a box just above the plate", Part.makeBox(5, 5, 5, V(10, 10, 10.0005)), plate, False),
+        ("a pin inside a ring, not touching", ring, Part.makeCylinder(3, 10, V(50, 50, 0)), False),
+        ("a row of holes, one off the plate", Part.makeCompound([Part.makeCylinder(4, 40, V(x, 50, -20)) for x in (150, 50)]), plate, True)):
+    check("touching: " + name, regen.touches(a, b) == want and (a.distToShape(b)[0] < 1e-5) == want)
 sys.exit(1 if fails else 0)

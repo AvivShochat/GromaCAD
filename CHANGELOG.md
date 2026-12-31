@@ -5,6 +5,7 @@
   about twice as long as the one before it, because FreeCAD kept a hidden history name on each face and edge that
   doubled in length every time. Groma never uses those names, so the engine now drops them. A plate with 20 pegs and
   20 holes builds in 0.4 s instead of 13 s, and one with 40 of each, which ran out of memory, builds in about 2.5 s.
+  Finding out which parts an Add or Remove touches is quicker too (engine/regen.py shares_point).
   The geometry is unchanged. (engine/elementnames.py, tests/long_feature_list_engine.py)
 - **Generative Parts are a plugin.** The topology optimisation and smooth-surface code (generative.py, topopt.py), the
   Generative Part tab (panel, 3D view, picking, right-click menu, toolbar, the + menu entry) and its six agent tools

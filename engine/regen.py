@@ -117,12 +117,29 @@ def make_compound(solids):
     return Part.makeCompound(solids)
 
 
+def shares_point(a, b):
+    """True when a corner or the middle of solid a is in or on solid b: a quick yes for touches(), since the exact
+    distance compares every face with every face. False only means that it didn't find such a point."""
+    if not a.Solids or not b.Solids:
+        return False
+    bb = b.BoundBox
+    bb.enlarge(1e-6)
+    a = a.Solids[0]      # one solid of a row of holes that touches is enough
+    pts = [v.Point for v in a.Vertexes[:4]]
+    m = a.CenterOfMass
+    if a.isInside(m, 1e-7, True):      # the middle of a ring is not in the ring
+        pts.insert(0, m)
+    return any(bb.isInside(p) and b.isInside(p, 1e-6, True) for p in pts)
+
+
 def touches(a, b):
     try:
         bb = a.BoundBox
         bb.enlarge(1e-3)
         if not bb.intersect(b.BoundBox):
             return False
+        if shares_point(a, b):
+            return True
         return a.distToShape(b)[0] < 1e-5
     except Exception:
         return False
