@@ -56,13 +56,17 @@ function edgeEntity(o, name) {
 
 function faceEntity(o, name) {
   const ud = o.userData;
+  // a plane (Top, Front, Right or one the user made) goes on forever: the square drawn for it has no size to measure
+  if (ud.kind === 'plane') {
+    o.updateWorldMatrix(true, false);
+    return { kind: 'plane', name, plane: { o: wPoint(o, ud.frame.o), n: wDir(o, ud.frame.n), infinite: true } };
+  }
   const { pts, tris } = worldPts(o, o.geometry.index);
   const e = { kind: 'face', name, pts, tris, area: ud.area ?? (ud.kind === 'region' ? ud.a : null) ?? triArea(tris) };
   const n = ud.n || ud.frame?.n;
-  if ((ud.planar || ud.kind === 'region' || ud.kind === 'plane') && n) {
+  if ((ud.planar || ud.kind === 'region') && n) {
     const o0 = ud.frame?.o ? wPoint(o, ud.frame.o) : ud.c ? wPoint(o, ud.c) : pts[0];
-    e.plane = { o: o0, n: wDir(o, n), infinite: ud.kind === 'plane' };
-    if (ud.kind === 'plane') { e.kind = 'plane'; delete e.tris; delete e.pts; delete e.area; }
+    e.plane = { o: o0, n: wDir(o, n), infinite: false };
   }
   if (ud.surf === 'cylinder' && ud.axisPt && ud.axis) e.cyl = { pt: wPoint(o, ud.axisPt), axis: wDir(o, ud.axis), r: ud.r };
   if (ud.surf === 'sphere' && ud.center) e.sphere = { center: wPoint(o, ud.center), r: ud.r };
