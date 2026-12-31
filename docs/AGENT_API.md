@@ -11,8 +11,8 @@ What the AI makes is indistinguishable from hand-made work:
 
 ## Connect your AI tool
 
-Easiest: in Groma open the document menu (top left) > **Connect an AI agent…**. It shows these
-configs with the paths on your computer already filled in, each with a Copy button.
+Easiest: in Groma open the document menu (top left) > **Connect an AI agent…** and click **Add** next to your AI app,
+then restart that app. The same window shows the configs below with the paths on your computer already filled in, each with a Copy button.
 
 The stdio bridge `mcp/groma_mcp.py` needs only the Python that ships with FreeCAD, and starts the
 Groma engine in the background if it isn't running. Replace the paths below with yours
@@ -29,24 +29,36 @@ install such as `C:\Program Files\FreeCAD 1.1` when running from source; on Linu
 claude mcp add groma --scope user -- "FREECAD\bin\python.exe" "GROMA\mcp\groma_mcp.py"
 ```
 
+**ChatGPT desktop app, Codex CLI, Codex IDE extension** — they share `~/.codex/config.toml`, so adding Groma once covers all three.
+Add this, then restart the app (single quotes keep Windows backslashes as they are):
+```toml
+[mcp_servers.groma]
+command = 'FREECAD\bin\python.exe'
+args = ['GROMA\mcp\groma_mcp.py']
+startup_timeout_sec = 120
+tool_timeout_sec = 600
+```
+Codex runs Groma's ordinary modelling and reading tools without asking each time, and asks before the ones that delete,
+restore a version, write files, download, or start another program. Change that per tool in Codex's own settings.
+
 **Cursor** — Settings > MCP > Add new MCP server (`~/.cursor/mcp.json`): same JSON as Claude Desktop.
 Or, while Groma is running: `{ "mcpServers": { "groma": { "url": "http://127.0.0.1:8765/mcp" } } }`
 
 **Gemini CLI** — `~/.gemini/settings.json`: same JSON as Claude Desktop
 (or `"httpUrl": "http://127.0.0.1:8765/mcp"` while Groma is running).
 
-**Grok, ChatGPT, or any agent that can run commands or fetch URLs** — no setup; paste:
+**Grok, or any agent that can run commands or fetch URLs** — no setup; paste:
 > You can control my CAD app Groma at http://127.0.0.1:8765. Read http://127.0.0.1:8765/llms-full.txt
 > first, then call tools with `curl -s http://127.0.0.1:8765/api/agent/call -H "Content-Type: application/json" -d '{"tool": "get_document", "arguments": {}}'`
 
-(Cloud-only chatbots cannot reach `127.0.0.1` on your PC; they need a local agent/CLI.)
+(Cloud-only chatbots, such as ChatGPT in the browser, cannot reach `127.0.0.1` on your PC; they need a local agent/CLI.)
 
 ## Endpoints
 
 | | |
 |---|---|
 | `POST /mcp` | Model Context Protocol, streamable HTTP transport (JSON responses). initialize, tools/list, tools/call, ping |
-| `GET /api/agent/tools` | tool list with JSON Schemas |
+| `GET /api/agent/tools` | tool list with JSON Schemas and MCP annotations (read-only / ordinary edit) |
 | `POST /api/agent/call` | `{"tool": name, "arguments": {...}}` → `{"ok": true, "result": ...}` / HTTP 400 `{"ok": false, "error": ...}` |
 | `GET /llms.txt`, `/llms-full.txt` | documentation written for language models (index / complete guide) |
 | `GET /api/agent/setup` | the configs shown in the "Connect an AI agent" dialog |

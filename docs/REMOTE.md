@@ -110,11 +110,13 @@ changed or saved from the phone. **Desktop** at the top of the document list ope
 An AI app on the other computer can use the GromaCAD server too. In GromaCAD's window on that computer open
 **☰ › Connect an AI agent…**: it shows the exact commands with the address and code filled in.
 
-Both use the small connector `groma_mcp.py` (download it from that dialog, or `/api/agent/bridge`; it needs only
+They all use the small connector `groma_mcp.py` (download it from that dialog, or `/api/agent/bridge`; it needs only
 Python 3, `python` on Windows) and the server's certificate file (`groma-ca.crt`):
 
 - **Claude Code**: `claude mcp add groma -e GROMA_URL="https://<address>:8765" -e GROMA_ACCESS_CODE="<code>"
   -e GROMA_CA="<path>/groma-ca.crt" -- python3 "<path>/groma_mcp.py"`
+- **ChatGPT desktop app and Codex**: `codex mcp add groma --env GROMA_URL="https://<address>:8765" --env GROMA_ACCESS_CODE="<code>"
+  --env GROMA_CA="<path>/groma-ca.crt" -- python3 "<path>/groma_mcp.py"`
 - **Claude Desktop**: in `claude_desktop_config.json`:
   `"groma": {"command": "python3", "args": ["<path>/groma_mcp.py"], "env": {"GROMA_URL": "https://<address>:8765", "GROMA_ACCESS_CODE": "<code>", "GROMA_CA": "<path>/groma-ca.crt"}}`
 - Apps that take an MCP address directly: `https://<address>:8765/mcp` with the header

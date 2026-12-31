@@ -353,11 +353,14 @@ function renderAssembly(as, p) {
   p.append(list);
   const mates = as.mates || [];
   const ml = el('div', { class: 'parts-list' });
+  const shown = app.asmPreview?.id === as.id ? app.asmPreview : as;
+  const { failed } = solveAssembly(shown);
   for (const mt of mates) {
     const key = 'M|' + mt.id;
-    const mDriven = [mt.valueExpr && `Value ${mt.valueExpr}`, mt.suppressedWhen && `Suppressed when ${mt.suppressedWhen}`].filter(Boolean).join('\n');
-    const row = el('div', { class: 'row' + (mt.suppressed ? ' suppressed' : '') + (app.selection.some((s) => s.key === key) ? ' selected' : ''), title: mDriven || null },
-      ico(MATE_TYPES[mt.type]?.icon || 'mate'), el('span', { class: 'name' }, mt.name), mDriven ? el('span', { class: 'cfg-when' }, 'ƒ') : null);
+    const off = failed.get(mt.id);
+    const mDriven = [off != null && `Cannot hold together with the other mates (off by ${off.toPrecision(2)} mm)`, mt.valueExpr && `Value ${mt.valueExpr}`, mt.suppressedWhen && `Suppressed when ${mt.suppressedWhen}`].filter(Boolean).join('\n');
+    const row = el('div', { class: 'row' + (mt.suppressed ? ' suppressed' : '') + (off != null ? ' error' : '') + (app.selection.some((s) => s.key === key) ? ' selected' : ''), title: mDriven || null },
+      ico(MATE_TYPES[mt.type]?.icon || 'mate'), el('span', { class: 'name' }, mt.name), mt.valueExpr || mt.suppressedWhen ? el('span', { class: 'cfg-when' }, 'ƒ') : null);
     row.addEventListener('click', (e) => selectRow(e, { kind: 'mate', id: mt.id, key, label: mt.name }));
     row.addEventListener('dblclick', () => startMate(as, mt.type, mt));
     row.addEventListener('contextmenu', (e) => {
@@ -365,7 +368,7 @@ function renderAssembly(as, p) {
       contextMenu(e.clientX, e.clientY, [
         { header: mt.name },
         { label: 'Edit…', icon: 'edit', action: () => startMate(as, mt.type, mt) },
-        mt.suppressedWhen ? null : { label: mt.suppressed ? 'Unsuppress' : 'Suppress', icon: 'suppress', action: () => commit(() => { tabById(as.id).mates.find((x) => x.id === mt.id).suppressed = !mt.suppressed; }, { regen: false }) },
+        mt.suppressedWhen ? null : { label: mt.suppressed ? 'Unsuppress' : 'Suppress', icon: 'suppress', action: () => commit(() => { const a = tabById(as.id); bakePlacements(a); a.mates.find((x) => x.id === mt.id).suppressed = !mt.suppressed; }, { regen: false }) },
         { label: 'Suppress when…', icon: 'configuration', action: () => suppressWhen(as, 'mate', mt.id) },
         canMoveMate(mt) ? { label: 'Value from configuration…', icon: 'variable', action: () => mateValueExpr(as, mt) } : null,
         '-',

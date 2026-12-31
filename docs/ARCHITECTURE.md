@@ -41,7 +41,7 @@ doc = { format: 'groma/1', name, activeTab, versions: [...],
 | Tab type | UI | Engine |
 |----------|----|--------|
 | partStudio (Part Design) | dialogs.js, featurePanel.js, sketch.js | regen.py |
-| assembly | assembly.js, motion.js | agent.py (Python port of the mate solver), motion.py, analysis.py |
+| assembly | assembly.js, matesolver.js, motion.js | agent.py + matesolver.py (Python port of the mate solver), motion.py, analysis.py |
 | simulation (stress, airflow) | simulation.js, flowviz.js | sim.py (Gmsh + CalculiX, OpenFOAM) |
 | drawing | Drawings plugin: plugins/drawings/ui (drawing.js, drawing.css) | plugins/drawings/engine (drawing.py: TechDraw hidden-line views → SVG / PDF / DXF; agent_tools.py) |
 | generative | Generative plugin: plugins/generative/ui (generative.js) | plugins/generative/engine (generative.py, topopt.py; run and stored as a job by server.py start_gen, /api/gen/*) |
