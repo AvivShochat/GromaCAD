@@ -3,7 +3,7 @@ import { activeTab, app, commit, displayResult, loadDoc, newDoc, pullExternal, p
   scheduleSave, setDoc, setLink, setMigrator, studios, tabById, undo } from './state.js';
 import { activeDialog, editFeature, FeatureDialog, refFromHit, startFeature, uploadModel } from './dialogs.js';
 import { deleteFeatures, instanceMenu, partMenu, renderPanel } from './featurePanel.js';
-import { enterSketch, exitSketch, frameFromRef, migrateSketch, setDatumLookup, sketch, sketchState, sketchTool, toEngineEntities } from './sketch.js';
+import { dimensionRole, enterSketch, exitSketch, frameFromRef, migrateSketch, setDatumLookup, sketch, sketchState, sketchTool, toEngineEntities } from './sketch.js';
 import { renderToolbar, showSKey } from './toolbar.js';
 import { bindShortcuts } from './shortcuts.js';
 import { openHelp, closeHelp, helpOpen } from './help.js';
@@ -405,10 +405,13 @@ function onContext(e, hit) {
       { label: 'Circle', icon: 'circle', kbd: 'C', action: () => sketchTool('circle') },
       { label: 'Dimension', icon: 'dimension', kbd: 'D', action: () => sketchTool('dimension') },
       '-',
+      { label: 'Fillet', icon: 'skFillet', kbd: 'Shift+F', action: () => sketchTool('fillet') },
+      { label: 'Chamfer', icon: 'skChamfer', kbd: 'Shift+C', action: () => sketchTool('chamfer') },
       { label: 'Trim', icon: 'trim', action: () => sketchTool('trim') },
       { label: 'Extend', icon: 'skExtend', action: () => sketchTool('extend') },
       { label: 'Split', icon: 'skSplit', action: () => sketchTool('split') },
       '-',
+      dimensionRole() ? { label: dimensionRole() === 'driven' ? 'Make it a driving dimension' : 'Make it a reference dimension', icon: 'dimension', action: () => sketchTool('toggleDriven') } : null,
       { label: 'Toggle construction', icon: 'construction', kbd: 'Q', action: () => sketchTool('construction') },
       { label: 'Delete', icon: 'trash', kbd: 'Del', disabled: !sketch.active.selected.size, action: () => sketchTool('delete') },
       '-',

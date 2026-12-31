@@ -12,6 +12,12 @@
     "summary": "Sketch a shape, dimension it and extrude it."
   },
   {
+    "id": "sketch-text-corners",
+    "group": "Modelling",
+    "title": "Text and corners in sketches",
+    "summary": "Letters to raise, engrave or cut through; rounded and chamfered sketch corners."
+  },
+  {
     "id": "tube-sweep",
     "group": "Modelling",
     "title": "Make a bent tube (sweep)",

@@ -26,7 +26,7 @@ The engine runs at http://127.0.0.1:8765 (only on the user's machine). Units are
 
 1. `get_document` to see what exists (or `create_document` for a fresh one).
 2. `create_sketch` on "Top" (XY), "Front" (XZ), "Right" (YZ), a plane feature, or a part face, with simple shapes:
-   `rect`, `circle`, `line`, `polyline`, `arc`, `polygon`, `slot`, `ellipse`, `spline`. Shapes inside shapes make holes.
+   `rect`, `circle`, `line`, `polyline`, `arc`, `polygon`, `slot`, `ellipse`, `spline`, `text`, and `fillet` / `chamfer` for corners. Shapes inside shapes make holes.
 3. `extrude` the sketch's regions (pick regions by a point inside them, e.g. `[[0, 0]]`), `depth` in mm.
    `operation`: new / add / remove / intersect.
 4. Finish with `fillet`, `chamfer`, `shell`, `linear_pattern`, `circular_pattern`, `mirror`, `boolean`, `split`, `sweep`, `loft`, `revolve`.

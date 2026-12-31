@@ -13,6 +13,8 @@ themselves at the links below.
 | OpenFOAM (only if a release bundles it) | v2606 | https://dl.openfoam.com/source/v2606/ |
 | SciPy | as bundled | https://github.com/scipy/scipy/releases |
 | three.js | r187 | https://github.com/mrdoob/three.js/releases/tag/r187 |
+| Heebo (font) | v28 | https://github.com/google/fonts/tree/main/ofl/heebo |
+| Allerta Stencil (font) | v24 | https://github.com/google/fonts/tree/main/ofl/allertastencil |
 
 GromaCAD trims files it does not use out of the FreeCAD runtime but does not change FreeCAD's
 code. If a release ever ships a modified FreeCAD, its patches or source are published with that

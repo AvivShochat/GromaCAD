@@ -512,13 +512,13 @@ class Viewport {
   // Entities -> line segments in world space
   entityLines(frame, entities, color, sketchId, sketchName) {
     const g = new THREE.Group();
-    const add = (pts2d, construction) => {
+    const add = (pts2d, construction, pairs) => {
       const pts = pts2d.map((p) => this.sk2w(frame, p));
       const geo = new THREE.BufferGeometry().setFromPoints(pts);
       const mat = construction
         ? new THREE.LineDashedMaterial({ color: THEME.construction, dashSize: 2, gapSize: 1.5, depthTest: false, transparent: true })
         : new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true });
-      const l = new THREE.Line(geo, mat);
+      const l = pairs ? new THREE.LineSegments(geo, mat) : new THREE.Line(geo, mat);
       if (construction) l.computeLineDistances();
       l.renderOrder = 5;
       g.add(l);
@@ -527,7 +527,7 @@ class Viewport {
     for (const e of entities || []) {
       const pts = entityPolyline(e);
       if (!pts) continue;
-      const l = add(pts, e.construction);
+      const l = add(e.type === 'text' ? textLoops(e).flatMap((p) => p.slice(1).flatMap((q, i) => [p[i], q])) : pts, e.construction, e.type === 'text');
       l.userData = { entity: e.id };
       if (sketchId && e.type === 'line') {
         l.userData = { kind: 'skline', sketch: sketchId, entity: e.id, a: e.a, b: e.b, key: `l|${sketchId}|${e.id}`,
@@ -1224,6 +1224,10 @@ export function entityPolyline(e) {
     return Array.from({ length: n + 1 }, (_, i) => { const t = i / n * 2 * Math.PI; return [e.c[0] + u[0] * Math.cos(t) + w[0] * Math.sin(t), e.c[1] + u[1] * Math.cos(t) + w[1] * Math.sin(t)]; });
   }
   if (e.type === 'spline') return splinePolyline(e.pts, e.closed);
+  if (e.type === 'text') {     // its box; textLoops gives the letters
+    const { o, u, v, outline: { w, h } } = e, X = [u[0] * w, u[1] * w], Y = [v[0] * h, v[1] * h];
+    return [o, [o[0] + X[0], o[1] + X[1]], [o[0] + X[0] + Y[0], o[1] + X[1] + Y[1]], [o[0] + Y[0], o[1] + Y[1]], o];
+  }
   if (e.type === 'arc') {
     const n = 48;
     return Array.from({ length: n + 1 }, (_, i) => {
@@ -1232,6 +1236,25 @@ export function entityPolyline(e) {
     });
   }
   return null;
+}
+
+// The letters of a text entity as closed polylines in sketch coordinates (contour format: engine/textoutline.py)
+export function textLoops(e) {
+  const { o, u, v } = e;
+  const at = (x, y) => [o[0] + x * u[0] + y * v[0], o[1] + x * u[1] + y * v[1]];
+  return e.outline.c.map((c) => {
+    const out = [at(c[0][0], c[0][1])];
+    let [x0, y0] = c[0];
+    for (const q of c.slice(1)) {
+      if (q.length === 4) {
+        for (let i = 1; i < 6; i++) { const t = i / 6, a = (1 - t) * (1 - t), b = 2 * t * (1 - t), d = t * t; out.push(at(a * x0 + b * q[0] + d * q[2], a * y0 + b * q[1] + d * q[3])); }
+      }
+      [x0, y0] = q.slice(-2);
+      out.push(at(x0, y0));
+    }
+    out.push(out[0]);
+    return out;
+  });
 }
 
 // Interpolating spline through the points: a C2 cubic spline with chord-length parameters and

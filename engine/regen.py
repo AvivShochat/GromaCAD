@@ -16,6 +16,7 @@ import Part
 
 import mathx
 import plugins
+import textoutline
 from elementnames import drop_names
 
 try:
@@ -68,6 +69,9 @@ def face_normal(face):
 
 
 def face_center(face):
+    if face.ShapeType == "Compound":         # the letters of a sketch text
+        a = sum(f.Area for f in face.Faces) or 1.0
+        return sum((f.CenterOfMass * (f.Area / a) for f in face.Faces), V(0, 0, 0))
     try:
         return face.CenterOfMass
     except Exception:
@@ -265,6 +269,75 @@ def make_spline(frame, pts2, closed):
     return bs
 
 
+def _loop_edges(frame, loop):
+    """Edges of one closed text contour (lines and quadratic curves)."""
+    edges, p = [], to_world(frame, loop[0])
+    for q in loop[1:] + [loop[0][:2]]:
+        b = to_world(frame, q[-2:])
+        if (b - p).Length < 1e-7:
+            continue
+        if len(q) == 4:
+            bz = Part.BezierCurve()
+            bz.setPoles([p, to_world(frame, q[:2]), b])
+            edges.append(bz.toShape())
+        else:
+            edges.append(Part.LineSegment(p, b).toShape())
+        p = b
+    return edges
+
+
+def text_face(frame, e):
+    """A sketch text as one shape: the filled letters, with their holes (a compound when they don't touch)."""
+    faces = []
+    pl = Part.Plane(to_world(frame, (0, 0)), frame[3])
+    for group in textoutline.groups(e):
+        if group["clean"]:
+            for outer, holes in group["letters"]:
+                wires = [Part.Wire(es) for es in (_loop_edges(frame, l) for l in [outer] + holes) if len(es) > 1]
+                if not wires:
+                    continue
+                fc = Part.Face(pl, wires[0])
+                faces += (fc.cut([Part.Face(pl, w) for w in wires[1:]]) if len(wires) > 1 else fc).Faces
+            continue
+        # outlines that cross themselves or each other (script fonts, many variable fonts): cut the plane along
+        # all of them and keep what lies inside, counting how often each outline goes round a piece
+        pieces = sketch_regions(frame, [], [x for l in group["contours"] for x in _loop_edges(frame, l)])
+        kept = []
+        for f in pieces:
+            u, v = _point_in_face(f)
+            q = f.valueAt(u, v) - frame[0]
+            if textoutline.winding((q.dot(frame[1]), q.dot(frame[2])), group["polys"]):
+                kept.append(f)
+        if len(kept) > 1:
+            kept = kept[0].fuse(kept[1:]).removeSplitter().Faces
+        faces += kept
+    if not faces:
+        raise FeatureError("The text has no outline to use")
+    return faces[0] if len(faces) == 1 else Part.Compound(faces)
+
+
+def _point_in_face(f):
+    """Parameters of a point inside a planar face (its middle can lie in a hole)."""
+    pts, tris = f.tessellate(0.01)
+    a, b, c = max(tris, key=lambda t: (pts[t[1]] - pts[t[0]]).cross(pts[t[2]] - pts[t[0]]).Length)
+    return f.Surface.parameter((pts[a] + pts[b] + pts[c]) * (1 / 3.0))
+
+
+def regions_with_text(regions, texts):
+    """Each text is one region. The areas it lies on lose the letters: a plate with text cut out of it, and the
+    insides of letters such as O as small regions of their own."""
+    for t in texts:
+        out = []
+        for r in regions:
+            if r.BoundBox.intersect(t.BoundBox):
+                c = r.cut(t)
+                out.extend(c.Faces)
+            else:
+                out.append(r)
+        regions = out
+    return regions + texts
+
+
 def entity_edge(frame, e):
     """One edge for a sketch entity (used as sweep paths)."""
     t = e["type"]
@@ -278,6 +351,8 @@ def entity_edge(frame, e):
         pts = [to_world(frame, (c[0] + r * math.cos(u), c[1] + r * math.sin(u)))
                for u in (e["a0"], (e["a0"] + e["a1"]) / 2.0, e["a1"])]
         return Part.Arc(pts[0], pts[1], pts[2]).toShape()
+    if t == "text":
+        return Part.Compound(text_face(frame, e).Edges)
     if t == "spline":
         return make_spline(frame, e["pts"], e.get("closed")).toShape()
     if t == "ellipse":
@@ -308,6 +383,10 @@ def sketch_to_entities(sk):
             out.append(dict(base, type="ellipse", c=P(c["c"]), a=P(c["a"]), r=c["r"]))
         elif t == "spline":
             out.append(dict(base, type="spline", pts=[P(i) for i in c["pts"]], closed=bool(c.get("closed"))))
+        elif t == "text":
+            e = textoutline.entity(c, P)
+            if e:
+                out.append(dict(base, **e))
         elif t == "arc":
             C, S, E = P(c["c"]), P(c["s"]), P(c["e"])
             r = math.hypot(S[0] - C[0], S[1] - C[1])
@@ -1275,10 +1354,15 @@ class Studio:
         frame = self.resolve_frame(f.get("plane"))
         loops = []
         lines = []
+        texts, text_edges = [], {}
         for e in f.get("entities", []):
             if e.get("construction"):
                 continue
             t = e["type"]
+            if t == "text":
+                texts.append(text_face(frame, e))
+                text_edges[e.get("id")] = Part.Compound(texts[-1].Edges)
+                continue
             if t == "rect":
                 (x1, y1), (x2, y2) = e["p1"], e["p2"]
                 if abs(x2 - x1) < 1e-6 or abs(y2 - y1) < 1e-6:
@@ -1324,11 +1408,11 @@ class Studio:
                 pts = [to_world(frame, (e["c"][0] + r * math.cos(t), e["c"][1] + r * math.sin(t)))
                        for t in (a0, (a0 + a1) / 2.0, a1)]
                 lines.append(Part.Arc(pts[0], pts[1], pts[2]).toShape())
-        regions = sketch_regions(frame, loops, lines)
+        regions = regions_with_text(sketch_regions(frame, loops, lines), texts)
         curves = {}
         for e in f.get("entities", []):
             try:
-                edge = entity_edge(frame, e)
+                edge = text_edges.get(e.get("id")) or entity_edge(frame, e)
                 if edge is not None and e.get("id"):
                     curves[e["id"]] = edge
             except Exception:
@@ -2019,6 +2103,8 @@ class Studio:
     def resolve_profile(self, ref):
         if ref.get("kind") == "region":
             face, _ = self.resolve_region(ref)
+            if face.ShapeType == "Compound":
+                raise FeatureError("Sketch text can be extruded or revolved, not swept or lofted")
             return face
         face = self.resolve_face(ref)
         if not is_planar(face):
