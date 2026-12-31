@@ -18,7 +18,7 @@ def check(name, ok, info=""):
         fails.append(name)
 
 
-tabs = [{"id": "st%d" % i, "type": "partStudio", "name": "Block %d" % i, "rollback": None, "partNames": {}, "partColors": {}, "hidden": {}, "features": [
+tabs = [{"id": "st%d" % i, "type": "partStudio", "name": "Part Design %d" % (i + 1), "rollback": None, "partNames": {}, "partColors": {}, "hidden": {}, "features": [
     {"id": "S", "type": "sketch", "name": "S", "plane": "Top", "entities": [{"id": "c", "type": "circle", "c": [0, 0], "r": 4 + i}]},
     {"id": "B", "type": "extrude", "name": "B", "op": "new", "endType": "blind", "depth": 5 + i, "regions": [{"kind": "region", "sketch": "S", "c": [0, 0, 0]}]}]}
     for i in range(N)]
