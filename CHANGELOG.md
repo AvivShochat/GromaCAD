@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.31 — 2026-12-31 (stable)
+Everything in 0.30 Preview, v0.29-dev.2 and v0.29-dev.1 below, now on master, plus:
+- **Updating from v0.28 keeps the plugins.** The updater in v0.28 and v0.29-dev doesn't know the plugins folder and left it out,
+  so Drawings, Sheet metal, Libraries and Generative would have been missing after an update. The plugins now also travel inside
+  engine/ and are put in place at the first start.
+- **Each stable release is tested as an update**: v0.28 is installed on Windows, Linux and macOS, designs are made in it, it
+  updates itself, and every part must come out the same (.github/scripts/update_check.py).
+
 ## v0.30-dev, "0.30 Preview" — 2026-12-31
 - **Every release has its own number.** Previews are no longer v0.29-dev.1, v0.29-dev.2: this is 0.30 Preview (tag
   `v0.30-dev`), the next release is 0.31, and stable versions have no label. A preview is never offered an older stable version.

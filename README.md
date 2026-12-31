@@ -31,7 +31,7 @@ trimmed copy of FreeCAD, needs no admin rights and no account, and saves your de
 ### More about installing
 
 **Previews.** Every release has its own number. Those marked Preview on the Releases page (tags like `v0.30-dev`) are built from `develop`: finished features
-waiting for approval, less tested than a stable version (`v0.28`, built from `master`). Updates and the one-line installer
+waiting for approval, less tested than a stable version (`v0.31`, built from `master`). Updates and the one-line installer
 never pick them. On Windows run the preview's Setup .exe. On Linux and macOS paste
 `curl -fsSL https://raw.githubusercontent.com/AvivShochat/GromaCAD/develop/scripts/packaging/install.sh | GROMA_DEVELOP=1 sh`
 in a terminal, or download the package

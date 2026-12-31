@@ -335,8 +335,11 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
     // a develop build older than the stable version (v0.30-dev once v0.31 is out) is not offered
     const num = (r) => r.tag_name.replace(/^v|-dev.*$/g, '').split('.').reduce((n, x, i) => n + x / 1000 ** i, 0);
     const dev = rel.filter((r) => isDev(r) && !(stable && num(r) <= num(stable)));
-    if (!dev.length) for (const n of document.querySelectorAll('.next')) n.hidden = true;
+    if (!dev.length) for (const n of document.querySelectorAll('.next')) {
+      n.innerHTML = '<h2>Preview</h2><p>The stable version is the newest one right now. The next preview will show up here.</p>';
+    }
     const tag = (os, r) => { document.querySelector(`.devTag[data-os=${os}]`).textContent = name(r); };
+    if (!dev.length) return;
     const winDev = dev.find((r) => file(r, setup));
     if (winDev) { $('winDev').href = file(winDev, setup).browser_download_url; tag('windows', winDev); }
     for (const a of document.querySelectorAll('[data-pkg]')) {
