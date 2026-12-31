@@ -7,6 +7,8 @@
   - Groma's tools now say what they do (only read, or make an ordinary edit you can undo), so Codex doesn't ask before
     every step. It still asks before tools that delete, restore, write files, download or start another program.
   - The steps for GromaCAD on another computer include Codex too. (engine/codexconfig.py, tests/codex_setup_test.py)
+- **Sketch points can be picked in the 3D view**, for hole positions and as the point of a plane. Points drawn with
+  the sketch Point tool reach the engine as `{type: 'point'}` entities, and agents can draw them (`{type:'point', x, y}`).
 - **Much faster rebuilds of parts with many features.** Every Add, Remove or Union on the same part used to take
   about twice as long as the one before it, because FreeCAD kept a hidden history name on each face and edge that
   doubled in length every time. Groma never uses those names, so the engine now drops them. A plate with 20 pegs and
