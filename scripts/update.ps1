@@ -1,6 +1,6 @@
 # GromaCAD updater for Windows. Groma.vbs runs this (hidden) before it starts the engine: then it only finishes an
 # update the user accepted in the window (swaps in a staged FreeCAD runtime) and never downloads one by itself.
-# -Apply (or -Force, which install.ps1 uses) installs the newest release; develop builds (tags ending -dev.<n>)
+# -Apply (or -Force, which install.ps1 uses) installs the newest release; develop builds (tags ending -dev)
 # are never taken. It only touches program files: documents, exports, sim-results and settings stay as they are.
 #   update.json (package root)   {"repo": "owner/name"}  GitHub releases, or {"folder": "D:\GromaCAD releases"}
 #                                a folder holding release.json + the zips that make_package.py writes

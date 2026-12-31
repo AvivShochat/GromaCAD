@@ -3,13 +3,16 @@
 # (scripts/packaging/GromaCAD.iss), install it silently, run the engine checks on the installed copy, uninstall.
 # No release is created here. Started by hand:
 #   tag win-build-<n>          a check; the build is named win-ci-<run number>
-#   tag win-release-<build>    the same, built as <build> (e.g. win-release-v0.29-dev.2 -> v0.29-dev.2); the Setup
+#   tag win-release-<build>    the same, built as <build> (e.g. win-release-v0.30-dev -> v0.30-dev); the Setup
 #                              exe, runtime zip, app zip and package are kept as artifacts for 30 days, for the release
 # The first step also runs the tests with the runtime of the release named in OLD_RELEASE (what users have now), to
 # show what is broken there; that step never fails the run.
 name: windows-build
 
 on:
+  workflow_call:            # release.yml: build and keep the files as version <build>
+    inputs:
+      build: { type: string, required: true }
   workflow_dispatch:
   push:
     tags: ["win-build-*", "win-release-*"]
@@ -48,6 +51,7 @@ jobs:
             win-release-?*) build=${GITHUB_REF_NAME#win-release-} ;;
             *) build=win-ci-${{ github.run_number }} ;;
           esac
+          [ -z "${{ inputs.build }}" ] || build="${{ inputs.build }}"
           echo "BUILD=$build" >> "$GITHUB_ENV"; echo "Build: $build"
 
       - name: Download, verify and unpack FreeCAD

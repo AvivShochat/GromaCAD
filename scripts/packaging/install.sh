@@ -11,7 +11,7 @@
 #
 # Environment: GROMA_REPO (default AvivShochat/GromaCAD, public), GROMA_TOKEN (only for a private
 # release repo; saved for updates), GROMA_DEST (install folder), GROMA_NO_LAUNCH=1 (don't start it),
-# GROMA_DEVELOP=1 (take the newest develop build, tag ...-dev.<n>, instead of the newest release).
+# GROMA_DEVELOP=1 (take the newest develop build, tag ...-dev, instead of the newest release).
 set -eu
 
 REPO=${GROMA_REPO:-AvivShochat/GromaCAD}
@@ -55,7 +55,7 @@ else
   auth=
   [ -s "$TOKFILE" ] && auth="Authorization: Bearer $(cat "$TOKFILE")"
   # newest first, pre-releases (experimental) included; drafts are skipped, and so are develop builds
-  # (tag ...-dev.<n>); GROMA_DEVELOP=1 takes only those
+  # (tag ...-dev); GROMA_DEVELOP=1 takes only those
   get_release() { curl -fsSL -H "Accept: application/vnd.github+json" ${auth:+-H "$auth"} "$API/repos/$REPO/releases?per_page=20" -o "$tmp/release.json"; }
   get_release || die "can't read the newest release of $REPO (no release yet, or no internet connection)"
   # the asset API url that comes just before the whole-package name for this platform, in the first release

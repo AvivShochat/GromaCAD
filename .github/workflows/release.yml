@@ -1,0 +1,105 @@
+# Build, test and publish a release for every system in one go. Push a branch named release/<build>:
+#   release/v0.30-dev   a preview, from develop ("0.30 Preview")
+#   release/v0.31       a stable version, from master; refused when the commit is not on master
+# The three build workflows run first (each tests FreeCAD trimmed, the package and an installed copy); only when all
+# of them pass is the release made, with its tag. Its text is .github/releases/<build>.md.
+# Nothing here changes master or develop.
+name: release
+
+on:
+  push:
+    branches: ["release/v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.b.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: b
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          build=${GITHUB_REF_NAME#release/}
+          echo "$build" | grep -Eq '^v[0-9]+(\.[0-9]+)+(-dev)?$' || { echo "::error::bad version $build"; exit 1; }
+          [ -s ".github/releases/$build.md" ] || { echo "::error::no .github/releases/$build.md"; exit 1; }
+          case "$build" in
+            *-dev) git merge-base --is-ancestor HEAD origin/develop || { echo "::error::not on develop"; exit 1; } ;;
+            *) git merge-base --is-ancestor HEAD origin/master || { echo "::error::a stable version must be on master"; exit 1; } ;;
+          esac
+          if gh release view "$build" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1; then echo "::error::$build is already published"; exit 1; fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+
+  windows:
+    needs: check
+    uses: ./.github/workflows/windows-build.yml
+    with: { build: "${{ needs.check.outputs.build }}" }
+    secrets: inherit
+  linux:
+    needs: check
+    uses: ./.github/workflows/linux-build.yml
+    with: { build: "${{ needs.check.outputs.build }}" }
+  mac:
+    needs: check
+    uses: ./.github/workflows/mac-build.yml
+    with: { build: "${{ needs.check.outputs.build }}" }
+
+  publish:
+    needs: [check, windows, linux, mac]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      BUILD: ${{ needs.check.outputs.build }}
+      GH_TOKEN: ${{ github.token }}
+      SOURCES: "v0.28"      # the release that has the source archives of the bundled programs (GPL); same versions still
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with: { name: windows-release, path: "${{ runner.temp }}/in/windows-x64" }
+      - uses: actions/download-artifact@v4
+        with: { name: linux-package, path: "${{ runner.temp }}/in/linux-x64" }
+      - uses: actions/download-artifact@v4
+        with: { name: mac-release-macos-arm64, path: "${{ runner.temp }}/in/macos-arm64" }
+      - uses: actions/download-artifact@v4
+        with: { name: mac-release-macos-x64, path: "${{ runner.temp }}/in/macos-x64" }
+      - name: Collect the files
+        run: |
+          cd "$RUNNER_TEMP" && mkdir -p out && find in -type f | xargs ls -l
+          known=$(python3 - "$BUILD" <<'EOF2'
+          import json, sys
+          for p in ("windows-x64", "linux-x64", "macos-arm64", "macos-x64"):
+              r = json.load(open("in/%s/release.json" % p))
+              assert r["build"] == sys.argv[1] and r["platform"] == p and r["runtime"], r
+              print("--known-runtime %s=%s" % (p, r["runtime"]))
+          EOF2
+          )
+          # one app zip for all systems, naming every system's FreeCAD
+          (cd "$GITHUB_WORKSPACE" && python3 scripts/packaging/make_package.py "$RUNNER_TEMP/app" --platform linux-x64 --build "$BUILD" $known)
+          unzip -p "app/GromaCAD-app-$BUILD.zip" version.json
+          find in -type f \( -name '*.tar.gz' -o -name 'GromaCAD-runtime-*.zip' -o -name 'GromaCAD-*-windows-x64.zip' -o -name 'GromaCAD-Setup-*.exe' \) -exec mv -t out {} +
+          find in -path '*/plugins/*' -type f -exec mv -t out {} +
+          mv "app/GromaCAD-app-$BUILD.zip" out/
+          cp "$GITHUB_WORKSPACE"/scripts/packaging/install.sh "$GITHUB_WORKSPACE"/scripts/packaging/install.ps1 out/
+          gh release download "$SOURCES" -R "$GITHUB_REPOSITORY" -D out -p 'ccx_*' -p 'freecad_source_*' -p 'gmsh-*'
+          for f in "GromaCAD-Setup-$BUILD.exe" "GromaCAD-$BUILD-windows-x64.zip" "GromaCAD-$BUILD-linux-x64.tar.gz" \
+                   "GromaCAD-$BUILD-macos-arm64.tar.gz" "GromaCAD-$BUILD-macos-x64.tar.gz" "GromaCAD-app-$BUILD.zip"; do
+            [ -s "out/$f" ] || { echo "::error::missing $f"; exit 1; }
+          done
+          ls -l out | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Publish
+        run: |
+          v=${BUILD#v}
+          case "$BUILD" in *-dev) title="GromaCAD ${v%-dev} Preview" ;; *) title="GromaCAD $v" ;; esac
+          # every release is marked experimental (a GitHub pre-release) for now, stable ones too
+          gh release create "$BUILD" "$RUNNER_TEMP"/out/* -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+            --title "$title" --notes-file ".github/releases/$BUILD.md"

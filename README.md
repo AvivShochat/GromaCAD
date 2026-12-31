@@ -30,14 +30,14 @@ trimmed copy of FreeCAD, needs no admin rights and no account, and saves your de
 
 ### More about installing
 
-**Develop builds.** Versions like `v0.29-dev.3` on the Releases page are built from `develop`: finished features
-waiting for approval, less tested than a release (`v0.28`, built from `master`). Updates and the one-line installer
-never pick them. On Windows run the build's Setup .exe. On Linux and macOS paste
+**Previews.** Every release has its own number. Those marked Preview on the Releases page (tags like `v0.30-dev`) are built from `develop`: finished features
+waiting for approval, less tested than a stable version (`v0.28`, built from `master`). Updates and the one-line installer
+never pick them. On Windows run the preview's Setup .exe. On Linux and macOS paste
 `curl -fsSL https://raw.githubusercontent.com/AvivShochat/GromaCAD/develop/scripts/packaging/install.sh | GROMA_DEVELOP=1 sh`
 in a terminal, or download the package
 (`GromaCAD-<version>-linux-x64.tar.gz`, `-macos-arm64.tar.gz` or `-macos-x64.tar.gz`), unpack it and run
-`sh install.sh`; the same works for installing a release without the one-liner. A develop build `v0.29-dev.1` is
-offered `v0.29` when it comes out, not the older `v0.28`. To move to a newer develop build, install it the same way.
+`sh install.sh`; the same works for installing a release without the one-liner. A preview is offered
+the next stable version with a higher number, never an older one. To move to a newer preview, install it the same way.
 
 **Setup's options on Windows.** Install folder, desktop shortcut and opening `.groma` files with GromaCAD. If the
 computer already has FreeCAD 1.1, Setup also asks whether to use that instead of downloading its own copy (about
