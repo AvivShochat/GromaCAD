@@ -1,4 +1,5 @@
 """Adding Groma to Codex's config.toml: other settings and comments survive, and nothing is written when they wouldn't.
+The settings files of the other AI apps (JSON) keep their mode and links too.
 No FreeCAD needed.
     python tests/codex_setup_test.py            # with CODEX=<path of a codex program>, also checks that it loads Groma"""
 import atexit
@@ -15,6 +16,7 @@ import urllib.request
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 sys.path.insert(0, os.path.join(ROOT, "engine"))
 home = tempfile.mkdtemp()
+os.environ["HOME"] = os.environ["USERPROFILE"] = home      # never this computer's own settings
 os.environ["CODEX_HOME"] = os.path.join(home, ".codex")
 import agent  # noqa: E402
 import codexconfig as cc  # noqa: E402
@@ -26,9 +28,9 @@ def api(path, post=False):
     return json.load(urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:8791/api/agent/" + path, b"{}" if post else None), timeout=20))
 
 
-def client(install=False):
-    r = api("install?client=codex", True) if install else api("clients")
-    return next(c for c in r["clients"] if c["id"] == "codex")
+def client(install=False, cid="codex"):
+    r = api("install?client=" + cid, True) if install else api("clients")
+    return next(c for c in r["clients"] if c["id"] == cid)
 
 
 def groma(text):
@@ -124,6 +126,26 @@ with open(f, "w") as fh:
     fh.write("model = ")
 client(install=True)
 assert "mistake" in client()["error"] and open(f).read() == "model = "
+
+# an app with a JSON file: a private file behind a link stays private and linked, and so does its backup
+cursor, dots = os.path.join(home, ".cursor", "mcp.json"), os.path.join(home, "cursor.json")
+os.makedirs(os.path.dirname(cursor))
+KEYS = {"mcpServers": {"other": {"command": "npx", "env": {"KEY": "sécret"}}}, "mine": 1}
+with open(dots if os.name != "nt" else cursor, "w", encoding="utf-8") as fh:
+    json.dump(KEYS, fh, ensure_ascii=False)
+if os.name != "nt":
+    os.chmod(dots, 0o600)
+    os.symlink(dots, cursor)
+assert client(True, "cursor")["added"] and client(True, "cursor")["added"]
+d = json.load(open(cursor, encoding="utf-8"))
+assert d["mcpServers"].pop("groma")["args"][0].endswith("groma_mcp.py") and d == KEYS, d
+assert json.load(open(cursor + ".groma-backup", encoding="utf-8")) == KEYS
+if os.name != "nt":
+    assert os.path.islink(cursor), "the link was replaced by a file"
+    for p in (dots, cursor + ".groma-backup"):
+        assert os.stat(p).st_mode & 0o777 == 0o600, (p, oct(os.stat(p).st_mode))
+os.makedirs(os.path.join(home, ".gemini"))      # an app without a file yet
+assert client(True, "gemini")["added"] and not os.path.exists(os.path.join(home, ".gemini", "settings.json.groma-backup"))
 
 # the copy-paste text is the same entry; the tool lists behind the approvals name real tools
 text = next(x["text"] for x in api("setup")["clients"] if "Codex" in x["name"])

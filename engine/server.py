@@ -31,7 +31,6 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import sys
 import tempfile
 import threading
@@ -1419,15 +1418,10 @@ def ai_clients(install=None):
                         data = json.load(fh)
                 has = isinstance(data.get(key), dict) and ("groma" in data[key] or "strata" in data[key])
                 if install == cid:
-                    if not os.path.exists(f + ".groma-backup") and os.path.exists(f):
-                        shutil.copyfile(f, f + ".groma-backup")
                     data.setdefault(key, {})
                     data[key]["groma"] = entry
                     data[key].pop("strata", None)   # the same bridge under its pre-rename name
-                    tmp = f + ".groma-tmp"
-                    with open(tmp, "w", encoding="utf-8") as fh:
-                        json.dump(data, fh, indent=2)
-                    os.replace(tmp, f)
+                    codexconfig.write_settings(f, json.dumps(data, indent=2))
                     has = True
                 status["added"] = status["added"] or has
             except Exception as e:
@@ -1901,7 +1895,38 @@ MIME = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".sv
 SAFE_NAME = re.compile(r"^[\w\- ]{1,80}$")
 
 
+class ClientGone(BaseException):
+    """The window closed or reloaded before the request was finished: nothing is broken in the engine. Not an Exception, so
+    the code that answers a failed request with an error (and reports it) lets it through to Handler._logged."""
+
+
+class _ClientFile:
+    """The answer going out to the client: a write that fails means that the client is gone."""
+
+    def __init__(self, raw):
+        self.raw = raw
+
+    def write(self, data):
+        try:
+            return self.raw.write(data)
+        except OSError as e:
+            raise ClientGone(type(e).__name__) from None
+
+    def __getattr__(self, k):
+        return getattr(self.raw, k)
+
+
 class Handler(BaseHTTPRequestHandler):
+    def setup(self):
+        super().setup()
+        self.wfile = _ClientFile(self.wfile)
+
+    def handle(self):
+        try:
+            super().handle()
+        except (OSError, ClientGone):      # closed before it asked for anything (a request's own errors end in _logged)
+            pass
+
     def log_message(self, fmt, *args):
         if "--verbose" in sys.argv:
             sys.stderr.write("%s\n" % (fmt % args))
@@ -1929,8 +1954,17 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def read_json(self):
+        return json.loads(self.read_body() or b"{}")
+
+    def read_body(self):
         n = int(self.headers.get("Content-Length", 0))
-        return json.loads(self.rfile.read(n) or b"{}")
+        try:
+            data = self.rfile.read(n)
+        except OSError as e:
+            raise ClientGone(type(e).__name__) from None
+        if len(data) < n:
+            raise ClientGone("the request was cut off")
+        return data
 
     def doc_path(self, q):
         name = (q.get("name") or ["Untitled"])[0]
@@ -1949,6 +1983,7 @@ class Handler(BaseHTTPRequestHandler):
     def _logged(self, fn):
         t0 = time.time()
         self._status = None
+        gone = False
         path = urlparse(self.path).path
         th = threading.current_thread()
         if th.name.startswith("Thread-"):
@@ -1956,16 +1991,18 @@ class Handler(BaseHTTPRequestHandler):
         ENGINE_LOCK.label("%s %s" % (self.command, path))
         try:
             return fn()
-        except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError) as e:
-            # the window reloaded or gave up before the answer was sent: nothing is broken in the engine
-            logs.warn("%s %s: client closed the connection after %.1fs (%s)", self.command, path, time.time() - t0, type(e).__name__)
+        except ClientGone as e:
+            gone = True
+            logs.warn("%s %s: client closed the connection after %.1fs (%s)", self.command, path, time.time() - t0, e)
         except Exception:
             logs.error("%s %s crashed the request handler:\n%s", self.command, path, traceback.format_exc().rstrip())
         finally:
             dt = time.time() - t0
             st = self._status
             quiet = (self.command == "GET" and not path.startswith(("/api/", "/mcp"))) or path in self.QUIET
-            if st is None or st >= 500:
+            if gone:
+                pass
+            elif st is None or st >= 500:
                 logs.error("%s %s -> %s in %.2fs", self.command, path, st or "no answer", dt)
             elif not quiet or dt > 2 or (st >= 400 and path.startswith("/api/")):
                 logs.log("warn" if st >= 400 and st != 409 else "info", "%s %s -> %s in %.2fs%s", self.command, path, st, dt,
@@ -2239,9 +2276,8 @@ class Handler(BaseHTTPRequestHandler):
             if u.path.startswith("/api/plugin-updates/"):     # official plugin updates (engine/pluginupdates.py)
                 return self.send_json(plugin_updates(u.path.rsplit("/", 1)[-1], self.read_json()))
             if u.path == "/api/import/upload":
-                n = int(self.headers.get("Content-Length", 0))
                 name = (q.get("name") or ["model.stl"])[0]
-                return self.send_json(store_import(name, self.rfile.read(n)))
+                return self.send_json(store_import(name, self.read_body()))
             if u.path == "/api/agent/install":
                 cid = (q.get("client") or [""])[0]
                 return self.send_json({"clients": ai_clients(install=cid)})

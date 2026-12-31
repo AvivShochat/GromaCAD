@@ -119,7 +119,8 @@ python tests/custom_features_smoke.py   # Groma Script language (its geometry pa
 python tests/plugins_test.py        # plugin host: manifests, versions, loading, missing plugins
 python tests/plugin_contract_test.py # plugin API: names, SDK, a third-party plugin, what bundled plugins may import
 python tests/plugin_updates_test.py # official plugin updates: signatures, install, rollback, a core update that breaks a plugin
-python tests/codex_setup_test.py    # adding Groma to Codex's config.toml
+python tests/codex_setup_test.py    # adding Groma to AI apps: their settings files stay intact and private
+python tests/closed_window_test.py # closing the window mid-answer is not an engine error
 ```
 
 With `python engine/server.py --mock` running: `tests/math_smoke.py`, `tests/agent_smoke.py`, `tests/sim_smoke.py`,
