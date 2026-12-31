@@ -1,6 +1,6 @@
 # Build and check the Linux package: run the engine and its tests on the full FreeCAD under the tracer, trim FreeCAD
 # to what was loaded, rerun the tests on the trimmed copy, package it, install the package offline, check the
-# installed copy. No release is created here. Started by hand:
+# installed copy. No release is created here. Runs when the packaging scripts change, and by hand:
 #   tag linux-build-<n>          a check; the build is named linux-ci-<run number>
 #   tag linux-release-<build>    the same, built as <build> (e.g. linux-release-v0.29-dev.3 -> v0.29-dev.3); the
 #                                runtime, app zip and package are kept as artifacts for 30 days, for the release
@@ -10,6 +10,14 @@ on:
   workflow_dispatch:
   push:
     tags: ["linux-build-*", "linux-release-*"]
+    branches: ["**"]             # and by itself when what goes into the runtime or package changes
+    paths:
+      - .github/workflows/linux-build.yml
+      - .github/scripts/mac_tests.sh
+      - .github/scripts/engine_exercise.py
+      - scripts/trace_runtime.py
+      - scripts/packaging/build_runtime_posix.py
+      - scripts/packaging/runtime-files-linux.txt
 
 permissions:
   contents: read
