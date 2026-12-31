@@ -35,15 +35,13 @@ export const TOOLSETS = {
     { group: [
       ['tool.draft', 'draft', 'Draft: lean side faces by an angle, so a part comes out of its mould'],
       ['tool.rib', 'rib', 'Rib: a thin wall from an open sketch line, filled up to the part'],
-    ] },
-    { group: [
       ['tool.moveFace', 'moveFace', 'Move face: push, pull or move faces, also on imported models'],
-      ['tool.deleteFace', 'deleteFace', 'Delete face: remove faces and heal the gap, or leave the part open as a surface'],
     ] },
     { group: [
       ['tool.thread', 'thread', 'Thread: cut a real thread into a rod or hole'],
       ['tool.wrap', 'wrap', 'Wrap: raise or engrave a sketch on a curved face'],
     ] },
+    ['tool.deleteFace', 'deleteFace', 'Delete face: remove faces and heal the gap, or leave the part open as a surface'],
     '|',
     ['tool.boolean', 'boolean', 'Boolean'],
     ['tool.split', 'split', 'Split'],

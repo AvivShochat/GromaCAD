@@ -71,7 +71,7 @@ check("sketch_pattern", holes() == 17, holes())
 # a Hole and a Rib repeat like any cut or boss
 call("create_sketch", plane="Top", name="Base", entities=[{"type": "rect", "x": 0, "y": -100, "w": 100, "h": 40}])
 call("extrude", sketch="Base", depth=10, name="Base body")
-call("create_sketch", plane={"part": "last", "face": "top"}, name="Screw spot", entities=[{"type": "point", "x": 0, "y": 0}])
+call("create_sketch", plane={"part": "last", "face": "top"}, name="Screw spot", entities=[{"type": "point", "x": 20, "y": -80}])
 call("hole", sketch="Screw spot", size="M4", style="counterbore", name="Screw hole")
 one = holes()
 call("linear_pattern", features=["Screw hole"], direction="x", spacing=20, count=2, name="Screw holes")
