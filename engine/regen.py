@@ -881,7 +881,10 @@ def sketch_regions(frame, loops, lines):
     return list(result.Faces)
 
 
-class Studio:
+from advanced import AdvancedShapes, polyline    # noqa: E402  (needs the helpers above)
+
+
+class Studio(AdvancedShapes):
     def __init__(self, features, rollback=None, depth=0):
         self.depth = depth
         self.features = mathx.resolve_features(features)
@@ -892,6 +895,7 @@ class Studio:
         self.part_default_names = {}
         self.sketches = {}     # featureId -> {"frame":..., "regions":[(face, center, area)]}
         self.datums = {}       # featureId -> frame (construction planes)
+        self.tools = {}        # featureId -> what it added or removed (advanced.py note_tool), for patterns of features
         self.sheets = {}       # partId -> sheet metal model (plugins/sheetmetal) of sheet metal / foam board parts
         self.errors = {}
         self.notes = {}       # warnings that do not stop a feature (shown as a tooltip)
@@ -905,14 +909,15 @@ class Studio:
     def snapshot(self):
         return (dict.copy(self.parts), list.copy(self.part_order), self.part_counter, dict.copy(self.part_default_names),
                 dict.copy(self.sketches), dict.copy(self.datums), dict.copy(self.errors), dict.copy(self.notes),
-                dict.copy(self.custom_logs), dict.copy(self.sheets))
+                dict.copy(self.custom_logs), dict.copy(self.sheets), dict.copy(self.tools))
 
     def restore(self, snap):
-        (parts, order, counter, names, sketches, datums, errors, notes, logs, sheets) = snap
+        (parts, order, counter, names, sketches, datums, errors, notes, logs, sheets, tools) = snap
         self.parts, self.part_order, self.part_counter = _TDict(self, "parts", parts), _TList(self, "order", order), counter
         self.part_default_names = _TDict(self, "names", names)
         self.sketches, self.datums = _TDict(self, "sketches", sketches), _TDict(self, "datums", datums)
         self.sheets = _TDict(self, "sheets", sheets)
+        self.tools = _TDict(self, "tools", tools)
         self.errors, self.notes, self.custom_logs = dict(errors), dict(notes), dict(logs)
 
     # -- part bookkeeping
@@ -1090,7 +1095,7 @@ class Studio:
     # -- per-feature cache: a feature whose inputs are the same objects as last time is not rebuilt
     def _state(self):
         return {"parts": dict.copy(self.parts), "names": dict.copy(self.part_default_names),
-                "sketches": dict.copy(self.sketches), "datums": dict.copy(self.datums), "sheets": dict.copy(self.sheets), "errors": dict(self.errors),
+                "sketches": dict.copy(self.sketches), "datums": dict.copy(self.datums), "sheets": dict.copy(self.sheets), "tools": dict.copy(self.tools), "errors": dict(self.errors),
                 "notes": dict(self.notes), "logs": dict(self.custom_logs)}
 
     def _feature_key(self, f):
@@ -1152,7 +1157,7 @@ class Studio:
 
     def _reads_hold(self, reads):
         cont = {"parts": self.parts, "names": self.part_default_names, "sketches": self.sketches, "datums": self.datums,
-                "sheets": self.sheets}
+                "sheets": self.sheets, "tools": self.tools}
         touch = []
         for (name, k), v in reads.items():
             if name == "order":
@@ -1187,7 +1192,7 @@ class Studio:
     def _replay(self, entry):
         reads, delta, added, dc = entry
         cont = {"parts": self.parts, "names": self.part_default_names, "sketches": self.sketches, "datums": self.datums,
-                "sheets": self.sheets, "errors": self.errors, "notes": self.notes, "logs": self.custom_logs}
+                "sheets": self.sheets, "tools": self.tools, "errors": self.errors, "notes": self.notes, "logs": self.custom_logs}
         c0 = self.part_counter
         for name, (sets, dels) in delta.items():
             d = cont[name]
@@ -1429,7 +1434,7 @@ class Studio:
                 if e is None:
                     raise FeatureError("Missing reference: sketch curve")
                 loose.extend(e.Edges)
-                if loose_n is None and not sk.get("helix"):
+                if loose_n is None and not sk.get("helix") and not sk.get("curve3d"):
                     loose_n = V(sk["frame"][3])
             elif k == "edge":
                 for es in self.resolve_edges([r]).values():
@@ -1471,6 +1476,7 @@ class Studio:
 
     def apply_boolean(self, f, tool):
         op = f.get("op", "new")
+        self.note_tool(f, op, [tool])
         if op == "new":
             for k, s in enumerate(solids_of(tool)):
                 self.add_part("%s.%d" % (f["id"], k), s)
@@ -1830,7 +1836,13 @@ class Studio:
         """A 3D point from a reference: vertex, circle centre, edge midpoint, face centre or plane origin."""
         k = ref.get("kind")
         if k == "vertex":
-            return vec(ref["p"])
+            p, sh = vec(ref["p"]), self.parts.get(ref.get("part"))
+            if sh is None or not sh.Vertexes:
+                return p
+            q = min((v.Point for v in sh.Vertexes), key=lambda v: (v - p).Length)      # follows the part when it changes
+            if (q - p).Length > max(2.0, sh.BoundBox.DiagonalLength * 0.1):
+                raise FeatureError("Missing reference: vertex not found")
+            return V(q)
         if k == "skpoint":
             p = ((self.sketches.get(ref.get("sketch")) or {}).get("points") or {}).get(ref.get("entity"))
             if p is None:
@@ -1868,62 +1880,7 @@ class Studio:
                 raise FeatureError("Shell failed: try a smaller thickness")
             self.set_part_result(pid, res)
 
-    # -- mirror parts about a plane
-    def f_mirror(self, f):
-        pids = self.resolve_parts(f.get("parts"))
-        if not pids:
-            raise FeatureError("Select parts to mirror")
-        plane = f.get("plane")
-        if not plane:
-            raise FeatureError("Select a mirror plane")
-        o, _, _, n = self.resolve_frame(plane)
-        copies = [self.parts[p].mirror(o, n) for p in pids]
-        self.apply_copies(f, pids, copies)
-
-    # -- linear pattern
-    def f_linearPattern(self, f):
-        pids = self.resolve_parts(f.get("parts"))
-        if not pids:
-            raise FeatureError("Select parts to pattern")
-        if not f.get("direction"):
-            raise FeatureError("Select a direction (edge or face)")
-        _, d = self.resolve_direction(f["direction"])
-        if f.get("flip"):
-            d = d * -1.0
-        n = int(f.get("count", 2))
-        step = float(f.get("distance", 10))
-        if n < 2:
-            raise FeatureError("Instance count must be at least 2")
-        copies = []
-        for p in pids:
-            for k in range(1, n):
-                c = self.parts[p].copy()
-                c.translate(d * (step * k))
-                copies.append(c)
-        self.apply_copies(f, pids, copies)
-
-    # -- circular pattern
-    def f_circularPattern(self, f):
-        pids = self.resolve_parts(f.get("parts"))
-        if not pids:
-            raise FeatureError("Select parts to pattern")
-        if not f.get("axis"):
-            raise FeatureError("Select an axis (circular or straight edge)")
-        c0, axis = self.resolve_direction(f["axis"])
-        n = int(f.get("count", 4))
-        ang = float(f.get("angle", 360))
-        if n < 2:
-            raise FeatureError("Instance count must be at least 2")
-        step = 360.0 / n if abs(abs(ang) - 360) < 1e-9 else ang / (n - 1)
-        if f.get("flip"):
-            step = -step
-        copies = []
-        for p in pids:
-            for k in range(1, n):
-                c = self.parts[p].copy()
-                c.rotate(c0, axis, step * k)
-                copies.append(c)
-        self.apply_copies(f, pids, copies)
+    # -- mirror and patterns: advanced.py
 
     # -- move or rotate parts (optionally as copies)
     def _transform_dir(self, ref):
@@ -1979,7 +1936,9 @@ class Studio:
             for p, s in zip(pids, moved):
                 self.parts[p] = s
 
-    def apply_copies(self, f, pids, copies):
+    def apply_copies(self, f, pids, copies, ks=None):
+        """New parts for copies, or joined to the parts they touch. ks: a stable number for each copy's part id."""
+        ks = list(range(len(copies))) if ks is None else ks
         if f.get("op", "new") == "add":
             for p in pids:
                 if not self.parts[p].Solids:
@@ -1987,8 +1946,9 @@ class Studio:
                 touching = [c for c in copies if c.Solids and touches(c, self.parts[p])]
                 if touching:
                     self.set_part_result(p, self.parts[p].fuse(touching).removeSplitter())
+                    ks = [k for k, c in zip(ks, copies) if c not in touching]
                     copies = [c for c in copies if c not in touching]
-        for k, c in enumerate(copies):
+        for k, c in zip(ks, copies):
             if is_surface(c):
                 self.add_part("%s.%d" % (f["id"], k * 100), c)
                 continue
@@ -2093,6 +2053,7 @@ class Studio:
             except Exception:
                 pass
         rmin = 1.0 / kmax if kmax > 1e-12 else None
+        shaped = float(f.get("twist") or 0) or float(f.get("scale") or 1) != 1
         tools = []
         for ref in profiles:
             face = self.resolve_profile(ref)
@@ -2109,6 +2070,11 @@ class Studio:
                                        "profile smaller or the path's curves gentler." % (rmin, reach))
             pn = face_normal(face)
             p0 = path.Vertexes[0].Point if path.Vertexes else face_center(face)
+
+            if shaped:
+                axis = next((self.sketches[r["sketch"]]["frame"][3] for r in f["path"] if helical and r.get("sketch") in self.sketches), None)
+                tools.append(self.twisted_sweep(f, face, path, axis and [axis.x, axis.y, axis.z]))
+                continue
 
             def sweep(wire):
                 ps = Part.BRepOffsetAPI.MakePipeShell(path)
@@ -2157,6 +2123,8 @@ class Studio:
             except Exception as e:
                 raise FeatureError("Loft failed: profiles may be twisted or self-intersecting (%s)" % e)
             return self.add_surface(f, [tool])
+        if f.get("guides") or any((f.get(k) or "free") != "free" for k in ("startCondition", "endCondition")):
+            return self.apply_boolean(f, self.guided_loft(f, refs))
         wires = [self.resolve_profile(r).OuterWire for r in refs]
         try:
             tool = Part.makeLoft(wires, True, bool(f.get("ruled")), bool(f.get("closed")))
@@ -3047,13 +3015,10 @@ def regenerate(features, rollback=None, detail="fine"):
                 _MESH[k] = (face, (verts, idx))
             regs.append({"c": arr(center), "a": round(area, 4), "verts": verts, "idx": idx})
         out = {"id": sid, "frame": {"o": arr(o), "x": arr(x, 6), "y": arr(y, 6), "n": arr(n, 6)}, "regions": regs}
-        if sk.get("helix"):       # a 3D curve (Helix feature): drawn and picked as a polyline in world space
+        if sk.get("helix") or sk.get("curve3d"):       # a 3D curve (Helix and the curve features): drawn and picked as a polyline in world space
             out["curves"] = []
             for ent, w in sk["curves"].items():
-                pts = []
-                for e in w.Edges:
-                    q = e.discretize(Deflection=max(0.01, w.BoundBox.DiagonalLength * 0.0005))
-                    pts.extend(q if not pts else q[1:])
+                pts = polyline(w, max(0.01, w.BoundBox.DiagonalLength * 0.0005))
                 flat = []
                 for q in pts:
                     flat.extend((round(q.x, 4), round(q.y, 4), round(q.z, 4)))
@@ -3062,7 +3027,7 @@ def regenerate(features, rollback=None, detail="fine"):
     planes = []
     for pid, (o, x, y, n) in st.datums.items():
         planes.append({"id": pid, "frame": {"o": arr(o), "x": arr(x, 6), "y": arr(y, 6), "n": arr(n, 6)}})
-    return {"parts": parts, "sketches": sketches, "planes": planes, "errors": st.errors, "notes": st.notes, "logs": getattr(st, "custom_logs", {}),
+    return {"parts": parts, "sketches": sketches, "planes": planes, "patterns": {k[1:]: v for k, v in dict.items(st.tools) if k[0] == "#"}, "errors": st.errors, "notes": st.notes, "logs": getattr(st, "custom_logs", {}),
             "timings": st.timings, "reused": st.reused, "skipped": st.skipped, "detail": detail, "buildTime": round(t1 - t0, 3), "totalTime": round(_time.time() - t0, 3)}
 
 

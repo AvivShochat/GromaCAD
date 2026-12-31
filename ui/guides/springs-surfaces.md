@@ -11,7 +11,15 @@
 
 ## Add a thread
 
-1. Make the rod (extrude a circle). Click **Helix** and click the rod's round face: the helix sits on it, starting at its end.
+1. Make a rod or a hole the size of the screw (8 mm for M8).
+2. Click **Thread** and click its round face. Groma picks the nearest metric size; change it, or set your own pitch.
+3. For 3D printing set **Clearance** to about 0.1 to 0.2 mm on both the screw and the nut.
+
+> Threads are real geometry and take a few seconds to rebuild, so add them last.
+
+For another tooth shape, sweep it yourself:
+
+1. Click **Helix** and click the rod's round face: the helix sits on it, starting at its end.
 2. Sketch the thread's tooth (a small triangle) on a plane through the rod's axis, touching the rod at the helix start.
 3. **Sweep** it along the helix with **Add** (an outside thread) or **Remove** (cut into a hole for a nut).
 

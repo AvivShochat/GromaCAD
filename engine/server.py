@@ -2323,6 +2323,8 @@ class Handler(BaseHTTPRequestHandler):
                 if not MOCK:
                     import mathx
                     importlib.reload(mathx)
+                    for name in ("skin", "advanced"):      # regen imports them again
+                        sys.modules.pop(name, None)
                     importlib.reload(engine)
                     engine.DOC_DIR = DOC_DIR
                 return self.send_json({"ok": True, "reloaded": ["sim", "agent"] + ([] if MOCK else ["mathx", "regen"])})

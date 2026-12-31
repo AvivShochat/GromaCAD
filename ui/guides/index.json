@@ -24,6 +24,12 @@
     "summary": "Helix and sweep for coils and threads; surfaces you thicken or knit into solids."
   },
   {
+    "id": "advanced-shapes",
+    "group": "Modelling",
+    "title": "Curves, patterns and shaping",
+    "summary": "3D curves, guided lofts, twisted sweeps, every kind of pattern, moving faces and raised labels."
+  },
+  {
     "id": "sheet-metal-foam",
     "group": "Modelling",
     "title": "Sheet metal and foam board",

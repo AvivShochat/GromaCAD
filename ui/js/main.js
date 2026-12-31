@@ -1,7 +1,8 @@
 // Groma — app bootstrap and wiring.
-import { activeTab, app, commit, displayResult, loadDoc, newDoc, pullExternal, partName, redo, regenAll, regenStudio,
+import { CURVE_FEATURES, activeTab, app, commit, displayResult, loadDoc, newDoc, pullExternal, partName, redo, regenAll, regenStudio,
   scheduleSave, setDoc, setLink, setMigrator, studios, tabById, undo } from './state.js';
 import { activeDialog, editFeature, FeatureDialog, refFromHit, startFeature, uploadModel } from './dialogs.js';
+import './advanced.js';      // registers the advanced feature dialogs
 import { deleteFeatures, instanceMenu, partMenu, renderPanel } from './featurePanel.js';
 import { enterSketch, exitSketch, frameFromRef, migrateSketch, setDatumLookup, sketch, sketchState, sketchTool, toEngineEntities } from './sketch.js';
 import { renderToolbar, showSKey } from './toolbar.js';
@@ -66,8 +67,8 @@ function refreshViewport() {
   const res = displayResult(t.id);
   const d = activeDialog();
   const ents = (f) => (f.sketch ? toEngineEntities(f.sketch) : f.entities || []);
-  const sketches = t.features.filter((f) => f.type === 'sketch' || f.type === 'helix').map((f) => ({ id: f.id, name: f.name, entities: f.type === 'helix' ? [] : ents(f), visible: f.visible !== false }));
-  if (d && d.f.type === 'helix' && !sketches.some((x) => x.id === d.f.id)) sketches.push({ id: d.f.id, name: d.f.name, entities: [], visible: true });
+  const sketches = t.features.filter((f) => f.type === 'sketch' || CURVE_FEATURES.has(f.type)).map((f) => ({ id: f.id, name: f.name, entities: CURVE_FEATURES.has(f.type) ? [] : ents(f), visible: f.visible !== false }));
+  if (d && CURVE_FEATURES.has(d.f.type) && !sketches.some((x) => x.id === d.f.id)) sketches.push({ id: d.f.id, name: d.f.name, entities: [], visible: true });
   if (d && d.f.type === 'sketch') {
     const s = sketches.find((x) => x.id === d.f.id);
     const entry = { id: d.f.id, name: d.f.name, entities: sketch.active ? [] : ents(d.f), visible: true };
@@ -365,7 +366,7 @@ function onPick(e, hit) {
   const jd = activeJointDialog();
   if (jd) { if (hit) jd.acceptPick(hit); return; }
   const d = activeDialog();
-  if (d) { if (hit) d.acceptPick(hit); return; }
+  if (d) { if (hit) d.acceptPick(hit, e); return; }
   if (app.miniDialog) return;
   const t = activeTab();
   let item = null;

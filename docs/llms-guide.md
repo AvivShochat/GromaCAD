@@ -132,18 +132,30 @@ Hollow box: extrude a rect, then shell faces "top" thickness 2.
 
 Hole patterns (bolt circles, grids): draw all the circles in one sketch (compute the centres,
 e.g. cx = R·cos(θ), cy = R·sin(θ)) and cut once. linear_pattern / circular_pattern / mirror copy
-whole parts (part patterns): use them for pegs, spokes, blades, repeated bodies;
-with operation "add" the copies are merged into the parts they touch.
+either whole parts (parts: pegs, spokes, blades, repeated bodies; with operation "add" the copies are
+merged into the parts they touch) or what features did (features: ["Hole 1", "Cut 2"]: the same cut or
+boss is repeated on the part and follows its original). linear_pattern takes direction2 / spacing2 /
+count2 for a grid; every pattern takes skip ("3, 5-7", the original is 1). curve_pattern follows a
+curve, sketch_pattern puts a copy on each point entity of a sketch, fill_pattern fills a region or face.
 
 Sweep: profile sketch on one plane (e.g. a circle on "Right"), path sketch on another (lines and
 arcs that start at the profile), then sweep profile_sketch / path_sketch.
 
 Loft: two or more sketches on parallel planes (create_plane offsets), then loft profiles in order.
+guides (curves that touch every profile) shape its sides; start / end "normal" or "tangent" (from a
+part's face given as {part, face}) control how it leaves the end profiles. sweep takes twist and scale.
+
+3D curves: curve_through_points, project_curve (sketch curves onto faces, or two sketches combined) and
+intersection_curve make curves to sweep along (path_sketch = its name), guide a loft or pattern along.
+
+Changing a part without its history (imports): move_face offsets, slides or turns faces and the
+neighbours follow; on a hole's wall it resizes or moves the hole. wrap raises or engraves a sketch on a
+round face. thread cuts a real metric thread into a rod or hole; add threads last, they are slow.
 
 Springs and threads: helix around a sketch circle ({sketch, curve}) or a plane (with radius), two of
 pitch/height/turns; then a profile sketch on a plane through the axis, at the helix start (for a
 helix around Top at radius R: a circle or triangle at x = R on "Front"), and sweep with
-path_sketch = the helix name. A thread: helix on the rod's cylindrical face ({part, face}), a
+path_sketch = the helix name. Metric threads: use the thread tool. Another thread shape: helix on the rod's cylindrical face ({part, face}), a
 triangle profile, sweep with operation "add" (or "remove" for a nut).
 
 Surfaces: extrude / revolve / sweep / loft take body "surface" (with curves: 'all' or curve ids for

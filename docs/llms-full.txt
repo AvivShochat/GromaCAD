@@ -163,7 +163,7 @@ Raw JSON of one feature (same format the app stores). Useful before update_featu
 Create a sketch from simple shapes. The sketch gets real constraints and editable dimensions, exactly like one drawn by hand. Returns the closed regions you can extrude.
 
 - `plane`*: 'Top' (XY) | 'Front' (XZ) | 'Right' (YZ) | a plane feature name | {'part': ..., 'face': face selector}.
-- `entities`*: (array of object) List of shapes in sketch coordinates (mm). Types: {type:'rect', x, y, w, h} (corner) or {type:'rect', cx, cy, w, h} (centred); {type:'circle', cx, cy, r} (or d); {type:'line', x1, y1, x2, y2}; {type:'polyline', points:[[x,y],...], closed:true}; {type:'arc', cx, cy, r, start, end} (degrees, counter-clockwise); {type:'polygon', cx, cy, r, sides, rotation}; {type:'slot', x1, y1, x2, y2, width}; {type:'ellipse', cx, cy, rx, ry, angle}; {type:'spline', points:[[x,y],...], closed}. Math curves: {type:'airfoil', naca:'2412' (4-digit) or coords:[[x,y],...] (any .dat order), chord, x, y (pivot position), angle (deg, CCW), pivot (fraction of chord, default 0.25), mirror (leading edge toward +x; default it points to -x)}; {type:'parametric', fx:'expr of t', fy:'expr of t', t0, t1, samples, closed}; {type:'function', f:'expr of x', x0, x1, samples}. Math curves become splines held by a Fix constraint. Any number may be an expression string over document variables and the call's 'vars', e.g. 'r/2' or 'cosd(30)*L'. Add construction:true for construction geometry. Nested closed shapes make holes (a circle inside a rect = plate with a hole).
+- `entities`*: (array of object) List of shapes in sketch coordinates (mm). Types: {type:'rect', x, y, w, h} (corner) or {type:'rect', cx, cy, w, h} (centred); {type:'circle', cx, cy, r} (or d); {type:'line', x1, y1, x2, y2}; {type:'polyline', points:[[x,y],...], closed:true}; {type:'arc', cx, cy, r, start, end} (degrees, counter-clockwise); {type:'polygon', cx, cy, r, sides, rotation}; {type:'slot', x1, y1, x2, y2, width}; {type:'ellipse', cx, cy, rx, ry, angle}; {type:'spline', points:[[x,y],...], closed}; {type:'point', x, y} (e.g. a hole position). Math curves: {type:'airfoil', naca:'2412' (4-digit) or coords:[[x,y],...] (any .dat order), chord, x, y (pivot position), angle (deg, CCW), pivot (fraction of chord, default 0.25), mirror (leading edge toward +x; default it points to -x)}; {type:'parametric', fx:'expr of t', fy:'expr of t', t0, t1, samples, closed}; {type:'function', f:'expr of x', x0, x1, samples}. Math curves become splines held by a Fix constraint. Any number may be an expression string over document variables and the call's 'vars', e.g. 'r/2' or 'cosd(30)*L'. Add construction:true for construction geometry. Nested closed shapes make holes (a circle inside a rect = plate with a hole).
 - `vars`: (object) Extra named numbers for expressions in this call only, e.g. {'r': 12}.
 - `name`: (string)
 
@@ -171,7 +171,7 @@ Create a sketch from simple shapes. The sketch gets real constraints and editabl
 Replace a sketch's shapes (keeps its plane). Features built on it update automatically.
 
 - `sketch`*: (string)
-- `entities`*: (array of object) List of shapes in sketch coordinates (mm). Types: {type:'rect', x, y, w, h} (corner) or {type:'rect', cx, cy, w, h} (centred); {type:'circle', cx, cy, r} (or d); {type:'line', x1, y1, x2, y2}; {type:'polyline', points:[[x,y],...], closed:true}; {type:'arc', cx, cy, r, start, end} (degrees, counter-clockwise); {type:'polygon', cx, cy, r, sides, rotation}; {type:'slot', x1, y1, x2, y2, width}; {type:'ellipse', cx, cy, rx, ry, angle}; {type:'spline', points:[[x,y],...], closed}. Math curves: {type:'airfoil', naca:'2412' (4-digit) or coords:[[x,y],...] (any .dat order), chord, x, y (pivot position), angle (deg, CCW), pivot (fraction of chord, default 0.25), mirror (leading edge toward +x; default it points to -x)}; {type:'parametric', fx:'expr of t', fy:'expr of t', t0, t1, samples, closed}; {type:'function', f:'expr of x', x0, x1, samples}. Math curves become splines held by a Fix constraint. Any number may be an expression string over document variables and the call's 'vars', e.g. 'r/2' or 'cosd(30)*L'. Add construction:true for construction geometry. Nested closed shapes make holes (a circle inside a rect = plate with a hole).
+- `entities`*: (array of object) List of shapes in sketch coordinates (mm). Types: {type:'rect', x, y, w, h} (corner) or {type:'rect', cx, cy, w, h} (centred); {type:'circle', cx, cy, r} (or d); {type:'line', x1, y1, x2, y2}; {type:'polyline', points:[[x,y],...], closed:true}; {type:'arc', cx, cy, r, start, end} (degrees, counter-clockwise); {type:'polygon', cx, cy, r, sides, rotation}; {type:'slot', x1, y1, x2, y2, width}; {type:'ellipse', cx, cy, rx, ry, angle}; {type:'spline', points:[[x,y],...], closed}; {type:'point', x, y} (e.g. a hole position). Math curves: {type:'airfoil', naca:'2412' (4-digit) or coords:[[x,y],...] (any .dat order), chord, x, y (pivot position), angle (deg, CCW), pivot (fraction of chord, default 0.25), mirror (leading edge toward +x; default it points to -x)}; {type:'parametric', fx:'expr of t', fy:'expr of t', t0, t1, samples, closed}; {type:'function', f:'expr of x', x0, x1, samples}. Math curves become splines held by a Fix constraint. Any number may be an expression string over document variables and the call's 'vars', e.g. 'r/2' or 'cosd(30)*L'. Add construction:true for construction geometry. Nested closed shapes make holes (a circle inside a rect = plate with a hole).
 - `vars`: (object) Extra named numbers for expressions in this call only, e.g. {'r': 12}.
 
 ### extrude
@@ -249,23 +249,69 @@ Construction plane. type 'offset' (default): offset from a plane or planar face.
 - `name`: (string)
 
 ### linear_pattern
-Copy parts along a direction.
+Copy parts, or what features add and cut, along one or two directions (a grid).
 
-- `parts`*: List of parts (ids/names), or 'all'.
+- `parts`: Parts to repeat: ids/names, or 'all'. Leave out when giving features.
+- `features`: (array of string) Repeat what these features add to or cut from their part (hole, extrude, revolve, sweep, loft ... names), instead of whole parts
 - `direction`*: 'x'|'y'|'z'|'-x'..., {'origin','direction'}, or {'part','edge'}
 - `spacing`*: (number)
 - `count`*: (integer) Total instances including the original
-- `operation`: (string, one of "new" | "add")
+- `direction2`: Second direction of a grid, like direction
+- `spacing2`: (number)
+- `count2`: (integer)
+- `skip`: (string) Instances to leave out, e.g. '3, 5-7' (the original is 1)
+- `operation`: (string, one of "new" | "add") Whole parts only: new = separate parts (default), add = merge into the original
 - `name`: (string)
 
 ### circular_pattern
-Copy parts around an axis.
+Copy parts, or what features add and cut, around an axis.
 
-- `parts`*: List of parts (ids/names), or 'all'.
+- `parts`: Parts to repeat: ids/names, or 'all'. Leave out when giving features.
+- `features`: (array of string) Repeat what these features add to or cut from their part (hole, extrude, revolve, sweep, loft ... names), instead of whole parts
 - `axis`*: 'x'|'y'|'z' (through origin), {'origin','direction'}, or {'part','edge'} (a circular edge's axis)
 - `count`*: (integer)
 - `angle`: (number) Total angle, default 360 (equal spacing)
-- `operation`: (string, one of "new" | "add")
+- `skip`: (string) Instances to leave out, e.g. '3, 5-7' (the original is 1)
+- `operation`: (string, one of "new" | "add") Whole parts only: new = separate parts (default), add = merge into the original
+- `name`: (string)
+
+### curve_pattern
+Copy parts, or what features add and cut, along a curve. Spread evenly over it, or every 'spacing' mm.
+
+- `parts`: Parts to repeat: ids/names, or 'all'. Leave out when giving features.
+- `features`: (array of string) Repeat what these features add to or cut from their part (hole, extrude, revolve, sweep, loft ... names), instead of whole parts
+- `path`*: Curves: a sketch, helix or 3D curve feature name (all its curves), {'sketch':..., 'curves': [curve ids]}, {'part':..., 'edges': edge selector}, or a list of these.
+- `count`*: (integer) Total instances including the original
+- `spacing`: (number) mm along the curve. Leave out to spread evenly
+- `keep_direction`: (boolean) Do not turn the copies with the curve
+- `reverse`: (boolean) Start at the curve's other end
+- `skip`: (string) Instances to leave out, e.g. '3, 5-7' (the original is 1)
+- `operation`: (string, one of "new" | "add") Whole parts only: new = separate parts (default), add = merge into the original
+- `name`: (string)
+
+### sketch_pattern
+Put a copy of parts, or of what features add and cut, on every point of a sketch (type 'point' entities; without any, the centres of its circles). measured_from: the spot of the original that lands on each point (default its middle).
+
+- `parts`: Parts to repeat: ids/names, or 'all'. Leave out when giving features.
+- `features`: (array of string) Repeat what these features add to or cut from their part (hole, extrude, revolve, sweep, loft ... names), instead of whole parts
+- `sketch`*: (string)
+- `measured_from`: (array of number) [x, y, z]
+- `skip`: (string) Instances to leave out, e.g. '3, 5-7' (the original is 1)
+- `operation`: (string, one of "new" | "add") Whole parts only: new = separate parts (default), add = merge into the original
+- `name`: (string)
+
+### fill_pattern
+Fill a sketch region or a flat face with copies of parts, or of what features add and cut (vent holes, lightening holes). area: {'sketch':..., 'region': region selector} or {'part':..., 'face': face selector}.
+
+- `parts`: Parts to repeat: ids/names, or 'all'. Leave out when giving features.
+- `features`: (array of string) Repeat what these features add to or cut from their part (hole, extrude, revolve, sweep, loft ... names), instead of whole parts
+- `area`*: (object)
+- `spacing`*: (number) mm between neighbours
+- `layout`: (string, one of "staggered" | "square")
+- `margin`: (number) Gap kept to the border, mm. Default 1
+- `angle`: (number) Grid angle, degrees
+- `skip`: (string) Instances to leave out, e.g. '3, 5-7' (the original is 1)
+- `operation`: (string, one of "new" | "add") Whole parts only: new = separate parts (default), add = merge into the original
 - `name`: (string)
 
 ### transform
@@ -284,11 +330,12 @@ Move or rotate parts, or add moved copies. type 'translate': 'distance' along 'd
 - `name`: (string)
 
 ### mirror
-Mirror parts about a plane.
+Mirror parts, or what features add and cut, about a plane.
 
-- `parts`*: List of parts (ids/names), or 'all'.
+- `parts`: Parts to repeat: ids/names, or 'all'. Leave out when giving features.
+- `features`: (array of string) Repeat what these features add to or cut from their part (hole, extrude, revolve, sweep, loft ... names), instead of whole parts
 - `plane`*: 'Top' (XY) | 'Front' (XZ) | 'Right' (YZ) | a plane feature name | {'part': ..., 'face': face selector}.
-- `operation`: (string, one of "new" | "add")
+- `operation`: (string, one of "new" | "add") Whole parts only: new = separate parts (default), add = merge into the original
 - `name`: (string)
 
 ### boolean
@@ -324,11 +371,13 @@ Split parts with a plane or planar face.
 - `name`: (string)
 
 ### sweep
-Sweep sketch regions along a path made of another sketch's curves (all of them, in order), or along a Helix feature (path_sketch = the helix's name) for springs and threads: sketch the profile on a plane through the helix axis, at the helix start (radius away from the axis, at the base).
+Sweep sketch regions along a path made of another sketch's curves (all of them, in order), or along a Helix feature (path_sketch = the helix's name) for springs and threads: sketch the profile on a plane through the helix axis, at the helix start (radius away from the axis, at the base). 3D curve features work as paths too. twist turns the profile along the way, scale is its size at the end.
 
 - `profile_sketch`*: (string)
 - `regions`: 'all' | 'largest' | region index | [x,y] point inside the region (sketch coordinates) | a list of these. A point inside a hole selects the hole.
-- `path_sketch`*: (string) Sketch or Helix name/id
+- `path_sketch`*: (string) Sketch, Helix or 3D curve name/id
+- `twist`: (number) Total twist in degrees (right-handed along the path)
+- `scale`: (number) Size at the end of the path, 1 = the same
 - `operation`: (string, one of "new" | "add" | "remove" | "intersect") new = separate part, add = merge into touching parts, remove = cut, intersect = keep overlap. Default new (add when sketching on a part face).
 - `keep_orientation`: (boolean)
 - `body`: (string, one of "solid" | "surface") surface: make an open surface body (no volume) instead of a solid; operation is ignored. Thicken or knit it later.
@@ -336,9 +385,14 @@ Sweep sketch regions along a path made of another sketch's curves (all of them, 
 - `name`: (string)
 
 ### loft
-Loft through profiles in order. Each profile is {sketch, region} (region selector as in extrude, default 'largest'), or in surface mode {sketch, curve: curve id} for an open curve.
+Loft through profiles in order. Each profile is {sketch, region} (region selector as in extrude, default 'largest'), or in surface mode {sketch, curve: curve id} for an open curve. A profile can also be a part's flat face: {part, face}. guides are curves that touch every profile and shape the sides. start / end: 'normal' leaves the profile square to it, 'tangent' carries on from the sides of the part whose face is that profile.
 
 - `profiles`*: (array of object)
+- `guides`: Curves: a sketch, helix or 3D curve feature name (all its curves), {'sketch':..., 'curves': [curve ids]}, {'part':..., 'edges': edge selector}, or a list of these.
+- `start`: (string, one of "free" | "normal" | "tangent")
+- `end`: (string, one of "free" | "normal" | "tangent")
+- `start_strength`: (number) How far the start condition reaches, default 1
+- `end_strength`: (number)
 - `ruled`: (boolean)
 - `operation`: (string, one of "new" | "add" | "remove" | "intersect") new = separate part, add = merge into touching parts, remove = cut, intersect = keep overlap. Default new (add when sketching on a part face).
 - `body`: (string, one of "solid" | "surface") surface: make an open surface body (no volume) instead of a solid; operation is ignored. Thicken or knit it later.
@@ -355,6 +409,71 @@ A helix curve (a sweep path for springs, coils and threads). around: {'sketch':.
 - `left_handed`: (boolean)
 - `start_angle`: (number)
 - `reverse`: (boolean) grow the other way along the axis
+- `name`: (string)
+
+### curve_through_points
+A 3D curve through points, to sweep along, guide a loft, or place copies on. start_direction / end_direction fix how a smooth curve leaves its first and reaches its last point.
+
+- `points`*: (array of array) [[x, y, z], ...] in order
+- `straight`: (boolean) Straight segments instead of a smooth curve
+- `closed`: (boolean)
+- `start_direction`: 'x'|'-z'..., {'direction':[x,y,z]} or {'part','edge'}
+- `end_direction`: Same
+- `name`: (string)
+
+### project_curve
+Put curves onto faces of a part (curves + faces), or combine two sketches seen from two sides into one 3D curve (curves + curves2, no faces). The result can be swept along or used as a loft guide.
+
+- `curves`*: Curves: a sketch, helix or 3D curve feature name (all its curves), {'sketch':..., 'curves': [curve ids]}, {'part':..., 'edges': edge selector}, or a list of these.
+- `part`: Part id, part name, index, or 'last'. Default 'last'.
+- `faces`: Face selector: 'top'|'bottom'|'front'|'back'|'left'|'right' (outermost planar face facing that way) | 'largest' | [x,y,z] nearest face centre | {'index': n} | a list of these.
+- `curves2`: Curves: a sketch, helix or 3D curve feature name (all its curves), {'sketch':..., 'curves': [curve ids]}, {'part':..., 'edges': edge selector}, or a list of these.
+- `direction`: Default: square to the curves' sketch. 'x'|'-z'..., {'direction':[x,y,z]} or {'part','edge'}
+- `both_sides`: (boolean) Also the far side of a round part
+- `name`: (string)
+
+### intersection_curve
+The curve where two things cross. a and b: a part name (all its faces), {'part':..., 'face': face selector} or a plane.
+
+- `a`*: see above
+- `b`*: see above
+- `name`: (string)
+
+### move_face
+Push, pull, move or turn faces of a part, imported models included; the faces around them follow. type 'offset' (default): distance along the outward normal (negative = inward; on a hole's wall it changes the radius), 'translate': distance along direction (a hole's wall moves the hole), 'rotate': angle about axis.
+
+- `part`: Part id, part name, index, or 'last'. Default 'last'.
+- `faces`*: Face selector: 'top'|'bottom'|'front'|'back'|'left'|'right' (outermost planar face facing that way) | 'largest' | [x,y,z] nearest face centre | {'index': n} | a list of these.
+- `type`: (string, one of "offset" | "translate" | "rotate")
+- `distance`: (number)
+- `direction`: 'x'|'-z'..., {'direction':[x,y,z]}, {'part','edge'} or {'part','face'}
+- `axis`: 'x'|'y'|'z', {'origin','direction'} or {'part','edge'}
+- `angle`: (number)
+- `name`: (string)
+
+### thread
+Cut a real metric thread into a round rod or hole (for 3D printing). The rod's diameter is the thread's outside diameter; a hole is opened to its thread's core. Threads take seconds to rebuild, so add them last. Printed pairs need about 0.1-0.2 mm clearance on both.
+
+- `part`: Part id, part name, index, or 'last'. Default 'last'.
+- `face`*: Face selector: 'top'|'bottom'|'front'|'back'|'left'|'right' (outermost planar face facing that way) | 'largest' | [x,y,z] nearest face centre | {'index': n} | a list of these.
+- `size`: (string) 'auto' (nearest coarse size, default), 'M8' ... or 'custom' with pitch
+- `pitch`: (number)
+- `length`: (number) Leave out to thread the whole face
+- `clearance`: (number)
+- `left_handed`: (boolean)
+- `other_end`: (boolean)
+- `name`: (string)
+
+### wrap
+Raise or engrave sketch regions on a face (labels, grips, grooves). style 'wrap' (default) rolls the sketch around a cylinder or cone and keeps its size: draw it on a plane along the axis. 'project' puts it straight onto any face.
+
+- `sketch`*: (string)
+- `regions`: 'all' | 'largest' | region index | [x,y] point inside the region (sketch coordinates) | a list of these. A point inside a hole selects the hole.
+- `part`: Part id, part name, index, or 'last'. Default 'last'.
+- `face`*: Face selector: 'top'|'bottom'|'front'|'back'|'left'|'right' (outermost planar face facing that way) | 'largest' | [x,y,z] nearest face centre | {'index': n} | a list of these.
+- `depth`*: (number) Height or depth, mm
+- `engrave`: (boolean)
+- `style`: (string, one of "wrap" | "project")
 - `name`: (string)
 
 ### thicken
@@ -1070,18 +1189,30 @@ Hollow box: extrude a rect, then shell faces "top" thickness 2.
 
 Hole patterns (bolt circles, grids): draw all the circles in one sketch (compute the centres,
 e.g. cx = R·cos(θ), cy = R·sin(θ)) and cut once. linear_pattern / circular_pattern / mirror copy
-whole parts (part patterns): use them for pegs, spokes, blades, repeated bodies;
-with operation "add" the copies are merged into the parts they touch.
+either whole parts (parts: pegs, spokes, blades, repeated bodies; with operation "add" the copies are
+merged into the parts they touch) or what features did (features: ["Hole 1", "Cut 2"]: the same cut or
+boss is repeated on the part and follows its original). linear_pattern takes direction2 / spacing2 /
+count2 for a grid; every pattern takes skip ("3, 5-7", the original is 1). curve_pattern follows a
+curve, sketch_pattern puts a copy on each point entity of a sketch, fill_pattern fills a region or face.
 
 Sweep: profile sketch on one plane (e.g. a circle on "Right"), path sketch on another (lines and
 arcs that start at the profile), then sweep profile_sketch / path_sketch.
 
 Loft: two or more sketches on parallel planes (create_plane offsets), then loft profiles in order.
+guides (curves that touch every profile) shape its sides; start / end "normal" or "tangent" (from a
+part's face given as {part, face}) control how it leaves the end profiles. sweep takes twist and scale.
+
+3D curves: curve_through_points, project_curve (sketch curves onto faces, or two sketches combined) and
+intersection_curve make curves to sweep along (path_sketch = its name), guide a loft or pattern along.
+
+Changing a part without its history (imports): move_face offsets, slides or turns faces and the
+neighbours follow; on a hole's wall it resizes or moves the hole. wrap raises or engraves a sketch on a
+round face. thread cuts a real metric thread into a rod or hole; add threads last, they are slow.
 
 Springs and threads: helix around a sketch circle ({sketch, curve}) or a plane (with radius), two of
 pitch/height/turns; then a profile sketch on a plane through the axis, at the helix start (for a
 helix around Top at radius R: a circle or triangle at x = R on "Front"), and sweep with
-path_sketch = the helix name. A thread: helix on the rod's cylindrical face ({part, face}), a
+path_sketch = the helix name. Metric threads: use the thread tool. Another thread shape: helix on the rod's cylindrical face ({part, face}), a
 triangle profile, sweep with operation "add" (or "remove" for a nut).
 
 Surfaces: extrude / revolve / sweep / loft take body "surface" (with curves: 'all' or curve ids for

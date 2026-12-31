@@ -1026,7 +1026,11 @@ class Viewport {
     c.addEventListener('pointerup', (e) => {
       const d = drag; drag = null;
       if (!d) return;
-      if (d.mode === 'manip') { d.m.onEnd?.(); return; }
+      if (d.mode === 'manip') {
+        if (d.m.onClick && Math.abs(e.clientX - d.x0) + Math.abs(e.clientY - d.y0) < 5) d.m.onClick();
+        d.m.onEnd?.();
+        return;
+      }
       if (d.mode === 'rotate' && !d.moved && d.button === 2) {
         const hit = this.pick(e.clientX, e.clientY);
         this.onContext?.(e, hit);
@@ -1078,6 +1082,14 @@ class Viewport {
     for (const m of this.manips) {
       if (!m.obj) continue;
       if (m.kind === 'angle') { this.layoutAngleManip(m, s); continue; }
+      if (m.kind === 'dot') {      // a spot to click: m = { kind:'dot', o, on, onClick() }
+        m.obj.shaft.visible = m.obj.cone.visible = false;
+        m._end = new THREE.Vector3(...m.o);
+        m.obj.ball.position.copy(m._end);
+        m.obj.ball.scale.setScalar(s * (m.hot ? 7 : 5.5));
+        m.obj.mat.color.setHex(m.hot ? 0xf08c00 : m.on ? 0x2f6fd6 : 0xb4b9c0);
+        continue;
+      }
       const o = new THREE.Vector3(...m.o), d = new THREE.Vector3(...m.d).normalize();
       const tip = o.clone().addScaledVector(d, m.value);
       const len = 55 * s; // visual arrow length beyond the tip (constant on screen)
@@ -1149,6 +1161,7 @@ class Viewport {
   }
 
   manipValue(m, x, y) {
+    if (m.kind === 'dot') return NaN;
     if (m.kind === 'angle') return this.angleValue(m, x, y);
     this.raycaster.setFromCamera(this.ndc(x, y), this.camera);
     const ro = this.raycaster.ray.origin, rd = this.raycaster.ray.direction;
