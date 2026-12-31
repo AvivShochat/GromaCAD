@@ -1,0 +1,25 @@
+# One-off check: does the v0.28 Windows zip install and start the way the website describes?
+name: check-v028-zip
+on: { push: { branches: ["check/v0.28-windows-zip"] } }
+permissions: { contents: read }
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $u = 'https://github.com/AvivShochat/GromaCAD/releases/download/v0.28/GromaCAD-v0.28-windows-x64.zip'
+          Invoke-WebRequest $u -OutFile z.zip
+          Expand-Archive z.zip x
+          Get-ChildItem x; Get-ChildItem x\GromaCAD | Select-Object Name
+          $p = Start-Process cmd.exe -ArgumentList '/c', '"x\GromaCAD\Install GromaCAD.cmd"' -PassThru -WindowStyle Hidden
+          $ok = $false
+          for ($i = 0; $i -lt 180 -and -not $ok; $i++) { try { $r = Invoke-RestMethod http://127.0.0.1:8765/api/status; $ok = $true } catch { Start-Sleep 1 } }
+          "engine up: $ok after $i s"; $r | ConvertTo-Json -Depth 4
+          $d = "$env:LOCALAPPDATA\GromaCAD"
+          Get-Content "$d\version.json"
+          Get-ChildItem ([Environment]::GetFolderPath('Desktop')), ([Environment]::GetFolderPath('Programs')) -Filter 'Groma*' | Select-Object FullName
+          (Invoke-WebRequest http://127.0.0.1:8765/).StatusCode
+          if (-not $ok) { Get-ChildItem $d; throw 'engine did not start' }
