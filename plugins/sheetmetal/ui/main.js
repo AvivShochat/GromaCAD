@@ -142,8 +142,8 @@ export function activate(groma) {
     ['tool.sheetFlange', 'sheetFlange', 'Edge flange: bend a new flange up from an edge of the sheet'],
     ['tool.sheetBend', 'sheetBend', 'Fold: bend the sheet along a sketch line'],
     ['tool.flatPattern', 'flatPattern', 'Flat pattern: show sheet parts unfolded (export the template from the part menu)'],
-  ] }, { after: 'soon' });
-  groma.addTool('partStudio', '|', { after: 'soon' });
+  ] }, { after: 'tool.deleteFace' });
+  groma.addTool('partStudio', '|', { after: 'tool.deleteFace' });
   const isSheet = (st, pid, part) => !!part?.sheet;
   groma.addMenuItem('part', { label: 'Flat pattern…', icon: 'flatPattern', when: isSheet, action: (st, pid) => showFlatPattern(st, pid) });
   groma.addMenuItem('part', { label: 'Export flat pattern DXF…', icon: 'export', when: isSheet, action: (st, pid) => exportPart(st, pid, 'dxf') });

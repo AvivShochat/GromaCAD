@@ -39,6 +39,10 @@ def setup(doc_dir, version, code_dirs, log=None):
                     h.update(f.encode())
                     with open(os.path.join(base, f), "rb") as fh:
                         h.update(fh.read())
+    sizes = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ui", "data", "hole_sizes.json")   # the Hole feature builds from this table
+    if os.path.exists(sizes):
+        with open(sizes, "rb") as fh:
+            h.update(fh.read())
     _CODE = h.hexdigest()
     DIR = os.path.join(doc_dir, "_built")
     threading.Thread(target=_writer, name="saved-models", daemon=True).start()

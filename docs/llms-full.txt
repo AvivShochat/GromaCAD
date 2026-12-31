@@ -184,7 +184,12 @@ Extrude sketch regions into a solid (or add/cut/intersect).
 - `sketch`*: (string) Sketch name or id
 - `regions`: 'all' | 'largest' | region index | [x,y] point inside the region (sketch coordinates) | a list of these. A point inside a hole selects the hole.
 - `depth`: (number) mm
-- `end`: (string, one of "blind" | "symmetric" | "through_all")
+- `end`: (string, one of "blind" | "symmetric" | "up_to_next" | "up_to_face" | "through_all")
+- `up_to`: With end 'up_to_face': 'Top' | 'Front' | 'Right' | a plane feature name | {'part': ..., 'face': face selector} (flat or round).
+- `end_offset`: (number) With end 'up_to_face': stop this many mm short of the face (negative: past it).
+- `second`: (object) Also extrude the other way: {end: 'blind'|'up_to_next'|'up_to_face'|'through_all', depth, up_to, end_offset}.
+- `start_offset`: (number) Start this far from the sketch, mm along the extrude direction.
+- `draft_angle`: (number) Lean the walls by this many degrees: positive narrows away from the sketch, negative widens.
 - `reverse`: (boolean) Extrude against the sketch normal. Default false, except remove/intersect from a face sketch, which default to cutting into the part.
 - `operation`: (string, one of "new" | "add" | "remove" | "intersect") new = separate part, add = merge into touching parts, remove = cut, intersect = keep overlap. Default new (add when sketching on a part face).
 - `body`: (string, one of "solid" | "surface") surface: make an open surface body (no volume) instead of a solid; operation is ignored. Thicken or knit it later.
@@ -203,12 +208,56 @@ Revolve sketch regions around an axis line given in the same sketch's coordinate
 - `curves`: Surface mode only: the sketch's curves to use instead of regions: 'all' or a list of curve ids (open curves are fine).
 - `name`: (string)
 
+### hole
+Drill holes into the parts: simple, counterbore or countersink, for a metric screw to pass through, tapped (drilled for the thread, which is not modelled) or a custom diameter. Positions are the points or circles of a sketch, usually on the part's face (create_sketch with {type:'point', x, y} entities). Holes go into the material from the sketch.
+
+- `sketch`*: (string) Sketch with the positions
+- `points`: 'all' (default: every point of the sketch, or its circles when it has no points) or a list of point / circle ids
+- `style`: (string, one of "simple" | "counterbore" | "countersink")
+- `size`: (string) M2, M2.5, M3, M4, M5, M6, M8, M10, M12, M16 or M20. Leave out for a custom diameter.
+- `tapped`: (boolean) With size: the tapping drill instead of a clearance hole
+- `fit`: (string, one of "close" | "normal" | "loose")
+- `diameter`: (number) Custom diameter, mm
+- `end`: (string, one of "through_all" | "blind" | "up_to_next") Default through_all, or blind when depth is given
+- `depth`: (number)
+- `flat_bottom`: (boolean)
+- `tip_angle`: (number) Drill tip, default 118
+- `cb_diameter`: (number)
+- `cb_depth`: (number)
+- `cs_diameter`: (number)
+- `cs_angle`: (number)
+- `parts`: Only these parts (default: every part the holes meet)
+- `reverse`: (boolean)
+- `name`: (string)
+
+### draft
+Lean side faces of a part by an angle (so it comes out of a mould). The faces turn about the neutral plane, where the part keeps its size, and lean in along that plane's normal; reverse leans them the other way. Faces joined by round corners lean together. Draft before adding other fillets.
+
+- `part`: Part id, part name, index, or 'last'. Default 'last'.
+- `faces`*: Face selector: 'top'|'bottom'|'front'|'back'|'left'|'right' (outermost planar face facing that way) | 'largest' | [x,y,z] nearest face centre | {'index': n} | a list of these.
+- `neutral`*: 'Top' (XY) | 'Front' (XZ) | 'Right' (YZ) | a plane feature name | {'part': ..., 'face': face selector}.
+- `angle`*: (number) Degrees
+- `reverse`: (boolean)
+- `name`: (string)
+
+### rib
+A thin wall from an open sketch line or curve that runs on until it meets the part and fills the space up to the part's walls. direction 'sketch' (default): it grows in the sketch plane, e.g. a gusset in a corner, from a sketch on a plane through the corner. 'normal': it grows square to the sketch, e.g. stiffeners across a tray, from a sketch above its floor.
+
+- `sketch`*: (string)
+- `curves`: 'all' (default) or a list of curve ids
+- `thickness`*: (number)
+- `direction`: (string, one of "sketch" | "normal")
+- `reverse`: (boolean)
+- `name`: (string)
+
 ### fillet
-Round edges of a part.
+Round edges of a part. end_radius makes the radius change evenly along each edge, from radius at its left, front or lower end (the end with the smaller X, Y or Z) to end_radius at the other; reverse swaps the ends.
 
 - `part`: Part id, part name, index, or 'last'. Default 'last'.
 - `edges`*: Edge selector: 'all' | 'vertical' | 'horizontal' | 'circular' | a face name ('top','bottom','front','back','left','right') meaning that face's edges | [x,y,z] nearest edge midpoint | {'index': n} | a list of these.
 - `radius`*: Size in mm, or 'max' for the largest size that still builds on these edges (found by bisection on the kernel).
+- `end_radius`: (number)
+- `reverse`: (boolean)
 - `name`: (string)
 
 ### chamfer
@@ -637,6 +686,19 @@ Insert a part into an assembly, or a Library model (screw, nut, ESP32...) with l
 - `configuration`: (object) For a configured Part Design: input values, e.g. {"length": 40, "holes": false} (missing ones: the configuration shown in the Part Design). '=expr' follows the assembly's inputs, e.g. '=#span - 10'.
 - `name`: (string)
 
+### pattern_instance
+Repeat an instance in a row (linear: step mm along the direction) or round an axis (circular: step deg, default a full circle). The copies are fastened to it and move with it. axis gives the direction or centre line: a connector ({'instance', 'face'|'edge'}; a hole's edge = its axis) or {'z': [dx, dy, dz], 'origin': [x, y, z]} in assembly coordinates. To change or remove one, give pattern (its name) with a new count, step or axis, or delete: true, which removes its copies.
+
+- `assembly`: (string) Assembly tab name or id. Default: the active one, else the first.
+- `instance`: (string)
+- `type`: (string, one of "linear" | "circular")
+- `axis`: (object)
+- `count`: (integer) how many in all, the first one included
+- `step`: (number)
+- `name`: (string)
+- `pattern`: (string) an existing pattern to change
+- `delete`: (boolean)
+
 ### transform_instance
 Move/rotate an instance (absolute placement), or fix/unfree it. Mated instances follow their mates instead.
 
@@ -1063,6 +1125,17 @@ Hole into an existing part: create_sketch plane {"part": "Part 1", "face": "top"
 extrude that sketch with operation "remove" and a depth or end "through_all". From a face sketch,
 "remove" cuts into the part automatically and "add" (the default there) builds outward.
 
+Screw holes: create_sketch on the face with {type:'point', x, y} entities, then hole with sketch,
+size "M5" (clearance; tapped: true drills for the thread) and style simple / counterbore / countersink.
+Standard sizes set the counterbore or countersink too. depth makes it blind, otherwise it goes through.
+
+Extrude ends: end "up_to_next" stops at the next part surface that covers the profile, "up_to_face" at
+up_to (a plane or {part, face}, flat or round) with end_offset; second {end, depth, ...} extrudes the
+other way as well; start_offset; draft_angle leans the walls.
+
+Moulded parts: draft leans side faces about a neutral plane (before other fillets); rib fills a thin
+wall from a sketch line up to the part's walls; fillet with end_radius changes along the edge.
+
 Boss on top: sketch on the top face, extrude depth 10 (operation defaults to "add").
 
 Revolved part (shaft, knob, bottle): create_sketch on "Front" with a closed polyline profile on
@@ -1380,6 +1453,8 @@ is reported there.
   and the way that fits is used. Pins of one loop must be parallel, and the parts must meet along the pin
   too: if a revolute cannot hold ("off by ... mm" in flags), use cylindrical or ball for one of them. Set one mate's value
   (edit_assembly) and the whole loop follows; a note says when the loop cannot reach it.
+- pattern_instance {instance, type "linear"|"circular", axis, count, step} repeats a part; the copies follow it. Give
+  pattern (its name) to change count, step or axis, or with delete: true to remove the copies.
 - add_mate_relation {type "gear"|"rack", driver, driven, ratio, reverse} ties two mates: gear = driven turns
   ratio times per driver turn (reverse for meshing gears); rack = one pinion turn slides the rack ratio mm
   (pi x pitch diameter). Nothing jumps when it is added; get_assembly lists relations and marks driven motions.

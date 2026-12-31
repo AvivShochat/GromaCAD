@@ -46,11 +46,9 @@
 
 ## Next
 Part Design gaps, roughly cheapest first:
-1. Extrude end options: up to face / next, two-sided, start offset, draft angle.
-2. Hole feature (simple, counterbore, countersink, tapped, standard sizes); draft; rib.
-3. Variable-radius fillet; 3D curves; loft guide curves, sweep twist and scale; more pattern types.
-4. Fillet radius drag handle.
-5. Mates: outline on outline contact (two cams, gear teeth); contact that respects the ends of a face.
+1. 3D curves; loft guide curves, sweep twist and scale; more pattern types.
+2. Fillet radius drag handle.
+3. Mates: outline on outline contact (two cams, gear teeth); contact that respects the ends of a face.
 
 ## FreeCAD fork
 Not needed yet: everything so far is plain FreeCAD Python API. The fork starts when the

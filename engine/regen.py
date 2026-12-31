@@ -1447,31 +1447,8 @@ class Studio:
         sel = f.get("regions") or []
         if not sel:
             raise FeatureError("Select faces or sketch regions to extrude")
-        depth = float(f.get("depth", 25))
-        end = f.get("endType", "blind")
-        if end == "throughAll":
-            depth = THROUGH_ALL
-        if depth <= 0:
-            raise FeatureError("Depth must be greater than zero")
-        flip = -1.0 if f.get("flip") else 1.0
-        tools = []
-        for ref in sel:
-            if ref.get("kind") == "region":
-                face, n = self.resolve_region(ref)
-            else:
-                face = self.resolve_face(ref)
-                if not is_planar(face):
-                    raise FeatureError("Only planar faces can be extruded")
-                n = face_normal(face)
-            n = V(n.x, n.y, n.z)
-            n.normalize()
-            d = n * (depth * flip)
-            if end == "symmetric" or (end == "throughAll" and f.get("bothSides")):
-                face = face.copy()
-                face.translate(d * -0.5) if end == "symmetric" else face.translate(d * -1.0)
-                d = d if end == "symmetric" else d * 2.0
-            tools.append(face.extrude(d))
-        tool = tools[0] if len(tools) == 1 else tools[0].fuse(tools[1:]).removeSplitter()
+        import parttools
+        tool = parttools.extrude_tool(self, f)
         self.apply_boolean(f, tool)
 
     def f_revolve(self, f):
@@ -1608,6 +1585,9 @@ class Studio:
             raise FeatureError("Unknown operation " + op)
 
     def f_fillet(self, f):
+        if f.get("variable") and f.get("edges"):
+            import parttools
+            return parttools.variable_fillet(self, f)
         self._edge_op(f, "fillet")
 
     def f_chamfer(self, f):
@@ -3099,6 +3079,8 @@ def max_edge_size(features, index, budget=20.0):
     f = st.features[index]
     if f.get("type") not in ("fillet", "chamfer"):
         return {"error": "Only fillets and chamfers have a largest size"}
+    if f.get("variable"):
+        return {"error": "A variable-radius fillet has no single largest size"}
     try:
         return st.max_edge_size(f, float(budget))
     except FeatureError as e:
@@ -3191,4 +3173,6 @@ def build_part_shape(features, part_id):
     return st.parts.get(part_id)
 
 
+import parttools  # noqa: E402  (needs the names above): Hole, Draft, Rib, extrude end options
+parttools.install(Studio)
 plugins.register_core_features(Studio)

@@ -1,6 +1,16 @@
 # Changelog
 
 ## Unreleased (develop)
+- **Hole.** Simple, counterbore and countersink holes for a metric screw (M2 to M20, close / normal / loose fit),
+  tapped (drilled for the thread; the thread is not modelled) or any custom size. Pick sketch points, circles or round
+  edges; one Hole can make many. Through all, blind (drill tip or flat bottom) or up to next. Shift+H.
+- **Extrude end options.** Up to next, up to face (flat or round, with a "stop short by" distance), a second direction with
+  its own end type, a start offset, and draft (walls that lean in or out).
+- **Draft** leans side faces about a neutral plane, round corners and hole walls included. **Rib** fills a thin wall from
+  an open sketch line up to the part's walls, in the sketch plane (a gusset) or square to it (stiffeners in a tray).
+- **Variable-radius fillet**: a start and an end radius along each edge, with a drag arrow at both ends.
+- Agent tools for all of it: `hole`, `draft`, `rib`, `extrude` (up_to_next, up_to_face, second, start_offset,
+  draft_angle) and `fillet` (end_radius). Tests: tests/part_tools_engine.py and tests/part_tools_smoke.py, both in CI.
 - **The first open is faster too.** Part Designs that were never built are now built side by side on several processor
   cores, straight in full detail (engine/buildpool.py). The helpers stop 45 s after the last one is done. One core
   stays free for the window, and a computer with two cores or little free memory gets fewer helpers or none.
