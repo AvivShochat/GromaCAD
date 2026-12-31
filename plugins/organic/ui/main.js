@@ -281,7 +281,7 @@ const organic = {
       const btn = (id, label, tip, fn) => (buttons[id] = el('button', { class: 'btn', title: tip, onclick: fn }, label));
       d.body.append(el('div', { class: 'org-row' }, btn('undo', 'Undo', 'Undo the last stroke (Ctrl+Z)', undo),
         btn('redo', 'Redo', 'Redo (Ctrl+Y)', redo), btn('flat', 'Reset', 'Back to the flat face', flat)));
-      d.select('Detail', 'cells', [[32, 'Low'], [64, 'Medium'], [128, 'High (slower)']]);
+      d.select('Detail', 'cells', [[32, 'Low'], [64, 'Medium'], [128, 'High (slower)'], [160, 'Highest (slowest)']]);
       d.checkbox('Leave the edges level', 'flatRim');
       paintButtons();
     }
@@ -309,7 +309,7 @@ export function activate(groma) {
   groma.addIcon('organic', '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M3 17l4-4h14l-4 4z"/><path d="M7 13c2 0 2.5-7 6-7s3 7 6 7" stroke="#1f6fd6"/><path d="M3 17v3h14v-3M17 20l4-4v-3"/></svg>');
   organic.icon = groma.ui.icons.organic;
   groma.registerFeatureDialog('organic', organic);
-  groma.addTool('partStudio', ['tool.organic', 'organic', 'Edit organically: sculpt a flat face like clay (experimental)'], { after: 'tool.deleteFace' });
+  groma.addTool('partStudio', ['tool.organic', 'organic', 'Edit organically: sculpt a flat face like clay (experimental)'], { before: 'tool.deleteFace' });
   groma.addGuide({ id: 'organic', title: 'Edit a face organically', summary: 'Sculpt a flat face with brushes, and keep the rest of the part exact.', group: 'Plugins', file: 'guides/organic.md' });
   // the engine answered: the grid is here for the first time, or lies differently now (another face, detail or outline)
   groma.on('preview', (d) => {
