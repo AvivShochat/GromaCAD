@@ -809,7 +809,7 @@ function showAbout() {
   const td = (c, cls) => el('td', { class: cls || '', style: { padding: '3px 10px 3px 0', verticalAlign: 'top' } }, c);
   const row = (name, ver, lic, use) => el('tr', {}, td(el('b', {}, name)), td(ver), td(lic), td(use, 'muted'));
   const body = el('div', { style: { maxWidth: '620px' } },
-    el('p', {}, el('b', {}, 'GromaCAD'), ' (Groma) is free, open-source parametric CAD software, licensed under the GNU General Public License v3.0 or later, with one added term: programs built from its code must credit GromaCAD (LICENSE-TERMS.md). The designs you make with it are yours. Copyright © 2026 Aviv Shochat and contributors. It comes with no warranty.'),
+    el('p', {}, el('b', {}, 'GromaCAD'), ' (Groma), made by Aviv Shochat, is free, open-source parametric CAD software, licensed under the GNU General Public License v3.0 or later, with one added term: programs built from its code must credit GromaCAD (LICENSE-TERMS.md). The designs you make with it are yours. Copyright © 2026 Aviv Shochat and contributors. It comes with no warranty.'),
     el('p', {}, el('b', {}, 'Experimental software:'), ' expect bugs and changes between versions. Keep backups of your designs, and do not rely on simulation results for safety-critical work.'),
     el('div', { class: 'sim-sec' }, 'Open-source software it uses'),
     el('table', { style: { borderCollapse: 'collapse', fontSize: '12px' } },
@@ -1184,6 +1184,8 @@ async function boot() {
     scheduleSave();
   }
   showWelcome(docs.length, { run, openProject });
+  // the opening screen stays long enough to read, counted from when the window opened
+  setTimeout(() => document.getElementById('splash')?.classList.add('done'), Math.max(0, 1500 - performance.now()));
   loadSlicers();
   loadSimCatalog().then(() => { if (activeTab().type === 'simulation') renderPanel(); });
   app.switchTab = switchTab;

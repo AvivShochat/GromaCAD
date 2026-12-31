@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased (develop)
+- **An opening screen.** GromaCAD shows its name and "Made by Aviv Shochat" while a window opens; the start card and About say it too.
 - **Imported meshes can be edited.** Importing an STL, OBJ, 3MF or PLY now finds the flat and round faces in it (cylinders,
   holes, countersinks, balls, fillets), so you can sketch on them, extrude, move or fillet them like on any part. The dialog
   says how many were found and how closely they fit, and "Color what was found" shows it on the part. Free-form areas stay
@@ -137,7 +138,8 @@ Everything in 0.30 Preview, v0.29-dev.2 and v0.29-dev.1 below, now on master, pl
     An Airflow view shows a real OpenFOAM result, with smoke lines at any height.
     The groma follows the finger or pointer when turned, and its weights sway in the wind.
     In Stress test you can pull a weight that hangs from the cross, or the groma itself; the bend and the colours follow.
-    In Model you can pick up each weight and let it swing. The page switches to a newer version of itself when it opens.
+    The slider's force can also act sideways or up, and your own pull has its own number.
+    In Model you can pick up each weight and let it swing, or swing them all with a button. The page switches to a newer version of itself when it opens.
 - **Tangent mate.** Two faces stay in touch and roll or slide on each other: a roller or ball on a flat face, a pin in
   a slot, a follower on a cam. It is with the other mates in the assembly toolbar; pick a face of each part.
   - Touching pairs: flat, round (outside or inside of a hole), ball, cone on flat, a sharp straight edge, and any

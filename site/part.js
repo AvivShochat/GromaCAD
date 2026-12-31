@@ -151,9 +151,10 @@
     // Pick a weight up: `to` is the way its line should point, in the room (x to the viewer's right, z up); null lets go.
     const hold = (i, to) => { bobs[i].to = to; };
     const put = (i, a) => { const b = bobs[i], [x, y] = turn(b.x, b.y, a); b.p = [x + b.to[0] * b.L, y + b.to[1] * b.L, b.z + b.to[2] * b.L]; b.v = [0, 0, 0]; };
+    const push = (i, v, a) => { const [x, y] = turn(Math.cos(a), -Math.sin(a), a); bobs[i].v[0] += v * x; bobs[i].v[1] += v * y; };      // a nudge to the viewer's right
     const root = (i) => [bobs[i].x, bobs[i].y, bobs[i].z], long = (i) => bobs[i].L;
     const quiet = (a) => bobs.every((b) => { if (b.to) return false; const [x, y] = turn(b.x, b.y, a); return Math.hypot(b.p[0] - x, b.p[1] - y) < .12 && Math.hypot(...b.v) < .6; });
-    return { rest, release, step, carry, lean, lines, quiet, hold, put, root, long };
+    return { rest, release, step, carry, lean, lines, quiet, hold, put, push, root, long };
   };
 
   const start = async () => {
@@ -176,7 +177,7 @@
         const [m, b, o] = await load('stress.bin?v=3'), U = gl.UNSIGNED_SHORT, of = (T, [at, n]) => new T(b, o + at, n);
         stress = { count: m.i[1], p: of(Int16Array, m.p), v: of(Uint16Array, m.v), r: of(Int16Array, m.r), u: [m.ux, m.uy, m.uz].map((k) => of(Int16Array, k)),
           face: vao(b, o, [[0, m.p, S, 3], [1, m.n, B, 3, 4, true], [2, m.p, S, 3], [3, m.ux, S, 3], [4, m.v, U, 3], [5, m.uy, S, 3], [6, m.uz, S, 3], [7, m.r, S, 3, 0, true]], m.i) };
-        weigh(); say();
+        aimLoad(); say();
       } catch { stress = null; }
       wake();
     };
@@ -204,7 +205,7 @@
     const goal = { apart: 1, height: 168 };
     let height = 8, air = 0, gale = 0, blowing = !still, glide = null;   // smoke height (mm), flow time (ms), and a heading to turn to
     // the stress test, in newtons along x, y, z: what is on the groma now, how fast that changes, where it is heading, and what the panel shows
-    let force = [0, 0, 0], rush = [0, 0, 0], want = [0, 0, -300], told = [0, 0, -300], pull = null, back = false;
+    let force = [0, 0, 0], rush = [0, 0, 0], want = [0, 0, -300], told = [0, 0, -300], base = [0, 0, -300], pull = null, back = false;
     if (still) { step = 5; grow = 1; }
 
     const list = $('steps');
@@ -217,14 +218,23 @@
     for (const [id, d] of [['prev', -1], ['next', 1]]) $(id).addEventListener('click', () => { playing = false; pick(step + d); });
 
     const modes = ['model', 'assemble', 'test', 'air'];
+    const ready = () => mode === 'model' && step === 5 && grow === 1;       // all the weights are there to pick up
+    let caption = '';
+    const hint = () => {
+      const t = ready() ? 'Pick up a weight, or drag beside it to turn.' : { test: 'Pull the weight, or drag beside it to turn.', air: 'Wind blowing past the groma. Colour shows its speed.' }[mode] || 'A groma, the Roman surveying tool. Drag to turn it.';
+      if (t !== caption) $('hint').textContent = caption = t;
+    };
+    // The first time the weights are there, the front one swings a little further with a ring round it, to show that it can be picked up.
+    let cue = still ? Infinity : 2.6, front = -1;
+    const swing = () => { playing = false; cue = 0; if (!ready()) pick(5), grow = 1; for (let i = 0; i < 5; i++) hang.push(i, 430 + 35 * ((i * 3) % 5), yaw); wake(); };
+    $('swing').hidden = still; $('swing').addEventListener('click', swing);
     const setMode = (m, focus) => {
       $('hint').classList.remove('off'); setDown(); mode = m; playing = false; glide = null; over = -1; pull = null; back = false; canvas.style.cursor = '';
-      $('hint').textContent = { model: 'Pick up a weight, or drag beside it to turn.', test: 'Pull the weight, or drag beside it to turn.' }[m] || 'A groma, the Roman surveying tool. Drag to turn it.';
       for (const x of modes) { const on = x === m; $('m-' + x).setAttribute('aria-selected', on); $('m-' + x).tabIndex = on ? 0 : -1; $('v-' + x).hidden = !on; }
       if (focus) $('m-' + m).focus();
       if (m === 'model') pick(5), grow = 1;
       if (m === 'assemble') { apart = still ? goal.apart : 0; }
-      if (m === 'test') { apart = 0; rush = [0, 0, 0]; $('load').value = held; weigh(); force = still ? [...want] : [0, 0, 0]; bob.p = null; loadStress(); }
+      if (m === 'test') { apart = 0; rush = [0, 0, 0]; weigh(); force = still ? [...want] : [0, 0, 0]; bob.p = null; loadStress(); }
       if (m === 'air') {         // turn so that the wind blows across the view
         height = still ? goal.height : 8; loadWind();
         const to = -.42 + Math.round((yaw + .42) / (2 * Math.PI)) * 2 * Math.PI; if (still) aim = to; else glide = to;
@@ -254,13 +264,24 @@
     };
     const HOT = 244;                       // the end of the colour scale; the aluminium itself gives way at 276 MPa
     const say = () => {
-      const N = size3(told), p = peak(told);
-      $('loadOut').textContent = Math.round(N).toLocaleString('en') + ' N';
+      const p = peak(told);
+      $('loadOut').textContent = $('load').value + ' N';
+      $('yours').textContent = Math.round(size3(told.map((c, k) => c - base[k]))) + ' N';
       $('stress').textContent = p.toFixed(1) + ' MPa';
       $('fos').textContent = p > .5 ? (276 / p).toFixed(1) : 'no load';
     };
-    const weigh = () => { want = [0, 0, -$('load').value]; told = [...want]; };
-    $('load').addEventListener('input', () => { pull = null; back = false; weigh(); say(); wake(); });
+    // The slider's force acts one way: down like a weight, up, or sideways as seen when that was chosen. It stops at 150 MPa,
+    // so that there is always room to pull by hand on top of it.
+    let way = [0, 0, -1], side = 'down'; const kept = { down: 300, side: 100, up: 300 };
+    const weigh = () => { base = way.map((c) => c * $('load').value); want = [...base]; told = [...want]; };
+    const aimLoad = () => {
+      way = side === 'side' ? [Math.cos(yaw), -Math.sin(yaw), 0] : [0, 0, side === 'up' ? 1 : -1];
+      if (stress?.count) $('load').max = Math.min(500, Math.floor(150 / peak(way.map((c) => c * 100)) * 10) * 10);
+      $('load').value = kept[side]; $('loadName').textContent = side === 'down' ? 'Weight' : 'Force'; $('load').setAttribute('aria-label', side === 'down' ? 'Weight on the cross' : 'Force on the cross');
+      weigh();
+    };
+    $('way').addEventListener('change', () => { side = $('way').value; pull = null; back = false; aimLoad(); say(); wake(); });
+    $('load').addEventListener('input', () => { kept[side] = +$('load').value; pull = null; back = false; weigh(); say(); wake(); });
 
     // ---- pulling on the cross
     const HUB = [22, 0, 176], ENDS = [[1, 1], [-1, 1], [1, -1], [-1, -1]].map(([x, y]) => [22 + 45.25 * x, 45.25 * y, 176]);
@@ -323,20 +344,20 @@
       return null;
     };
     // A pull is like a string from the cross to the pointer: it acts along that line, sideways as you see it or up and
-    // down, on top of the weight, and is as strong as it takes to bring the cross that far. Past 150 MPa it gets harder
+    // down, on top of the weight, and is as strong as it takes to bring the cross that far. Past 150 MPa, or what the slider already causes, it gets harder
     // and harder to add more, so the pull never leaves the colour scale.
     const tug = () => {
-      const { p, i, to } = pull, rest = [0, 0, -held], o = spot(bent(p, i, rest)), dx = to[0] - o[0], dy = to[1] - o[1], d = Math.hypot(dx, dy) || 1e-6;
-      const way = [Math.cos(yaw) * dx / d, -Math.sin(yaw) * dx / d, -dy / d], q = spot(bent(p, i, rest.map((v, k) => v + 50 * way[k])));
+      const { p, i, to } = pull, rest = base, o = spot(bent(p, i, rest)), dx = to[0] - o[0], dy = to[1] - o[1], d = Math.hypot(dx, dy) || 1e-6;
+      const to3 = [Math.cos(yaw) * dx / d, -Math.sin(yaw) * dx / d, -dy / d], q = spot(bent(p, i, rest.map((v, k) => v + 50 * to3[k])));
       const give = ((q[0] - o[0]) * dx + (q[1] - o[1]) * dy) / d / 50, N = d / Math.max(give, .01) * (pull.bob ? .5 : 1);      // a line gives, so the cross follows the weight only half way; pixels per newton, then newtons
-      const mix = (t) => rest.map((v, k) => v + t * N * way[k]), s = peak(mix(1));
+      const mix = (t) => rest.map((v, k) => v + t * N * to3[k]), s = peak(mix(1)), knee = Math.max(150, peak(rest));
       let t = 1;
-      if (s > 150) {
-        const top = 150 + (HOT - 150) * (1 - Math.exp(-(s - 150) / (HOT - 150))); let lo = 0, hi = 1;
+      if (s > knee) {
+        const top = knee + (HOT - knee) * (1 - Math.exp(-(s - knee) / (HOT - knee))); let lo = 0, hi = 1;
         for (let n = 0; n < 9; n++) { t = (lo + hi) / 2; if (peak(mix(t)) > top) hi = t; else lo = t; }
         t = lo;
       }
-      want = mix(t); told = [...want]; $('load').value = size3(told); say(); wake();
+      want = mix(t); told = [...want]; say(); wake();
     };
     // ---- picking up one weight, in the Model tab
     let lift = null;
@@ -354,9 +375,7 @@
       hang.hold(lift.i, [Math.sin(t), 0, -Math.cos(t)]); if (still) hang.put(lift.i, yaw); wake();
     };
     const setDown = () => { if (!lift) return; hang.hold(lift.i, null); if (still) hang.rest(yaw); lift = null; canvas.style.cursor = ''; wake(); };
-    let held = +$('load').value;           // the weight on the slider, which it goes back to after a pull
-    $('load').addEventListener('input', () => { held = +$('load').value; });
-    const letGo = () => { if (!pull) return; pull = null; back = true; $('hint').classList.remove('off'); want = [0, 0, -held]; canvas.style.cursor = ''; wake(); };
+    const letGo = () => { if (!pull) return; pull = null; back = true; $('hint').classList.remove('off'); want = [...base]; canvas.style.cursor = ''; wake(); };
 
     // ---- turning the part
     let drag = null, over = -1;             // over: the weight under the mouse
@@ -364,7 +383,7 @@
       if (pull || lift || drag) return;     // one finger at a time
       const w = bobNear(e);
       if (w >= 0) {
-        const a = bobAt(w), b = pos(e); lift = { i: w, by: [b[0] - a[0], b[1] - a[1]] }; spin = 0; touched = true; aim = yaw; aimPitch = pitch;
+        const a = bobAt(w), b = pos(e); lift = { i: w, by: [b[0] - a[0], b[1] - a[1]] }; spin = 0; touched = true; cue = 0; aim = yaw; aimPitch = pitch;
         canvas.setPointerCapture(e.pointerId); canvas.style.cursor = 'grabbing'; carryTo(e); return;
       }
       const w2 = onBob(e), p = w2 ? HUB : near(e);
@@ -406,7 +425,7 @@
     const low = () => canvas.clientHeight < 520;     // on a phone the load panel covers more of the view
     const camera = (w, h) => {
       const cp = Math.cos(pitch), f = 1 / Math.tan(.2), wide = w / h;
-      const far = (775 + (mode === 'assemble' ? 270 * apart : mode === 'test' && low() ? 230 : mode === 'air' ? (low() ? 210 : 130) : mode === 'model' && canvas.clientHeight < 640 ? 100 : 0)) * Math.max(1, .74 / wide) * dist;
+      const far = (775 + (mode === 'assemble' ? 270 * apart : mode === 'test' ? (low() ? 270 : 110) : mode === 'air' ? (low() ? 250 : 130) : mode === 'model' && canvas.clientHeight < 640 ? 100 : 0)) * Math.max(1, .74 / wide) * dist;
       const e = [look[0] + far * cp * Math.sin(-yaw), look[1] - far * cp * Math.cos(yaw), look[2] + far * Math.sin(pitch)];
       const z = [e[0] - look[0], e[1] - look[1], e[2] - look[2]].map((v) => v / far);
       const xl = Math.hypot(z[1], z[0]), x = [-z[1] / xl, z[0] / xl, 0], y = [z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]];
@@ -472,10 +491,10 @@
         if (still) force = [...want];
         else for (let i = 0; i < n; i++) for (let c = 0; c < 3; c++) { rush[c] += ((want[c] - force[c]) * K - rush[c] * C) * h; force[c] += rush[c] * h; }
         if (size3(want.map((c, k) => c - force[k])) < .6 && size3(rush) < 6) force = [...want], rush = [0, 0, 0]; else busy = true;
-        if (back) {                        // the panel and slider go back to the weight without the wobble
+        if (back) {                        // the panel goes back to the slider's force without the wobble
           told = told.map((c, k) => still ? want[k] : want[k] + (c - want[k]) * Math.exp(-dt * 5)); busy = true;
           if (size3(told.map((c, k) => c - want[k])) < 1) told = [...want], back = false;
-          $('load').value = size3(told); say();
+          say();
         }
       }
       if (mode === 'air' && wind?.count) {           // 12 ms of wind for every second on screen
@@ -483,7 +502,7 @@
         if (Math.abs(height - goal.height) > .1) busy = true;
         if (blowing) { air += dt * 12; busy = true; }
       }
-      const to = [0, 0, mode === 'assemble' ? 88 + 42 * apart : mode === 'test' ? (low() ? 66 : 76) : mode === 'air' ? (low() ? 84 : 78) : 83];
+      const to = [0, 0, mode === 'assemble' ? 88 + 42 * apart : mode === 'test' ? (low() ? 58 : 76) : mode === 'air' ? (low() ? 74 : 78) : 83];
       look = look.map((v, i) => ease(v, to[i], .05));
       if (still) { yaw = aim; pitch = aimPitch; }
       else {
@@ -501,8 +520,13 @@
         if (Math.abs(spin) > .003 || drag && Math.abs(aim - yaw) > .0005 || !frozen && !hang.quiet(yaw)) busy = true; else spin = 0;
       }
       if (mode === 'test' && stress?.count && sway(dt)) busy = true;
+      hint();
+      if (ready() && cue > 0) {
+        if (front < 0) { front = [0, 1, 2, 3, 4].reduce((a, b) => (bobAt(b)[1] > bobAt(a)[1] ? b : a)); if (!still) hang.push(front, 260, yaw); }
+        cue -= dt; busy ||= !still;
+      }
       draw();
-      const ring = lift ? lift.i : mode === 'model' && step === 5 ? over : -1; $('halo').toggleAttribute('hidden', ring < 0);
+      const ring = lift ? lift.i : !ready() ? -1 : over >= 0 ? over : cue > 0 ? front : -1; $('halo').toggleAttribute('hidden', ring < 0);
       if (ring >= 0) { const [x, y] = bobAt(ring); $('haloRing').setAttribute('cx', x.toFixed(1)); $('haloRing').setAttribute('cy', y.toFixed(1)); }
       if (busy) wake();
     };

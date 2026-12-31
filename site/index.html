@@ -94,7 +94,12 @@ kbd { font: 600 13px Inter, sans-serif; border: 1px solid var(--line); border-bo
 .hint { position: absolute; left: 0; right: 0; top: 66px; text-align: center; font-size: 14px; color: var(--dim); pointer-events: none; }
 .pull { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; fill: none; stroke-linecap: round; stroke-linejoin: round; }
 #haloRing { stroke: var(--ink); stroke-width: 2; stroke-dasharray: 1 5; }
-.hint { transition: opacity .2s; } .hint.off { opacity: 0; }
+.hint { transition: opacity .2s; } .by { font-weight: 600; } .lead + .by { margin: -14px 0 24px; } footer .by { color: #e2e8f2; }
+.hint.off { opacity: 0; }
+.hint { text-shadow: 0 0 3px #fff, 0 0 6px #fff, 0 0 10px #fff; }
+#yours { display: inline-block; min-width: 3.1em; }
+#v-model { display: flex; align-items: center; gap: 16px; } #v-model > div { flex: 1; } #swing { padding: 6px 12px; min-height: 44px; }
+select.mini { padding: 0 6px; min-height: 44px; font-family: inherit; }
 .stage canvas:focus-visible { outline: 0; }
 .stage:has(canvas:focus-visible) { outline: 3px solid var(--ink); outline-offset: -6px; border-radius: 16px; }
 .panel { position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%); width: min(620px, 94%); background: rgba(255, 255, 255, .82); backdrop-filter: blur(12px); border-radius: 16px; padding: 12px 16px; box-shadow: 0 10px 30px -10px rgba(20, 45, 95, .25); }
@@ -167,10 +172,10 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
   .shot img { aspect-ratio: 13 / 10; object-fit: cover; object-position: left; }
   .bar nav a:not(.go):first-child { display: none; }
   .steps { display: none; } .stepnav { display: flex; }
-  .hint { top: 62px; font-size: 13px; }
+  .stage { height: 460px; } .hint { top: 62px; font-size: 13px; }
   .panel { padding: 8px 10px; }
   .stage .seg button { font-size: 14px; padding-inline: 2px; }
-  .wide { display: none; } .mini { min-width: 60px; } #v-air .row { gap: 10px; }
+  .wide { display: none; } .mini { min-width: 60px; } .panel .row { gap: 10px; } #v-model { gap: 10px; } #swing { max-width: 104px; line-height: 1.2; font-size: 13.5px; } .row output { min-width: 50px; }
 }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } * { transition: none !important; animation: none !important; } }
 </style>
@@ -186,6 +191,7 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
   <div>
     <h1>Design real parts, for free</h1>
     <p class="lead">GromaCAD is an open-source CAD app. Sketch, model, assemble and test parts on your own computer, with no account.</p>
+    <p class="by">Made by Aviv Shochat</p>
     <section class="get" id="get" aria-label="Download">
       <div class="phone" id="phone" hidden>
         <h2>GromaCAD runs on Windows, macOS and Linux computers</h2>
@@ -267,9 +273,9 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
   </div>
 
   <div class="stage" id="stage">
-    <canvas id="gl" tabindex="0" role="application" aria-roledescription="3D model" aria-label="A groma, a Roman surveying tool with a cross and five plumb lines, modelled in GromaCAD. Drag it or use the arrow keys to turn it."></canvas>
+    <canvas id="gl" tabindex="0" role="application" aria-roledescription="3D model" aria-label="A groma, a Roman surveying tool with a cross and five plumb lines, modelled in GromaCAD. Drag it or use the arrow keys to turn it. The controls after it swing the weights, take it apart, and set the force on it."></canvas>
     <svg class="pull" id="halo" hidden aria-hidden="true"><circle id="haloRing" r="19"/></svg>
-    <p class="hint" id="hint">A groma. Drag to turn it, or pick up a weight.</p>
+    <p class="hint" id="hint">A groma, the Roman surveying tool. Drag to turn it.</p>
     <div class="seg" role="tablist" aria-label="What to show">
       <button role="tab" id="m-model" aria-controls="v-model" aria-selected="true">Model</button>
       <button role="tab" id="m-assemble" aria-controls="v-assemble" aria-selected="false">Assemble</button>
@@ -277,19 +283,20 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
       <button role="tab" id="m-air" aria-controls="v-air" aria-selected="false">Airflow</button>
     </div>
     <div class="panel" role="tabpanel" id="v-model" aria-labelledby="m-model"><div class="steps" id="steps"></div>
-      <div class="stepnav"><button type="button" id="prev" aria-label="Previous step"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><span id="stepName"></span><button type="button" id="next" aria-label="Next step"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button></div></div>
+      <div class="stepnav"><button type="button" id="prev" aria-label="Previous step"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><span id="stepName"></span><button type="button" id="next" aria-label="Next step"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button></div>
+      <button type="button" class="mini" id="swing">Swing the weights</button></div>
     <div class="panel" role="tabpanel" id="v-assemble" aria-labelledby="m-assemble" hidden>
       <div class="row"><label for="explode">Pull apart</label><input type="range" id="explode" min="0" max="100" value="100"></div>
     </div>
     <div class="panel" role="tabpanel" id="v-test" aria-labelledby="m-test" hidden>
-      <div class="row"><label for="load">Force<span class="wide"> on the cross</span></label><input type="range" id="load" min="0" max="800" step="10" value="300"><output id="loadOut" for="load"></output></div>
-      <div class="nums"><span>Highest stress <b id="stress"></b></span><span>Safety factor <b id="fos"></b></span>
+      <div class="row"><label for="load"><span id="loadName">Weight</span><span class="wide"> on the cross</span></label><input type="range" id="load" min="0" max="500" step="10" value="300" aria-label="Weight on the cross"><output id="loadOut" for="load"></output><select class="mini" id="way" aria-label="Direction of the force"><option value="down">Down</option><option value="side">Sideways</option><option value="up">Up</option></select></div>
+      <div class="nums"><span>Your pull <b id="yours">0 N</b></span><span>Highest stress <b id="stress"></b></span><span>Safety factor <b id="fos"></b></span>
         <span class="ramp">0 <i></i> 244 MPa</span></div>
     </div>
     <div class="panel" role="tabpanel" id="v-air" aria-labelledby="m-air" hidden>
-      <div class="row"><label for="smoke">Smoke<span class="wide"> height</span></label><input type="range" id="smoke" min="8" max="196" step="4" value="168"><output id="smokeOut" for="smoke"></output><button type="button" class="mini" id="blow">Pause</button></div>
-      <div class="nums"><span>Wind <b>10 m/s</b></span><span>Drag <b id="drag">0.18 N</b></span>
-        <span class="ramp air">0 <i></i> 15 m/s</span></div>
+      <div class="row"><label for="smoke">Smoke height</label><input type="range" id="smoke" min="8" max="196" step="4" value="168"><output id="smokeOut" for="smoke"></output><button type="button" class="mini" id="blow">Pause</button></div>
+      <div class="nums"><span>Wind <b>10 m/s</b></span><span>Push on the frame <b>0.18 N</b></span><span>Weights' sway is exaggerated</span>
+        <span class="ramp air">Slow <i></i> Fast, 15 m/s</span></div>
     </div>
   </div>
 </div></div>
@@ -332,6 +339,7 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
   <a href="https://github.com/AvivShochat/GromaCAD/blob/master/CHANGELOG.md">What's new</a>
   <a href="https://github.com/AvivShochat/GromaCAD/blob/master/LICENSE-TERMS.md">License (GPL-3.0 or later)</a>
   <a href="https://github.com/AvivShochat/GromaCAD/blob/master/THIRD_PARTY_NOTICES.md">Third-party notices</a>
+  <p class="by">Made by Aviv Shochat</p>
   <p>The groma on this page: aluminium 6061 with the foot held, solved in GromaCAD as one solid piece without the plumb lines, pulled with 400 N in three directions and combined for the force you choose; its bending is drawn 5 times larger. The airflow was solved with OpenFOAM in GromaCAD at 10 m/s, without the plumb lines and with the weights hanging still, and plays about 80 times slower than real. The way the weights sway in it is a separate estimate: small aluminium weights pushed four times harder than that wind really would, as at 20 m/s, with gusts added. GromaCAD uses FreeCAD's geometry engine. It is an independent project, not affiliated with or endorsed by FreeCAD or any CAD vendor. This offering is not approved or endorsed by OpenCFD Limited, producer and distributor of the OpenFOAM software via www.openfoam.com, and owner of the OPENFOAM® and OpenCFD® trade marks.</p>
 </div></footer>
 
@@ -437,6 +445,6 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
   });
 }
 </script>
-<script src="part.js?v=9" defer></script>
+<script src="part.js?v=10" defer></script>
 </body>
 </html>
