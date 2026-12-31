@@ -36,6 +36,8 @@ except ImportError:          # parsing and checking work without FreeCAD (tests,
     App = Part = None
     V = None
 
+from elementnames import drop_names
+
 VERSION = 1
 
 # ---------------------------------------------------------------- limits
@@ -1202,7 +1204,7 @@ class Ctx:
         if self.solids > self.limits["solids"]:
             raise ArgError("too many solids made (limit %d)" % self.limits["solids"])
         self.kernel_op()
-        return Solid(shape)
+        return Solid(drop_names(shape))     # a loop of cuts must not pile up element names
 
 
 class Interp:

@@ -16,6 +16,7 @@ import Part
 
 import mathx
 import plugins
+from elementnames import drop_names
 
 try:
     import MeshPart as _MeshPart
@@ -710,6 +711,9 @@ class _TDict(dict):
     def __init__(self, st, name, data):
         dict.__init__(self, data)
         self._st, self._nm = st, name
+
+    def __setitem__(self, k, v):      # every part a feature or plugin makes comes through here
+        dict.__setitem__(self, k, drop_names(v) if self._nm == "parts" else v)
 
     def _r(self, k):
         rec = self._st._rec
@@ -1546,7 +1550,7 @@ class Studio:
                 cand = res.makeFillet(size, [cls._match_edge(res, e)]) if kind == "fillet" \
                     else res.makeChamfer(size, [cls._match_edge(res, e)])
                 if cand.isValid() and cand.Solids:
-                    res = cand
+                    res = drop_names(cand)
                 else:
                     failed += 1
             except Exception:
@@ -1719,7 +1723,7 @@ class Studio:
             if cand is None:
                 failed += len(done)
             else:
-                res = cand
+                res = drop_names(cand)
             plan = [it for it in plan if not any(it is x for x in done)]
         return res, failed
 
