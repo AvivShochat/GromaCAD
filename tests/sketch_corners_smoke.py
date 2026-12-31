@@ -2,7 +2,7 @@
 the 3-point circle and the aligned rectangle. Needs a server (--mock is enough).
 Usage: python tests/sketch_corners_smoke.py [screenshot dir]   (GROMA_URL or GROMA_PORT pick the server, default port 8765)
 Exits 1 on a failed check or a page error."""
-import os, sys
+import json, os, sys, time, urllib.request
 from playwright.sync_api import sync_playwright
 OUT = sys.argv[1] if len(sys.argv) > 1 else "/tmp/groma_shots"
 os.makedirs(OUT, exist_ok=True)
@@ -22,17 +22,32 @@ HELP = """() => { const G = window.groma; window.T = {
   px: (x, y) => { const f = G.sketch.active.frame, p = G.vp.project(G.vp.sk2w(f, [x, y])), r = document.getElementById('gl').getBoundingClientRect(); return [r.left + p.x, r.top + p.y]; },
   dof: () => G.sketch.active.analysis.dof }; }"""
 
+# its own empty document: the view of whatever the test before left open may be zoomed in, so the clicks would miss
+DOC = "Sketch corners %d" % time.time()
+urllib.request.urlopen(urllib.request.Request(URL + "api/doc?name=" + DOC.replace(" ", "%20"), json.dumps({"format": "groma/1", "name": DOC, "activeTab": "p1", "versions": [], "tabs": [
+    {"id": "p1", "type": "partStudio", "name": "Part Design 1", "rollback": None, "partNames": {}, "partColors": {}, "hidden": {}, "features": []}]}).encode(),
+    {"Content-Type": "application/json"})).read()
+
+
+def own_document(route):       # an agent test that ran just before must not pull the window to its document
+    r = route.fetch()
+    route.fulfill(response=r, json=dict(r.json(), open=None))
+
+
 with sync_playwright() as p:
     b = p.chromium.launch(executable_path=CHROME, args=["--use-gl=swiftshader", "--enable-unsafe-swiftshader"])
     pg = b.new_page(viewport={"width": 1500, "height": 900})
     pg.on("pageerror", lambda e: errors.append(str(e)))
     pg.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+    pg.route("**/api/ui/poll*", own_document)
+    pg.add_init_script("localStorage.setItem('groma.lastDoc', %s)" % json.dumps(DOC))
     pg.goto(URL); pg.wait_for_timeout(1500)
     ev = lambda s: pg.evaluate("() => " + s)
     run = lambda a: ev(f"window.groma.run('{a}')")
     shot = lambda n: pg.screenshot(path=os.path.join(OUT, n + ".png"))
     wait = pg.wait_for_timeout
     pg.evaluate(HELP)
+    check("its own document is open", ev("window.groma.app.doc.name || window.groma.app.docName") == DOC)
 
     def new_sketch():
         tab = pg.locator(".tab", has_text="Part Design")
@@ -67,6 +82,7 @@ with sync_playwright() as p:
     hover(60, 40); shot("51_fillet_preview")
     check("hovering a corner previews the arc", ev("!!window.groma.sketch.active.trimHover?.pl"))
     click((60, 40))
+    ev("document.activeElement.blur()")       # as on a slow computer: the radius is typed before its box has the focus
     pg.keyboard.type("8"); pg.keyboard.press("Enter"); wait(200)
     click((0, 40))
     check("two arcs, the second equal to the first", ev("T.n('arc')") == 2 and ev("T.cons('radius').map((k) => k.value)") == [8] and ev("T.cons('equal').length") == 1)

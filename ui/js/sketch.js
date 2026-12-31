@@ -1193,7 +1193,7 @@ function editDim(k, ev, isNew) {
   dimInput.style.top = (ev ? ev.clientY - r.top : sp.y) + 'px';
   document.getElementById('labels').append(dimInput);
   const inp = dimInput;
-  setTimeout(() => { inp.focus(); inp.select(); }, 30);
+  setTimeout(() => { if (document.activeElement !== inp) { inp.focus(); inp.select(); } }, 30);
   const apply = () => {
     const pr = parseField(inp.value, dimKind(k), sketchEnv());
     const v = pr.error ? NaN : pr.value;
@@ -1578,6 +1578,12 @@ vp.onViewChange.push(() => { if (sketch.active) draw(); });
 // sets the exact size (see typeSize).
 window.addEventListener('keydown', (e) => {
   const s = S();
+  // a dimension's box gets the focus a moment after the click that placed it; keys typed before that are meant for it too
+  if (s && dimInput?.isConnected && document.activeElement === document.body && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    dimInput.focus(); dimInput.select(); e.stopPropagation();
+    if (e.key.length > 1) { e.preventDefault(); dimInput.dispatchEvent(new KeyboardEvent('keydown', { key: e.key })); }
+    return;
+  }
   if (s?.tool === 'polygon' && /^[3-9]$/.test(e.key) && !e.ctrlKey && document.activeElement?.tagName !== 'INPUT') {
     setOpt('sides', +e.key); e.stopPropagation(); e.preventDefault(); draw();
   } else if (/^[0-9.]$/.test(e.key) && !e.ctrlKey && !e.altKey && !e.metaKey && s && TYPED[s.tool] && s.pts.length && s.cursor
