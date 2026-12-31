@@ -12,6 +12,12 @@
     "summary": "Sketch a shape, dimension it and extrude it."
   },
   {
+    "id": "sketch-text-corners",
+    "group": "Modelling",
+    "title": "Text and corners in sketches",
+    "summary": "Letters to raise, engrave or cut through; rounded and chamfered sketch corners."
+  },
+  {
     "id": "tube-sweep",
     "group": "Modelling",
     "title": "Make a bent tube (sweep)",
@@ -22,6 +28,12 @@
     "group": "Modelling",
     "title": "Springs, threads and surfaces",
     "summary": "Helix and sweep for coils and threads; surfaces you thicken or knit into solids."
+  },
+  {
+    "id": "advanced-shapes",
+    "group": "Modelling",
+    "title": "Curves, patterns and shaping",
+    "summary": "3D curves, guided lofts, twisted sweeps, every kind of pattern, moving faces and raised labels."
   },
   {
     "id": "sheet-metal-foam",

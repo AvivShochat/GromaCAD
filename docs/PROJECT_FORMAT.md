@@ -100,7 +100,7 @@ one, which picks the file up on its first poll (requests older than 2 minutes ar
 ## Document names
 
 New and renamed documents can't start with `_`: the documents folder keeps the app's own files under such names
-(`_links.json`, `_files/`, `_thumbs/`) and the document list hides them. Opening a project whose document name
+(`_links.json`, `_files/`, `_thumbs/`, `_built/`) and the document list hides them. Opening a project whose document name
 starts with `_` drops the leading `_`.
 
 ## AI agents

@@ -1,0 +1,2 @@
+{ "id": "future", "name": "Needs a newer GromaCAD", "version": "1.0.0", "api": "^2.0",
+  "provides": { "features": ["futureThing"] } }

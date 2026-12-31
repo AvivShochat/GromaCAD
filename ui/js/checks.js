@@ -3,6 +3,7 @@
 // For people the result is a panel beside the model: every overlap is drawn as a red volume in the viewport
 // (seen through the parts), and clicking a finding zooms to it, selects the parts and fades everything else.
 // Agents get the same findings as plain flags from the check_design tool; nothing here changes those.
+// It only ever runs when somebody asks for it: with many parts it can take a while.
 // When something can move (joints in a Part Design, revolute / slider mates, whole instances with joints), a second
 // pass moves each of them through its range (engine/motion.py) and lists the parts that collide on the way;
 // clicking one of those shows the mechanism in the pose where they overlap most.
@@ -11,7 +12,7 @@ import { activeTab, app, engineFeatures, partName, rollbackIndex, tabById } from
 import { api, el, toast } from './util.js';
 import { icons } from './icons.js';
 import { vp } from './viewport.js';
-import { canMoveMate, dofPut, flatInstances, liveJoints, mateDofs, nodeOf, solveAssembly, studioPoseMats } from './assembly.js';
+import { canMoveMate, flatInstances, liveJoints, nodeOf, poseDrivers, solveAssembly, studioPoseMats } from './assembly.js';
 
 const SEV = { error: '⛔', warning: '⚠', info: 'ℹ' };
 const RED = 0xe0362c, RED_DARK = 0xa3140c;
@@ -106,12 +107,8 @@ function poseMats(t, f) {
   const vals = worstValues(f);
   if (t.type === 'assembly') {
     const as = { ...t, mates: (t.mates || []).map((m) => ({ ...m })), instances: t.instances.map((i) => ({ ...i, joints: { ...(i.joints || {}) } })) };
-    for (const [key, v] of vals) {
-      const [kind, a, b] = key.split('|');
-      if (kind === 'M') { const m = as.mates.find((x) => x.id === a); if (m) { if (b) m.dofs = { ...(m.dofs || {}) }; dofPut(m, b || mateDofs(m)[0]?.[0], v); } }
-      else { const i = as.instances.find((x) => x.id === a); if (i) i.joints[b] = v; }
-    }
-    return solveAssembly(as).mats;
+    for (const m of as.mates) if (m.dofs) m.dofs = { ...m.dofs };
+    return poseDrivers(as, vals).mats;
   }
   return studioPoseMats(t, app.results[t.id]?.parts, Object.fromEntries(vals.map(([key, v]) => [key.split('|')[1], v])));
 }

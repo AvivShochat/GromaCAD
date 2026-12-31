@@ -1,6 +1,6 @@
 # GromaCAD updater for Windows. Groma.vbs runs this (hidden) before it starts the engine: then it only finishes an
 # update the user accepted in the window (swaps in a staged FreeCAD runtime) and never downloads one by itself.
-# -Apply (or -Force, which install.ps1 uses) installs the newest release; develop builds (tags ending -dev.<n>)
+# -Apply (or -Force, which install.ps1 uses) installs the newest release; develop builds (tags ending -dev)
 # are never taken. It only touches program files: documents, exports, sim-results and settings stay as they are.
 #   update.json (package root)   {"repo": "owner/name"}  GitHub releases, or {"folder": "D:\GromaCAD releases"}
 #                                a folder holding release.json + the zips that make_package.py writes
@@ -93,7 +93,7 @@ try {
     if ($LASTEXITCODE -ge 8) { throw "copying the FreeCAD runtime failed ($LASTEXITCODE)" }
   }
   # Program folders are mirrored (removed files go away); top-level files are copied over.
-  foreach ($d in 'engine', 'ui', 'mcp', 'scripts', 'docs', 'licenses') {
+  foreach ($d in 'engine', 'ui', 'plugins', 'mcp', 'scripts', 'docs', 'licenses') {
     if (Test-Path (Join-Path $app $d)) {
       robocopy (Join-Path $app $d) (Join-Path $Root $d) /MIR /XD __pycache__ /NFL /NDL /NJH /NJS /NP | Out-Null
       if ($LASTEXITCODE -ge 8) { throw "copying $d failed ($LASTEXITCODE)" }

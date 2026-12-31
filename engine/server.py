@@ -26,15 +26,17 @@ AI agents (see /llms.txt and docs/AGENT_API.md):
 Run with FreeCAD's Python (see scripts/run.bat) or `python server.py --mock`.
 """
 import base64
+import gzip
+import hashlib
 import json
 import os
 import re
-import shutil
 import sys
 import tempfile
 import threading
 import time
 import traceback
+import types
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -88,7 +90,9 @@ def load_freecad():
 
 
 import agent  # noqa: E402
+import codexconfig  # noqa: E402   Groma in ~/.codex/config.toml
 import hostos  # noqa: E402
+from usererror import BadInput, UserError  # noqa: E402   problems the user fixes: plain notices
 import report  # noqa: E402   error reports for GitHub issues (scrubbed logs)
 import remote  # noqa: E402   server mode (--remote): other computers on the network, behind an access code
 import sim  # noqa: E402
@@ -105,6 +109,12 @@ else:
     ENGINE_NAME = "freecad"
     ENGINE_VERSION = ".".join(FreeCAD.Version()[:3])
 
+import buildpool  # noqa: E402   several Part Designs built at once when a document opens
+import savedmodels  # noqa: E402   built models kept on disk, so opening a document doesn't rebuild them
+import plugins  # noqa: E402   plugin host (engine/plugins.py, docs/PLUGINS.md)
+plugins.ENGINE_LOCK = ENGINE_LOCK
+plugins.ENGINE_INFO.update(mock=MOCK, name=ENGINE_NAME)
+
 # ---------------------------------------------------------------- documents, live sync, agent host
 DOC_REV = {}          # name -> {"rev": n, "writer": client id}
 UI_CLIENTS = {}       # client id -> {"doc": name, "seen": t}
@@ -115,7 +125,7 @@ SHOT_LOCK = threading.Lock()
 
 def doc_file(name):
     if not isinstance(name, str) or not SAFE_NAME.match(name):
-        raise ValueError("Bad document name %r (letters, digits, spaces, - and _ only)" % (name,))
+        raise BadInput("Bad document name %r (letters, digits, spaces, - and _ only)" % (name,))
     return os.path.join(DOC_DIR, name + ".json")
 
 
@@ -256,6 +266,13 @@ class Host:
         with ENGINE_LOCK:
             return fn(to_engine(features), index, budget)
 
+    def face_outline(self, features, rollback, part, index, c=None):
+        fn = getattr(engine, "face_outline", None)
+        if fn is None:
+            return None
+        with ENGINE_LOCK:
+            return fn(to_engine(features), rollback, part, index, c)
+
     def check_studio(self, features, rollback, part_names, feature_names, overlap=True):
         return check_studio(to_engine(features), rollback, part_names, feature_names, overlap)
 
@@ -305,11 +322,57 @@ class Host:
                     out["note"] = "Touching" if not out.get("overlap_volume_mm3") else "Overlapping"
         return out
 
+    def measure_refs(self, items):
+        """Exact min distance between two picks of the Measure panel. Each item: {features, rollback, part,
+        kind: face|edge|vertex|part, index, point (vertex, part coordinates), matrix (three.js, column-major),
+        area / len (what the window shows, to be sure the index still names the same face or edge)}.
+        -> {min, a, b} or {error}"""
+        if MOCK:
+            return {"error": "Exact measuring needs the FreeCAD engine"}
+        if len(items) != 2:
+            return {"error": "Pick two things to measure between"}
+        import FreeCAD
+        import Part
+        shapes = []
+        with ENGINE_LOCK:
+            for it in items:
+                st = _check_studio_run(it.get("features", []), it.get("rollback"))
+                sh = st.parts.get(it.get("part"))
+                if sh is None:
+                    return {"error": "The part is gone"}
+                k = it.get("kind")
+                if k == "face":
+                    i = int(it.get("index", -1))
+                    if not 0 <= i < len(sh.Faces):
+                        return {"error": "No such face"}
+                    s = sh.Faces[i]
+                    if it.get("area") is not None and abs(s.Area - it["area"]) > 1e-3 * max(1.0, it["area"]):
+                        return {"error": "The face changed"}
+                elif k == "edge":
+                    i = int(it.get("index", -1))
+                    if not 0 <= i < len(sh.Edges):
+                        return {"error": "No such edge"}
+                    s = sh.Edges[i]
+                    if it.get("len") is not None and abs(s.Length - it["len"]) > 1e-3 * max(1.0, it["len"]):
+                        return {"error": "The edge changed"}
+                elif k == "vertex":
+                    p = FreeCAD.Vector(*it["point"])
+                    near = min(sh.Vertexes, key=lambda v: (v.Point - p).Length, default=None)
+                    s = near if near is not None and (near.Point - p).Length < 1e-2 else Part.Vertex(p)
+                else:
+                    s = sh
+                if it.get("matrix"):
+                    s = _mat(s, it["matrix"], True)
+                shapes.append(s)
+            d, pts, _ = shapes[0].distToShape(shapes[1])
+        r = lambda v: [round(v.x, 6), round(v.y, 6), round(v.z, 6)]
+        return {"min": round(d, 6), "a": r(pts[0][0]), "b": r(pts[0][1])} if pts else {"min": round(d, 6)}
+
     def drawing(self, doc, tab_id):
-        return drawing_result(doc, tab_id)[1]
+        return _drawings().result(doc, tab_id)[1]
 
     def export_drawing(self, doc, tab_id, fmt):
-        body, name = drawing_file(doc, tab_id, fmt)
+        body, name = _drawings().file(doc, tab_id, fmt)
         os.makedirs(EXPORT_DIR, exist_ok=True)
         path = os.path.join(EXPORT_DIR, name)
         with open(path, "wb") as fh:
@@ -320,14 +383,16 @@ class Host:
         return {"file": logs._state.get("path"), "lines": logs.tail(n, level, contains)}
 
     def standards(self):
-        import standards
-        return standards.catalog()
+        svc = plugins.service("standards")     # the Libraries plugin (plugins/libraries)
+        return svc.catalog() if svc else []
 
     def export(self, features, pid, fmt, name):
         if MOCK:
             raise agent.AgentError("Export needs the FreeCAD engine (the server is running with --mock)")
         with ENGINE_LOCK:
             if fmt in ("dxf", "svg", "flat"):     # flat pattern of a sheet metal / foam board part
+                if plugins.service("sheetmetal") is None:
+                    raise agent.AgentError("Flat patterns need the Sheet metal plugin, which is not loaded")
                 out = engine.flat_pattern(to_engine(features), pid, "json" if fmt == "flat" else fmt, name)
                 if out is None:
                     raise agent.AgentError("Not a sheet metal part (make it with sheet_metal_base)")
@@ -536,6 +601,32 @@ def update_apply():
     return {"ok": True}
 
 
+def plugin_updates(action, req):
+    """POST /api/plugin-updates/<action>: check | install {id, version?} | rollback {id} | remove {id} | cancel {id} |
+    settings {dev}. Nothing changes until the user clicks; installs take effect when the engine restarts."""
+    import pluginupdates
+    try:
+        if action == "check":
+            return pluginupdates.check(ROOT)
+        if action == "settings":
+            return {"ok": True, "settings": pluginupdates.set_settings(dev=bool(req.get("dev")))}
+        pid = str(req.get("id") or "")
+        if action == "install":
+            out = pluginupdates.install(ROOT, pid, req.get("version"))
+        elif action == "rollback":
+            out = pluginupdates.rollback(pid)
+        elif action == "remove":
+            out = pluginupdates.remove(pid)
+        elif action == "cancel":
+            out = pluginupdates.cancel(pid)
+        else:
+            return {"error": "unknown action %r" % action}
+        logs.info("plugin update: %s %s %s", action, pid, out.get("version") or "")
+        return out
+    except pluginupdates.PluginUpdateError as e:
+        return {"error": str(e)}
+
+
 def dev_allowed():
     """Test engines can be started over HTTP only when the Groma folder holds a .groma-dev file (or this is one)."""
     return bool(os.environ.get("GROMA_DEV")) or any(os.path.exists(os.path.join(ROOT, n)) for n in (".groma-dev", ".strata-dev"))
@@ -635,10 +726,11 @@ def _agent_call(name, args):
             return True, agent.call(HOST, name, args)
         with ENGINE_LOCK:
             return True, agent.call(HOST, name, args)
-    except agent.AgentError as e:
+    except (agent.AgentError, UserError) as e:
         return False, str(e)
     except (KeyError, TypeError, ValueError, IndexError) as e:
-        traceback.print_exc()
+        # the agent's arguments didn't fit: it hears why and tries again. Logged as a warning, not as a GromaCAD error
+        logs.warn("agent %s: bad arguments (%s: %s)\n%s", name, type(e).__name__, e, traceback.format_exc().rstrip())
         return False, "Bad arguments for %s: %s: %s" % (name, type(e).__name__, e)
     except Exception as e:
         traceback.print_exc()
@@ -661,9 +753,9 @@ def store_import(name, data):
     import hashlib
     ext = os.path.splitext(name)[1].lower()
     if ext.lstrip(".") not in IMPORT_EXTS:
-        raise ValueError("Can't import %s files. Use STEP, IGES, BREP, STL, OBJ, 3MF or PLY." % (ext or "these"))
+        raise BadInput("Can't import %s files. Use STEP, IGES, BREP, STL, OBJ, 3MF or PLY." % (ext or "these"))
     if len(data) > 300 * 1024 * 1024:
-        raise ValueError("That file is over 300 MB")
+        raise BadInput("That file is over 300 MB")
     d = os.path.join(DOC_DIR, "_files")
     os.makedirs(d, exist_ok=True)
     stem = re.sub(r"[^A-Za-z0-9_.-]+", "_", os.path.splitext(os.path.basename(name))[0])[:40] or "model"
@@ -750,7 +842,7 @@ def _file_sig(path):
 def pack_document(name, include_results=False, thumbnail=None, created=None):
     doc = read_doc(name)
     if doc is None:
-        raise ValueError("No document called “%s”" % name)
+        raise BadInput("No document called “%s”" % name)
     if thumbnail is None and os.path.exists(_thumb_path(name)):
         with open(_thumb_path(name), "rb") as fh:
             thumbnail = fh.read()
@@ -802,7 +894,7 @@ def _unique_name(base):
         n = "%s %d" % (base, k)
         if read_doc(n) is None:
             return n
-    raise ValueError("Too many documents called “%s”" % base)
+    raise BadInput("Too many documents called “%s”" % base)
 
 
 def install_project(proj, name):
@@ -892,7 +984,7 @@ def results_summary(name):
 def _ensure_doc_id(name):
     doc = read_doc(name)
     if doc is None:
-        raise ValueError("No document called “%s”" % name)
+        raise BadInput("No document called “%s”" % name)
     if not doc.get("id"):
         import uuid
         doc["id"] = uuid.uuid4().hex
@@ -908,7 +1000,7 @@ def export_results(name, path, tabs=None):
     doc = _ensure_doc_id(name)
     data, manifest = projectfile.pack_results(doc, name, sim_file, os.path.join(SIM_DIR, "fields"), app_version(), tabs)
     if not any(e["kind"] == "result" for e in manifest["entries"]):
-        raise ValueError("“%s” has no stored simulation results to export. Run a simulation first." % name)
+        raise BadInput("“%s” has no stored simulation results to export. Run a simulation first." % name)
     projectfile.write_atomic(path, data)
     return {"ok": True, "path": path, "size": len(data),
             "tabs": [{"tab": e["tab"], "name": e.get("tab_name")} for e in manifest["entries"] if e["kind"] == "result"]}
@@ -919,12 +1011,12 @@ def import_results(name, path, force=False):
     copies opened from the same project file share it) unless force=True; results go to the tabs with the same id."""
     path = os.path.abspath(os.path.expanduser(path))
     if not os.path.isfile(path):
-        raise ValueError("File not found: %s" % path)
+        raise BadInput("File not found: %s" % path)
     with open(path, "rb") as fh:
         rf = projectfile.read_results(fh.read())
     doc = read_doc(name)
     if doc is None:
-        raise ValueError("No document called “%s”" % name)
+        raise BadInput("No document called “%s”" % name)
     m = rf["manifest"]
     if m.get("doc_id") and doc.get("id") != m.get("doc_id") and not force:
         return {"ok": False, "mismatch": True, "from": m.get("name"), "path": path,
@@ -936,7 +1028,7 @@ def import_results(name, path, force=False):
     if skipped:
         warnings.append("No matching tab in this document for: %s" % ", ".join(skipped))
     if not done:
-        raise ValueError("None of the results in this file match a tab of “%s”" % name)
+        raise BadInput("None of the results in this file match a tab of “%s”" % name)
     tabname = {t.get("id"): t.get("name") for t in doc.get("tabs") or []}
     with DOC_LOCK:
         r = DOC_REV.setdefault(name, {"rev": 0, "writer": None})
@@ -950,7 +1042,7 @@ def open_project(path, link=True):
     is imported into the app's documents."""
     path = os.path.abspath(os.path.expanduser(path))
     if not os.path.isfile(path):
-        raise ValueError("File not found: %s" % path)
+        raise BadInput("File not found: %s" % path)
     with open(path, "rb") as fh:
         raw = fh.read()
     proj = projectfile.read(raw)
@@ -1195,7 +1287,7 @@ LAUNCH_QUEUE = []      # [{"path", "t"}]
 def queue_launch(path):
     path = os.path.abspath(os.path.expanduser(path))
     if not os.path.isfile(path):
-        raise ValueError("File not found: %s" % path)
+        raise BadInput("File not found: %s" % path)
     LAUNCH_QUEUE.append({"path": path, "t": time.time()})
     del LAUNCH_QUEUE[:-5]
     now = time.time()
@@ -1216,12 +1308,12 @@ def check_new_name(name):
     """Names a new or renamed document may have. Names starting with _ are kept for the app's own files in the
     documents folder (_links.json, _files, _thumbs), which are hidden from the document list."""
     if not isinstance(name, str) or not name.strip():
-        raise ValueError("Give the document a name")
+        raise BadInput("Give the document a name")
     if name.startswith("_"):
-        raise ValueError("A document name can't start with “_” (GromaCAD keeps those names for its own files). "
+        raise BadInput("A document name can't start with “_” (GromaCAD keeps those names for its own files). "
                          "Try “%s”." % (name.lstrip("_ ") or "Untitled document"))
     if not SAFE_NAME.match(name):
-        raise ValueError("A document name can only have letters, digits, spaces, - and _ (up to 80 characters)")
+        raise BadInput("A document name can only have letters, digits, spaces, - and _ (up to 80 characters)")
     return name
 
 
@@ -1291,6 +1383,7 @@ def ai_client_targets():
     return [
         ("claude", "Claude Desktop", claude, "mcpServers", "plain"),
         ("claude-code", "Claude Code", [os.path.join(home, ".claude.json")], "mcpServers", "typed"),
+        ("codex", "ChatGPT desktop app and Codex", [codexconfig.path()], "mcp_servers", "toml"),
         ("cursor", "Cursor", [os.path.join(home, ".cursor", "mcp.json")], "mcpServers", "plain"),
         ("windsurf", "Windsurf", [os.path.join(home, ".codeium", "windsurf", "mcp_config.json")], "mcpServers", "plain"),
         ("vscode", "VS Code (Copilot)", [vscode], "servers", "typed"),
@@ -1314,27 +1407,37 @@ def ai_clients(install=None):
         status = {"id": cid, "name": name, "installed": bool(present), "added": False, "files": present, "error": None}
         for f in present:
             try:
+                if style == "toml":
+                    if install == cid:
+                        codexconfig.add(f, codex_entry(setup))
+                    status["added"] = status["added"] or codexconfig.added(f)
+                    continue
                 data = {}
                 if os.path.exists(f) and os.path.getsize(f) > 0:
                     with open(f, "r", encoding="utf-8") as fh:
                         data = json.load(fh)
                 has = isinstance(data.get(key), dict) and ("groma" in data[key] or "strata" in data[key])
                 if install == cid:
-                    if not os.path.exists(f + ".groma-backup") and os.path.exists(f):
-                        shutil.copyfile(f, f + ".groma-backup")
                     data.setdefault(key, {})
                     data[key]["groma"] = entry
                     data[key].pop("strata", None)   # the same bridge under its pre-rename name
-                    tmp = f + ".groma-tmp"
-                    with open(tmp, "w", encoding="utf-8") as fh:
-                        json.dump(data, fh, indent=2)
-                    os.replace(tmp, f)
+                    codexconfig.write_settings(f, json.dumps(data, indent=2))
                     has = True
                 status["added"] = status["added"] or has
             except Exception as e:
                 status["error"] = "%s: %s" % (os.path.basename(f), e)
         out.append(status)
     return out
+
+
+def codex_entry(setup):
+    """Codex starts servers with only a few of the user's environment variables, so what the bridge needs goes in the entry."""
+    env = {}
+    if os.environ.get("FREECAD_DIR"):
+        env["FREECAD_DIR"] = os.environ["FREECAD_DIR"]
+    if PORT != 8765:
+        env["GROMA_PORT"] = str(PORT)
+    return dict({"command": setup["python"], "args": [setup["bridge"]]}, **({"env": env} if env else {}))
 
 
 def agent_setup():
@@ -1354,13 +1457,15 @@ def agent_setup():
              "text": j({"mcpServers": {"groma": stdio}})},
             {"name": "Claude Code", "where": "Run in a terminal",
              "text": "claude mcp add groma --scope user -- %s %s" % (q(py), q(bridge))},
+            {"name": "ChatGPT desktop app and Codex", "where": "Add to ~/.codex/config.toml (the desktop app, Codex CLI and IDE extension share it), then restart the app",
+             "text": codexconfig.table(dict(codex_entry({"python": py, "bridge": bridge}), **codexconfig.TIMEOUTS))},
             {"name": "Cursor", "where": "Settings > MCP > Add new MCP server (or ~/.cursor/mcp.json)",
              "text": j({"mcpServers": {"groma": stdio}})},
             {"name": "Gemini CLI", "where": "~/.gemini/settings.json",
              "text": j({"mcpServers": {"groma": stdio}})},
             {"name": "Any MCP client (HTTP)", "where": "Streamable HTTP endpoint (Groma must be running)",
              "text": url},
-            {"name": "Grok, ChatGPT or any agent with a terminal", "where": "Paste this into the chat",
+            {"name": "Grok or any agent with a terminal", "where": "Paste this into the chat",
              "text": "You can control my CAD app Groma. It runs on this computer at http://127.0.0.1:%d . "
                      "Read http://127.0.0.1:%d/llms-full.txt first (curl it), then call tools with "
                      "curl -s http://127.0.0.1:%d/api/agent/call -H \"Content-Type: application/json\" "
@@ -1472,29 +1577,23 @@ def start_sim(req):
 
 
 def gen_mod():
-    """engine/generative.py, imported on first use (it needs numpy + scipy)."""
+    """generative.py of the Generative plugin (plugins/generative), imported on first use (it needs numpy + scipy)."""
+    svc = plugins.service("generative")
+    if svc is None:
+        raise UserError("Generative Parts need the Generative plugin, which is not loaded")
     try:
-        import generative
+        generative = svc.module()
     except ImportError as e:
         raise RuntimeError("Generative Part needs numpy and scipy in the engine's Python (%s)" % e)
     generative.FIELD_DIR = os.path.join(SIM_DIR, "fields")
     return generative
 
 
-def start_gen(req):
-    """A Generative Part study: topology optimisation + smooth surface (+ strength check), stored like a simulation."""
-    req["_lock"] = ENGINE_LOCK
-    req["features"] = to_engine(req.get("features") or [])
-    doc, tab = req.pop("doc", None), req.pop("tab", None)
-    req["_docKey"] = re.sub(r"[^\w\-]", "_", doc or "doc")
-    req["_tabKey"] = re.sub(r"[^\w\-]", "_", tab or "tab")
-    gen = gen_mod()
-
-    def run_and_store(job, eng, r):
-        ENGINE_LOCK.label("generative part %s" % job.id)
-        res = gen.run(job, eng, r)
-        res["sig"] = r.get("sig")
-        res["checkLevel"] = res["summary"].get("level")
+def start_stored_job(kind, run, req, doc=None, tab=None):
+    """Run run(job, req) as a background job (sim.JOBS: progress, Cancel, /api/sim/job). With a document and tab its
+    result is stored like a simulation's, so it is there after a restart. Offered to plugins as groma.start_job."""
+    def run_and_store(job, r):
+        res = run(job, r)
         if doc and tab:
             try:
                 os.makedirs(SIM_DIR, exist_ok=True)
@@ -1506,11 +1605,28 @@ def start_gen(req):
             except Exception:
                 traceback.print_exc()
         return res
-    job = sim.start("generative", run_and_store, engine, req)
-    job.preview = None
+    job = sim.start(kind, run_and_store, req)
     if doc and tab:
         SIM_RUNS[(doc, tab)] = job.id
     return job
+
+
+def start_gen(req):
+    """A Generative Part study: topology optimisation + smooth surface (+ strength check), stored like a simulation."""
+    req["_lock"] = ENGINE_LOCK
+    req["features"] = to_engine(req.get("features") or [])
+    doc, tab = req.pop("doc", None), req.pop("tab", None)
+    req["_docKey"] = re.sub(r"[^\w\-]", "_", doc or "doc")
+    req["_tabKey"] = re.sub(r"[^\w\-]", "_", tab or "tab")
+    gen = gen_mod()
+
+    def run(job, r):
+        ENGINE_LOCK.label("generative part %s" % job.id)
+        res = gen.run(job, engine, r)
+        res["sig"] = r.get("sig")
+        res["checkLevel"] = res["summary"].get("level")
+        return res
+    return start_stored_job("generative", run, req, doc, tab)
 
 
 # ---------------------------------------------------------------- slicers
@@ -1538,12 +1654,17 @@ def find_slicers():
 
 
 # ---------------------------------------------------------------- design checks (engine/analysis.py)
-def _mat(shape, m, col_major):
+def _matrix(m, col_major):
     import FreeCAD
+    if not m:
+        return FreeCAD.Matrix()
     if col_major:      # three.js Matrix4.elements
-        M = FreeCAD.Matrix(m[0], m[4], m[8], m[12], m[1], m[5], m[9], m[13], m[2], m[6], m[10], m[14], 0, 0, 0, 1)
-    else:              # [[r0],[r1],[r2],[r3]]
-        M = FreeCAD.Matrix(*[v for r in m[:3] for v in r], 0, 0, 0, 1)
+        return FreeCAD.Matrix(m[0], m[4], m[8], m[12], m[1], m[5], m[9], m[13], m[2], m[6], m[10], m[14], 0, 0, 0, 1)
+    return FreeCAD.Matrix(*[v for r in m[:3] for v in r], 0, 0, 0, 1)      # [[r0],[r1],[r2],[r3]]
+
+
+def _mat(shape, m, col_major):
+    M = _matrix(m, col_major)
     shape = shape.copy()
     shape.transformShape(M, True)
     return shape
@@ -1561,9 +1682,9 @@ def _check_studio_run(features, rollback=None):
     return st
 
 
-# ---- technical drawings (engine/drawing.py)
+# ---- geometry for plugins (the "geometry" service; the Drawings plugin's views use it)
 class _DrawCtx:
-    """what drawing.compose needs from the server: rebuilt Part Designs, placements, the engine lock"""
+    """what plugins need from the server to look at models: rebuilt Part Designs, placements, the engine lock"""
 
     def __init__(self):
         self.host = Host()
@@ -1580,32 +1701,12 @@ class _DrawCtx:
             return fn()
 
 
-def drawing_result(doc, tab_id):
-    if MOCK:
-        raise agent.AgentError("Drawings need the FreeCAD engine (the server is running with --mock)")
-    import drawing
-    tab = next((t for t in doc.get("tabs", []) if t.get("id") == tab_id or t.get("name") == tab_id), None)
-    if tab is None or tab.get("type") != "drawing":
-        raise agent.AgentError("Drawing %r not found" % tab_id)
-    ENGINE_LOCK.label("drawing")
-    return tab, drawing.compose(doc, tab, _DrawCtx())
-
-
-def drawing_file(doc, tab_id, fmt):
-    """-> (bytes, file name)"""
-    import drawing
-    tab, r = drawing_result(doc, tab_id)
-    fmt = (fmt or "pdf").lower()
-    title = (tab.get("title") or {}).get("title") or tab.get("name") or "Drawing"
-    if fmt == "pdf":
-        body = drawing.to_pdf(r, title)
-    elif fmt == "svg":
-        body = drawing.to_svg(r).encode("utf-8")
-    elif fmt == "dxf":
-        body = drawing.to_dxf(r)
-    else:
-        raise agent.AgentError("Unknown drawing format %r (use pdf, dxf or svg)" % fmt)
-    return body, re.sub(r"[^\w\- ]", "_", tab.get("name") or "Drawing") + "." + fmt
+def _drawings():
+    """technical drawings: the Drawings plugin (plugins/drawings)"""
+    svc = plugins.service("drawings")
+    if svc is None:
+        raise agent.AgentError("Drawings need the Drawings plugin, which is not loaded (GET /api/plugins)")
+    return svc
 
 
 def check_studio(features, rollback=None, part_names=None, feature_names=None, overlap=True, meshes=None):
@@ -1628,7 +1729,7 @@ def check_bodies(bodies, col_major=True, meshes=None):
     if MOCK:
         return [{"severity": "info", "code": "mock", "message": "Design checks need the FreeCAD engine"}]
     import analysis
-    cache, items = {}, []
+    cache, items, poses = {}, [], {}
     with ENGINE_LOCK:
         for b in bodies:
             key = json.dumps(b.get("features", []), sort_keys=True)
@@ -1637,10 +1738,12 @@ def check_bodies(bodies, col_major=True, meshes=None):
             sh = cache[key].parts.get(b.get("part"))
             if sh is None:
                 continue
+            if not any(f.get("type") in ("derived", "import") for f in b.get("features", [])):    # those read files too
+                poses[b.get("id")] = (hashlib.sha1((key + "|" + str(b.get("part"))).encode()).hexdigest(), _matrix(b.get("matrix"), col_major))
             if b.get("matrix"):
                 sh = _mat(sh, b["matrix"], col_major)
             items.append((b.get("id"), b.get("name") or b.get("id"), sh))
-        return analysis.check_bodies(items, meshes)
+        return analysis.check_bodies(items, meshes, poses)
 
 
 # ---- collisions through motion (engine/motion.py): joints and limited mates moved through their ranges
@@ -1707,10 +1810,10 @@ def check_motion_studio(features, rollback, studio, part_names=None, motions=Non
 def open_in_slicer(req):
     """Export the given parts (with optional assembly placement) as STL and open them in a slicer."""
     if MOCK:
-        raise ValueError("Opening a slicer needs the FreeCAD engine")
+        raise BadInput("Opening a slicer needs the FreeCAD engine")
     sl = next((x for x in find_slicers() if x["id"] == req.get("slicer")), None)
     if sl is None:
-        raise ValueError("Slicer not found")
+        raise BadInput("Slicer not found")
     import FreeCAD
     import subprocess
     folder = os.path.join(EXPORT_DIR, "slicer", time.strftime("%Y%m%d-%H%M%S"))
@@ -1740,7 +1843,7 @@ def open_in_slicer(req):
             write_shape(shape, "stl", path)
         files.append(path)
     if not files:
-        raise ValueError("Nothing to send")
+        raise BadInput("Nothing to send")
     subprocess.Popen([sl["exe"]] + files, cwd=folder, close_fds=True)
     return {"ok": True, "slicer": sl["name"], "files": files}
 
@@ -1781,8 +1884,8 @@ MCP_INSTRUCTIONS = (
     "Start with get_document. Build parts the way a person would: create_sketch on a plane or face, then extrude/revolve, "
     "then fillet/chamfer/shell/pattern. Everything you create is a normal editable feature with real sketch dimensions; "
     "change things later with update_feature / update_sketch instead of rebuilding. "
-    "Check your work with check_design (overlaps, failed features, mate problems) and measure (clearances) instead of screenshots; "
-    "edit results already carry 'flags' when something overlaps. Screws, nuts, washers and electronics come from Library tabs "
+    "Check your work with check_design (failed features, mate problems) and measure (clearances) instead of screenshots; it tests "
+    "for overlapping parts only with overlaps: true, which is slow in a big model: do that when the user asks for it. Screws, nuts, washers and electronics come from Library tabs "
     "(list_library, create_library_item, add_instance library_item + parameters). import_model imports STEP/STL files, "
     "downloading a url on the user's computer itself. If a tool named in the guide is missing from your list, run it with call_tool. "
     "Read /llms-full.txt on the server for the full guide.")
@@ -1792,7 +1895,38 @@ MIME = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".sv
 SAFE_NAME = re.compile(r"^[\w\- ]{1,80}$")
 
 
+class ClientGone(BaseException):
+    """The window closed or reloaded before the request was finished: nothing is broken in the engine. Not an Exception, so
+    the code that answers a failed request with an error (and reports it) lets it through to Handler._logged."""
+
+
+class _ClientFile:
+    """The answer going out to the client: a write that fails means that the client is gone."""
+
+    def __init__(self, raw):
+        self.raw = raw
+
+    def write(self, data):
+        try:
+            return self.raw.write(data)
+        except OSError as e:
+            raise ClientGone(type(e).__name__) from None
+
+    def __getattr__(self, k):
+        return getattr(self.raw, k)
+
+
 class Handler(BaseHTTPRequestHandler):
+    def setup(self):
+        super().setup()
+        self.wfile = _ClientFile(self.wfile)
+
+    def handle(self):
+        try:
+            super().handle()
+        except (OSError, ClientGone):      # closed before it asked for anything (a request's own errors end in _logged)
+            pass
+
     def log_message(self, fmt, *args):
         if "--verbose" in sys.argv:
             sys.stderr.write("%s\n" % (fmt % args))
@@ -1806,14 +1940,36 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def send_gzip_json(self, data):
+        """data: JSON that is already gzipped"""
+        gz = "gzip" in (self.headers.get("Accept-Encoding") or "")
+        body = data if gz else gzip.decompress(data)
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        if gz:
+            self.send_header("Content-Encoding", "gzip")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
     def read_json(self):
+        return json.loads(self.read_body() or b"{}")
+
+    def read_body(self):
         n = int(self.headers.get("Content-Length", 0))
-        return json.loads(self.rfile.read(n) or b"{}")
+        try:
+            data = self.rfile.read(n)
+        except OSError as e:
+            raise ClientGone(type(e).__name__) from None
+        if len(data) < n:
+            raise ClientGone("the request was cut off")
+        return data
 
     def doc_path(self, q):
         name = (q.get("name") or ["Untitled"])[0]
         if not SAFE_NAME.match(name):
-            raise ValueError("Bad document name")
+            raise BadInput("Bad document name")
         return os.path.join(DOC_DIR, name + ".json")
 
     # ---- request log: every API call with its status and time; polls and files only when slow or failing
@@ -1827,6 +1983,7 @@ class Handler(BaseHTTPRequestHandler):
     def _logged(self, fn):
         t0 = time.time()
         self._status = None
+        gone = False
         path = urlparse(self.path).path
         th = threading.current_thread()
         if th.name.startswith("Thread-"):
@@ -1834,16 +1991,18 @@ class Handler(BaseHTTPRequestHandler):
         ENGINE_LOCK.label("%s %s" % (self.command, path))
         try:
             return fn()
-        except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError) as e:
-            # the window reloaded or gave up before the answer was sent: nothing is broken in the engine
-            logs.warn("%s %s: client closed the connection after %.1fs (%s)", self.command, path, time.time() - t0, type(e).__name__)
+        except ClientGone as e:
+            gone = True
+            logs.warn("%s %s: client closed the connection after %.1fs (%s)", self.command, path, time.time() - t0, e)
         except Exception:
             logs.error("%s %s crashed the request handler:\n%s", self.command, path, traceback.format_exc().rstrip())
         finally:
             dt = time.time() - t0
             st = self._status
             quiet = (self.command == "GET" and not path.startswith(("/api/", "/mcp"))) or path in self.QUIET
-            if st is None or st >= 500:
+            if gone:
+                pass
+            elif st is None or st >= 500:
                 logs.error("%s %s -> %s in %.2fs", self.command, path, st or "no answer", dt)
             elif not quiet or dt > 2 or (st >= 400 and path.startswith("/api/")):
                 logs.log("warn" if st >= 400 and st != 409 else "info", "%s %s -> %s in %.2fs%s", self.command, path, st, dt,
@@ -1893,6 +2052,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(update_status())
             if u.path == "/api/ui/poll":
                 return self.ui_poll(q)
+            if u.path == "/api/fonts":         # fonts for sketch text
+                import textoutline
+                return self.send_json({"fonts": textoutline.fonts()})
             if u.path == "/api/sim/catalog":
                 c = sim.catalog()
                 c["tools"] = sim_tools()
@@ -1946,6 +2108,13 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(body)
                 return
+            if u.path == "/api/plugins":     # installed plugins: id, name, version, api, official, enabled, load error
+                return self.send_json({"api": plugins.PLUGIN_API_VERSION, "plugins": plugins.installed(),
+                                       "official": plugins.official_catalog()})
+            if u.path.startswith("/api/p/"):
+                return self.plugin_route("GET", u, q)
+            if u.path.startswith("/plugins/"):  # a loaded plugin's UI, icons and guides
+                return self.plugin_file(u.path)
             if u.path == "/api/agent/tools":
                 return self.send_json({"tools": agent.tool_list()})
             if u.path in ("/llms.txt", "/llms-full.txt"):
@@ -1991,6 +2160,8 @@ class Handler(BaseHTTPRequestHandler):
                 d["_link"] = link_info(name)
                 return self.send_json(d)
             return self.serve_static(u.path)
+        except UserError as e:
+            return self.send_json({"error": str(e)}, 400)
         except Exception as e:
             return self.send_json({"error": str(e)}, 500)
 
@@ -2035,6 +2206,45 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def plugin_route(self, method, u, q):
+        """/api/p/<plugin id>/<path>: a route a plugin registered (engine/plugins.py)."""
+        parts = u.path[len("/api/p/"):].split("/", 1)
+        pid, sub = parts[0], (parts[1] if len(parts) > 1 else "")
+        r = plugins.route(pid, sub)
+        if r is None or not plugins.PLUGINS.get(pid) or not plugins.PLUGINS[pid].loaded:
+            return self.send_json({"error": "no such plugin route: %s" % u.path}, 404)
+        if method not in r["methods"]:
+            return self.send_json({"error": "%s is not allowed here" % method}, 405)
+        try:
+            out = r["fn"](plugins.Request(self, method, sub, q))
+        except (plugins.FeatureError, UserError) as e:
+            return self.send_json({"error": str(e)}, 400)
+        except Exception as e:
+            logs.error("plugin %s route %s failed:\n%s", pid, sub, traceback.format_exc().rstrip())
+            return self.send_json({"error": "%s: %s" % (type(e).__name__, e)}, 500)
+        if isinstance(out, plugins.Response):
+            self.send_response(out.status)
+            self.send_header("Content-Type", out.content_type)
+            self.send_header("Content-Length", str(len(out.body)))
+            for k, v in out.headers.items():
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(out.body)
+            return
+        if isinstance(out, tuple):
+            return self.send_json(out[0], out[1])
+        return self.send_json(out)
+
+    def plugin_file(self, path):
+        parts = path[len("/plugins/"):].split("/", 1)
+        full = plugins.ui_file(parts[0], parts[1]) if len(parts) == 2 else None
+        if full is None:
+            self.send_response(404)
+            self.end_headers()
+            return
+        ext = os.path.splitext(full)[1]
+        return self.serve_file(full, MIME.get(ext, "text/markdown; charset=utf-8" if ext == ".md" else "application/octet-stream"))
+
     def serve_static(self, path):
         if path == "/":
             path = "/index.html"
@@ -2063,10 +2273,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(update_status(refresh=True))
             if u.path == "/api/update/apply":
                 return self.send_json(update_apply())
+            if u.path.startswith("/api/plugin-updates/"):     # official plugin updates (engine/pluginupdates.py)
+                return self.send_json(plugin_updates(u.path.rsplit("/", 1)[-1], self.read_json()))
             if u.path == "/api/import/upload":
-                n = int(self.headers.get("Content-Length", 0))
                 name = (q.get("name") or ["model.stl"])[0]
-                return self.send_json(store_import(name, self.rfile.read(n)))
+                return self.send_json(store_import(name, self.read_body()))
             if u.path == "/api/agent/install":
                 cid = (q.get("client") or [""])[0]
                 return self.send_json({"clients": ai_clients(install=cid)})
@@ -2095,47 +2306,66 @@ class Handler(BaseHTTPRequestHandler):
                 if meshes is not None:
                     out["overlaps"] = meshes
                 return self.send_json(out)
-            if u.path == "/api/drawing":
+            if u.path == "/api/text":          # outline of a sketch text: {text, font} -> {w, h, c, font}
+                import textoutline
                 req = self.read_json()
-                import drawing
                 try:
-                    _, r = drawing_result(req.get("doc") or {}, req.get("tab"))
-                except (agent.AgentError, drawing.DrawingError) as e:
+                    return self.send_json(textoutline.outline(req.get("text"), req.get("font")))
+                except UserError as e:             # half-typed text, a letter the font lacks: shown beside the field
                     return self.send_json({"error": str(e)})
-                out = {k: r[k] for k in ("W", "H", "size", "scale", "angle", "views", "items", "errors", "dims", "tb", "plAt")}
-                out["svg"] = drawing.to_svg(r, interactive=True)
-                return self.send_json(out)
-            if u.path == "/api/drawing/export":
-                req = self.read_json()
-                import drawing
-                try:
-                    body, name = drawing_file(req.get("doc") or {}, req.get("tab"), req.get("format"))
-                except (agent.AgentError, drawing.DrawingError) as e:
-                    return self.send_json({"error": str(e)}, 400)
-                ctype = {"pdf": "application/pdf", "svg": "image/svg+xml", "dxf": "application/dxf"}.get(name.rsplit(".", 1)[-1], "application/octet-stream")
-                self.send_response(200)
-                self.send_header("Content-Type", ctype)
-                self.send_header("Content-Disposition", 'attachment; filename="%s"' % name)
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-                return
-            if u.path == "/api/standards":
-                import standards
-                return self.send_json({"catalog": standards.catalog()})
+            if u.path == "/api/standards":     # older name of /api/p/libraries/catalog
+                svc = plugins.service("standards")
+                return self.send_json({"catalog": svc.catalog() if svc else []})
             if u.path == "/api/regen":
                 req = self.read_json()
                 key, seq = req.get("key"), req.get("seq")
                 if key is not None and seq is not None:
                     with REGEN_LOCK:
                         REGEN_LATEST[key] = max(REGEN_LATEST.get(key, -1), seq)
+                feats, preview = req.get("features", []), str(key or "").endswith(":p")
+                skey = None if MOCK or preview else savedmodels.key(feats, req.get("rollback"), engine.import_files_dir())
+                hit = savedmodels.load(skey)       # built before: the full-detail result, whatever detail was asked for
+                if hit is not None:
+                    self._note = " [saved]"
+                    return self.send_gzip_json(hit)
+                stale = lambda: key is not None and seq is not None and REGEN_LATEST.get(key, -1) > seq
+                if not MOCK and not preview and int(req.get("missing") or 0) >= 3 and buildpool.available():
+                    # the window opens a document and misses several Part Designs: build them side by side
+                    try:
+                        got = buildpool.build(feats, req.get("rollback"), stale)
+                    except Exception as e:
+                        logs.warn("build worker failed (%s): building in the engine instead", e)
+                    else:
+                        if got is None:
+                            return self.send_json({"stale": True, "parts": [], "sketches": [], "planes": [], "errors": {}, "engine": ENGINE_NAME})
+                        self._note = " [worker]"
+                        if not got[1]:
+                            savedmodels.store_bytes(skey, got[0])
+                        return self.send_gzip_json(got[0])
                 with ENGINE_LOCK:
                     # a newer rebuild of the same Part Design arrived while this one waited: skip the work
-                    if key is not None and seq is not None and REGEN_LATEST.get(key, -1) > seq:
+                    if stale():
                         return self.send_json({"stale": True, "parts": [], "sketches": [], "planes": [], "errors": {}, "engine": ENGINE_NAME})
-                    res = engine.regenerate(req.get("features", []), req.get("rollback"), req.get("detail") or "fine")
+                    res = engine.regenerate(feats, req.get("rollback"), req.get("detail") or "fine")
                 res["engine"] = ENGINE_NAME
+                if res.get("detail") == "fine":
+                    savedmodels.store(skey, res)
                 return self.send_json(res)
+            if u.path == "/api/regen/warm":
+                # the window shows a saved model of this Part Design: build its shapes now, so the first edit is quick
+                req = self.read_json()
+                if not MOCK:
+                    with ENGINE_LOCK:
+                        engine.Studio(req.get("features", []), req.get("rollback")).run()
+                return self.send_json({"ok": True})
+            if u.path == "/api/measure":
+                req = self.read_json()
+                return self.send_json(Host().measure_refs(req.get("items", [])))
+            if u.path == "/api/outline":
+                # the smooth outline a tangent mate rolls along: {features, rollback, part, index, c} -> {outline} (null: none)
+                req = self.read_json()
+                return self.send_json({"outline": Host().face_outline(req.get("features", []), req.get("rollback"), req.get("part"),
+                                                                      int(req.get("index", -1)), req.get("c"))})
             if u.path == "/api/edge/max":
                 # largest fillet radius / chamfer distance that builds: {features, index, budget?}
                 req = self.read_json()
@@ -2162,6 +2392,7 @@ class Handler(BaseHTTPRequestHandler):
                     doc.pop("_link", None)
                     rev = write_doc(name, doc, client)
                     self._note = " [%s] rev %d by %s (base %s)" % (name, rev, client, base[0] if base else "none")
+                plugins.emit("doc_saved", name=name, doc=doc)
                 return self.send_json({"ok": True, "rev": rev, "link": link_info(name)})
             if u.path == "/api/engine/restart":
                 req = self.read_json()
@@ -2225,14 +2456,14 @@ class Handler(BaseHTTPRequestHandler):
                 import importlib
                 importlib.reload(sim)
                 importlib.reload(agent)
-                if not MOCK and "generative" in sys.modules:
-                    import topopt
-                    import generative
-                    importlib.reload(topopt)
-                    importlib.reload(generative)
+                for name in ("groma_plugin_generative.topopt", "groma_plugin_generative.generative"):
+                    if not MOCK and name in sys.modules:
+                        importlib.reload(sys.modules[name])
                 if not MOCK:
                     import mathx
                     importlib.reload(mathx)
+                    for name in ("skin", "advanced"):      # regen imports them again
+                        sys.modules.pop(name, None)
                     importlib.reload(engine)
                     engine.DOC_DIR = DOC_DIR
                 return self.send_json({"ok": True, "reloaded": ["sim", "agent"] + ([] if MOCK else ["mathx", "regen"])})
@@ -2348,7 +2579,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"ok": True})
             if u.path == "/api/export":
                 return self.export(self.read_json())
+            if u.path.startswith("/api/p/"):
+                return self.plugin_route("POST", u, q)
             return self.send_json({"error": "unknown endpoint"}, 404)
+        except UserError as e:       # the user can fix it: a plain message, no traceback, no error report
+            return self.send_json({"error": str(e)}, 400)
         except Exception as e:
             traceback.print_exc()
             return self.send_json({"error": str(e)}, 500)
@@ -2371,8 +2606,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def gen_file(self, req):
         """The Generative Part result as a file: download it, keep it as an import for a Part Design, or open a slicer."""
-        gen = gen_mod()
         try:
+            gen = gen_mod()
             V, T = gen.mesh_arrays(req.get("mesh") or {})
         except RuntimeError as e:
             return self.send_json({"error": str(e)}, 400)
@@ -2408,6 +2643,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"error": "Export needs the FreeCAD engine"}, 400)
         fmt = req.get("format", "step").lower()
         if fmt in ("dxf", "svg", "flat"):     # flat pattern of a sheet metal / foam board part
+            if plugins.service("sheetmetal") is None:
+                return self.send_json({"error": "Flat patterns need the Sheet metal plugin, which is not loaded"}, 404)
             with ENGINE_LOCK:
                 out = engine.flat_pattern(req.get("features", []), req.get("part"), "json" if fmt == "flat" else fmt,
                                           req.get("name") or "Flat pattern")
@@ -2447,6 +2684,31 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
+plugins.provide_core("geometry", _DrawCtx())
+plugins.provide_core("jobs", types.SimpleNamespace(start=start_stored_job))
+
+
+def _apply_plugin_updates():
+    """Plugin updates the user accepted are swapped in here, before the plugins load (engine/pluginupdates.py)."""
+    import pluginupdates
+    for pid, act, ok, msg in pluginupdates.apply_pending():
+        if ok:
+            logs.info("plugin %s: %s %s done", pid, act, msg)
+        else:
+            logs.warn("plugin %s: %s failed, kept as it was: %s", pid, act, msg)
+
+
+try:
+    _apply_plugin_updates()
+except Exception:                           # never stop the engine over this: the plugins stay as they were
+    logs.warn("plugin updates not applied:\n%s", traceback.format_exc())
+plugins.load_all(ROOT)
+if not MOCK:
+    buildpool.setup(ROOT, DOC_DIR)
+    savedmodels.setup(DOC_DIR, ENGINE_VERSION, [os.path.dirname(os.path.abspath(__file__))]
+                      + sorted(p.path for p in plugins.PLUGINS.values() if p.loaded), logs.warn)
+
+
 def main():
     if os.name == "nt":   # child tools (gmsh, ccx, OpenFOAM) must fail with an exit code, never a blocking error dialog
         try:
@@ -2470,6 +2732,7 @@ def main():
         print(remote.banner(PORT), flush=True)
     restore_sim_runs()
     threading.Thread(target=srv.serve_forever, daemon=True).start()
+    plugins.emit("engine_started", port=PORT)
     threading.Thread(target=link_loop, daemon=True).start()
     if PORT == 8765 and not os.environ.get("GROMA_DEV") and not os.path.exists(os.path.join(ROOT, ".git")):
         # an installed copy: double-clicking a .groma file opens GromaCAD (once per install folder; a development
@@ -2513,6 +2776,7 @@ def main():
     except KeyboardInterrupt:
         pass
     flush_links(all_now=True)       # linked project files get the last save before the engine stops
+    buildpool.stop()
     logs.stopped(why)
     srv.shutdown()
     srv.server_close()

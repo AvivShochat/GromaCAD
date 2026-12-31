@@ -1,5 +1,305 @@
 # Changelog
 
+## v0.31 — 2026-12-31 (stable)
+Everything in 0.30 Preview, v0.29-dev.2 and v0.29-dev.1 below, now on master, plus:
+- **Updating from v0.28 keeps the plugins.** The updater in v0.28 and v0.29-dev doesn't know the plugins folder and left it out,
+  so Drawings, Sheet metal, Libraries and Generative would have been missing after an update. The plugins now also travel inside
+  engine/ and are put in place at the first start.
+- **Each stable release is tested as an update**: v0.28 is installed on Windows, Linux and macOS, designs are made in it, it
+  updates itself, and every part must come out the same (.github/scripts/update_check.py).
+
+## v0.30-dev, "0.30 Preview" — 2026-12-31
+- **Every release has its own number.** Previews are no longer v0.29-dev.1, v0.29-dev.2: this is 0.30 Preview (tag
+  `v0.30-dev`), the next release is 0.31, and stable versions have no label. A preview is never offered an older stable version.
+- **Releases are built and published in one step** for Windows, Linux and macOS (.github/workflows/release.yml).
+- **The download page offers both versions**: the stable one first, the develop preview below it, for each system.
+  `install.sh` with `GROMA_DEVELOP=1` installs the newest develop build on Linux and macOS.
+- **Fixes.**
+  - Flat faces that the kernel stores as free-form surfaces, such as the sides of a loft between two squares, count as
+    flat: sketch on them, extrude them, or mirror and split with them.
+  - Closing or reloading the window while the engine is answering no longer opens an error report in the next window.
+  - Adding Groma to an AI app on Linux or macOS keeps that app's settings file as private as it was, and keeps a link a link.
+  - The Windows build's tests find the bundled plugins again. Tests: tests/closed_window_test.py, tests/codex_setup_test.py,
+    tests/advanced_shapes_engine.py.
+- **Advanced shapes.**
+  - **3D curves**: Curve through points (picked or typed), Project curve (onto faces, or from two sketches) and
+    Intersection curve. Sweep along them, guide a loft or place copies on them.
+  - **Loft** takes guide curves, and can leave an end square to the profile or tangent to a part. **Sweep** has twist
+    and a scale at the end.
+  - **Patterns and Mirror repeat features** (holes, cuts, bosses), not only whole parts. Linear pattern has a second
+    direction, and there are new Curve, Sketch and Fill patterns. Click a dot in the 3D view to skip a copy.
+  - **Move face** pushes, slides or turns faces of any part, imported models too; it also moves and resizes holes.
+  - **Thread** cuts a real metric thread (M1.6 to M64 or your own pitch) into a rod or hole, with clearance for printing.
+  - **Wrap** raises or engraves a sketch on a cylinder, cone or any other face.
+  - A dialog field that takes points accepts the corners of parts.
+  - AI agents: curve_through_points, project_curve, intersection_curve, curve_pattern, sketch_pattern, fill_pattern,
+    move_face, thread, wrap; linear_pattern, circular_pattern and mirror take `features`; sweep and loft have the new options.
+  - Engine: engine/advanced.py and engine/skin.py; dialogs: ui/js/advanced.js. Tests: tests/advanced_shapes_engine.py
+    (real kernel), tests/advanced_shapes_smoke.py (browser), tests/advanced_shapes_agent.py (agent tools, running engine).
+- **Hole.** Simple, counterbore and countersink holes for a metric screw (M2 to M20, close / normal / loose fit),
+  tapped (drilled for the thread; the thread is not modelled) or any custom size. Pick sketch points, circles or round
+  edges; one Hole can make many. Through all, blind (drill tip or flat bottom) or up to next. Shift+H.
+- **Extrude end options.** Up to next, up to face (flat or round, with a "stop short by" distance), a second direction with
+  its own end type, a start offset, and draft (walls that lean in or out).
+- **Draft** leans side faces about a neutral plane, round corners and hole walls included. **Rib** fills a thin wall from
+  an open sketch line up to the part's walls, in the sketch plane (a gusset) or square to it (stiffeners in a tray).
+- **Variable-radius fillet**: a start and an end radius along each edge, with a drag arrow at both ends.
+- Agent tools for all of it: `hole`, `draft`, `rib`, `extrude` (up_to_next, up_to_face, second, start_offset,
+  draft_angle) and `fillet` (end_radius). Tests: tests/part_tools_engine.py and tests/part_tools_smoke.py, both in CI.
+- **The first open is faster too.** Part Designs that were never built are now built side by side on several processor
+  cores, straight in full detail (engine/buildpool.py). The helpers stop 45 s after the last one is done. One core
+  stays free for the window, and a computer with two cores or little free memory gets fewer helpers or none.
+  GROMA_BUILD_WORKERS sets the number (0: off).
+- **Preparing the 3D view takes about 25% less time**, with the same triangles and shading (engine/regen.py, numpy).
+- **The overlap check only runs when you ask for it.** It used to run by itself after every edit an AI agent made (Part
+  Designs up to 25 parts, assemblies up to 20). Now it runs from Check design, from Check collisions in Animate, or
+  when an agent is asked for it (check_design with `overlaps: true`; its answer says `overlaps_tested`).
+- **Faster overlap checks in assemblies.** The same two parts in the same position to each other, like a bolt in each
+  hole, are tested once, and moving a whole group tests nothing again. (tests/overlap_repeats_engine.py)
+- **Documents open without rebuilding.** A Part Design that was built before is read from disk instead, in full
+  detail: a test assembly of 60 Part Designs and 500 parts opens in about a second instead of 26. Models are kept in
+  documents/_built (at most 300 MB; the ones used longest ago go first) and are only used while the features, imported
+  files, FreeCAD and GromaCAD's own code are the same, so an old result is never shown. The shapes needed for editing
+  are built in the background when you open a Part Design's tab. Part Designs with Derived parts or errors are still
+  rebuilt. Deleting the folder is safe; GROMA_SAVED_MODELS=0 turns it off. (engine/savedmodels.py)
+- **Big assemblies no longer get stuck opening.** Each Part Design that arrived made the window ask again for all the
+  missing ones, which restarted the rebuilds already waiting: after 95 s, 4 of 60 were there. Each is now asked for
+  once, parts used many times share their drawing data, and only what changed is redrawn.
+- **Sketch fillet and chamfer.** Click a corner (Shift+F / Shift+C), or the two lines or arcs that make it, and type
+  the size. The next corners get the same size and follow the first one's dimension. Select a whole shape first and
+  the tool does all its corners. Chamfers can have equal distances, two distances, or a distance and an angle. Sizes
+  you gave the shape stay corner to corner, so a 100 mm plate stays 100 mm when its corners are rounded. Lines that
+  cross or stop short of each other are cut or extended to the corner. (ui/js/sketchcorners.js)
+- **Sketch text** (Shift+T). Letters to extrude, engrave or cut through, with a live preview while you type. The whole
+  text is one area to pick, and its holes (O, A, 8) are real holes. Its box can be dimensioned and constrained like
+  any rectangle; the height is that of a capital letter. Uses the TrueType fonts of the computer plus three that come
+  with GromaCAD: Heebo regular and bold (Latin and Hebrew) and a stencil font for cutting letters out of sheet.
+  Hebrew runs right to left. The outlines are stored in the document, so it looks the same without the font.
+  (engine/textoutline.py, ui/js/sketchtext.js)
+- **Better sketching.** Type an exact size while drawing a line, circle or rectangle ("60, 40" and Enter). A dimension
+  of something already fixed is added as a reference, in brackets, instead of being refused; right-click a dimension to
+  switch it. The sketch dialog says whether the sketch is fully defined and how much is still free. New: circle through
+  3 points, aligned rectangle, polygons with their sides on the circle, tangent between two arcs or circles, two lines
+  in line with each other (Coincident), Concentric with a point.
+  - Trimming or extending a dimensioned line no longer keeps its old length, which made the sketch jump at the next
+    drag. A line snapped onto a spline or ellipse no longer gets a constraint the solver cannot follow.
+  - A size typed the moment a dimension is placed is no longer lost on a slow computer.
+  - Agents: `text`, `fillet` and `chamfer` in create_sketch / update_sketch.
+  - Tests: tests/sketch_corners.test.mjs, sketch_agent.test.mjs, sketch_text_engine.py and sketch_corners_smoke.py, all in CI.
+- **Linux and Mac: technical drawings work in the installed app.** Their bundled FreeCAD was trimmed before drawings
+  existed and had no TechDraw, so every view failed (Windows was fixed in v0.29-dev.2). The Linux package is now built
+  and checked by .github/workflows/linux-build.yml like the other two: a drawing is made and exported on the trimmed
+  copy and on the installed one.
+- **Drawings on the phone.** The phone viewer lists a document's drawings next to its Part Designs and assemblies and
+  shows the sheet: one finger moves it, a pinch zooms, a double tap fits. View only. A plugin can add its own kind of
+  sheet there with a `ui/phone.js` (docs/PLUGINS.md). Test: tests/phone_drawing_smoke.py.
+- **Measure: hover ΔX, ΔY or ΔZ to see what it measures.** The model shows the way between the two points along the axes,
+  with the hovered part thick, in its axis colour and labelled. Also for a point's or a circle centre's X, Y, Z (from
+  the origin), a part's size and the span of several picks.
+- **Patterns of parts in an assembly.** Right-click a part (or select it and use the toolbar) for a linear or circular
+  pattern: pick an edge or face for the direction, or X, Y, Z. The copies are held to the first part and move with it.
+  - The pattern is one row in the Mates list: double-click to change the count or spacing. A deleted copy stays out;
+    Bring back deleted copies undoes that. Deleting the first part leaves the copies where they are.
+  - Agents: pattern_instance makes, changes and removes them; get_assembly lists `patterns`.
+- **Duplicate** in a part's right-click menu puts a free copy next to it.
+- **Exploded view** in the assembly toolbar pulls the parts apart along the mates that hold them, with a slider. Only the
+  picture changes. (ui/js/asmpattern.js, tests/pattern_smoke.py)
+- **Simpler setup.** Getting from the download to a first part takes fewer steps.
+  - Windows Setup has two pages before it installs (folder, options) instead of four; updating shows only the options.
+    The licence and summary pages are gone, and it asks about FreeCAD only when the computer already has one to use.
+    A failed engine download can be tried again without losing the copy that is installed.
+  - A new install opens with a start card: watch a first part being made, start a sketch, or open a .groma file.
+    It goes away once you start something. (ui/js/welcome.js, tests/welcome_smoke.py)
+  - The first start may take up to 90 seconds before GromaCAD says the engine didn't start (it was 20, which a slow
+    disk or a virus scan could exceed right after installing).
+  - CI: windows-setup.yml installs, opens and uninstalls a freshly built Setup on Windows whenever it changes.
+  - README: installing is one step per system; the details moved below it.
+  - A website with one download button that fits your computer: https://avivshochat.github.io/GromaCAD/ (site/).
+    It opens on a 3D groma, made in GromaCAD, that you can turn, take apart and load.
+    Its plumb lines are simulated pendulums, and the staff springs when the load changes.
+    An Airflow view shows a real OpenFOAM result, with smoke lines at any height.
+- **Tangent mate.** Two faces stay in touch and roll or slide on each other: a roller or ball on a flat face, a pin in
+  a slot, a follower on a cam. It is with the other mates in the assembly toolbar; pick a face of each part.
+  - Touching pairs: flat, round (outside or inside of a hole), ball, cone on flat, a sharp straight edge, and any
+    extruded side face. **Follow the smooth outline** carries on from the picked face onto the ones it runs into
+    smoothly, all the way round a cam or a slot. **Other side** switches between outside and inside.
+  - Tangent mates work with dragging, typed values, Animate, Check design and AI agents (add_mate type "tangent").
+  - Engine: engine/outline.py cuts and samples the outline (POST /api/outline). Tests: tests/outline_engine.py and
+    tests/tangent_engine.py, both in CI.
+- **Mates follow their part.** When a part changes size, its mates stay on the same face or edge: a part fastened on top
+  of a plate goes up when the plate gets thicker, and mates on a hole follow the hole. They used to stay at the old
+  spot. A mate picks up on this the first time the assembly is shown with the part unchanged.
+- A mate on a round face now sits on the axis of the cylinder or hole. It used to point out of the side of it.
+- **Closed-loop mechanisms.** Mates may now form loops: four-bar linkages, crank sliders, scissor lifts, clamps. The
+  last mate closes the loop and every joint in it moves together, in the window and in the engine alike.
+  - Drag any part and the point you grabbed follows the mouse; all joints on the way give. This is also how parts on
+    single revolute, slider and screw mates, and parts fastened to a moving part, drag now.
+  - Type a value in a mate, animate it, or run Check design: the rest of the loop follows in small steps, so it never
+    jumps to its other way of closing. Where a mechanism can go no further it stops and says so.
+  - A new mate that closes a loop turns its connector round by itself when only the other way fits.
+  - Mates that cannot all hold are red in the Mates list, with how far they are off, and the mate dialog says it
+    while you edit. The other mates stay in place.
+  - Agents: get_assembly marks closes_loop, edit_assembly notes when a value is out of reach, check_design adds
+    motion_blocked.
+  - The solver is ui/js/matesolver.js with a Python twin, engine/matesolver.py; tests/mates_cases.json runs through
+    both and compares the poses. Tests: tests/mates.test.mjs, mates_test.py and mechanism_smoke.py, all in CI.
+- **One click adds Groma to ChatGPT and Codex.** Document menu > Connect an AI agent… now has **ChatGPT desktop app and
+  Codex** with an Add button. One click covers the ChatGPT desktop app, the Codex CLI and the Codex IDE extension, which share
+  one settings file. Your other settings and comments in it stay as they were, and a backup is kept.
+  - Groma's tools now say what they do (only read, or make an ordinary edit you can undo), so Codex doesn't ask before
+    every step. It still asks before tools that delete, restore, write files, download or start another program.
+  - The steps for GromaCAD on another computer include Codex too. (engine/codexconfig.py, tests/codex_setup_test.py)
+- **Groundwork for plugins as a feature later.** Nothing changes in use, and plugins from other people still do not
+  run. Plugin API 1.1 (additive):
+  - Plugins import from a small stable toolkit (engine/groma_sdk.py, ui/js/plugin-sdk.js) instead of the core's own
+    modules, so the core can change without breaking them. The bundled plugins use it.
+  - A third-party plugin's features, tabs and tools must start with its id, so names saved in documents never clash
+    and a document always says which plugin it needs.
+  - New for plugins: background jobs with progress and Cancel, toolbar actions, shortcuts and Help guides.
+  - A plugin that fails to start leaves nothing behind in the window, and plugins start in a fixed order.
+  - `python scripts/new_plugin.py <id> "<name>"` makes a working plugin to start from. docs/PLUGINS.md lists what is
+    left before other people's plugins can be offered.
+  - Tests: tests/plugin_contract_test.py, and third-party plugins in tests/plugins_ui_smoke.py.
+- **Sketch points can be picked in the 3D view**, for hole positions and as the point of a plane. Points drawn with
+  the sketch Point tool reach the engine as `{type: 'point'}` entities, and agents can draw them (`{type:'point', x, y}`).
+- **Much faster rebuilds of parts with many features.** Every Add, Remove or Union on the same part used to take
+  about twice as long as the one before it, because FreeCAD kept a hidden history name on each face and edge that
+  doubled in length every time. Groma never uses those names, so the engine now drops them. A plate with 20 pegs and
+  20 holes builds in 0.4 s instead of 13 s, and one with 40 of each, which ran out of memory, builds in about 2.5 s.
+  Finding out which parts an Add or Remove touches is quicker too (engine/regen.py shares_point).
+  The geometry is unchanged. (engine/elementnames.py, tests/long_feature_list_engine.py)
+- **Generative Parts are a plugin.** The topology optimisation and smooth-surface code (generative.py, topopt.py), the
+  Generative Part tab (panel, 3D view, picking, right-click menu, toolbar, the + menu entry) and its six agent tools
+  now come from the bundled Generative plugin (plugins/generative). Nothing changes in use; the same setup grows the
+  same part. The core still runs the study as a job and stores its result like a simulation (/api/gen/*).
+  - Without the plugin, documents keep their Generative Parts and their parts; the tab says it needs the Generative
+    plugin, and agents are told which plugin the tools need.
+  - Plugin API (still 1.0, additive): tab kinds can create tabs they own, draw like a simulation (`simView`), pick,
+    hover, offer a right-click menu and pick up a running job after a reload.
+  - Tests: tests/generative_smoke.py (grows a part with the FreeCAD engine) and tests/generative_missing_smoke.py, both in CI.
+- **Fewer false error reports.** The "Something went wrong" error report now opens only for real GromaCAD failures.
+  Problems you can fix yourself show a plain message instead: OpenFOAM or another program not installed, a missing
+  support or load, a face to pick again, a bad document name, a file that isn't there.
+  - Cancelling a simulation or generative run no longer counts as an error, even when the stopped solver exits
+    with a failure code.
+  - The "OpenFOAM was not found" message now fits the computer: on Linux and macOS it no longer says to install
+    OpenFOAM for Windows, and it points to the Set up OpenFOAM button where there is one.
+  - **Report on GitHub works from other computers.** In a window connected to a GromaCAD server over the network
+    the issue page now opens in that computer's browser, straight from the click so pop-up blockers allow it (it
+    used to fail silently). The dialog says a GitHub sign-in is needed, and the report is on the clipboard in case
+    GitHub's sign-in page drops it.
+  - An AI agent's bad tool arguments and a sketch that needs the fallback region search are logged as warnings.
+  - Engine: `UserError` / `BadInput` (engine/usererror.py) mark these problems; they answer HTTP 400, print no
+    traceback and don't add to the window's error count. Test: tests/expected_errors_test.py (no FreeCAD needed).
+- **Plugin updates.** Official plugins can now be updated, added and rolled back without a new GromaCAD release:
+  engine menu › **Updates…** lists GromaCAD and each official plugin with what is new. Nothing installs until you
+  click Update; the new version is downloaded, checked (sha256 and an Ed25519 signature from GromaCAD's release
+  build, plugin API range) and swapped in when the engine restarts. The previous version is kept: **Back to …**
+  and **Use bundled** go back. Development builds of plugins show only after ticking "Show development builds".
+  - A GromaCAD update that would turn off an installed plugin says which in the same prompt.
+  - Releases carry a signed plugin index (plugins.json) and one zip per plugin, made in CI
+    (scripts/packaging/make_plugin_index.py); publish.ps1 uploads them.
+  - Tests: tests/plugin_updates_test.py and tests/plugin_updates_ui_smoke.py, both in CI.
+- **Sheet metal is a plugin.** Sheet metal and foam board parts now come from the bundled Sheet metal plugin
+  (plugins/sheetmetal): the sheet model and unfolding (sheetmetal.py), the Base flange, Edge flange, Fold and Flat
+  pattern features, their dialogs and toolbar group, the part menu's flat pattern preview and DXF / SVG export, and
+  the five agent tools. Nothing changes in use: the toolbar group is where it was, and holes cut with Extrude remove
+  still go into the sheet so they unfold.
+  - Without the plugin GromaCAD starts, documents with sheet metal open and keep every feature, the sheet metal
+    features say "Needs the Sheet metal plugin" (the features after them wait), the rest of the Part Design still
+    builds, and agents are told which plugin the sheet metal tools need.
+  - Plugin API (still 1.0, additive): `groma.addMenuItem('part', …)` adds entries to a part's right-click menu.
+  - Tests: tests/sheetmetal_smoke.py and tests/sheetmetal_missing_smoke.py, both in CI; tests/sheetmetal_engine.py
+    now loads the plugin.
+- **Drawings is a plugin.** Drawing tabs now come from the bundled Drawings plugin (plugins/drawings): the view
+  projection and PDF / DXF / SVG export (drawing.py), the sheet, its panel and toolbar, the Create Drawing entry in
+  the + menu, the routes (`/api/p/drawings/render` and `/api/p/drawings/export` replace `/api/drawing` and
+  `/api/drawing/export`) and the ten agent drawing tools. Nothing changes in use.
+  - Without the plugin GromaCAD starts, documents with drawings open and keep every view, dimension and note, the
+    Drawing tab says it needs the Drawings plugin, and agents calling a drawing tool are told which plugin it needs.
+  - Plugin API (still 1.0, additive): tab kinds can draw their own view (`ownsView`, `hide`), see actions first
+    (`handle`), mark active tools and run code after creation; `groma.addStyles`, `groma.refresh`, and on the engine
+    side `groma.service` (the core offers `geometry`) and `groma.mock`.
+  - Tests: tests/drawing_smoke.py (the Drawing tab end to end; views, dimensions and PDF with the FreeCAD engine) and
+    tests/drawing_missing_smoke.py (an engine without the plugin); both run in CI.
+- **Libraries is the first plugin.** Library tabs and standard parts now come from the bundled Libraries plugin
+  (plugins/libraries): the catalogue and part builder (standards.py), the Standard part feature, the Library tab, its
+  toolbar, the Standard part dialog and the catalogue route (`/api/p/libraries/catalog`; `/api/standards` still
+  answers). Nothing changes in use: the + menu, the catalogue, sizes, Make default, Edit model, Insert into
+  assembly, instance parameters and the agent tools work as before. The parts of the library model that
+  assemblies use stay in the core (new ui/js/libitems.js).
+  - Without the plugin (folder removed or turned off) GromaCAD starts, documents with standard parts open and keep
+    everything, the Library tab says it needs the Libraries plugin, standard parts say "Needs the Libraries plugin",
+    and agents get the same answer from create_library_item.
+  - Tests: tests/library_smoke.py (the Library tab end to end; real parts with the FreeCAD engine) and
+    tests/library_missing_smoke.py (an engine without the plugin); both run in CI.
+- **Plugin host: the start of "every feature is a plugin".** Nothing changes for users yet; this is the groundwork
+  for moving features such as Libraries, sheet metal, simulation and drawings out of the core so they can be updated
+  or added on their own (docs/PLUGINS.md).
+  - A plugin is a folder with a `plugin.json` manifest (id, name, version, plugin API range, requires, provides,
+    permissions), an optional engine package with `register(groma)` and an optional `ui/main.js` with
+    `activate(groma)`. The plugin API has its own version, 1.0.0, separate from the app's.
+  - The engine (new engine/plugins.py) finds plugins in the app's `plugins/` folder (official) and in the user's plugin
+    folder (listed, but not run until a later step adds the warning and your OK), refuses plugins written for another
+    plugin API with the reason, and loads the rest in dependency order. Plugins add Part Design features, routes
+    under `/api/p/<id>/`, AI agent tools, tab kinds and event hooks. `GET /api/plugins` lists what is installed.
+  - Every core Part Design feature now goes through the same feature registry as plugin features.
+  - A document whose feature or tab needs a plugin that is missing or off still opens and keeps that data untouched:
+    the feature turns red with "Needs the … plugin", the features after it show "Not rebuilt" until the plugin is
+    back, and the tab says which plugin it needs. The rebuild caches remember which plugin version built a feature.
+  - The window (new ui/js/plugins.js) loads each plugin's UI before the document opens: toolbar buttons, feature
+    dialogs, tab kinds and menu items. Engine menu › **Plugins…** lists the installed plugins with their versions.
+  - Tests: tests/plugins_test.py, tests/plugins_ui_smoke.py and tests/plugins_engine.py with test plugins in
+    tests/fixtures/plugins; all three run in CI.
+
+## v0.29-dev.2 — 2026-12-18 (develop build)
+- **Windows: GromaCAD Setup (.exe).** Download one file and run it. Setup installs for you only (no admin rights),
+  asks whether to download the FreeCAD engine or use a FreeCAD 1.1 that is already installed, whether to add a desktop
+  shortcut and open .groma files with GromaCAD, and can start GromaCAD at the end. It installs over a zip install and
+  keeps its designs; uninstall from Windows Settings > Apps (designs stay). Built and tested by
+  .github/workflows/windows-build.yml (silent install, engine checks on the installed copy, uninstall).
+- **Windows: technical drawings work in the installed app.** The bundled FreeCAD runtime was trimmed from a file list
+  made before drawings existed and had no TechDraw, so every drawing view failed ("No module named 'TechDraw'").
+  The runtime is now rebuilt from a trace of the engine and its tests on the full FreeCAD (scripts/packaging/
+  build_runtime.py --trace), and the CI checks now include a drawing, sheet metal, surfaces and Measure.
+
+## v0.29-dev.1 — 2026-12-15 (develop build)
+- **Measure what you select, in Part Designs and assemblies.** No tool to pick: click faces, edges and vertices and
+  the panel in the bottom-right corner measures them.
+  - Clicks in the 3D view of a Part Design or an assembly now **add to the selection** without Shift. Clicking a
+    selected item again takes it out; clicking empty space or pressing Esc clears the selection.
+  - Click an edge near one of its ends to pick that **vertex** (a dot marks it).
+  - In an assembly a click picks the **face, edge or vertex of an instance** (Move, Delete and the instance menu
+    still act on that instance).
+  - One item: a line's length with its ΔX ΔY ΔZ; an arc's or circle's radius, diameter, arc length / circumference
+    and centre; a round face's radius and diameter; a face's area (and normal when flat); a vertex's X Y Z; a part's
+    volume, surface area and size.
+  - Two items: **min distance** with ΔX ΔY ΔZ (drawn as an orange line), **max distance** with ΔX ΔY ΔZ, the
+    **parallel distance** between parallel faces, lines, or a line and a face, the **axis distance** between holes and
+    pins, the **angle** when they are not parallel, the **center distance** between circles, arcs, spheres and
+    vertices, and the normal distance from a vertex to a face. Hover a distance row to see its line.
+  - Several items: total length, total area or total volume, and the X Y Z span of the picked vertices / centres.
+  - Values come from the display mesh at once; with the FreeCAD engine the min distance is then replaced by the
+    exact one (new `POST /api/measure`; ≈ marks a value still measured on the mesh of a curved face). Click a row to
+    copy its value.
+  - The engine now sends the radius of cylindrical and spherical faces. The unused Measure button left the toolbar.
+  - Tests: tests/measure.test.mjs (math), tests/measure_smoke.py (clicks, mock or FreeCAD), tests/measure_engine.py
+    (exact distances on FreeCAD); all three run in CI.
+- **Sketch points and automatic constraints.**
+  - **Point** tool (P, first in the sketch toolbar): click to place a point of its own. On a line's middle it gets a
+    midpoint constraint, on a line, circle or arc a point-on-curve constraint, at a crossing of two curves both.
+    Points can be selected, dragged, constrained, dimensioned and deleted like any other.
+  - Dragging a point onto another point, a line's middle or a curve snaps it there and adds the constraint when you
+    let go (coincident, midpoint, point on curve). Hold **Shift** while dragging to place it freely.
+  - Automatic horizontal / vertical: move the mouse over a point, then straight across or straight up / down from
+    it, and the point you place (any drawing tool) or the point you drag gets a horizontal or vertical constraint to
+    it (dashed guide and H / V shown). Away from the line-up nothing is added. The last two points passed over count.
+    This works for every point a drawing tool places (line ends, rectangle corners, circle and arc centres, ...) and
+    for any vertex you drag. Dragging a line's end level with or straight above its other end makes them H / V too.
+    Clicks that only set a size (a circle's radius, an arc's bulge) are not lined up.
+  - Points of their own are shown while editing the sketch; they are not sent to the engine.
+  - Test: tests/sketch_points_smoke.py (also in CI).
+
 ## v0.28 — 2026-12-15
 - **Updates ask first.** Installed copies no longer update themselves when they start: a button in the top bar
   offers a newer release, and nothing is installed until you confirm. A started update that needs a new FreeCAD

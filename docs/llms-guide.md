@@ -79,6 +79,10 @@ of regions).
 | slot | x1, y1, x2, y2 (arc centres), width | straight slot, tangent arcs, radius + centre distance dimensions |
 | ellipse | cx, cy, rx, ry, angle | major/minor dimensions |
 | spline | points [[x,y],...], closed | interpolating spline through the points |
+| point | x, y | a point of its own, located from the origin (e.g. a hole position) |
+| text | text, x, y (start of the baseline), height (of a capital letter), font ("Heebo\|Regular", "Heebo\|Bold", "Allerta Stencil\|Regular" or an installed "Family\|Style"), angle, align ("left" or "center" on x, y) | one region for the whole text, with a construction box, height dimension; Hebrew supported |
+| fillet | at [x,y] or [[x,y],...] (corners of straight lines made earlier in the list), r | rounded corners sharing one radius dimension; other sizes stay corner to corner |
+| chamfer | at, d (or d1, d2) | corners cut off, dimensioned from the corner |
 | airfoil | naca "2412" (4-digit) or coords [[x,y],...] (any chord, Selig or Lednicer order), chord, x, y (pivot position), angle (deg, CCW), pivot (fraction of chord, default 0.25), mirror | closed airfoil section: spline + trailing-edge line, held by a Fix constraint |
 | parametric | fx, fy (expressions of t), t0, t1, samples, closed, as ("spline" or "polyline") | curve x = fx(t), y = fy(t) |
 | function | f (expression of x), x0, x1, samples | curve y = f(x) |
@@ -121,6 +125,17 @@ Hole into an existing part: create_sketch plane {"part": "Part 1", "face": "top"
 extrude that sketch with operation "remove" and a depth or end "through_all". From a face sketch,
 "remove" cuts into the part automatically and "add" (the default there) builds outward.
 
+Screw holes: create_sketch on the face with {type:'point', x, y} entities, then hole with sketch,
+size "M5" (clearance; tapped: true drills for the thread) and style simple / counterbore / countersink.
+Standard sizes set the counterbore or countersink too. depth makes it blind, otherwise it goes through.
+
+Extrude ends: end "up_to_next" stops at the next part surface that covers the profile, "up_to_face" at
+up_to (a plane or {part, face}, flat or round) with end_offset; second {end, depth, ...} extrudes the
+other way as well; start_offset; draft_angle leans the walls.
+
+Moulded parts: draft leans side faces about a neutral plane (before other fillets); rib fills a thin
+wall from a sketch line up to the part's walls; fillet with end_radius changes along the edge.
+
 Boss on top: sketch on the top face, extrude depth 10 (operation defaults to "add").
 
 Revolved part (shaft, knob, bottle): create_sketch on "Front" with a closed polyline profile on
@@ -132,18 +147,30 @@ Hollow box: extrude a rect, then shell faces "top" thickness 2.
 
 Hole patterns (bolt circles, grids): draw all the circles in one sketch (compute the centres,
 e.g. cx = R·cos(θ), cy = R·sin(θ)) and cut once. linear_pattern / circular_pattern / mirror copy
-whole parts (part patterns): use them for pegs, spokes, blades, repeated bodies;
-with operation "add" the copies are merged into the parts they touch.
+either whole parts (parts: pegs, spokes, blades, repeated bodies; with operation "add" the copies are
+merged into the parts they touch) or what features did (features: ["Hole 1", "Cut 2"]: the same cut or
+boss is repeated on the part and follows its original). linear_pattern takes direction2 / spacing2 /
+count2 for a grid; every pattern takes skip ("3, 5-7", the original is 1). curve_pattern follows a
+curve, sketch_pattern puts a copy on each point entity of a sketch, fill_pattern fills a region or face.
 
 Sweep: profile sketch on one plane (e.g. a circle on "Right"), path sketch on another (lines and
 arcs that start at the profile), then sweep profile_sketch / path_sketch.
 
 Loft: two or more sketches on parallel planes (create_plane offsets), then loft profiles in order.
+guides (curves that touch every profile) shape its sides; start / end "normal" or "tangent" (from a
+part's face given as {part, face}) control how it leaves the end profiles. sweep takes twist and scale.
+
+3D curves: curve_through_points, project_curve (sketch curves onto faces, or two sketches combined) and
+intersection_curve make curves to sweep along (path_sketch = its name), guide a loft or pattern along.
+
+Changing a part without its history (imports): move_face offsets, slides or turns faces and the
+neighbours follow; on a hole's wall it resizes or moves the hole. wrap raises or engraves a sketch on a
+round face. thread cuts a real metric thread into a rod or hole; add threads last, they are slow.
 
 Springs and threads: helix around a sketch circle ({sketch, curve}) or a plane (with radius), two of
 pitch/height/turns; then a profile sketch on a plane through the axis, at the helix start (for a
 helix around Top at radius R: a circle or triangle at x = R on "Front"), and sweep with
-path_sketch = the helix name. A thread: helix on the rod's cylindrical face ({part, face}), a
+path_sketch = the helix name. Metric threads: use the thread tool. Another thread shape: helix on the rod's cylindrical face ({part, face}), a
 triangle profile, sweep with operation "add" (or "remove" for a nut).
 
 Surfaces: extrude / revolve / sweep / loft take body "surface" (with curves: 'all' or curve ids for
@@ -180,10 +207,10 @@ plane normal points to is removed ("flip": true removes the other side), and cut
 Use "origin"/"normal" instead of "plane" for any other cut. The user can do the same from the view-cube menu.
 
 Checking your work (cheaper than screenshots): check_design returns flags for the Part Design (failed
-features, parts that overlap with the overlap volume and region, surfaces that are not solids, invalid
-geometry) or, with assembly, for the Assembly (interfering instances, several fixed parts, floating parts,
-mates that cannot hold). Edit tools already add "flags" to their result when parts overlap, and
-get_assembly / add_instance add flags for interference. measure gives the exact clearance between two
+features, surfaces that are not solids, invalid geometry) or, with assembly, for the Assembly (several fixed
+parts, floating parts, mates that cannot hold). Overlapping parts are tested only with "overlaps": true (volume
+and region of each overlap, and collisions while something moves). That can take minutes in a big model, so do it
+when the user asks whether parts overlap, collide or fit, not after every edit. measure gives the exact clearance between two
 parts or instances (0 = touching or overlapping) with the closest points, plus volume, area, size and
 centre of mass. Overlaps inside a Part Design are sometimes intended (before a boolean); in an assembly
 they almost always mean a part is in the wrong place.
@@ -428,6 +455,18 @@ is reported there.
   the slot, rz), planar (tx, ty, rz: faces stay on each other), ball (rz, ry, rx about the connector point),
   parallel (tx, ty, tz, rz: axes stay parallel), screw (rz; moves lead mm along the axis per turn).
   value / min / max set the first motion listed; values {dof: v} and limits {dof: [min, max]} any of them.
+- add_mate type "tangent" keeps two faces in touch: {instance, face} on both sides (flat, round, ball, cone) or a straight
+  edge. A curved or round side face counts with its whole smooth outline, so picking any face of a cam or slot is
+  enough ("outline": false in the connector: only that face). flip = the other side. A tangent mate places nothing by
+  itself: first give each part its guide (cam: revolute, follower: slider), then add it, then set the cam's angle.
+- Mates stay on their face or edge when a part changes size; connectors given as {origin, z} do not.
+- Mates may form closed loops (four-bar linkage, crank slider, scissor lift). Add the mates in order around the loop;
+  the last one closes it (closes_loop in get_assembly) and the other joints turn to fit. Leave flip out on that one
+  and the way that fits is used. Pins of one loop must be parallel, and the parts must meet along the pin
+  too: if a revolute cannot hold ("off by ... mm" in flags), use cylindrical or ball for one of them. Set one mate's value
+  (edit_assembly) and the whole loop follows; a note says when the loop cannot reach it.
+- pattern_instance {instance, type "linear"|"circular", axis, count, step} repeats a part; the copies follow it. Give
+  pattern (its name) to change count, step or axis, or with delete: true to remove the copies.
 - add_mate_relation {type "gear"|"rack", driver, driven, ratio, reverse} ties two mates: gear = driven turns
   ratio times per driver turn (reverse for meshing gears); rack = one pinion turn slides the rack ratio mm
   (pi x pitch diameter). Nothing jumps when it is added; get_assembly lists relations and marks driven motions.
@@ -454,7 +493,7 @@ is reported there.
   set_joint_value {instance, joint, value, locked} poses it; get_assembly lists each whole instance's joints.
   Mate to a part of it with a connector {instance, part, face|edge}: things mated to the horn follow it.
 - Every free motion of a mate takes min / max too. In the app, Animate plays every joint and limited mate
-  motion through its range together; check_design moves each one through its range looking for collisions
+  motion through its range together; check_design with "overlaps": true moves each one through its range looking for collisions
   (motions a relation drives follow their driver).
 
 ## Good habits

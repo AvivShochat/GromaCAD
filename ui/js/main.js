@@ -1,36 +1,42 @@
 // Groma — app bootstrap and wiring.
-import { activeTab, app, commit, displayResult, loadDoc, newDoc, pullExternal, partName, redo, regenAll, regenStudio,
+import { CURVE_FEATURES, activeTab, app, commit, displayResult, loadDoc, newDoc, pullExternal, partName, redo, regenAll, regenStudio, warmActive,
   scheduleSave, setDoc, setLink, setMigrator, studios, tabById, undo } from './state.js';
+import './partTools.js';
 import { activeDialog, editFeature, FeatureDialog, refFromHit, startFeature, uploadModel } from './dialogs.js';
+import './advanced.js';      // registers the advanced feature dialogs
 import { deleteFeatures, instanceMenu, partMenu, renderPanel } from './featurePanel.js';
-import { enterSketch, exitSketch, frameFromRef, migrateSketch, setDatumLookup, sketch, sketchState, sketchTool, toEngineEntities } from './sketch.js';
+import { dimensionRole, enterSketch, exitSketch, frameFromRef, migrateSketch, setDatumLookup, sketch, sketchState, sketchTool, toEngineEntities } from './sketch.js';
 import { renderToolbar, showSKey } from './toolbar.js';
 import { bindShortcuts } from './shortcuts.js';
 import { openHelp, closeHelp, helpOpen } from './help.js';
 import { initViewCube } from './viewcube.js';
 import { vp } from './viewport.js';
+import { scheduleMeasure, vertexNear } from './measure.js';
 import { icons } from './icons.js';
 import { api, clone, contextMenu, el, ico, modal, prompt, toast, uid } from './util.js';
 import { loadSlicers, startInsert, startTransform } from './actions.js';
 import { clearFlow } from './flowviz.js';
-import { addImportFile, libraryResult, loadStandards, previewId, runLibraryAction } from './library.js';
 import { runCheck } from './checks.js';
 import { startUpdateChecks } from './updates.js';
+import { hideWelcome, showWelcome } from './welcome.js';
 import { initEngineControls } from './enginectl.js';
 import { engineCrashed, engineErrors } from './report.js';
 import { exitSection, sectionDialog, sectionFromSpec, sectionOf, startSection, syncSection } from './section.js';
 import { adoptSimJobs, setSimView, loadSimCatalog, newSimTab, refreshSimViewport, simAction, simHover } from './simulation.js';
-import { activeMateDialog, assemblyHandlers, bakePlacements, connectorFromHit, drawConnectors, flatInstances, nodeOf, solveAssembly, startMate, startRelation, studioPoseMats } from './assembly.js';
+import { followConnectors } from './connectors.js';
+import { removeInstances, startExplode, startPattern } from './asmpattern.js';
+import { activeMateDialog, assemblyHandlers, bakePlacements, drawConnectors, pickConnector, flatInstances, nodeOf, solveAssembly, startMate, startRelation, studioPoseMats } from './assembly.js';
 import { activeJointDialog, animating, startAnimate, startJoint } from './motion.js';
-import { activeDrawingTool, drawingAction, newDrawingTab, refreshDrawing, runDrawingAction, setDrawingHooks, showDrawing, addBaseView } from './drawing.js';
-import { adoptGenJob, genAction, genContextMenu, genHover, genPickRef, newGenTab, refreshGenViewport } from './generative.js';
+import { CORE_TAB_TYPES, MENU_ITEMS, PLUGIN_ACTIONS, TAB_KINDS, loadPlugins, setCoreHooks } from './plugins.js';
 
 // ------------------------------------------------------------ mode helpers
-const mode = () => (activeTab().type === 'drawing' ? 'drawing' : activeTab().type === 'generative' ? 'generative' : activeTab().type === 'library' ? 'library' : activeTab().type === 'assembly' ? 'assembly' : activeTab().type === 'simulation' ? (activeTab().kind === 'fluid' ? 'simulationFluid' : 'simulation') : sketch.active ? 'sketch' : 'partStudio');
+const mode = () => (TAB_KINDS[activeTab().type] ? TAB_KINDS[activeTab().type].toolset || activeTab().type
+  : !CORE_TAB_TYPES.includes(activeTab().type) ? 'missing'      // a tab whose plugin is not loaded: no tools
+  : activeTab().type === 'assembly' ? 'assembly' : activeTab().type === 'simulation' ? (activeTab().kind === 'fluid' ? 'simulationFluid' : 'simulation') : sketch.active ? 'sketch' : 'partStudio');
 
 function refreshToolbar() {
   const active = new Set();
-  if (activeDrawingTool()) active.add('dw.' + activeDrawingTool());
+  for (const k of Object.values(TAB_KINDS)) for (const id of k.activeTools?.() || []) active.add(id);   // e.g. the drawing tool in use
   const ss = sketchState();
   if (ss?.tool) active.add('sk.' + ss.tool);
   if (ss?.construction) active.add('sk.construction');
@@ -47,29 +53,26 @@ function refreshToolbar() {
 let firstFit = true;
 function refreshViewport() {
   const t = activeTab();
-  if (t.type === 'drawing') { refreshDrawing(t); return; }
-  showDrawing(false);
+  const kind = TAB_KINDS[t.type];
+  if (kind?.ownsView) { kind.refresh(t); return; }     // a plugin tab with a view of its own (a drawing sheet)
+  for (const k of Object.values(TAB_KINDS)) if (k !== kind) k.hide?.();
   syncSection(t, { rebuild: true });
-  if (t.type !== 'simulation' && t.type !== 'generative') { document.getElementById('simLegend')?.remove(); clearFlow(); }
+  if (t.type !== 'simulation' && !kind?.simView) { document.getElementById('simLegend')?.remove(); clearFlow(); }
   if (t.type === 'assembly') { vp.setSimResult(null); vp.setSimGlyphs([]); refreshAssembly(t); return; }
   if (vp.handlers === asmHandlers) vp.handlers = null;
   if (t.type === 'simulation') { refreshSimViewport(t); return; }
-  if (t.type === 'generative') { clearFlow(); refreshGenViewport(t); return; }
+  if (kind?.simView) { clearFlow(); kind.refresh(t); return; }      // a plugin tab drawn like a simulation (a Generative Part)
   vp.setSimResult(null); vp.setSimGlyphs([]);
-  if (t.type === 'library') {
-    const { item, res } = libraryResult(t);
-    vp.setStudio(res, { colors: item?.partColors, hidden: {}, sketches: [], datumNames: {}, matrices: item && studioPoseMats(item, res?.parts) });
-    const shown = !!(item && res?.parts?.length);   // a small screw sits inside the default planes: hide them while a part is shown
-    vp.setPlanesVisible({ Top: !shown, Front: !shown, Right: !shown });
-    const fitKey = shown && (app.results[previewId(item)] ? previewId(item) : item.id);   // refit once another size has been built
-    if (shown && app._libFit !== fitKey) { app._libFit = fitKey; vp.fit(false); }
+  if (TAB_KINDS[t.type]) { TAB_KINDS[t.type].refresh?.(t); return; }     // a plugin's tab kind draws itself
+  if (!CORE_TAB_TYPES.includes(t.type)) {                                 // its plugin is missing: an empty view
+    vp.setStudio(null, { colors: {}, hidden: {}, sketches: [], datumNames: {} });
     return;
   }
   const res = displayResult(t.id);
   const d = activeDialog();
   const ents = (f) => (f.sketch ? toEngineEntities(f.sketch) : f.entities || []);
-  const sketches = t.features.filter((f) => f.type === 'sketch' || f.type === 'helix').map((f) => ({ id: f.id, name: f.name, entities: f.type === 'helix' ? [] : ents(f), visible: f.visible !== false }));
-  if (d && d.f.type === 'helix' && !sketches.some((x) => x.id === d.f.id)) sketches.push({ id: d.f.id, name: d.f.name, entities: [], visible: true });
+  const sketches = t.features.filter((f) => f.type === 'sketch' || CURVE_FEATURES.has(f.type)).map((f) => ({ id: f.id, name: f.name, entities: CURVE_FEATURES.has(f.type) ? [] : ents(f), visible: f.visible !== false }));
+  if (d && CURVE_FEATURES.has(d.f.type) && !sketches.some((x) => x.id === d.f.id)) sketches.push({ id: d.f.id, name: d.f.name, entities: [], visible: true });
   if (d && d.f.type === 'sketch') {
     const s = sketches.find((x) => x.id === d.f.id);
     const entry = { id: d.f.id, name: d.f.name, entities: sketch.active ? [] : ents(d.f), visible: true };
@@ -88,10 +91,11 @@ function refreshViewport() {
 let asmHandlers = null;
 function refreshAssembly(as) {
   const missing = [...new Set(as.instances.map((i) => i.studio))].filter((sid) => !app.results[sid] && tabById(sid));
-  missing.forEach((sid) => regenStudio(tabById(sid)));
-  const { mats } = solveAssembly(as, app.asmPreviewMate);
+  missing.forEach((sid) => regenStudio(tabById(sid), { unchanged: true }));
+  const src = app.asmPreview?.id === as.id ? app.asmPreview : as;
+  const { mats } = solveAssembly(src);
   app.asmMats = mats;
-  vp.setAssembly(flatInstances(as), (inst) => {
+  vp.setAssembly(flatInstances(src), (inst) => {
     const st = tabById(inst.studio);
     const p = app.results[inst.studio]?.parts?.find((x) => x.id === inst.part);
     return p ? { data: p, color: st?.partColors?.[inst.part] } : null;
@@ -115,62 +119,18 @@ function updateSelCount() {
   const sc = document.getElementById('selCount');
   sc.hidden = !n;
   sc.textContent = n === 1 ? app.selection[0].label : `${n} items selected`;
-  updateMeasure();
-}
-
-// Show measurements of the current selection in the bottom-right corner
-function updateMeasure() {
-  const box = document.getElementById('measure');
-  const rows = [];
-  const geo = app.selection.map((s) => ({ s, o: s.key ? vp.objByKey(s.key) : null }));
-  const polyLen = (o) => {
-    const p = o.geometry.attributes.position; let L = 0;
-    for (let i = 1; i < p.count; i++) L += Math.hypot(p.getX(i) - p.getX(i - 1), p.getY(i) - p.getY(i - 1), p.getZ(i) - p.getZ(i - 1));
-    return L;
-  };
-  const meshArea = (o) => {
-    const p = o.geometry.attributes.position, idx = o.geometry.index; let A = 0;
-    const v = (i) => [p.getX(i), p.getY(i), p.getZ(i)];
-    for (let t = 0; t < idx.count; t += 3) {
-      const a = v(idx.getX(t)), b = v(idx.getX(t + 1)), c = v(idx.getX(t + 2));
-      const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], w = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-      A += Math.hypot(u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]) / 2;
-    }
-    return A;
-  };
-  const f = (x, u = 'mm') => `${(+x).toFixed(3)} ${u}`;
-  for (const { s, o } of geo) {
-    if (s.kind === 'edge' && o) rows.push(['Length', f(o.userData.len ?? polyLen(o))]);
-    if (s.kind === 'edge' && o?.userData.curve === 'circle') rows.push(['Diameter', f(2 * o.userData.r)]);
-    if (s.kind === 'face' && o) rows.push(['Area', f(meshArea(o), 'mm²')]);
-    if (s.kind === 'part') {
-      const p = displayResult(activeTab().id)?.parts?.find((x) => x.id === s.part);
-      if (p?.volume) rows.push(['Volume', f(p.volume, 'mm³')]);
-    }
-  }
-  if (geo.length === 2 && geo.every((g) => g.o && (g.s.kind === 'edge' || g.s.kind === 'face'))) {
-    // minimum distance between the two selections, sampled over their tessellation
-    const pts = (o) => { const p = o.geometry.attributes.position; const out = []; const M = o.matrixWorld;
-      for (let i = 0; i < p.count; i++) out.push(new o.position.constructor(p.getX(i), p.getY(i), p.getZ(i)).applyMatrix4(M)); return out; };
-    const A = pts(geo[0].o), B = pts(geo[1].o);
-    let best = Infinity;
-    for (const a of A) for (const b of B) best = Math.min(best, a.distanceTo(b));
-    rows.push(['Distance ≈', f(best)]);
-  }
-  if (rows.length > 4) rows.length = 4;
-  box.hidden = !rows.length || !!sketch.active;
-  box.innerHTML = rows.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('');
+  scheduleMeasure();
 }
 
 // ------------------------------------------------------------ tabs
-const tabIcon = (t) => (t.type === 'drawing' ? icons.drawing : t.type === 'generative' ? icons.generative : t.type === 'assembly' ? icons.assembly : t.type === 'simulation' ? icons.simulation : t.type === 'library' ? icons.library : icons.partStudio);
-const tabIconName = (t) => (t.type === 'drawing' ? 'drawing' : t.type === 'generative' ? 'generative' : t.type === 'assembly' ? 'assembly' : t.type === 'simulation' ? 'simulation' : t.type === 'library' ? 'library' : 'partStudio');
+const tabIcon = (t) => (TAB_KINDS[t.type] ? icons[TAB_KINDS[t.type].icon] || icons.part : t.type === 'drawing' ? icons.drawing : t.type === 'generative' ? icons.generative : t.type === 'assembly' ? icons.assembly : t.type === 'simulation' ? icons.simulation : icons.partStudio);
+const tabIconName = (t) => (TAB_KINDS[t.type] ? TAB_KINDS[t.type].icon || 'part' : t.type === 'drawing' ? 'drawing' : t.type === 'generative' ? 'generative' : t.type === 'assembly' ? 'assembly' : t.type === 'simulation' ? 'simulation' : 'partStudio');
 const folders = () => app.doc.folders || [];
 const folderOf = (t) => folders().find((f) => f.id === t.folder) || null;
 // a Generative Part keeps its parts in a Part Design of its own, which has no chip in the tab bar
 const ownedTab = (t) => !!(t.genOf && app.doc.tabs.some((x) => x.id === t.genOf));
 const shownTabs = () => app.doc.tabs.filter((t) => !ownedTab(t));
-const isActiveChip = (t) => t.id === app.activeTabId || (t.type === 'generative' && app.doc.tabs.find((x) => x.id === app.activeTabId)?.genOf === t.id);
+const isActiveChip = (t) => t.id === app.activeTabId || app.doc.tabs.find((x) => x.id === app.activeTabId)?.genOf === t.id;
 
 // tabs can be dragged onto a folder (moves it in), onto a tab (moves it there, into that tab's folder)
 // or onto empty bar space (moves it to the end, out of any folder)
@@ -229,7 +189,7 @@ function tabMenu(e, t) {
     cur ? { label: `Take out of "${cur.name}"`, icon: 'folder', action: () => commit(() => { delete tabById(t.id).folder; }, { regen: false }) } : null,
     '-',
     { label: 'Delete', icon: 'trash', disabled: shownTabs().length < 2, action: () => commit((d) => {
-      d.tabs = d.tabs.filter((x) => x.id !== t.id && !(t.type === 'generative' && x.genOf === t.id));
+      d.tabs = d.tabs.filter((x) => x.id !== t.id && x.genOf !== t.id);
       if (app.activeTabId === t.id) app.activeTabId = d.tabs[0].id;
     }) },
   ]);
@@ -369,7 +329,19 @@ function switchTab(id) {
 
 function addTabMenu(e) {
   const r = e.currentTarget.getBoundingClientRect();
-  contextMenu(r.left, r.top - 190, [
+  // plugin tab kinds: after the core entry they name (createAfter), else at the end
+  const pluginTabs = (after) => Object.entries(TAB_KINDS).filter(([, k]) => k.create && (k.createAfter || null) === after).map(([type, k]) => ({
+    label: `Create ${k.label || type}`, icon: k.icon, action: () => {
+      commit((d) => {
+        const made = k.create(d);                       // a tab, or [tab, ...tabs it owns] (a Generative Part and its parts)
+        const [t, ...more] = Array.isArray(made) ? made : [made];
+        d.tabs.push(t, ...more); app.activeTabId = t.id;
+      }, { regen: !!k.createRegen });
+      if (k.afterCreate) { app.emit('tab'); k.afterCreate(activeTab()); }   // e.g. a new drawing asks for its first view
+    } }));
+  const fromPlugins = [...pluginTabs(null), ...MENU_ITEMS.newTab.map((m) => ({ label: m.label, icon: m.icon, action: m.action }))];
+  const extra = Object.values(TAB_KINDS).filter((k) => k.create).length + MENU_ITEMS.newTab.length;
+  contextMenu(r.left, r.top - 163 - 27 * extra, [
     { label: 'Create Part Design', icon: 'partStudio', action: () => commit((d) => {
       const n = d.tabs.filter((t) => t.type === 'partStudio').length + 1;
       const t = { id: uid('T'), type: 'partStudio', name: `Part Design ${n}`, features: [], rollback: null, partNames: {}, partColors: {}, hidden: {} };
@@ -380,24 +352,13 @@ function addTabMenu(e) {
       const t = { id: uid('T'), type: 'assembly', name: `Assembly ${n}`, instances: [], mates: [] };
       d.tabs.push(t); app.activeTabId = t.id;
     }, { regen: false }) },
-    { label: 'Create Library', icon: 'library', action: () => commit((d) => {
-      const n = d.tabs.filter((t) => t.type === 'library').length;
-      const t = { id: uid('T'), type: 'library', name: n ? `Library ${n + 1}` : 'Library', items: [] };
-      d.tabs.push(t); app.activeTabId = t.id;
-    }, { regen: false }) },
+    ...pluginTabs('assembly'),
     { label: 'Create Simulation', icon: 'simulation', action: () => commit((d) => {
       const t = newSimTab(d);
       d.tabs.push(t); app.activeTabId = t.id;
     }, { regen: false }) },
-    { label: 'Create Generative Part', icon: 'generative', action: () => commit((d) => {
-      const [g, st] = newGenTab(d);
-      d.tabs.push(g, st); app.activeTabId = g.id;
-    }) },
-    { label: 'Create Drawing', icon: 'drawing', action: () => {
-      commit((d) => { const t = newDrawingTab(d); d.tabs.push(t); app.activeTabId = t.id; d.activeTab = t.id; }, { regen: false });
-      app.emit('tab');
-      setTimeout(() => addBaseView(activeTab()), 50);
-    } },
+    ...pluginTabs('simulation'),
+    ...fromPlugins,
   ]);
 }
 
@@ -410,17 +371,29 @@ function onPick(e, hit) {
   const jd = activeJointDialog();
   if (jd) { if (hit) jd.acceptPick(hit); return; }
   const d = activeDialog();
-  if (d) { if (hit) d.acceptPick(hit); return; }
+  if (d) { if (hit) d.acceptPick(hit, e); return; }
   if (app.miniDialog) return;
   const t = activeTab();
   let item = null;
   if (hit) {
+    // an edge clicked near one of its ends picks that end (a vertex, for measuring)
+    const vx = (t.type === 'partStudio' || t.type === 'assembly') && vertexNear(hit, e.clientX, e.clientY);
+    const owner = hit.data.inst || hit.data.part;
+    const vkey = vx && `v|${owner}|${vx.local.map((v) => v.toFixed(4)).join(',')}`;
     if (t.type === 'simulation') item = tabById(t.studio) ? refFromHit(hit, tabById(t.studio)) : null;
-    else if (t.type === 'generative') item = genPickRef(hit, t);
-    else if (t.type === 'assembly') { const id = nodeOf(hit.data.inst); item = { kind: 'instance', inst: id, key: 'I|' + id, label: t.instances.find((i) => i.id === id)?.name }; }
+    else if (TAB_KINDS[t.type]?.pickRef) item = TAB_KINDS[t.type].pickRef(hit, t);
+    else if (t.type === 'assembly') {
+      // a click picks the face, edge or vertex of an instance; things that act on instances still see kind 'instance'
+      const id = nodeOf(hit.data.inst), name = t.instances.find((i) => i.id === id)?.name;
+      const sk = vx ? 'vertex' : hit.data.kind === 'edge' ? 'edge' : hit.data.kind === 'face' ? 'face' : null;
+      item = { kind: 'instance', inst: id, key: sk ? (vx ? vkey : hit.data.key) : 'I|' + id, label: sk ? `${sk[0].toUpperCase() + sk.slice(1)} of ${name}` : name,
+        ...(sk ? { sub: { kind: sk } } : {}), ...(vx ? { edgeKey: hit.data.key, local: vx.local } : {}) };
+    } else if (vx) item = { kind: 'vertex', part: hit.data.part, key: vkey, edgeKey: hit.data.key, local: vx.local, label: `Vertex of ${partName(t, hit.data.part)}` };
     else item = refFromHit(hit, t);
   }
-  const multi = e.shiftKey || e.ctrlKey;
+  // in a Part Design or an assembly every click adds to the selection (a second click on it takes it out,
+  // a click on empty space clears it); elsewhere Shift or Ctrl does
+  const multi = e.shiftKey || e.ctrlKey || ((t.type === 'partStudio' || t.type === 'assembly') && !!item);
   if (!item) { if (!multi) app.selection = []; }
   else if (multi) {
     const i = app.selection.findIndex((s) => s.key === item.key);
@@ -438,10 +411,13 @@ function onContext(e, hit) {
       { label: 'Circle', icon: 'circle', kbd: 'C', action: () => sketchTool('circle') },
       { label: 'Dimension', icon: 'dimension', kbd: 'D', action: () => sketchTool('dimension') },
       '-',
+      { label: 'Fillet', icon: 'skFillet', kbd: 'Shift+F', action: () => sketchTool('fillet') },
+      { label: 'Chamfer', icon: 'skChamfer', kbd: 'Shift+C', action: () => sketchTool('chamfer') },
       { label: 'Trim', icon: 'trim', action: () => sketchTool('trim') },
       { label: 'Extend', icon: 'skExtend', action: () => sketchTool('extend') },
       { label: 'Split', icon: 'skSplit', action: () => sketchTool('split') },
       '-',
+      dimensionRole() ? { label: dimensionRole() === 'driven' ? 'Make it a driving dimension' : 'Make it a reference dimension', icon: 'dimension', action: () => sketchTool('toggleDriven') } : null,
       { label: 'Toggle construction', icon: 'construction', kbd: 'Q', action: () => sketchTool('construction') },
       { label: 'Delete', icon: 'trash', kbd: 'Del', disabled: !sketch.active.selected.size, action: () => sketchTool('delete') },
       '-',
@@ -449,7 +425,7 @@ function onContext(e, hit) {
     ]);
     return;
   }
-  if (t.type === 'generative') { genContextMenu(e, hit, t); return; }
+  if (TAB_KINDS[t.type]?.contextMenu) { TAB_KINDS[t.type].contextMenu(e, hit, t); return; }
   if (t.type === 'simulation') {
     const ref = hit && tabById(t.studio) ? refFromHit(hit, tabById(t.studio)) : null;
     const faces = ref?.kind === 'face' ? (app.selection.some((s) => s.key === ref.key) ? app.selection : [ref]) : app.selection;
@@ -508,13 +484,14 @@ function onContext(e, hit) {
 
 // ------------------------------------------------------------ actions / shortcuts
 function run(action, e) {
+  if (action.startsWith('tool.')) hideWelcome();
   const t = activeTab();
   const d = activeDialog();
-  if (t.type === 'drawing') {
-    if (action.startsWith('dw.')) return runDrawingAction(action, t);
-    if (['escape', 'delete', 'fit'].includes(action)) return drawingAction(action);
-    if (action.startsWith('view.') || action.startsWith('rotate.') || action.startsWith('tool.') || action.startsWith('asm.') || action === 'normalTo' || action === 'check.design') return false;
+  {   // a plugin tab may take any action first (the drawing sheet takes escape / delete / fit and refuses 3D views)
+    const r = TAB_KINDS[t.type]?.handle?.(action, t, e);
+    if (r !== undefined) return r;
   }
+  if (Object.hasOwn(PLUGIN_ACTIONS, action)) return PLUGIN_ACTIONS[action](t, e);      // groma.addAction
   if (action.startsWith('sk.')) {
     if (!sketch.active) return false;
     sketchTool(action.slice(3));
@@ -524,14 +501,10 @@ function run(action, e) {
     if (t.type !== 'simulation') return false;
     return simAction(action, t);
   }
-  if (action.startsWith('gen.')) {
-    if (t.type !== 'generative') return false;
-    return genAction(action, t);
-  }
-  if (action.startsWith('lib.')) {
-    const lt = app.doc.tabs.find((x) => x.id === app.activeTabId);
-    if (lt?.type !== 'library') return false;
-    return runLibraryAction(action, lt, e);
+  {   // a plugin tab's own actions (the Library's lib.*): the tab itself, also while one of its items is being edited
+    const pt = app.doc.tabs.find((x) => x.id === app.activeTabId);
+    const k = pt && TAB_KINDS[pt.type];
+    if (k?.actionPrefix && action.startsWith(k.actionPrefix)) return k.action ? k.action(action, pt, e) : false;
   }
   if (action === 'check.design') {
     if (t.type !== 'partStudio' && t.type !== 'assembly') return false;
@@ -581,6 +554,7 @@ function run(action, e) {
       if (app.simDialog) { app.simDialog.cancel(); return true; }
       app.selection = []; app.emit('selection'); return true;
     case 'accept':
+      if (sketch.active?.placedRef) { sketch.active.placedRef = null; return true; } // Enter right after a reference dimension
       if (sketch.active?.tool === 'spline' && sketch.active.pts.length >= 2) { sketchTool('spline'); return true; } // Enter finishes a spline, like Esc
       if (sectionDialog()) { sectionDialog().ok(); return true; }
       if (d) { d.ok(); return true; }
@@ -610,8 +584,8 @@ function run(action, e) {
         if (ids.length || mids.length) commit(() => {
           const a = tabById(t.id);
           bakePlacements(a);
-          a.instances = a.instances.filter((i) => !ids.includes(i.id));
-          a.mates = (a.mates || []).filter((mt) => !mids.includes(mt.id) && !ids.includes(nodeOf(mt.a?.inst)) && !ids.includes(nodeOf(mt.b?.inst)));
+          removeInstances(a, ids);
+          a.mates = (a.mates || []).filter((mt) => !mids.includes(mt.id));
         }, { regen: false });
       } else {
         const ids = app.selection.filter((s) => s.kind === 'feature').map((s) => s.id);
@@ -621,9 +595,13 @@ function run(action, e) {
       return true;
     }
     case 'asm.insert': if (t.type !== 'assembly') return false; startInsert(t); return true;
+    case 'asm.pattern': case 'asm.patternCircular':
+      if (t.type !== 'assembly') return false;
+      startPattern(t, app.selection.find((x) => x.kind === 'instance')?.inst, null, action === 'asm.pattern' ? 'linear' : 'circular'); return true;
+    case 'asm.explode': if (t.type !== 'assembly') return false; startExplode(t); return true;
     case 'asm.animate': if (t.type !== 'assembly') return false; startAnimate(t); return true;
     case 'asm.fastened': case 'asm.revolute': case 'asm.slider': case 'asm.cylindrical': case 'asm.pinSlot':
-    case 'asm.planar': case 'asm.ball': case 'asm.parallel': case 'asm.screw':
+    case 'asm.planar': case 'asm.ball': case 'asm.parallel': case 'asm.screw': case 'asm.tangent':
       if (t.type !== 'assembly') return false;
       startMate(t, action.slice(4)); return true;
     case 'asm.gear': case 'asm.rack':
@@ -642,7 +620,8 @@ function run(action, e) {
 function contexts() {
   const m = mode();
   if (m === 'drawing') return ['drawing', 'global'];
-  return m === 'sketch' ? ['sketch', 'global'] : m === 'assembly' ? ['assembly', 'global'] : m.startsWith('simulation') ? ['simulation', 'global'] : m === 'generative' ? ['generative', 'global'] : ['partStudio', 'global'];
+  return m === 'sketch' ? ['sketch', 'global'] : m === 'assembly' ? ['assembly', 'global'] : m.startsWith('simulation') ? ['simulation', 'global']
+    : Object.values(TAB_KINDS).some((k) => k.toolset === m) ? [m, 'global'] : ['partStudio', 'global'];
 }
 
 // ------------------------------------------------------------ top bar
@@ -868,6 +847,7 @@ async function showRemoteAgentSetup() {
   if (tls) env.GROMA_CA = '<full path of the downloaded GromaCAD .crt file>';
   const desktop = JSON.stringify({ mcpServers: { groma: { command: 'python3', args: ['<full path of the downloaded groma_mcp.py>'], env } } }, null, 2);
   const cc = `claude mcp add groma ${Object.entries(env).map(([k, v]) => `-e ${k}="${v}"`).join(' ')} -- python3 "<full path of groma_mcp.py>"`;
+  const codex = `codex mcp add groma ${Object.entries(env).map(([k, v]) => `--env ${k}="${v}"`).join(' ')} -- python3 "<full path of groma_mcp.py>"`;
   const body = el('div', { class: 'agent-setup' },
     el('p', {}, 'This window runs GromaCAD from another computer. An AI app on this computer can use it too: it connects over the network with the access code, and everything it makes shows up live here.'),
     el('div', { class: 'sim-sec' }, '1. Download'),
@@ -875,6 +855,7 @@ async function showRemoteAgentSetup() {
       tls ? [' and ', el('a', { href: r.ca }, 'the server’s certificate'), ' (a .crt file)'] : '', '. Put them in a folder that stays, not Downloads.'),
     el('div', { class: 'sim-sec' }, '2. Add it to your AI app, with the real file paths'),
     block('Claude Code', 'Run in a terminal on this computer', cc),
+    block('ChatGPT desktop app and Codex', 'Run in a terminal on this computer (they share this setting), then restart the app', codex),
     block('Claude Desktop', 'Settings › Developer › Edit Config (claude_desktop_config.json), then quit and reopen Claude', desktop),
     el('details', { class: 'sim-adv' }, el('summary', {}, 'Apps that take an MCP address directly'),
       el('p', { class: 'muted' }, tls ? 'They must trust the server’s certificate (installed in this computer’s system or in the app).' : ''),
@@ -889,7 +870,7 @@ async function showAgentSetup() {
   let s, cl;
   try { [s, cl] = await Promise.all([api('/api/agent/setup'), api('/api/agent/clients')]); } catch (e) { toast(e.message); return; }
   const body = el('div', { class: 'agent-setup' },
-    el('p', {}, 'Claude, Cursor, Gemini, Grok and other AI tools can build and edit models here. Everything they make is a normal, editable feature that shows up live in this window (Ctrl+Z undoes each step).'));
+    el('p', {}, 'Claude, ChatGPT, Codex, Cursor, Gemini, Grok and other AI tools can build and edit models here. Everything they make is a normal, editable feature that shows up live in this window (Ctrl+Z undoes each step).'));
   // one click: Groma writes itself into the AI app's MCP settings
   const list = el('div', { class: 'ai-apps' });
   const paint = (clients) => {
@@ -903,7 +884,8 @@ async function showAgentSetup() {
           paint(r.clients);
           const me = r.clients.find((x) => x.id === c.id);
           if (me?.error) toast(me.error);
-          else toast(c.id === 'claude' ? 'Added. Quit Claude completely (tray icon › Quit) and open it again.' : `Added to ${c.name}. Restart it to load Groma.`);
+          else toast(c.id === 'claude' ? 'Added. Quit Claude completely (tray icon › Quit) and open it again.'
+            : c.id === 'codex' ? 'Added. Restart the ChatGPT app, or start a new Codex session, then ask it to build something in Groma.' : `Added to ${c.name}. Restart it to load Groma.`);
         } catch (e) { toast(e.message); btn.disabled = false; }
       } }, c.added ? 'Add again' : 'Add');
       list.append(el('div', { class: 'ai-app' }, el('b', {}, c.name), status, btn,
@@ -1117,10 +1099,10 @@ async function boot() {
   vp.onPick = onPick;
   vp.onContext = onContext;
   bindShortcuts(contexts, run);
-  setDrawingHooks({ renderPanel, refreshToolbar });
+  setCoreHooks({ renderPanel, refreshToolbar, refreshViewport, refreshAll });
 
-  app.on('doc', refreshAll);
-  app.on('tab', () => { firstFit = true; refreshAll(); if (activeTab().type === 'assembly') setTimeout(() => vp.fit(false), 60); });
+  app.on('doc', () => { followConnectors(); refreshAll(); });
+  app.on('tab', () => { firstFit = true; warmActive(); refreshAll(); if (activeTab().type === 'assembly') setTimeout(() => vp.fit(false), 60); });
   app.on('selection', () => { renderPanel(); vp.applyHighlight(); updateSelCount(); });
   // rebuild indicator: shows after a short moment so quick rebuilds don't flicker
   let busyN = 0, busyT0 = 0, busyTimer = null;
@@ -1136,13 +1118,26 @@ async function boot() {
     else if (--busyN <= 0) { busyN = 0; clearInterval(busyTimer); }
     paintBusy();
   });
+  // while a big assembly opens, its Part Designs arrive one after another: redraw a few times a second, not for each
+  let asmTimer = 0, asmDrawn = 0;
+  const asmSoon = () => {
+    if (asmTimer) return;
+    asmTimer = setTimeout(() => {
+      asmTimer = 0;
+      followConnectors();          // parts were rebuilt: mates stay on their faces and edges
+      if (activeTab().type === 'assembly') { refreshViewport(); renderPanel(); scheduleMeasure(); }
+      asmDrawn = performance.now();
+    }, performance.now() - asmDrawn > 600 ? 20 : 300);
+  };
   app.on('results', (id) => {
     const t = activeTab();
-    if (id === t.id || t.type === 'assembly' || t.type === 'library' || ((t.type === 'simulation' || t.type === 'generative') && t.studio === id)) { refreshViewport(); renderPanel(); }
+    if (t.type === 'assembly' && id !== t.id) { asmSoon(); return; }
+    if (tabById(id)?.type !== 'assembly') followConnectors();
+    if (id === t.id || t.type === 'assembly' || TAB_KINDS[t.type]?.refreshOn?.includes('results') || (t.type === 'simulation' && t.studio === id)) { refreshViewport(); renderPanel(); scheduleMeasure(); }
   });
   app.on('libchange', () => { renderPanel(); refreshViewport(); refreshToolbar(); });
-  app.on('simjob', () => { if (activeTab().type === 'simulation' || activeTab().type === 'generative') { renderPanel(); refreshViewport(); refreshToolbar(); } });
-  vp.canvas.addEventListener('mousemove', (e) => { if (activeTab().type === 'simulation') simHover(e.clientX, e.clientY); else if (activeTab().type === 'generative') genHover(e.clientX, e.clientY); });
+  app.on('simjob', () => { if (activeTab().type === 'simulation' || TAB_KINDS[activeTab().type]?.refreshOn?.includes('simjob')) { renderPanel(); refreshViewport(); refreshToolbar(); } });
+  vp.canvas.addEventListener('mousemove', (e) => { if (activeTab().type === 'simulation') simHover(e.clientX, e.clientY); else TAB_KINDS[activeTab().type]?.hover?.(e.clientX, e.clientY, activeTab()); });
   app.on('dialog', () => { renderPanel(); refreshToolbar(); refreshViewport(); });
   app.on('engine', setEnginePill);
   app.on('save', paintSaveState);
@@ -1164,7 +1159,7 @@ async function boot() {
   app.on('asm:hover', (hit) => {
     const md = activeMateDialog();
     if (!md) return;
-    const c = connectorFromHit(hit);
+    const c = pickConnector(md.m, hit);
     app.asmHoverConnector = c ? { ...c, hover: true } : null;
     drawConnectors([md.m.a, md.m.b, app.asmHoverConnector], app.asmMats || new Map());
   });
@@ -1176,6 +1171,7 @@ async function boot() {
   } catch { app.engine = 'down'; }
   setEnginePill();
   startUpdateChecks();
+  await loadPlugins();          // before the document opens: plugin features and tabs show from the first paint
 
   let docs = [];
   try { docs = await api('/api/docs'); } catch { /* ignore */ }
@@ -1187,8 +1183,8 @@ async function boot() {
     setDoc(newDoc(), 'Untitled document');
     scheduleSave();
   }
+  showWelcome(docs.length, { run, openProject });
   loadSlicers();
-  loadStandards();
   loadSimCatalog().then(() => { if (activeTab().type === 'simulation') renderPanel(); });
   app.switchTab = switchTab;
   window.groma = { app, vp, run, sketch }; // handy for debugging in the console
@@ -1235,7 +1231,7 @@ async function pollEngine() {
     engineErrors(r.errors, r.last_error, r.boot);
     if (r.sims) {
       adoptSimJobs(r.sims);
-      for (const [tid, jid] of Object.entries(r.sims)) if (tabById(tid)?.type === 'generative') adoptGenJob(tid, jid);
+      for (const [tid, jid] of Object.entries(r.sims)) TAB_KINDS[tabById(tid)?.type]?.adoptJob?.(tid, jid);   // a plugin tab's running job
     }
     if (r.shot) await answerShot(r.shot);
   } catch { /* engine restarting */ }
@@ -1304,12 +1300,12 @@ function blockBrowserChrome() {
 // a model file dropped on the window becomes an Import feature in the open Part Design
 async function importDropped(file) {
   const t = activeTab();
-  if (t?.type === 'library') {
+  if (TAB_KINDS[t?.type]?.dropFile) {     // a plugin tab takes the file (the Library adds it as an item)
     toast(`Uploading ${file.name}…`, 6000);
-    try { await addImportFile(t, await uploadModel(file)); toast(`Added ${file.name} to the library`); } catch (err) { toast('Could not import: ' + err.message, 5000); }
+    try { toast(await TAB_KINDS[t.type].dropFile(t, file, uploadModel) || `Added ${file.name}`); } catch (err) { toast('Could not import: ' + err.message, 5000); }
     return;
   }
-  if (!t || t.type !== 'partStudio') { toast('Open a Part Design or a Library to import a 3D model'); return; }
+  if (!t || t.type !== 'partStudio') { toast(TAB_KINDS.library ? 'Open a Part Design or a Library to import a 3D model' : 'Open a Part Design to import a 3D model'); return; }
   const d = activeDialog();
   if (d) { if (d.f.type === 'sketch' && sketch.active) d.ok(); else d.cancel(); }
   toast(`Uploading ${file.name}…`, 6000);

@@ -14,7 +14,12 @@ export const TOOLSETS = {
     ['tool.revolve', 'revolve', 'Revolve', 'Shift+W'],
     ['tool.sweep', 'sweep', 'Sweep'],
     ['tool.loft', 'loft', 'Loft'],
-    ['tool.helix', 'helix', 'Helix: a coil curve to sweep springs and threads along'],
+    { group: [
+      ['tool.helix', 'helix', 'Helix: a coil curve to sweep springs and threads along'],
+      ['tool.curvePoints', 'curvePoints', 'Curve through points: a 3D curve to sweep along or guide a loft'],
+      ['tool.projectCurve', 'projectCurve', 'Project curve: put sketch curves on a face, or combine two sketches'],
+      ['tool.intersectCurve', 'intersectCurve', 'Intersection curve: where two faces, parts or planes cross'],
+    ] },
     ['tool.thicken', 'thicken', 'Thicken: turn a surface or faces into a solid'],
     { group: [
       ['tool.offsetSurface', 'offsetSurface', 'Offset surface: a copy of faces at a distance'],
@@ -23,25 +28,32 @@ export const TOOLSETS = {
       ['tool.trimSurface', 'trimSurface', 'Trim surface: cut a surface with a plane, face or part and keep one side'],
     ] },
     '|',
+    ['tool.hole', 'hole', 'Hole: simple, counterbore, countersink or tapped, in standard sizes', 'Shift+H'],
     ['tool.fillet', 'fillet', 'Fillet', 'Shift+F'],
     ['tool.chamfer', 'chamfer', 'Chamfer', 'Shift+C'],
     ['tool.shell', 'shell', 'Shell'],
-    ['tool.deleteFace', 'deleteFace', 'Delete face: remove faces and heal the gap, or leave the part open as a surface'],
-    ['soon', 'hole', 'Hole'],
-    '|',
     { group: [
-      ['tool.sheetBase', 'sheetBase', 'Base flange: start a sheet metal or foam board part from a sketch region or a chain of lines'],
-      ['tool.sheetFlange', 'sheetFlange', 'Edge flange: bend a new flange up from an edge of the sheet'],
-      ['tool.sheetBend', 'sheetBend', 'Fold: bend the sheet along a sketch line'],
-      ['tool.flatPattern', 'flatPattern', 'Flat pattern: show sheet parts unfolded (export the template from the part menu)'],
+      ['tool.draft', 'draft', 'Draft: lean side faces by an angle, so a part comes out of its mould'],
+      ['tool.rib', 'rib', 'Rib: a thin wall from an open sketch line, filled up to the part'],
+      ['tool.moveFace', 'moveFace', 'Move face: push, pull or move faces, also on imported models'],
     ] },
+    { group: [
+      ['tool.thread', 'thread', 'Thread: cut a real thread into a rod or hole'],
+      ['tool.wrap', 'wrap', 'Wrap: raise or engrave a sketch on a curved face'],
+    ] },
+    ['tool.deleteFace', 'deleteFace', 'Delete face: remove faces and heal the gap, or leave the part open as a surface'],
     '|',
     ['tool.boolean', 'boolean', 'Boolean'],
     ['tool.split', 'split', 'Split'],
     ['tool.transform', 'transform', 'Transform: move, rotate or copy parts'],
     '|',
     ['tool.linearPattern', 'pattern', 'Linear pattern'],
-    ['tool.circularPattern', 'circularPattern', 'Circular pattern'],
+    { group: [
+      ['tool.circularPattern', 'circularPattern', 'Circular pattern'],
+      ['tool.curvePattern', 'curvePattern', 'Curve pattern: copies along a curve'],
+      ['tool.sketchPattern', 'sketchPattern', 'Sketch pattern: a copy on every point of a sketch'],
+      ['tool.fillPattern', 'fillPattern', 'Fill pattern: fill a region or face with copies'],
+    ] },
     ['tool.mirror', 'mirror', 'Mirror'],
     '|',
     ['tool.plane', 'plane', 'Plane'],
@@ -50,17 +62,21 @@ export const TOOLSETS = {
     ['tool.import', 'importModel', 'Import 3D model (STEP, IGES, STL, OBJ, 3MF…). You can also drop a file on the window'],
     ['tool.joint', 'joint', 'Joint: let parts of this Part Design turn or slide (kept when inserted into an assembly)'],
     ['check.design', 'inspect', 'Check design: overlapping parts, failed features, bad geometry'],
-    ['soon', 'measure', 'Measure'],
   ],
   sketch: [
+    ['sk.point', 'skPoint', 'Point', 'P'],
     ['sk.line', 'line', 'Line', 'L'],
-    { group: [['sk.rect', 'rect', 'Corner rectangle', 'R'], ['sk.centerRect', 'centerRect', 'Center point rectangle', 'Shift+R']] },
-    { group: [['sk.circle', 'circle', 'Center point circle', 'C'], ['sk.ellipse', 'ellipse', 'Ellipse']] },
+    { group: [['sk.rect', 'rect', 'Corner rectangle', 'R'], ['sk.centerRect', 'centerRect', 'Center point rectangle', 'Shift+R'],
+      ['sk.alignedRect', 'alignedRect', 'Aligned rectangle: two corners along one side, then the other side']] },
+    { group: [['sk.circle', 'circle', 'Center point circle', 'C'], ['sk.circle3', 'circle3', 'Circle through 3 points'], ['sk.ellipse', 'ellipse', 'Ellipse']] },
     { group: [['sk.arc', 'arc', '3 point arc', 'A'], ['sk.tangentArc', 'tangentArc', 'Tangent arc', 'T'], ['sk.centerArc', 'centerArc', 'Center point arc']] },
     ['sk.slot', 'slot', 'Slot'],
     ['sk.polygon', 'polygon', 'Polygon (number keys set sides)'],
     ['sk.spline', 'spline', 'Spline (double-click to finish)'],
+    ['sk.text', 'skText', 'Text: letters to extrude, engrave or cut', 'Shift+T'],
     '|',
+    ['sk.fillet', 'skFillet', 'Sketch fillet: click a corner to round it', 'Shift+F'],
+    ['sk.chamfer', 'skChamfer', 'Sketch chamfer: click a corner to cut it off', 'Shift+C'],
     ['sk.construction', 'construction', 'Construction', 'Q'],
     ['sk.use', 'use', 'Use (project edges)', 'U'],
     ['sk.offset', 'offset', 'Offset (select curves first)', 'O'],
@@ -70,10 +86,10 @@ export const TOOLSETS = {
     '|',
     ['sk.dimension', 'dimension', 'Dimension', 'D'],
     '|',
-    ['sk.coincident', 'cCoincident', 'Coincident', 'I'],
+    ['sk.coincident', 'cCoincident', 'Coincident (two lines: in line with each other)', 'I'],
     ['sk.concentric', 'cConcentric', 'Concentric'],
     ['sk.parallel', 'cParallel', 'Parallel'],
-    ['sk.tangent', 'cTangent', 'Tangent'],
+    ['sk.tangent', 'cTangent', 'Tangent (a line and an arc or circle, or two arcs or circles)'],
     ['sk.horizontal', 'cHorizontal', 'Horizontal', 'H'],
     ['sk.vertical', 'cVertical', 'Vertical', 'V'],
     ['sk.perpendicular', 'cPerpendicular', 'Perpendicular'],
@@ -100,6 +116,7 @@ export const TOOLSETS = {
       ['asm.ball', 'ballMate', 'Ball mate: turns any way about a point'],
       ['asm.parallel', 'parallelMate', 'Parallel mate: axes stay parallel'],
       ['asm.screw', 'screwMate', 'Screw mate: turning moves it along the axis'],
+      ['asm.tangent', 'tangentMate', 'Tangent mate: two faces stay in touch (rollers, cams, balls)'],
     ] },
     { group: [
       ['asm.gear', 'gearRelation', 'Gear relation: one mate turns another at a ratio'],
@@ -107,14 +124,15 @@ export const TOOLSETS = {
     ] },
     '|',
     ['asm.transform', 'transform', 'Transform', 'T'],
+    { group: [
+      ['asm.pattern', 'pattern', 'Linear pattern: repeat the selected part in a row'],
+      ['asm.patternCircular', 'circularPattern', 'Circular pattern: repeat the selected part round an axis'],
+    ] },
     ['asm.animate', 'animate', 'Animate: play the joints and mates through their ranges'],
+    ['asm.explode', 'explode', 'Exploded view: pull the parts apart to see inside'],
     ['check.design', 'inspect', 'Check design: interfering parts and mate problems'],
   ],
-  library: [
-    ['lib.standard', 'library', 'Add a standard part (screws, nuts, washers, bearings, electronics…)'],
-    ['lib.import', 'importModel', 'Import a model into the library (STEP, IGES, STL, OBJ, 3MF…)'],
-    ['lib.new', 'partStudio', 'Model your own part for the library'],
-  ],
+  // library: added by the Libraries plugin (plugins/libraries)
   simulation: [
     ['sim.fixed', 'simFixed', 'Fixed support'],
     ['sim.force', 'simForce', 'Force'],
@@ -126,33 +144,8 @@ export const TOOLSETS = {
   simulationFluid: [
     ['sim.run', 'simRun', 'Run simulation', 'Ctrl+Enter'],
   ],
-  drawing: [
-    ['dw.base', 'dwBase', 'Base view: a view of a Part Design or an assembly (with the views next to it)'],
-    ['dw.projected', 'dwProjected', 'Projected view: click a view, then where the new view goes'],
-    ['dw.section', 'dwSection', 'Section view: draw a cut line across a view'],
-    ['dw.detail', 'dwDetail', 'Detail view: an enlarged circle of a view'],
-    '|',
-    ['dw.dim', 'dimension', 'Dimension: points, edges, circles or two edges (angle)', 'D'],
-    ['dw.note', 'dwNote', 'Note'],
-    ['dw.balloon', 'dwBalloon', 'Balloon: an item number pointing at a part'],
-    ['dw.partsList', 'dwPartsList', 'Parts list (show / hide)'],
-    '|',
-    ['dw.sheet', 'drawing', 'Sheet size, scale, projection and title block'],
-    ['dw.pdf', 'dwPdf', 'Export PDF'],
-    { group: [['dw.dxf', 'export', 'Export DXF'], ['dw.svg', 'export', 'Export SVG']] },
-  ],
-  generative: [
-    ['gen.parts', 'partStudio', 'Edit parts: sketch, extrude or import the design space and the parts to keep'],
-    ['gen.derive', 'derived', 'Bring in parts from another tab'],
-    '|',
-    ['gen.fixed', 'simFixed', 'Fixed support'],
-    ['gen.force', 'simForce', 'Force'],
-    ['gen.pressure', 'simPressure', 'Pressure'],
-    ['gen.gravity', 'simGravity', 'Gravity'],
-    ['gen.clear', 'genClear', 'Clear face: keep material off a flat or round face of a Keep part'],
-    '|',
-    ['gen.run', 'simRun', 'Generate', 'Ctrl+Enter'],
-  ],
+  // drawing: added by the Drawings plugin (plugins/drawings)
+  // generative: added by the Generative plugin (plugins/generative)
 };
 
 export function renderToolbar(mode, { active = new Set(), run, canUndo, canRedo, undoId = 'undo', redoId = 'redo' }) {
@@ -169,7 +162,7 @@ export function renderToolbar(mode, { active = new Set(), run, canUndo, canRedo,
   bar.lastChild.disabled = !canRedo;
   bar.children[0].disabled = !canUndo;
   bar.append(el('div', { class: 'tb-sep' }));
-  for (const t of TOOLSETS[mode]) {
+  for (const t of TOOLSETS[mode] || []) {
     if (t === '|') { bar.append(el('div', { class: 'tb-sep' })); continue; }
     if (t.group) {
       const members = t.group;
@@ -195,7 +188,7 @@ export function renderToolbar(mode, { active = new Set(), run, canUndo, canRedo,
   inp.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter') return;
     const q = inp.value.toLowerCase();
-    const hit = flat(TOOLSETS[mode]).find((t) => t !== '|' && t[0] !== 'soon' && t[2].toLowerCase().includes(q));
+    const hit = flat(TOOLSETS[mode] || []).find((t) => t !== '|' && t[0] !== 'soon' && t[2].toLowerCase().includes(q));
     if (hit) { run(hit[0]); inp.value = ''; inp.blur(); }
     e.stopPropagation();
   });

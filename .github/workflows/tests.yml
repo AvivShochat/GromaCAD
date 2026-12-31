@@ -33,6 +33,16 @@ jobs:
           python-version: "3.11"
       - name: Sketch solver
         run: node tests/solver.test.mjs
+      - name: Sketch fillets, chamfers and text box
+        run: node tests/sketch_corners.test.mjs
+      - name: Sketches made by AI agents
+        run: node tests/sketch_agent.test.mjs
+      - name: Measure panel math
+        run: node tests/measure.test.mjs
+      - name: Mate solver, closed loops and contacts (JavaScript)
+        run: node tests/mates.test.mjs
+      - name: Mate solver, same poses in the engine (Python)
+        run: python tests/mates_test.py
       - name: Units and expressions (JavaScript)
         run: node tests/units_test.mjs
       - name: Units and expressions (Python)
@@ -41,8 +51,22 @@ jobs:
         run: python tests/updater_test.py
       - name: OpenFOAM detection on Linux (fake OpenFOAM)
         run: python tests/openfoam_linux_test.py
+      - name: Expected problems are not error reports (UserError, cancel)
+        run: python tests/expected_errors_test.py
+      - name: Closing the window mid-answer is not an error report
+        run: python tests/closed_window_test.py
       - name: Groma Script language
         run: python tests/custom_features_smoke.py
+      - name: Plugin host (manifests, versions, loading, missing plugins)
+        run: python tests/plugins_test.py
+      - name: Plugin contract (names, SDK, third-party plugins, what bundled plugins may use)
+        run: python tests/plugin_contract_test.py
+      - name: Official plugin updates (signed index, install, rollback)
+        run: python tests/plugin_updates_test.py
+      - name: Add Groma to AI apps (settings files, then a real Codex loads it and calls a tool)
+        run: |
+          npm install --prefix "$RUNNER_TEMP/codex" @openai/codex@0.180.0
+          CODEX="$RUNNER_TEMP/codex/node_modules/.bin/codex" python tests/codex_setup_test.py
 
   app:
     name: App tests (mock engine + headless Chrome)
@@ -69,10 +93,51 @@ jobs:
         run: python tests/ui_smoke.py shots
       - name: UI - show / hide sketch constraints and dimensions
         run: python tests/sketch_visibility_smoke.py
+      - name: UI - open an assembly
+        run: python tests/assembly_open_smoke.py
       - name: UI - simulation tab
         run: python tests/sim_smoke.py shots
       - name: UI - an AI agent builds a part while the window is open
         run: python tests/agent_smoke.py shots
+      - name: UI - sketch points and automatic constraints
+        run: python tests/sketch_points_smoke.py shots
+      - name: UI - Hole, Draft, Rib and extrude end option dialogs
+        run: python tests/part_tools_smoke.py shots
+      - name: UI - sketch fillet, chamfer and text
+        run: python tests/sketch_corners_smoke.py shots
+      - name: UI - measure the selection (Part Design and assembly)
+        run: python tests/measure_smoke.py shots
+      - name: UI - advanced shape dialogs (3D curves, patterns, move face, thread, wrap)
+        run: python tests/advanced_shapes_smoke.py shots && python tests/advanced_shapes_agent.py
+      - name: UI - closed-loop mechanism (four-bar linkage)
+        run: python tests/mechanism_smoke.py shots
+      - name: UI - part patterns, duplicate and exploded view
+        run: python tests/pattern_smoke.py shots
+      - name: UI - plugins (test plugins, own mock engine on port 8779)
+        run: python tests/plugins_ui_smoke.py shots
+      - name: UI - Updates page and a plugin update (own mock engine on port 8780)
+        run: python tests/plugin_updates_ui_smoke.py shots
+      - name: UI - Library tab (the Libraries plugin)
+        run: python tests/library_smoke.py shots
+      - name: UI - Drawing tab (the Drawings plugin)
+        run: python tests/drawing_smoke.py shots
+      - name: Phone viewer - a drawing's sheet, touch pan and zoom
+        run: python tests/phone_drawing_smoke.py shots
+      - name: UI - sheet metal (the Sheet metal plugin)
+        run: python tests/sheetmetal_smoke.py shots
+      - name: UI - Generative Part (the Generative plugin)
+        run: python tests/generative_smoke.py shots
+      - name: UI - start card of a new install (own mock engine on port 8781)
+        run: python tests/welcome_smoke.py shots
+      - name: Without the bundled plugins (second mock engine on port 8778, no plugins)
+        run: |
+          mkdir -p "$RUNNER_TEMP/no-plugins"
+          GROMA_PORT=8778 GROMA_BUNDLED_PLUGINS="$RUNNER_TEMP/no-plugins" nohup python engine/server.py --mock > mock-nolib.log 2>&1 &
+          for i in $(seq 30); do curl -fsS http://127.0.0.1:8778/api/status >/dev/null && break; sleep 1; done
+          GROMA_URL=http://127.0.0.1:8778/ python tests/library_missing_smoke.py shots
+          GROMA_URL=http://127.0.0.1:8778/ python tests/drawing_missing_smoke.py shots
+          GROMA_URL=http://127.0.0.1:8778/ python tests/sheetmetal_missing_smoke.py shots
+          GROMA_URL=http://127.0.0.1:8778/ python tests/generative_missing_smoke.py shots
       - name: Keep screenshots and the engine log
         if: always()
         uses: actions/upload-artifact@v4
@@ -125,20 +190,38 @@ jobs:
         run: $PY tests/chamfer_smoke.py
       - name: Transform (move, rotate, copy)
         run: $PY tests/transform_smoke.py
+      - name: Sketch text
+        run: $PY tests/sketch_text_engine.py
       - name: Sheet metal and foam board
         run: $PY tests/sheetmetal_engine.py
       - name: Surfaces, Helix and Thicken
         run: $PY tests/surface_features_engine.py
+      - name: 3D curves, guided lofts, twisted sweeps, patterns, move face, threads and wrap
+        run: $PY tests/advanced_shapes_engine.py
+      - name: Extrude end options, Hole, Draft, Rib and variable fillets
+        run: $PY tests/part_tools_engine.py
+      - name: Outlines for tangent mates (cams, slots)
+        run: $PY tests/outline_engine.py
+      - name: Long feature lists stay fast
+        run: $PY tests/long_feature_list_engine.py
+      - name: Saved models (opening a document without rebuilding)
+        run: $PY tests/saved_models_engine.py
+      - name: Overlap check of repeated parts
+        run: $PY tests/overlap_repeats_engine.py
       - name: Groma Script language and geometry
         run: $PY tests/custom_features_smoke.py
+      - name: Plugin features in the real rebuild
+        run: $PY tests/plugins_engine.py
       - name: Stress the engine for a minute (it must not crash or hang)
         run: |
           mkdir -p "$RUNNER_TEMP/gs/documents"
-          for x in engine ui docs mcp licenses CHANGELOG.md; do ln -s "$PWD/$x" "$RUNNER_TEMP/gs/$x"; done
+          for x in engine ui docs mcp licenses plugins CHANGELOG.md; do ln -s "$PWD/$x" "$RUNNER_TEMP/gs/$x"; done
           GROMA_ROOT="$RUNNER_TEMP/gs" GROMA_DEV=1 GROMA_PORT=8767 PYTHONFAULTHANDLER=1 \
             nohup "$PY" "$RUNNER_TEMP/gs/engine/server.py" > engine.log 2>&1 &
           pid=$!
           for i in $(seq 60); do curl -fsS http://127.0.0.1:8767/api/status >/dev/null && break; sleep 1; done
+          python3 tests/measure_engine.py --port 8767
+          python3 tests/tangent_engine.py --port 8767
           python3 tests/stress_engine.py --port 8767 --docs 2 --mix agent,ui,check --workers 8 --seconds 60 --pid $pid | tee stress.txt
           grep -q "engine alive: True" stress.txt
           kill $pid

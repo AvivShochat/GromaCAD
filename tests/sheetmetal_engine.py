@@ -1,8 +1,12 @@
-# Engine check for sheet metal and foam board features: run with FreeCAD's python.
+# Engine check for sheet metal and foam board features (the Sheet metal plugin): run with FreeCAD's python.
 #   ~/Applications/freecad-1.1.4/squashfs-root/usr/bin/python tests/sheetmetal_engine.py
 import os, sys, math
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "engine"))
-import regen, sheetmetal
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+sys.path.insert(0, os.path.join(ROOT, "engine"))
+import regen, plugins
+plugins.load_all(ROOT)
+assert plugins.PLUGINS["sheetmetal"].loaded, plugins.PLUGINS["sheetmetal"].status_text()
+from groma_plugin_sheetmetal import sheetmetal
 
 FAIL = []
 def sk(id, plane, ents): return {"id": id, "type": "sketch", "plane": plane, "entities": ents}

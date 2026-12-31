@@ -11,8 +11,8 @@ What the AI makes is indistinguishable from hand-made work:
 
 ## Connect your AI tool
 
-Easiest: in Groma open the document menu (top left) > **Connect an AI agent…**. It shows these
-configs with the paths on your computer already filled in, each with a Copy button.
+Easiest: in Groma open the document menu (top left) > **Connect an AI agent…** and click **Add** next to your AI app,
+then restart that app. The same window shows the configs below with the paths on your computer already filled in, each with a Copy button.
 
 The stdio bridge `mcp/groma_mcp.py` needs only the Python that ships with FreeCAD, and starts the
 Groma engine in the background if it isn't running. Replace the paths below with yours
@@ -29,24 +29,36 @@ install such as `C:\Program Files\FreeCAD 1.1` when running from source; on Linu
 claude mcp add groma --scope user -- "FREECAD\bin\python.exe" "GROMA\mcp\groma_mcp.py"
 ```
 
+**ChatGPT desktop app, Codex CLI, Codex IDE extension** — they share `~/.codex/config.toml`, so adding Groma once covers all three.
+Add this, then restart the app (single quotes keep Windows backslashes as they are):
+```toml
+[mcp_servers.groma]
+command = 'FREECAD\bin\python.exe'
+args = ['GROMA\mcp\groma_mcp.py']
+startup_timeout_sec = 120
+tool_timeout_sec = 600
+```
+Codex runs Groma's ordinary modelling and reading tools without asking each time, and asks before the ones that delete,
+restore a version, write files, download, or start another program. Change that per tool in Codex's own settings.
+
 **Cursor** — Settings > MCP > Add new MCP server (`~/.cursor/mcp.json`): same JSON as Claude Desktop.
 Or, while Groma is running: `{ "mcpServers": { "groma": { "url": "http://127.0.0.1:8765/mcp" } } }`
 
 **Gemini CLI** — `~/.gemini/settings.json`: same JSON as Claude Desktop
 (or `"httpUrl": "http://127.0.0.1:8765/mcp"` while Groma is running).
 
-**Grok, ChatGPT, or any agent that can run commands or fetch URLs** — no setup; paste:
+**Grok, or any agent that can run commands or fetch URLs** — no setup; paste:
 > You can control my CAD app Groma at http://127.0.0.1:8765. Read http://127.0.0.1:8765/llms-full.txt
 > first, then call tools with `curl -s http://127.0.0.1:8765/api/agent/call -H "Content-Type: application/json" -d '{"tool": "get_document", "arguments": {}}'`
 
-(Cloud-only chatbots cannot reach `127.0.0.1` on your PC; they need a local agent/CLI.)
+(Cloud-only chatbots, such as ChatGPT in the browser, cannot reach `127.0.0.1` on your PC; they need a local agent/CLI.)
 
 ## Endpoints
 
 | | |
 |---|---|
 | `POST /mcp` | Model Context Protocol, streamable HTTP transport (JSON responses). initialize, tools/list, tools/call, ping |
-| `GET /api/agent/tools` | tool list with JSON Schemas |
+| `GET /api/agent/tools` | tool list with JSON Schemas and MCP annotations (read-only / ordinary edit) |
 | `POST /api/agent/call` | `{"tool": name, "arguments": {...}}` → `{"ok": true, "result": ...}` / HTTP 400 `{"ok": false, "error": ...}` |
 | `GET /llms.txt`, `/llms-full.txt` | documentation written for language models (index / complete guide) |
 | `GET /api/agent/setup` | the configs shown in the "Connect an AI agent" dialog |
@@ -57,13 +69,14 @@ local requests needs the access code) and rejects MCP requests from web pages on
 ## Tools
 
 Modelling: list_documents, create_document, get_document, get_part_geometry, get_feature,
-create_sketch, update_sketch, extrude, revolve, fillet, chamfer, max_edge_size, shell, transform, import_model, create_plane (6 types),
-linear_pattern, circular_pattern, mirror, boolean, split, sweep, loft, helix, thicken, offset_surface,
+create_sketch, update_sketch, extrude, revolve, hole, draft, rib, fillet, chamfer, max_edge_size, shell, transform, import_model, create_plane (6 types),
+curve_through_points, project_curve, intersection_curve, linear_pattern, circular_pattern, curve_pattern,
+sketch_pattern, fill_pattern, mirror (parts or features), move_face, thread, wrap, boolean, split, sweep, loft, helix, thicken, offset_surface,
 fill_surface, knit, delete_face, trim_surface (extrude/revolve/sweep/loft also take body "surface"),
 sheet_metal_base, edge_flange, fold, flat_pattern, export_flat_pattern (sheet metal and foam board), update_feature,
 delete_feature, move_feature, set_rollback, set_part_properties, export_part, screenshot (any tab).
 
-Checks: check_design (overlaps, collisions while moving), measure, read_log.
+Checks: check_design (with `overlaps: true` also overlaps and collisions while moving), measure, read_log.
 
 Library (standard parts): list_library, create_library_item, set_library_parameters.
 
@@ -75,7 +88,7 @@ Configurations: set_configuration_inputs (List / Number / Checkbox inputs of a P
 assembly), set_configuration (pick the values), get_configurations. Features, instances and mates
 take a "Suppress when" expression; instances pick a configuration or bind it to the assembly's inputs.
 
-Assemblies and document: get_assembly, add_instance, transform_instance, add_mate, add_mate_relation,
+Assemblies and document: get_assembly, add_instance, pattern_instance, transform_instance, add_mate, add_mate_relation,
 edit_assembly, add_joint, edit_joint, set_joint_value, create_tab, edit_tab, versions, open_in_slicer.
 
 Project files (docs/PROJECT_FORMAT.md): project_file_status, save_project_file, open_project_file,

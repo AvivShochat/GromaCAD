@@ -3,13 +3,15 @@
 #
 #   From an unpacked package folder:  sh install.sh
 #   Online, one line:                 curl -fsSL <url of this file> | sh
+#   The newest develop build instead: curl -fsSL <url of this file> | GROMA_DEVELOP=1 sh
 #
 # Installs into ~/.local/share/gromacad (Linux) or ~/Library/Application Support/GromaCAD (macOS), adds a
 # `gromacad` command in ~/.local/bin and, on Linux, an app-menu entry, then starts GromaCAD. After this,
 # GromaCAD updates itself (engine/updater.py). An existing install keeps its documents, exports and settings.
 #
 # Environment: GROMA_REPO (default AvivShochat/GromaCAD, public), GROMA_TOKEN (only for a private
-# release repo; saved for updates), GROMA_DEST (install folder), GROMA_NO_LAUNCH=1 (don't start it).
+# release repo; saved for updates), GROMA_DEST (install folder), GROMA_NO_LAUNCH=1 (don't start it),
+# GROMA_DEVELOP=1 (take the newest develop build, tag ...-dev, instead of the newest release).
 set -eu
 
 REPO=${GROMA_REPO:-AvivShochat/GromaCAD}
@@ -52,14 +54,14 @@ else
   trap 'rm -rf "$tmp"' EXIT
   auth=
   [ -s "$TOKFILE" ] && auth="Authorization: Bearer $(cat "$TOKFILE")"
-  # newest first, pre-releases (experimental) included; drafts and develop builds (tag ...-dev.<n>) are skipped:
-  # those are downloaded from the release page
+  # newest first, pre-releases (experimental) included; drafts are skipped, and so are develop builds
+  # (tag ...-dev); GROMA_DEVELOP=1 takes only those
   get_release() { curl -fsSL -H "Accept: application/vnd.github+json" ${auth:+-H "$auth"} "$API/repos/$REPO/releases?per_page=20" -o "$tmp/release.json"; }
   get_release || die "can't read the newest release of $REPO (no release yet, or no internet connection)"
   # the asset API url that comes just before the whole-package name for this platform, in the first release
   # that is not skipped (tag_name and draft come before a release's assets)
-  url=$(tr ',{}' '\n\n\n' < "$tmp/release.json" | awk -v plat="-$PLAT.tar.gz\"" '
-        /"tag_name": *"/ { skip = ($0 ~ /-dev(\.?[0-9]+)?"/) }
+  url=$(tr ',{}' '\n\n\n' < "$tmp/release.json" | awk -v plat="-$PLAT.tar.gz\"" -v dev="${GROMA_DEVELOP:-0}" '
+        /"tag_name": *"/ { skip = (($0 ~ /-dev(\.?[0-9]+)?"/) != (dev == "1")) }
         /"draft": *true/ { skip = 1 }
         skip { next }
         /"url": *"[^"]*\/releases\/assets\// { u = $0; sub(/.*"url": *"/, "", u); sub(/".*/, "", u) }
@@ -78,7 +80,7 @@ fi
 mkdir -p "$DEST"
 if [ "$(cd "$src" && pwd)" != "$(cd "$DEST" && pwd)" ]; then
   say "Installing into $DEST ..."
-  for d in engine ui mcp scripts docs licenses freecad; do
+  for d in engine ui plugins mcp scripts docs licenses freecad; do
     if [ -d "$src/$d" ]; then
       rm -rf "$DEST/$d.new"
       cp -R "$src/$d" "$DEST/$d.new"

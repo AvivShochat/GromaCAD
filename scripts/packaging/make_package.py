@@ -22,7 +22,7 @@ import argparse, hashlib, io, json, os, subprocess, sys, tarfile, time, zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 HERE = os.path.dirname(os.path.abspath(__file__))
-SKIP_TOP = {"tests", "documents", "_to_delete", "exports", "sim-results", "freecad", ".github"}   # .github: CI only
+SKIP_TOP = {"tests", "documents", "_to_delete", "exports", "sim-results", "freecad", ".github", "site"}   # .github: CI only; site: the web page
 SKIP_FILES = {".gitignore", ".gitattributes", "Strata.vbs"}
 
 
@@ -129,6 +129,15 @@ def main():
     version = {"build": build, "runtime": runtimes.get("windows-x64"), "runtimes": runtimes, "content": content,
                "commit": commit + ("+local" if dirty else ""), "date": time.strftime("%Y-%m-%d %H:%M")}
     meta = {"version.json": json.dumps(version, indent=1), "update.json": json.dumps({"repo": a.repo}, indent=1)}
+
+    # the plugins once more inside engine/: copies from before plugins update themselves without the plugins folder
+    # (engine/plugins.py restore_bundled puts it in place at the next start)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for n in files:
+            if n.startswith("plugins/"):
+                z.write(os.path.join(ROOT, n), n[len("plugins/"):])
+    meta["engine/bundled-plugins.zip"] = buf.getvalue()
 
     app_zip = os.path.join(out, "GromaCAD-app-%s.zip" % build)
     with zipfile.ZipFile(app_zip, "w", zipfile.ZIP_DEFLATED) as z:

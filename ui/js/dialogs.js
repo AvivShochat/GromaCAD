@@ -2,9 +2,9 @@
 // green check / red X, selection boxes that take picks from the viewport.
 import { app, clearPreview, commit, displayResult, dropPendingPreviews, engineFeatures, nextName, partName, regenStudio, rollbackIndex } from './state.js';
 import { api, clone, debounce, el, ico, parseLength, toast, uid } from './util.js';
-import { CATALOG } from './library.js';
 import { icons } from './icons.js';
 import { vp } from './viewport.js';
+import { vertexNear } from './measure.js';
 import { emptySketch } from './solver.js';
 import { evaluate, evaluateQ, fieldKind, fieldText, fieldValue, isExpr, kindOfUnit, linkEnv, parseField, parseValue, variablesBefore } from './mathx.js';
 
@@ -22,6 +22,7 @@ export function refFromHit(hit, studio) {
     case 'plane': return { kind: 'plane', name: d.name, datum: d.datum, key: d.key, label: d.label };
     case 'skline': return { kind: 'skline', sketch: d.sketch, entity: d.entity, a: d.a, b: d.b, key: d.key, label: d.label || 'Sketch line' };
     case 'skcurve': return { kind: 'skcurve', sketch: d.sketch, entity: d.entity, key: d.key, label: d.label || 'Sketch curve' };
+    case 'skpoint': return { kind: 'skpoint', sketch: d.sketch, entity: d.entity, p: d.p, key: d.key, label: d.label || 'Sketch point' };
     default: return null;
   }
 }
@@ -267,9 +268,10 @@ export class FeatureDialog {
   note(text) { this.body.append(el('div', { class: 'fd-note' }, text)); }
 
   // Selection box. key holds an array of refs (or a single ref when single:true)
-  selField(label, key, kinds, { single = false, filter = null, placeholder, asPart = false } = {}) {
+  // map: turns a picked ref into the one to keep (e.g. any curve of a sketch into the sketch), or null to refuse it
+  selField(label, key, kinds, { single = false, filter = null, placeholder, asPart = false, map = null } = {}) {
     const box = el('div', { class: 'selbox' });
-    const field = { key, kinds, single, filter, box, asPart };
+    const field = { key, kinds, single, filter, box, asPart, map };
     const items = () => (single ? (this.f[key] ? [this.f[key]] : []) : (this.f[key] || []));
     const paint = () => {
       box.innerHTML = '';
@@ -306,10 +308,13 @@ export class FeatureDialog {
   }
 
   // Viewport pick while dialog open. Returns true if consumed.
-  acceptPick(hit) {
+  acceptPick(hit, e) {
     if (!hit) return false;
     if (this.numField && this.linkEdge(hit)) return true;
-    const ref = refFromHit(hit, this.studio);
+    // a field that takes vertices: a click near an edge's end picks that end
+    const vx = e && this.activeField?.kinds.includes('vertex') && vertexNear(hit, e.clientX, e.clientY);
+    const ref = vx ? { kind: 'vertex', part: hit.data.part, p: vx.local, key: `v|${hit.data.part}|${vx.local.map((v) => v.toFixed(4)).join(',')}`,
+      label: `Vertex of ${partName(this.studio, hit.data.part)}` } : refFromHit(hit, this.studio);
     const asPart = ref && this.activeField?.asPart && (ref.kind === 'face' || ref.kind === 'edge') ? { kind: 'part', part: ref.part } : ref;
     if (!this.existedBefore(asPart)) {
       toast(`That is part of this ${this.f.name}'s own result. Pick something that exists before it.`);
@@ -325,6 +330,8 @@ export class FeatureDialog {
       ref = { kind: 'part', part: ref.part, key: 'P|' + ref.part, label: partName(this.studio, ref.part) };
     }
     if (!ref || !field.kinds.includes(ref.kind)) return false;
+    if (field.map) ref = field.map(ref);
+    if (!ref) return true;
     if (field.filter && !field.filter(ref)) return true;
     if (field.single) {
       this.f[field.key] = ref;
@@ -342,9 +349,11 @@ export class FeatureDialog {
   }
 
   prefill() {
-    for (const s of app.selection) {
+    for (const picked of app.selection) {
+      let s = picked;
       const field = this.fields.find((f) => f.kinds.includes(s.kind) && (!f.filter || f.filter(s)));
-      if (!field) continue;
+      if (field?.map) s = field.map(s);
+      if (!field || !s) continue;
       if (field.single) { if (!this.f[field.key]) this.f[field.key] = s; }
       else (this.f[field.key] ||= []).push(s);
       this.spec.onChange?.(this, field.key, s);
@@ -426,14 +435,40 @@ export class FeatureDialog {
 }
 
 // ------------------------------------------------------------------ feature specs
-const planarFace = (r) => r.kind !== 'face' || r.planar !== false;
+export const planarFace = (r) => r.kind !== 'face' || r.planar !== false;
 const isSurf = (d) => d.f.body === 'surface';
 // Solid / Surface tabs (and the boolean row for solids). A surface feature makes a new surface body.
 function bodyTabs(d) {
   d.seg('body', [['solid', 'Solid'], ['surface', 'Surface'], ['thin', 'Thin']], { disabled: ['thin'], cls: 'tabs' });
   if (!isSurf(d)) d.seg('op', [['new', 'New'], ['add', 'Add'], ['remove', 'Remove'], ['intersect', 'Intersect']]);
 }
-const CURVES = ['skline', 'skcurve', 'edge'];
+export const CURVES = ['skline', 'skcurve', 'edge'];
+
+// "Merge with all", or only the parts picked
+export function mergeScope(d, label = 'Merge with all') {
+  d.checkbox(label, 'mergeAll');
+  if (!d.f.mergeAll) d.selField('Merge scope', 'targets', ['face', 'edge'], { placeholder: 'Select parts…' });
+}
+
+// End type of an extrude and its fields; s = '' for the first direction, '2' for the second
+function extrudeEnd(d, s) {
+  const types = [['blind', 'Blind'], ['symmetric', 'Symmetric'], ['upToNext', 'Up to next'], ['upToFace', 'Up to face'], ['throughAll', 'Through all']];
+  const T = 'endType' + s, flipKey = s ? undefined : 'flip';
+  d.f[T] ||= 'blind';
+  d.select(s ? 'Second end type' : 'End type', T, s ? types.filter(([v]) => v !== 'symmetric') : types);
+  if (['blind', 'symmetric'].includes(d.f[T])) {
+    d.f['depth' + s] ??= 25;
+    d.number(s ? 'Second depth' : 'Depth', 'depth' + s, { flipKey });
+    return;
+  }
+  if (d.f[T] === 'upToFace') {
+    d.f['endOffset' + s] ??= 0;
+    d.selField('Up to', 'endRef' + s, ['face', 'plane'], { single: true, placeholder: 'Select a face or plane…' });
+    d.number('Stop short by', 'endOffset' + s, { min: -1e9 });
+  }
+  if (!s) d.body.append(el('div', { class: 'field' }, el('label', {}, 'Direction'),
+    el('button', { class: 'flip' + (d.f.flip ? ' on' : ''), title: 'Opposite direction', html: icons.flip, onclick: () => d.set('flip', !d.f.flip, { rebuild: true }) })));
+}
 
 FEATURES.extrude = {
   label: 'Extrude', icon: icons.extrude,
@@ -444,20 +479,25 @@ FEATURES.extrude = {
       d.selField('Curves, edges or regions to extrude', 'regions', ['region', 'face', ...CURVES], { filter: planarFace, placeholder: 'Select sketch curves, edges or regions…' });
       d.selField('Direction (optional)', 'direction', ['edge', 'face', 'plane'], { single: true, placeholder: 'Sketch normal' });
       d.select('End type', 'endType', [['blind', 'Blind'], ['symmetric', 'Symmetric']]);
-    } else {
-      d.selField('Faces and sketch regions to extrude', 'regions', ['region', 'face'], { filter: planarFace });
-      d.select('End type', 'endType', [['blind', 'Blind'], ['symmetric', 'Symmetric'], ['throughAll', 'Through all']]);
+      if (!['blind', 'symmetric'].includes(d.f.endType)) d.f.endType = 'blind';
+      d.number('Depth', 'depth', { flipKey: 'flip' });
+      return;
     }
-    if (isSurf(d) && d.f.endType === 'throughAll') d.f.endType = 'blind';
-    if (d.f.endType !== 'throughAll') d.number('Depth', 'depth', { flipKey: 'flip' });
-    else d.body.append(el('div', { class: 'field' }, el('label', {}, 'Direction'),
-      el('button', { class: 'flip' + (d.f.flip ? ' on' : ''), html: icons.flip, onclick: () => d.set('flip', !d.f.flip, { rebuild: true }) })));
-    if (d.f.op !== 'new' && !isSurf(d)) {
-      d.checkbox('Merge with all', 'mergeAll');
-      if (!d.f.mergeAll) d.selField('Merge scope', 'targets', ['face', 'edge'], { placeholder: 'Select parts…' });
+    d.selField('Faces and sketch regions to extrude', 'regions', ['region', 'face'], { filter: planarFace });
+    extrudeEnd(d, '');
+    d.checkbox('Start offset', 'offsetStart');
+    if (d.f.offsetStart) { d.f.startOffset ??= 5; d.number('Offset from the sketch', 'startOffset', { min: -1e9 }); }
+    d.checkbox('Draft', 'draft');
+    if (d.f.draft) { d.f.draftAngle ??= 3; d.number('Draft angle', 'draftAngle', { flipKey: 'draftFlip', unit: 'deg' }); }
+    if (d.f.endType !== 'symmetric') {
+      d.checkbox('Second direction', 'second');
+      if (d.f.second) extrudeEnd(d, '2');
     }
+    if (d.f.op !== 'new') mergeScope(d);
   },
   onChange(d, key, ref) {
+    // the next pick after choosing "Up to face" is that face
+    if (/^endType2?$/.test(key) && d.f[key] === 'upToFace') d.activeField = { key: 'endRef' + key.slice(7) };
     // extruding a face or a sketch on a face defaults to Add
     if (key === 'regions' && !d.touched.has('op') && ref && !isSurf(d)) {
       const onFace = ref.kind === 'face' || d.studio.features.find((f) => f.id === ref.sketch)?.plane?.kind === 'face';
@@ -467,7 +507,7 @@ FEATURES.extrude = {
   beforeOk(d) { d.f.targets = (d.f.targets || []).map((r) => r.part || r); },
   manipulators(d, res) {
     const ref = (d.f.regions || [])[0];
-    if (!ref || d.f.endType === 'throughAll' || !['region', 'face'].includes(ref.kind)) return [];
+    if (!ref || !['region', 'face'].includes(ref.kind)) return [];
     let c = ref.c, n = ref.n;
     if (ref.kind === 'region') {
       const sk = res.sketches?.find((s) => s.id === ref.sketch);
@@ -477,21 +517,12 @@ FEATURES.extrude = {
       if (reg) c = reg.c;
     }
     if (!c || !n) return [];
-    const sign = d.f.flip ? -1 : 1;
-    const dir = n.map((x) => x * sign);
-    const sym = d.f.endType === 'symmetric';
-    const m = {
-      o: c, d: dir, value: sym ? d.num('depth') / 2 : d.num('depth'),
-      onChange(v) {
-        if (v < 0) { d.f.flip = !d.f.flip; d.rebuild(); m.d = m.d.map((x) => -x); v = -v; }
-        v = Math.max(v, 0.01);
-        v = Math.round(v * 100) / 100;
-        m.value = v;
-        d.setLive('depth', sym ? v * 2 : v);
-        vp.layoutManips(); vp.requestRender();
-      },
-    };
-    return [m];
+    const start = d.f.offsetStart && !isSurf(d) ? d.num('startOffset') || 0 : 0, sign = d.f.flip ? -1 : 1;
+    const o = c.map((v, i) => v + n[i] * sign * start);
+    const out = [], T = d.f.endType || 'blind';
+    if (T === 'blind' || T === 'symmetric') out.push(linearManip(d, 'depth', o, n, { flipKey: 'flip', scale: T === 'symmetric' ? 0.5 : 1 }));
+    if (d.f.second && !isSurf(d) && T !== 'symmetric' && d.f.endType2 === 'blind') out.push(linearManip(d, 'depth2', o, n.map((v) => -v * sign)));
+    return out;
   },
 };
 const dd = (a, b) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
@@ -557,14 +588,38 @@ FEATURES.fillet = {
   build(d) {
     d.seg('filletType', [['edge', 'Edge fillet'], ['face', 'Face fillet'], ['full', 'Full round']], { disabled: ['face', 'full'], cls: 'tabs' });
     d.selField('Edges or faces to fillet', 'edges', ['edge', 'face']);
-    edgeSizeField(d, 'Radius', 'radius');
+    if (d.f.variable) {
+      d.f.radius2 ??= d.f.radius;
+      d.number('Start radius', 'radius', { flipKey: 'flip', min: 0.01 });
+      d.number('End radius', 'radius2', { min: 0.01 });
+      d.note('An edge starts at its left, front or lower end. The button swaps the ends.');
+    } else edgeSizeField(d, 'Radius', 'radius');
+    d.checkbox('Variable radius', 'variable');
     d.checkbox('Tangent propagation', 'tangentPropagation');
   },
-  manipulators: edgeManips('radius'),
-  onOpen: (d) => edgeMaxSoon(d, 'radius'),
-  onChange: (d, key) => { if (key === 'edges') edgeMaxSoon(d, 'radius'); },
-  errorHint: (d) => edgeMaxHint(d, 'radius'),
+  manipulators: (d, res) => (d.f.variable ? filletEndManips(d, res) : edgeManips('radius')(d, res)),
+  onOpen: (d) => { if (!d.f.variable) edgeMaxSoon(d, 'radius'); },
+  onChange: (d, key) => { if (['edges', 'variable'].includes(key) && !d.f.variable) edgeMaxSoon(d, 'radius'); },
+  errorHint: (d) => (d.f.variable ? '' : edgeMaxHint(d, 'radius')),
 };
+
+// The two ends of an edge, start first: the end with the lower coordinate along the axis the edge mostly follows
+// (engine/parttools.py fillet_start is the same rule)
+function filletEnds(e) {
+  if (!(e?.p?.length >= 6)) return null;
+  const a = e.p.slice(0, 3), b = e.p.slice(-3), v = b.map((x, i) => x - a[i]);
+  const k = [0, 1, 2].reduce((m, i) => (Math.abs(v[i]) > Math.abs(v[m]) + 1e-9 ? i : m), 0);
+  return v[k] > 0 ? [a, b] : [b, a];
+}
+
+function filletEndManips(d, res) {
+  const ref = (d.f.edges || []).find((r) => r.kind === 'edge'), base = d.baseResult || res;
+  const arrow = edgeArrow(ref, base);
+  const ends = arrow && filletEnds(base.parts.find((p) => p.id === ref.part)?.edges?.[+String(ref.key || '').split('|')[2]]);
+  if (!ends) return [];
+  if (d.f.flip) ends.reverse();
+  return [linearManip(d, 'radius', ends[0], arrow.d), linearManip(d, 'radius2', ends[1], arrow.d)];
+}
 
 FEATURES.chamfer = {
   label: 'Chamfer', icon: icons.chamfer,
@@ -593,7 +648,7 @@ FEATURES.chamfer = {
   errorHint: (d) => edgeMaxHint(d, 'distance'),
 };
 
-const partField = (d, label = 'Parts') => d.selField(label, 'parts', ['part', 'face', 'edge'], { asPart: true, placeholder: 'Select parts…' });
+export const partField = (d, label = 'Parts') => d.selField(label, 'parts', ['part', 'face', 'edge'], { asPart: true, placeholder: 'Select parts…' });
 
 FEATURES.plane = {
   label: 'Plane', icon: icons.plane,
@@ -601,7 +656,7 @@ FEATURES.plane = {
   build(d) {
     d.select('Plane type', 'planeType', [['offset', 'Offset'], ['planePoint', 'Plane point'], ['midPlane', 'Mid plane'],
       ['lineAngle', 'Line angle'], ['pointNormal', 'Point normal'], ['threePoint', 'Three point']]);
-    const PT = ['edge', 'face', 'plane', 'skline', 'skcurve'];
+    const PT = ['skpoint', 'edge', 'face', 'plane', 'skline', 'skcurve'];
     switch (d.f.planeType) {
       case 'planePoint':
         d.selField('Plane or face', 'ref', ['plane', 'face'], { single: true, filter: planarFace, placeholder: 'Plane to copy…' });
@@ -653,7 +708,7 @@ FEATURES.plane = {
 
 // ---- drag arrows shared by several features
 // A plane/face reference's centre and normal from the current regeneration result.
-function refFrame(ref, res) {
+export function refFrame(ref, res) {
   if (ref.kind === 'face') return ref.c && ref.n ? { o: ref.c, n: ref.n } : null;
   const N = { Top: [0, 0, 1], Front: [0, -1, 0], Right: [1, 0, 0] };
   if (ref.kind === 'plane' && !ref.datum) return N[ref.name] ? { o: [0, 0, 0], n: N[ref.name] } : null;
@@ -663,7 +718,7 @@ function refFrame(ref, res) {
 
 // One arrow that drags a length field. dir is the direction the value grows in.
 // max: optional () => largest value (unscaled) or null; the arrow stops there and shows a stop mark.
-function linearManip(d, key, o, dir, { flipKey, scale = 1, min = 0.01, max = null } = {}) {
+export function linearManip(d, key, o, dir, { flipKey, scale = 1, min = 0.01, max = null } = {}) {
   const sign = flipKey && d.f[flipKey] ? -1 : 1;
   const m = {
     o, d: dir.map((x) => x * sign), value: (d.num(key) || 0) * scale,
@@ -682,7 +737,7 @@ function linearManip(d, key, o, dir, { flipKey, scale = 1, min = 0.01, max = nul
   return m;
 }
 
-function partCenter(part) {
+export function partCenter(part) {
   const bb = part?.bbox;
   if (bb) return [(bb[0] + bb[3]) / 2, (bb[1] + bb[4]) / 2, (bb[2] + bb[5]) / 2];
   const v = part?.verts;
@@ -693,7 +748,7 @@ function partCenter(part) {
 }
 
 // A rotating handle that drags an angle field (degrees) around an axis.
-function angleManip(d, key, o, axis, r0, { flipKey, min = 0, max = 360 } = {}) {
+export function angleManip(d, key, o, axis, r0, { flipKey, min = 0, max = 360 } = {}) {
   const sign = flipKey && d.f[flipKey] ? -1 : 1;
   const m = {
     kind: 'angle', o, axis: axis.map((x) => x * sign), r0, value: d.num(key) || 0,
@@ -709,7 +764,7 @@ function angleManip(d, key, o, axis, r0, { flipKey, min = 0, max = 360 } = {}) {
 }
 
 // A straight edge or sketch line as world points + unit direction.
-function lineOf(ref, res) {
+export function lineOf(ref, res) {
   let a, b;
   if (ref.kind === 'skline') {
     const sk = res?.sketches?.find((q) => q.id === ref.sketch);
@@ -727,7 +782,7 @@ function lineOf(ref, res) {
   return { a, b, dir: t.map((v) => v / L) };
 }
 
-const perpTo = (a) => {
+export const perpTo = (a) => {
   const ref = Math.abs(a[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0];
   const k = ref[0] * a[0] + ref[1] * a[1] + ref[2] * a[2];
   const v = ref.map((x, i) => x - a[i] * k);
@@ -855,79 +910,11 @@ FEATURES.shell = {
   },
 };
 
-FEATURES.mirror = {
-  label: 'Mirror', icon: icons.mirror,
-  defaults: () => ({ mirrorType: 'part', parts: [], plane: null, op: 'new' }),
-  build(d) {
-    d.seg('mirrorType', [['part', 'Part mirror'], ['feature', 'Feature mirror'], ['face', 'Face mirror']], { disabled: ['feature', 'face'], cls: 'tabs' });
-    partField(d, 'Entities to mirror');
-    d.selField('Mirror plane', 'plane', ['plane', 'face'], { single: true, filter: planarFace, placeholder: 'Select a plane or planar face…' });
-    d.seg('op', [['new', 'New'], ['add', 'Add']]);
-  },
-};
-
-FEATURES.linearPattern = {
-  label: 'Linear pattern', icon: icons.pattern,
-  defaults: () => ({ parts: [], direction: null, distance: 20, count: 3, flip: false, op: 'new' }),
-  build(d) {
-    partField(d, 'Entities to pattern');
-    d.selField('Direction', 'direction', ['edge', 'face'], { single: true, placeholder: 'Select an edge or planar face…' });
-    d.number('Distance', 'distance', { flipKey: 'flip' });
-    d.number('Instance count', 'count', { unit: '', min: 2 });
-    d.seg('op', [['new', 'New'], ['add', 'Add']]);
-  },
-  beforeOk(d) { if (!isExpr(d.f.count)) d.f.count = Math.round(d.f.count); },
-  manipulators(d, res) {
-    const dirRef = d.f.direction;
-    const p = (d.f.parts || [])[0];
-    const part = res?.parts?.find((q) => q.id === (p?.part || p));
-    const ctr = partCenter(part);
-    if (!dirRef || !ctr) return [];
-    let dir = dirRef.n;
-    if (!dir && dirRef.kind === 'edge') {
-      const pe = res.parts.find((q) => q.id === dirRef.part);
-      const e = pe?.edges?.[+String(dirRef.key || '').split('|')[2]];
-      if (e?.kind === 'line') { const t = e.b.map((v, i) => v - e.a[i]); const L = Math.hypot(...t) || 1; dir = t.map((v) => v / L); }
-      else if (e?.kind === 'circle') dir = e.axis;
-    }
-    if (!dir) return [];
-    return [linearManip(d, 'distance', ctr, dir, { flipKey: 'flip' })];
-  },
-};
-
-FEATURES.circularPattern = {
-  label: 'Circular pattern', icon: icons.circularPattern,
-  defaults: () => ({ parts: [], axis: null, angle: 360, count: 4, flip: false, op: 'new' }),
-  build(d) {
-    partField(d, 'Entities to pattern');
-    d.selField('Axis of pattern', 'axis', ['edge'], { single: true, placeholder: 'Select a circular or straight edge…' });
-    d.number('Angle', 'angle', { flipKey: 'flip', unit: 'deg' });
-    d.number('Instance count', 'count', { unit: '', min: 2 });
-    d.seg('op', [['new', 'New'], ['add', 'Add']]);
-  },
-  beforeOk(d) { if (!isExpr(d.f.count)) d.f.count = Math.round(d.f.count); },
-  manipulators(d, res) {
-    const ref = d.f.axis;
-    const base = d.baseResult || res;
-    const pe = base?.parts?.find((q) => q.id === ref?.part);
-    const e = pe?.edges?.[+String(ref?.key || '').split('|')[2]];
-    let o, axis;
-    if (e?.kind === 'circle') { o = e.center; axis = e.axis; }
-    else if (e?.kind === 'line') { o = e.a; const t = e.b.map((v, i) => v - e.a[i]); const L = Math.hypot(...t) || 1; axis = t.map((v) => v / L); }
-    if (!o || !axis) return [];
-    const p = (d.f.parts || [])[0];
-    const ctr = partCenter(base.parts.find((q) => q.id === (p?.part || p)));
-    let r0 = ctr ? ctr.map((v, i) => v - o[i]) : perpTo(axis);
-    const k = r0.reduce((s2, v, i) => s2 + v * axis[i], 0);
-    r0 = r0.map((v, i) => v - axis[i] * k);
-    if (Math.hypot(...r0) < 1e-6) r0 = perpTo(axis);
-    return [angleManip(d, 'angle', o, axis, r0, { flipKey: 'flip' })];
-  },
-};
+// mirror, patterns and the other advanced features: ui/js/advanced.js
 
 const unitV = (v) => { const L = Math.hypot(...v) || 1; return v.map((x) => x / L); };
 // a part's edge or face record (from a regeneration result) for a picked edge/face reference
-const pickedGeom = (ref, res) => {
+export const pickedGeom = (ref, res) => {
   const pe = res?.parts?.find((q) => q.id === ref?.part);
   const i = +String(ref?.key || '').split('|')[2];
   return ref?.kind === 'edge' ? pe?.edges?.[i] : ref?.kind === 'face' ? pe?.faces?.[i] : null;
@@ -1005,25 +992,42 @@ FEATURES.boolean = {
 
 FEATURES.sweep = {
   label: 'Sweep', icon: icons.sweep,
-  defaults: () => ({ op: 'new', regions: [], path: [], profileControl: 'frenet', mergeAll: true }),
+  defaults: () => ({ op: 'new', regions: [], path: [], profileControl: 'frenet', twist: 0, twistFlip: false, scale: 1, mergeAll: true }),
   build(d) {
     bodyTabs(d);
     if (isSurf(d)) d.selField('Profile curves or regions to sweep', 'regions', ['region', 'face', ...CURVES], { filter: planarFace, placeholder: 'Select sketch curves or regions…' });
     else d.selField('Faces and sketch regions to sweep', 'regions', ['region', 'face'], { filter: planarFace });
-    d.selField('Sweep path', 'path', ['skline', 'skcurve', 'edge'], { placeholder: 'Select sketch curves, edges or a helix…' });
+    d.selField('Sweep path', 'path', ['skline', 'skcurve', 'edge'], { placeholder: 'Select sketch curves, edges, a helix or a 3D curve…' });
     d.select('Profile control', 'profileControl', [['frenet', 'Follow path (Frenet)'], ['fixed', 'Keep orientation']]);
+    if (!isSurf(d)) {
+      d.number('Twist', 'twist', { unit: 'deg', flipKey: 'twistFlip' });
+      d.number('Scale at the end', 'scale', { unit: '', min: 0.001 });
+    }
     if (d.f.op !== 'new' && !isSurf(d)) d.checkbox('Merge with all', 'mergeAll');
   },
 };
 
 FEATURES.loft = {
   label: 'Loft', icon: icons.loft,
-  defaults: () => ({ op: 'new', profiles: [], ruled: false, closed: false, mergeAll: true }),
+  defaults: () => ({ op: 'new', profiles: [], guides: [], startCondition: 'free', endCondition: 'free', startWeight: 1, endWeight: 1, ruled: false, closed: false, mergeAll: true }),
+  onChange(d, key) { if (key === 'guides') setTimeout(() => { if (activeDialog() === d) d.rebuild(); }, 0); },
   build(d) {
+    for (const k of ['startCondition', 'endCondition']) d.f[k] ||= 'free';      // lofts saved before these options
     bodyTabs(d);
     d.selField('Profiles (in order)', 'profiles', isSurf(d) ? ['region', 'face', 'skline', 'skcurve'] : ['region', 'face'], { filter: planarFace, placeholder: 'Select at least two profiles…' });
-    d.checkbox('Ruled (straight sections)', 'ruled');
-    d.checkbox('Close loft back to the first profile', 'closed');
+    if (!isSurf(d)) {
+      d.selField('Guide curves (optional)', 'guides', CURVES, { placeholder: 'Curves that touch every profile…' });
+      const ends = [['free', 'Free'], ['normal', 'Square to the profile'], ['tangent', 'Tangent to the part']];
+      d.select('Start', 'startCondition', ends);
+      if (d.f.startCondition !== 'free') d.number('Start strength', 'startWeight', { unit: '', min: 0.01 });
+      d.select('End', 'endCondition', ends);
+      if (d.f.endCondition !== 'free') d.number('End strength', 'endWeight', { unit: '', min: 0.01 });
+      if ([d.f.startCondition, d.f.endCondition].includes('tangent')) d.note('Tangent carries on from the sides of a part: pick a flat face of the part as that end\'s profile.');
+    }
+    if (isSurf(d) || !(d.f.guides?.length || d.f.startCondition !== 'free' || d.f.endCondition !== 'free')) {
+      d.checkbox('Ruled (straight sections)', 'ruled');
+      d.checkbox('Close loft back to the first profile', 'closed');
+    }
     if (d.f.op !== 'new' && !isSurf(d)) d.checkbox('Merge with all', 'mergeAll');
   },
 };
@@ -1239,26 +1243,17 @@ FEATURES.import = {
   },
 };
 
-FEATURES.standard = {
-  label: 'Standard part', icon: icons.library,
-  defaults: () => ({}),
-  build(d) {
-    const spec = CATALOG.find((c) => c.kind === d.f.kind);
-    if (!spec) { d.note('Standard parts need the FreeCAD engine'); return; }
-    d.note(spec.label + (spec.standard ? ` (${spec.standard})` : '') + '. Threads are not modelled.');
-    for (const p of spec.params) {
-      if (p.type === 'choice') d.select(p.label, p.key, p.options.map((o) => [o, o]));
-      else d.number(p.label, p.key, { unit: p.unit || '', min: p.min ?? 0 });
-    }
-  },
-};
+// FEATURES.standard (standard parts) comes from the Libraries plugin: plugins/libraries/ui/main.js
 
 FEATURES.sketch = {
   label: 'Sketch', icon: icons.sketch,
   defaults: () => ({ plane: null, sketch: emptySketch(), visible: true }),
   build(d) {
     d.selField('Sketch plane', 'planeRef', ['plane', 'face'], { single: true, filter: planarFace, placeholder: 'Select a plane or planar face…' });
+    d.sketchPanel = el('div', { class: 'sk-panel' });      // options of the tool in use: filled by sketch.js
+    d.body.append(d.sketchPanel);
     d.note('Sketch tools are in the toolbar. Press Enter or the green check to finish.');
+    app.emit('sketch:panel', d);
   },
   onOpen(d) {
     if (!d.f.planeRef && d.f.plane) {
@@ -1281,115 +1276,16 @@ FEATURES.sketch = {
   onClose(d) { app.emit('sketch:exit', d); },
 };
 
-// ---------------------------------------------------------------- sheet metal and foam board
-const SHEET_PRESETS = {
-  metal: [['0.5', '0.5 mm sheet'], ['0.8', '0.8 mm sheet'], ['1', '1 mm sheet'], ['1.5', '1.5 mm sheet'], ['2', '2 mm sheet'], ['3', '3 mm plate']],
-  foam: [['5', 'Foam board 5 mm (paper faced)'], ['3', 'Foam board 3 mm (paper faced)'], ['6', 'Bare foam sheet 6 mm'], ['10', 'Foam board 10 mm']],
-};
-const FOLD_STYLES = [['bfold', 'B-fold: strip one thickness wide, square corner'], ['afold', 'A-fold: one cut through the foam'],
-  ['vgroove', 'V-groove: two bevel cuts, mitred corner'], ['cfold', 'C-fold: strip two thicknesses wide, folds flat (180°)'],
-  ['round', 'Round fold: score lines on the inside, set the radius']];
-const isFoam = (f) => f.material === 'foam' || f.foam === true;
-// the sheet a flange or fold acts on (its foam setting decides which fold choices make sense)
-const sheetOfRef = (d, ref) => (ref?.part ? displayResult(d.studio.id)?.parts?.find((p) => p.id === ref.part)?.sheet : null);
-
-function foldFields(d, foam, { radius = true } = {}) {
-  if (foam) {
-    d.select('Fold', 'foldStyle', [['', 'Same as the sheet'], ...FOLD_STYLES]);
-    if (d.f.foldStyle === 'round') d.number('Inside radius', 'radius');
-  } else if (radius) {
-    d.number('Bend radius (inside)', 'radius');
-    d.number('K-factor', 'kFactor', { unit: '' });
-  }
+// a feature type with no dialog: its plugin is missing, turned off or failed (the engine says which)
+function noDialog(type, studio, f) {
+  const why = (f && displayResultError(studio, f)) || `This window has no dialog for “${type}” features. The plugin that adds them may be missing or turned off (engine menu > Plugins).`;
+  toast(why, 6000);
 }
-
-FEATURES.sheetBase = {
-  label: 'Base flange', icon: icons.sheetBase,
-  defaults: () => ({ material: 'metal', regions: [], thickness: 1, radius: 1, kFactor: 0.44, foldStyle: 'bend', depth: 30, flip: false }),
-  build(d) {
-    d.seg('material', [['metal', 'Sheet metal'], ['foam', 'Foam board']], { cls: 'tabs' });
-    d.selField('Sketch region (flat sheet) or sketch lines (bent profile)', 'regions', ['region', 'face', 'skline'],
-      { filter: planarFace, placeholder: 'Select a closed region, or a chain of lines…' });
-    const foam = isFoam(d.f);
-    const presets = SHEET_PRESETS[foam ? 'foam' : 'metal'];
-    const cur = presets.find(([v]) => +v === +d.f.thickness);
-    d.body.append(el('div', { class: 'field' }, el('label', {}, 'Material'), el('div', { class: 'grow' },
-      el('select', { onchange: (e) => { if (e.target.value) d.set('thickness', +e.target.value, { rebuild: true }); } },
-        [el('option', { value: '', selected: !cur }, 'Custom thickness'), ...presets.map(([v, l]) => el('option', { value: v, selected: cur?.[0] === v }, l))]))));
-    d.number('Thickness', 'thickness', { flipKey: 'flip' });
-    if ((d.f.regions || []).some((r) => r.kind === 'skline')) d.number('Depth', 'depth');
-    if (foam) {
-      d.select('Folds', 'foldStyle', FOLD_STYLES);
-      if (d.f.foldStyle === 'round') d.number('Inside radius', 'radius');
-      d.note('Foam board folds hinge on the outside paper. Flat pattern marks show where to cut through the foam, take out a strip, bevel or score.');
-    } else {
-      d.number('Bend radius (inside)', 'radius');
-      d.number('K-factor', 'kFactor', { unit: '' });
-      d.note('K-factor: where the neutral line sits in the thickness (0 = inside face, 0.5 = middle). About 0.33 to 0.5 for steel and aluminium.');
-    }
-  },
-  onChange(d, key) {
-    if (key === 'regions') {
-      const lines = (d.f.regions || []).some((r) => r.kind === 'skline');
-      if (lines !== !!d.hadLines) { d.hadLines = lines; setTimeout(() => d.rebuild(), 0); }
-    }
-    if (key !== 'material') return;
-    const foam = d.f.material === 'foam';
-    d.f.thickness = foam ? 5 : 1;
-    d.f.radius = foam ? 0 : 1;
-    d.f.kFactor = foam ? 1 : 0.44;
-    d.f.foldStyle = foam ? 'bfold' : 'bend';
-  },
-  beforeOk(d) { d.f.foam = isFoam(d.f); },
-};
-
-FEATURES.sheetFlange = {
-  label: 'Edge flange', icon: icons.sheetFlange,
-  defaults: () => ({ edges: [], length: 20, angle: 90, lengthType: 'outside', position: 'edge', flip: false,
-    startOffset: 0, endOffset: 0, relief: 'rect' }),
-  build(d) {
-    d.selField('Edges of the sheet', 'edges', ['edge', 'face'], { placeholder: 'Select straight edges of the sheet…' });
-    const sh = sheetOfRef(d, (d.f.edges || [])[0]);
-    d.number('Length', 'length', { flipKey: 'flip' });
-    d.number('Angle', 'angle', { unit: 'deg' });
-    d.select('Length measured', 'lengthType', [['outside', 'To the outside corner'], ['tangent', 'From the end of the bend']]);
-    d.select('Position', 'position', [['edge', 'Bend starts at the edge (adds to the sheet)'], ['flush', 'Outside flush with the edge']]);
-    foldFields(d, sh?.foam);
-    d.number('Start offset', 'startOffset');
-    d.number('End offset', 'endOffset');
-    if (+d.f.startOffset > 0 || +d.f.endOffset > 0) {
-      d.select('Bend relief', 'relief', [['rect', 'Rectangular'], ['round', 'Rounded'], ['none', 'None']]);
-      if (d.f.relief !== 'none') { d.number('Relief width', 'reliefWidth'); d.number('Relief depth', 'reliefDepth'); }
-    }
-    d.note('An edge picked on the top face bends up, on the bottom face down. The arrow button flips it.');
-  },
-  onChange(d, key) { if (key === 'edges') d.rebuild(); },
-};
-
-FEATURES.sheetBend = {
-  label: 'Fold', icon: icons.sheetBend,
-  defaults: () => ({ line: null, angle: 90, flip: false, otherSide: false }),
-  build(d) {
-    d.selField('Fold line (a sketch line on the sheet)', 'line', ['skline'], { single: true, placeholder: 'Select a sketch line…' });
-    d.number('Angle', 'angle', { unit: 'deg', flipKey: 'flip' });
-    const foam = (displayResult(d.studio.id)?.parts || []).some((p) => p.sheet?.foam);
-    foldFields(d, foam);
-    d.checkbox('Move the other side', 'otherSide');
-    d.note('The line is the middle of the fold. The side joined to the rest of the sheet stays put.');
-  },
-};
-
-FEATURES.flatPattern = {
-  label: 'Flat pattern', icon: icons.flatPattern,
-  defaults: () => ({ parts: [] }),
-  build(d) {
-    d.selField('Sheet parts (empty: all)', 'parts', ['part', 'face', 'edge'], { asPart: true, placeholder: 'All sheet metal parts' });
-    d.note('Shows the parts unfolded. Suppress it or move the rollback bar above it to see them folded. Export the cutting template from the part\'s right-click menu.');
-  },
-};
+const displayResultError = (studio, f) => displayResult(studio.id)?.errors?.[f.id];
 
 export function startFeature(type, studio, preset = {}) {
   const spec = FEATURES[type];
+  if (!spec) { noDialog(type, studio); return; }
   const idx = rollbackIndex(studio);
   const f = { id: uid('F'), type, name: nextName(studio, spec.label), ...spec.defaults(), ...preset };
   new FeatureDialog({ studio, feature: f, isNew: true, index: idx }).open();
@@ -1397,5 +1293,6 @@ export function startFeature(type, studio, preset = {}) {
 
 export function editFeature(studio, index) {
   const f = clone(studio.features[index]);
+  if (!FEATURES[f.type]) { noDialog(f.type, studio, f); return; }
   new FeatureDialog({ studio, feature: f, isNew: false, index }).open();
 }

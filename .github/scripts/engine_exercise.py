@@ -1,5 +1,5 @@
 """CI only: drive a running GromaCAD engine through its agent API so a runtime trace covers the common paths:
-Part Design features, export / import, design checks, an assembly with mates (and a motion check), a Library
+Part Design features, export / import, design checks, a technical drawing, an assembly with mates (and a motion check), a Library
 part, a structural simulation (gmsh + CalculiX) and a coarse Generative Part.
 
     GROMA_URL=http://127.0.0.1:8799/ python .github/scripts/engine_exercise.py [--no-generative]
@@ -76,6 +76,17 @@ def main():
     step("export + import STEP", export_import)
     step("check_design (part)", lambda: call("check_design"))
     step("measure", lambda: call("measure", a="Part 1", b="Part 2"))
+
+    def drawing():
+        d = call("create_drawing", name="CI drawing")
+        bad = [v for v in d.get("views", []) if v.get("error")]
+        if bad:
+            raise RuntimeError("drawing views failed: %s" % [v["error"] for v in bad])
+        call("add_drawing_view", kind="section", parent=d["views"][0]["id"], cut_from=[-30, 0], cut_to=[30, 0])
+        for fmt in ("pdf", "dxf", "svg"):
+            call("export_drawing", format=fmt)
+        return [v.get("kind") for v in d.get("views", [])]
+    step("technical drawing (TechDraw projection, PDF / DXF / SVG)", drawing)
 
     def assembly():
         call("add_instance", part=0)

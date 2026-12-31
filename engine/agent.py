@@ -16,6 +16,8 @@ import math
 import re
 import uuid
 
+import connectors
+import matesolver
 import mathx
 
 
@@ -106,7 +108,7 @@ class SketchBuilder:
         self.located[pid] = True
 
     # -- shapes
-    EXPR_KEYS = {"type", "naca", "fx", "fy", "f", "name", "as"}
+    EXPR_KEYS = {"type", "naca", "fx", "fy", "f", "name", "as", "text", "font", "align"}
 
     def numbers(self, v, key=None):
         """Entity values may be numbers or expressions ("=2*r", "r/2", "sind(30)*L") over variables."""
@@ -127,8 +129,8 @@ class SketchBuilder:
         cons = bool(e.get("construction"))
         fn = getattr(self, "s_" + str(t), None)
         if fn is None:
-            raise AgentError("Unknown sketch entity type %r. Use rect, circle, line, polyline, arc, polygon, slot, ellipse, spline, "
-                             "airfoil, parametric or function." % t)
+            raise AgentError("Unknown sketch entity type %r. Use rect, circle, line, polyline, arc, polygon, slot, ellipse, spline, point, "
+                             "text, fillet, chamfer, airfoil, parametric or function." % t)
         fn(e, cons)
 
     def s_rect(self, e, cons):
@@ -315,6 +317,17 @@ class SketchBuilder:
         for p in (B, a1, a2, b1, b2):
             self.located[p] = True
 
+    def s_point(self, e, cons):
+        x, y = float(e.get("x", 0)), float(e.get("y", 0))
+        pid = self.pt(x, y)
+        if pid == "O":      # a point of its own, held on the origin
+            pid = uid("p")
+            self.points[pid] = {"x": 0.0, "y": 0.0}
+            self.con(type="coincident", p="O", q=pid)
+            self.located[pid] = True
+        self.points[pid]["standalone"] = True
+        self.locate(pid)
+
     def s_ellipse(self, e, cons):
         cx, cy = float(e.get("cx", 0)), float(e.get("cy", 0))
         rx, ry = float(e["rx"]), float(e["ry"])
@@ -345,6 +358,127 @@ class SketchBuilder:
         self.curve(type="spline", pts=ids, closed=bool(e.get("closed")) and len(ids) >= 3, construction=cons)
         for p in ids:
             self.locate(p)
+
+    def s_text(self, e, cons):
+        """{type:'text', text, x, y, height, font, angle, align:'left'|'center'}: x, y on the baseline"""
+        import textoutline
+        from usererror import UserError
+        try:
+            o = textoutline.outline(e.get("text"), e.get("font"))
+        except UserError as err:
+            raise AgentError(str(err))
+        if o.get("missing"):
+            raise AgentError("No font %r on this computer. Use one of: %s" % (e.get("font"), ", ".join(f["id"] for f in textoutline.fonts()[:40])))
+        x, y, h, ang = float(e.get("x", 0)), float(e.get("y", 0)), float(e.get("height", 10)), math.radians(float(e.get("angle", 0)))
+        if h <= 0:
+            raise AgentError("text needs a positive height")
+        w, co, si = h * o["w"] / o["h"], math.cos(ang), math.sin(ang)
+        ctr = None
+        if e.get("align") == "center":
+            ctr = self.pt(x, y)
+            x, y = x - w / 2 * co, y - w / 2 * si
+        ids = [self.pt(x, y), self.pt(x + w * co, y + w * si), self.pt(x + w * co - h * si, y + w * si + h * co), self.pt(x - h * si, y + h * co)]
+        cv = self.curve(type="text", pts=ids, text=" ".join(str(e["text"]).split("\n")), font=o["font"], outline=o, construction=cons)
+        box = [self.curve(type="line", p1=ids[i], p2=ids[(i + 1) % 4], construction=True, box=cv["id"]) for i in range(4)]
+        if abs(si) < 1e-9:
+            self.con(type="horizontal", l=box[0]["id"])
+        elif abs(co) < 1e-9:
+            self.con(type="vertical", l=box[0]["id"])
+        else:
+            axis = self.curve(type="line", p1=ids[0], p2=self.pt(x + max(w / 4, 1), y), construction=True)
+            self.con(type="horizontal", l=axis["id"])
+            self.dim((x + w / 4, y), type="length", l=axis["id"], value=max(w / 4, 1))
+            self.located[axis["p2"]] = True
+            a = math.degrees(math.atan2(abs(si), abs(co)))
+            self.dim((x + w / 3 * co, y + w / 6 * si), type="angle", l1=axis["id"], l2=box[0]["id"], value=a)
+        self.dim((x - h * 0.6 * co - h / 2 * si, y - h * 0.6 * si + h / 2 * co), type="length", l=box[3]["id"], value=h)
+        if ctr:
+            self.con(type="midpoint", pt=ctr, l=box[0]["id"])
+            self.locate(ctr)
+        else:
+            self.locate(ids[0])
+        for p in ids:
+            self.located[p] = True
+
+    # -- corners: the Python side of ui/js/sketchcorners.js, for two straight lines
+    def corners(self, e, cut):
+        at = e.get("at")
+        if not at:
+            raise AgentError("%s needs at: [x, y] of a corner, or a list of them" % e["type"])
+        for x, y in (at if isinstance(at[0], list) else [at]):
+            pid = min(self.points, key=lambda i: math.hypot(self.points[i]["x"] - x, self.points[i]["y"] - y))
+            X = (self.points[pid]["x"], self.points[pid]["y"])
+            ends = [(c, k) for c in self.curves if c["type"] == "line" and not c.get("construction") for k in ("p1", "p2") if c[k] == pid]
+            if math.hypot(X[0] - x, X[1] - y) > 1e-3 or len(ends) != 2:
+                raise AgentError("There is no corner of two straight lines at [%g, %g] (add %s after the shape it changes)" % (x, y, e["type"]))
+            far = [self.points[c["p2" if k == "p1" else "p1"]] for c, k in ends]
+            L = [math.hypot(f["x"] - X[0], f["y"] - X[1]) for f in far]
+            u = [((f["x"] - X[0]) / l, (f["y"] - X[1]) / l) for f, l in zip(far, L)]
+            turn = abs(u[0][0] * u[1][1] - u[0][1] * u[1][0])
+            if turn < 1e-4:
+                raise AgentError("The two lines at [%g, %g] run straight into each other" % (x, y))
+            half = math.atan2(turn, u[0][0] * u[1][0] + u[0][1] * u[1][1]) / 2
+            d = cut(half)
+            if min(d) <= 0 or d[0] >= L[0] - 1e-9 or d[1] >= L[1] - 1e-9:
+                raise AgentError("That %s is too big for the corner at [%g, %g]" % (e["type"], x, y))
+            # sizes written on the lines stay sizes between their corner points
+            for c, _ in ends:
+                for k in self.cons:
+                    if k["type"] == "length" and k.get("l") == c["id"]:
+                        del k["l"]
+                        k.update(type="distance", p=c["p1"], q=c["p2"])
+                    elif k["type"] == "midpoint" and k.get("l") == c["id"]:
+                        del k["l"]
+                        k.update(p1=c["p1"], p2=c["p2"])
+                    elif k["type"] == "equal" and c["id"] in (k["c1"], k["c2"]):
+                        a, b = (next(q for q in self.curves if q["id"] == i) for i in (k.pop("c1"), k.pop("c2")))
+                        k.update(type="equalDistance", p=a["p1"], q=a["p2"], p1=b["p1"], p2=b["p2"])
+            T = []
+            for (c, k), uu, dd in zip(ends, u, d):
+                T.append(uid("p"))
+                self.points[T[-1]] = {"x": X[0] + uu[0] * dd, "y": X[1] + uu[1] * dd}
+                self.located[T[-1]] = True
+                c[k] = T[-1]
+            if pid != "O":
+                self.points[pid]["sharp"] = True
+            for c, _ in ends:
+                self.con(type="onLine", pt=pid, l=c["id"], quiet=True)
+            yield pid, X, ends, u, half, T
+
+    def s_fillet(self, e, cons):
+        r, first = float(e["r"]), None
+        for pid, X, ends, u, half, T in self.corners(e, lambda h: (r / math.tan(h),) * 2):
+            m = (u[0][0] + u[1][0], u[0][1] + u[1][1])
+            k = r / math.sin(half) / math.hypot(*m)
+            C = (X[0] + m[0] * k, X[1] + m[1] * k)
+            c = uid("p")
+            self.points[c] = {"x": C[0], "y": C[1]}
+            self.located[c] = True
+            a, b = self.points[T[0]], self.points[T[1]]
+            ccw = (a["x"] - C[0]) * (b["y"] - C[1]) - (a["y"] - C[1]) * (b["x"] - C[0]) > 0
+            arc = self.curve(type="arc", c=c, s=T[0] if ccw else T[1], e=T[1] if ccw else T[0])
+            for ln, _ in ends:
+                self.con(type="tangent", l=ln["id"], c=arc["id"])
+            if first:
+                self.con(type="equal", c1=first, c2=arc["id"])
+            else:
+                first = arc["id"]
+                self.dim((X[0] - m[0] * k * 0.35, X[1] - m[1] * k * 0.35), type="radius", c=arc["id"], value=r)
+
+    def s_chamfer(self, e, cons):
+        d1 = float(e.get("d1", e.get("d", 0)))
+        d2 = float(e.get("d2", d1))
+        first = None
+        for pid, X, ends, u, half, T in self.corners(e, lambda h: (d1, d2)):
+            ln = self.curve(type="line", p1=T[0], p2=T[1], corner=pid)
+            for i, d in enumerate((d1, d2)):
+                if first:
+                    self.con(type="equalDistance", p=first[0], q=first[1][i], p1=pid, p2=T[i])
+                elif i and d1 == d2:
+                    self.con(type="equalDistance", p=pid, q=T[0], p1=pid, p2=T[1])
+                else:
+                    self.dim((X[0] + u[i][0] * d / 2 - u[1 - i][0] * 4, X[1] + u[i][1] * d / 2 - u[1 - i][1] * 4), type="distance", p=pid, q=T[i], value=d)
+            first = first or (pid, T)
 
     # -- generated curves (math): a spline through computed points, held by a Fix constraint (delete it to edit freely)
     def fitted(self, pts, cons, closed, source, as_polyline=False):
@@ -729,12 +863,13 @@ class Session:
         bad = [{"feature": f["name"], "error": errs[f["id"]]} for f in self.studio["features"] if f["id"] in errs]
         if bad:
             out["feature_errors"] = bad
-        # after an edit: flag new overlaps / non-solids right away, so no screenshot or extra call is needed
+        # after an edit: flag bad geometry right away, so no screenshot or extra call is needed. Never overlaps: that
+        # test can take long, so it only runs when it is asked for (check_design with overlaps, or the window's button)
         if feature and 1 < len(res["parts"]) <= 25 and hasattr(self.host, "check_studio"):
             try:
                 pn = {p["id"]: self.part_name(p["id"]) for p in res["parts"]}
-                fl = [f for f in self.host.check_studio(self.studio["features"], self.studio.get("rollback"), pn, None)
-                      if f["code"] in ("overlap", "not_solid", "invalid")]
+                fl = [f for f in self.host.check_studio(self.studio["features"], self.studio.get("rollback"), pn, None, False)
+                      if f["code"] in ("not_solid", "invalid")]
                 if fl:
                     out["flags"] = [f["message"] for f in fl]
             except Exception:
@@ -1175,7 +1310,11 @@ SKETCH_ENTITY_DOC = (
     "{type:'circle', cx, cy, r} (or d); {type:'line', x1, y1, x2, y2}; "
     "{type:'polyline', points:[[x,y],...], closed:true}; {type:'arc', cx, cy, r, start, end} (degrees, counter-clockwise); "
     "{type:'polygon', cx, cy, r, sides, rotation}; {type:'slot', x1, y1, x2, y2, width}; "
-    "{type:'ellipse', cx, cy, rx, ry, angle}; {type:'spline', points:[[x,y],...], closed}. "
+    "{type:'ellipse', cx, cy, rx, ry, angle}; {type:'spline', points:[[x,y],...], closed}; {type:'point', x, y} (e.g. a hole position); "
+    "{type:'text', text, x, y (start of the baseline), height (of a capital letter), font:'Heebo|Regular' (also 'Heebo|Bold', "
+    "'Allerta Stencil|Regular' or any TrueType font of the computer as 'Family|Style'), angle, align:'left'|'center'}: the whole text is one region. "
+    "Corner cuts, listed after the shape they change: {type:'fillet', at:[x,y] or [[x,y],...], r} rounds corners of straight lines, "
+    "{type:'chamfer', at, d} (or d1, d2) cuts them off; other sizes stay corner to corner. "
     "Math curves: {type:'airfoil', naca:'2412' (4-digit) or coords:[[x,y],...] (any .dat order), chord, x, y (pivot position), "
     "angle (deg, CCW), pivot (fraction of chord, default 0.25), mirror (leading edge toward +x; default it points to -x)}; "
     "{type:'parametric', fx:'expr of t', fy:'expr of t', t0, t1, samples, closed}; {type:'function', f:'expr of x', x0, x1, samples}. "
@@ -1253,8 +1392,36 @@ BODY = {"type": "string", "enum": ["solid", "surface"],
 CURVES = {"description": "Surface mode only: the sketch's curves to use instead of regions: 'all' or a list of curve ids (open curves are fine)."}
 
 
+def space_curve_refs(s, f):
+    """Refs to the curves a curve_through_points, project_curve or intersection_curve feature made."""
+    made = next((k for k in s.result()["sketches"] if k["id"] == f["id"]), None)
+    if not made or not made.get("curves"):
+        raise AgentError("%s has no curves (is it rolled back or failing?)" % f["name"])
+    return [{"kind": "skcurve", "sketch": f["id"], "entity": c["entity"], "key": "l|%s|%s" % (f["id"], c["entity"]), "label": f["name"]}
+            for c in made["curves"]]
+
+
+def path_refs(s, spec):
+    """Curves to follow or project: a sketch / helix / 3D curve name, {'sketch', 'curves': [ids]}, {'part', 'edges'}, or a list."""
+    out = []
+    for it in spec if isinstance(spec, list) else [spec]:
+        if isinstance(it, dict) and ("edges" in it or "edge" in it):
+            out += s.edge_refs(it.get("part"), it.get("edges", it.get("edge")))
+        else:
+            f = s.find_feature(it["sketch"] if isinstance(it, dict) else it)
+            out += space_curve_refs(s, f) if f["type"] in SPACE_CURVES else curve_refs(f, it.get("curves", "all") if isinstance(it, dict) else "all")
+    return out
+
+
+SPACE_CURVES = ("curvePoints", "projectCurve", "intersectCurve")
+PATH = {"description": "Curves: a sketch, helix or 3D curve feature name (all its curves), {'sketch':..., 'curves': [curve ids]}, "
+                       "{'part':..., 'edges': edge selector}, or a list of these."}
+
+
 def curve_refs(sk, sel):
     """Sketch curve refs (as the app makes them) for a sketch feature, or a Helix feature's curve."""
+    if "sketch" not in sk and sk.get("type") != "helix":
+        raise AgentError("%s is not a sketch or helix" % sk.get("name"))
     if sk.get("type") == "helix":
         return [{"kind": "skcurve", "sketch": sk["id"], "entity": "helix", "key": "l|%s|helix" % sk["id"], "label": sk["name"]}]
     curves = [c for c in sk["sketch"]["curves"] if not c.get("construction")]
@@ -1273,9 +1440,41 @@ def _surface_inputs(s, sk, a):
     return curve_refs(sk, a["curves"]) if a.get("curves") is not None else s.region_refs(sk, a.get("regions", "all"))
 
 
+ENDS = {"blind": "blind", "symmetric": "symmetric", "up_to_next": "upToNext", "up_to_face": "upToFace", "through_all": "throughAll"}
+UP_TO = {"description": "With end 'up_to_face': 'Top' | 'Front' | 'Right' | a plane feature name | {'part': ..., 'face': face selector} (flat or round)."}
+
+
+def _end_ref(s, spec):
+    if spec is None:
+        raise AgentError("end 'up_to_face' needs up_to: a plane or {'part':..., 'face':...}")
+    if isinstance(spec, dict) and "face" in spec:
+        fr = s.face_refs(spec.get("part"), spec["face"])
+        if len(fr) != 1:
+            raise AgentError("up_to must match exactly one face")
+        return fr[0]
+    return s.plane_ref(spec)[1]
+
+
+def _extrude_end(s, a, k, default="blind"):
+    """The end-type fields of an extrude from {end, depth, up_to, end_offset}; k = '' or '2' (the second direction)."""
+    end = a.get("end") or default
+    if end not in ENDS or (k and end == "symmetric"):
+        raise AgentError("end must be one of %s" % ", ".join(e for e in ENDS if not (k and e == "symmetric")))
+    if end in ("blind", "symmetric") and not a.get("depth"):
+        raise AgentError("depth is required when end is %r" % end)
+    out = {"endType" + k: ENDS[end], "depth" + k: float(a.get("depth") or 25)}
+    if end == "up_to_face":
+        out.update({"endRef" + k: _end_ref(s, a.get("up_to")), "endOffset" + k: float(a.get("end_offset") or 0)})
+    return out
+
+
 @tool("extrude", "Extrude sketch regions into a solid (or add/cut/intersect).",
       {"sketch": {"type": "string", "description": "Sketch name or id"}, "regions": REGIONS,
-       "depth": {"type": "number", "description": "mm"}, "end": {"type": "string", "enum": ["blind", "symmetric", "through_all"]},
+       "depth": {"type": "number", "description": "mm"}, "end": {"type": "string", "enum": list(ENDS)},
+       "up_to": UP_TO, "end_offset": {"type": "number", "description": "With end 'up_to_face': stop this many mm short of the face (negative: past it)."},
+       "second": {"type": "object", "description": "Also extrude the other way: {end: 'blind'|'up_to_next'|'up_to_face'|'through_all', depth, up_to, end_offset}."},
+       "start_offset": {"type": "number", "description": "Start this far from the sketch, mm along the extrude direction."},
+       "draft_angle": {"type": "number", "description": "Lean the walls by this many degrees: positive narrows away from the sketch, negative widens."},
        "reverse": {"type": "boolean", "description": "Extrude against the sketch normal. Default false, except remove/intersect from a face sketch, which default to cutting into the part."}, "operation": OP,
        "body": BODY, "curves": CURVES, "name": {"type": "string"}},
       ["sketch"])
@@ -1284,20 +1483,24 @@ def t_extrude(host, a):
     sk = s.find_feature(a["sketch"])
     surf = a.get("body") == "surface"
     regs = _surface_inputs(s, sk, a) if surf else s.region_refs(sk, a.get("regions", "all"))
-    end = {"through_all": "throughAll", "symmetric": "symmetric"}.get(a.get("end", "blind"), "blind")
     on_face = isinstance(sk.get("plane"), dict) and sk["plane"].get("kind") == "face"
     op = a.get("operation") or ("add" if on_face else "new")
     # on a face the normal points out of the part: cuts go into it unless told otherwise
     reverse = a["reverse"] if "reverse" in a else (on_face and op in ("remove", "intersect"))
-    if end != "throughAll" and not a.get("depth"):
-        raise AgentError("depth is required unless end is 'through_all'")
     f = {"id": uid("F"), "type": "extrude", "name": a.get("name") or next_name(s.studio, "Extrude"), "op": op,
-         "endType": end, "depth": float(a.get("depth") or 25), "flip": bool(reverse), "regions": regs,
-         "mergeAll": True, "targets": []}
+         "flip": bool(reverse), "regions": regs, "mergeAll": True, "targets": [], **_extrude_end(s, a, "")}
     if surf:
-        if end == "throughAll":
-            raise AgentError("A surface extrude needs a depth")
+        if f["endType"] not in ("blind", "symmetric") or a.get("second") or a.get("draft_angle") or a.get("start_offset"):
+            raise AgentError("A surface extrude takes a depth with end 'blind' or 'symmetric' only")
         f["body"] = "surface"
+    if a.get("second"):
+        if f["endType"] == "symmetric":
+            raise AgentError("second does not go with end 'symmetric'")
+        f.update(second=True, **_extrude_end(s, a["second"], "2"))
+    if a.get("start_offset"):
+        f.update(offsetStart=True, startOffset=float(a["start_offset"]))
+    if a.get("draft_angle"):
+        f.update(draft=True, draftAngle=abs(float(a["draft_angle"])), draftFlip=float(a["draft_angle"]) < 0)
     return s.add_feature(f)
 
 
@@ -1369,11 +1572,100 @@ def _add_edge_feature(host, s, f, key, value):
     return s.add_feature(f)
 
 
-@tool("fillet", "Round edges of a part.", {"part": PART, "edges": EDGES, "radius": SIZE_OR_MAX, "name": {"type": "string"}}, ["edges", "radius"])
+@tool("hole", "Drill holes into the parts: simple, counterbore or countersink, for a metric screw to pass through, tapped (drilled for the "
+      "thread, which is not modelled) or a custom diameter. Positions are the points or circles of a sketch, usually on the part's face "
+      "(create_sketch with {type:'point', x, y} entities). Holes go into the material from the sketch.",
+      {"sketch": {"type": "string", "description": "Sketch with the positions"},
+       "points": {"description": "'all' (default: every point of the sketch, or its circles when it has no points) or a list of point / circle ids"},
+       "style": {"type": "string", "enum": ["simple", "counterbore", "countersink"]},
+       "size": {"type": "string", "description": "M2, M2.5, M3, M4, M5, M6, M8, M10, M12, M16 or M20. Leave out for a custom diameter."},
+       "tapped": {"type": "boolean", "description": "With size: the tapping drill instead of a clearance hole"},
+       "fit": {"type": "string", "enum": ["close", "normal", "loose"]}, "diameter": {"type": "number", "description": "Custom diameter, mm"},
+       "end": {"type": "string", "enum": ["through_all", "blind", "up_to_next"], "description": "Default through_all, or blind when depth is given"},
+       "depth": {"type": "number"}, "flat_bottom": {"type": "boolean"}, "tip_angle": {"type": "number", "description": "Drill tip, default 118"},
+       "cb_diameter": {"type": "number"}, "cb_depth": {"type": "number"}, "cs_diameter": {"type": "number"}, "cs_angle": {"type": "number"},
+       "parts": {"description": "Only these parts (default: every part the holes meet)"}, "reverse": {"type": "boolean"}, "name": {"type": "string"}}, ["sketch"])
+def t_hole(host, a):
+    s = Session(host, a)
+    sk = s.find_feature(a["sketch"])
+    if sk.get("type") != "sketch":
+        raise AgentError("%s is not a sketch" % sk.get("name"))
+    data = sk.get("sketch") or {}
+    pts = {k: ("skpoint", p) for k, p in data.get("points", {}).items() if p.get("standalone")}
+    rounds = {c["id"]: ("skcurve", c) for c in data.get("curves", []) if c["type"] in ("circle", "arc")}
+    want = a.get("points", "all")
+    if want in (None, "all"):
+        ids = list(pts) or [k for k, (_, c) in rounds.items() if not c.get("construction")]
+    else:
+        ids = want if isinstance(want, list) else [want]
+    known = {**pts, **rounds}
+    if not ids or any(i not in known for i in ids):
+        raise AgentError("The sketch needs points or circles for the holes (points: %s; circles: %s)" % (list(pts), list(rounds)))
+    locs = [{"kind": known[i][0], "sketch": sk["id"], "entity": i, "key": "l|%s|%s" % (sk["id"], i),
+             "label": ("Point" if known[i][0] == "skpoint" else "Circle") + " of " + sk["name"],
+             **({"p": [known[i][1]["x"], known[i][1]["y"]]} if known[i][0] == "skpoint" else {})} for i in ids]
+    if a.get("size") and a.get("diameter"):
+        raise AgentError("Give size or diameter, not both")
+    if not a.get("size") and not a.get("diameter"):
+        raise AgentError("Give a size (M5) or a diameter")
+    end = a.get("end") or ("blind" if a.get("depth") else "through_all")
+    if end not in ("through_all", "blind", "up_to_next"):
+        raise AgentError("end must be through_all, blind or up_to_next")
+    if end == "blind" and not a.get("depth"):
+        raise AgentError("A blind hole needs a depth")
+    f = {"id": uid("F"), "type": "hole", "name": a.get("name") or next_name(s.studio, "Hole"), "style": a.get("style") or "simple",
+         "sizing": "custom" if a.get("diameter") else "tapped" if a.get("tapped") else "clearance", "size": a.get("size") or "M5",
+         "fit": a.get("fit") or "normal", "diameter": float(a.get("diameter") or 5), "locations": locs, "endType": ENDS[end],
+         "depth": float(a.get("depth") or 10), "flatBottom": bool(a.get("flat_bottom")), "tipAngle": float(a.get("tip_angle") or 118),
+         "flip": bool(a.get("reverse")), "startAtSketch": False, "mergeAll": True, "targets": []}
+    head = {"counterbore": (("cb_diameter", "cbDiameter"), ("cb_depth", "cbDepth")), "countersink": (("cs_diameter", "csDiameter"), ("cs_angle", "csAngle"))}
+    keys = head.get(f["style"], ())
+    if any(a.get(k) for k, _ in keys):
+        if f["sizing"] != "custom" and not all(a.get(k) for k, _ in keys if k != "cs_angle"):
+            raise AgentError("Give %s together, or neither for the standard size" % " and ".join(k for k, _ in keys))
+        f["customHead"] = True
+        f.update({key: float(a[k]) for k, key in keys if a.get(k)})
+    if a.get("parts") not in (None, "all"):
+        f.update(mergeAll=False, targets=[r["part"] for r in s.parts_refs(a["parts"])])
+    return s.add_feature(f)
+
+
+@tool("draft", "Lean side faces of a part by an angle (so it comes out of a mould). The faces turn about the neutral plane, where the part keeps "
+      "its size, and lean in along that plane's normal; reverse leans them the other way. Faces joined by round corners lean together. "
+      "Draft before adding other fillets.",
+      {"part": PART, "faces": FACES, "neutral": PLANE, "angle": {"type": "number", "description": "Degrees"}, "reverse": {"type": "boolean"},
+       "name": {"type": "string"}}, ["faces", "neutral", "angle"])
+def t_draft(host, a):
+    s = Session(host, a)
+    f = {"id": uid("F"), "type": "draft", "name": a.get("name") or next_name(s.studio, "Draft"), "neutral": s.plane_ref(a["neutral"])[1],
+         "faces": s.face_refs(a.get("part"), a["faces"]), "angle": float(a["angle"]), "flip": bool(a.get("reverse"))}
+    return s.add_feature(f)
+
+
+@tool("rib", "A thin wall from an open sketch line or curve that runs on until it meets the part and fills the space up to the part's walls. "
+      "direction 'sketch' (default): it grows in the sketch plane, e.g. a gusset in a corner, from a sketch on a plane through the corner. "
+      "'normal': it grows square to the sketch, e.g. stiffeners across a tray, from a sketch above its floor.",
+      {"sketch": {"type": "string"}, "curves": {"description": "'all' (default) or a list of curve ids"}, "thickness": {"type": "number"},
+       "direction": {"type": "string", "enum": ["sketch", "normal"]}, "reverse": {"type": "boolean"}, "name": {"type": "string"}}, ["sketch", "thickness"])
+def t_rib(host, a):
+    s = Session(host, a)
+    f = {"id": uid("F"), "type": "rib", "name": a.get("name") or next_name(s.studio, "Rib"), "profile": curve_refs(s.find_feature(a["sketch"]), a.get("curves", "all")),
+         "thickness": float(a["thickness"]), "direction": a.get("direction") or "sketch", "flip": bool(a.get("reverse"))}
+    return s.add_feature(f)
+
+
+@tool("fillet", "Round edges of a part. end_radius makes the radius change evenly along each edge, from radius at its left, front or lower end "
+      "(the end with the smaller X, Y or Z) to end_radius at the other; reverse swaps the ends.",
+      {"part": PART, "edges": EDGES, "radius": SIZE_OR_MAX, "end_radius": {"type": "number"}, "reverse": {"type": "boolean"}, "name": {"type": "string"}},
+      ["edges", "radius"])
 def t_fillet(host, a):
     s = Session(host, a)
     f = {"id": uid("F"), "type": "fillet", "name": a.get("name") or next_name(s.studio, "Fillet"), "edges": s.edge_refs(a.get("part"), a["edges"]),
          "tangentPropagation": True}
+    if a.get("end_radius"):
+        if isinstance(a["radius"], str):
+            raise AgentError("A variable fillet needs a number for radius")
+        f.update(variable=True, radius2=float(a["end_radius"]), flip=bool(a.get("reverse")))
     return _add_edge_feature(host, s, f, "radius", a["radius"])
 
 
@@ -1470,24 +1762,105 @@ def t_plane(host, a):
     return s.add_feature(f)
 
 
-@tool("linear_pattern", "Copy parts along a direction.", {"parts": PARTS, "direction": {"description": "'x'|'y'|'z'|'-x'..., {'origin','direction'}, or {'part','edge'}"},
-      "spacing": {"type": "number"}, "count": {"type": "integer", "description": "Total instances including the original"},
-      "operation": {"type": "string", "enum": ["new", "add"]}, "name": {"type": "string"}}, ["parts", "direction", "spacing", "count"])
+SEED = {
+    "parts": dict(PARTS, description="Parts to repeat: ids/names, or 'all'. Leave out when giving features."),
+    "features": {"type": "array", "items": {"type": "string"}, "description": "Repeat what these features add to or cut from their part "
+                 "(hole, extrude, revolve, sweep, loft ... names), instead of whole parts"},
+}
+SKIP = {"type": "string", "description": "Instances to leave out, e.g. '3, 5-7' (the original is 1)"}
+PATTERN_OP = {"type": "string", "enum": ["new", "add"], "description": "Whole parts only: new = separate parts (default), add = merge into the original"}
+
+
+def seed_fields(s, a, mirror=False):
+    """The fields of a pattern or mirror that say what it repeats."""
+    key = "mirrorType" if mirror else "what"
+    if a.get("features"):
+        if a.get("parts"):
+            raise AgentError("Give parts or features, not both")
+        refs = []
+        for n in a["features"]:
+            x = s.find_feature(n)
+            refs.append({"kind": "feature", "id": x["id"], "key": "F|" + x["id"], "label": x["name"]})
+        out = {key: "feature", "features": refs}
+    elif a.get("parts"):
+        out = {key: "part", "parts": s.parts_refs(a["parts"]), "op": a.get("operation", "new")}
+    else:
+        raise AgentError("Give the parts or the features to repeat")
+    if a.get("skip"):
+        out["skip"] = str(a["skip"])
+    return out
+
+
+@tool("linear_pattern", "Copy parts, or what features add and cut, along one or two directions (a grid).",
+      dict(SEED, direction={"description": "'x'|'y'|'z'|'-x'..., {'origin','direction'}, or {'part','edge'}"},
+           spacing={"type": "number"}, count={"type": "integer", "description": "Total instances including the original"},
+           direction2={"description": "Second direction of a grid, like direction"}, spacing2={"type": "number"}, count2={"type": "integer"},
+           skip=SKIP, operation=PATTERN_OP, name={"type": "string"}), ["direction", "spacing", "count"])
 def t_lp(host, a):
     s = Session(host, a)
-    f = {"id": uid("F"), "type": "linearPattern", "name": a.get("name") or next_name(s.studio, "Linear pattern"), "parts": s.parts_refs(a["parts"]),
-         "direction": s.direction_ref(a["direction"]), "distance": float(a["spacing"]), "count": int(a["count"]), "flip": False,
-         "op": a.get("operation", "new")}
+    f = {"id": uid("F"), "type": "linearPattern", "name": a.get("name") or next_name(s.studio, "Linear pattern"),
+         "direction": s.direction_ref(a["direction"]), "distance": float(a["spacing"]), "count": int(a["count"]), "flip": False}
+    f.update(seed_fields(s, a))
+    if a.get("direction2") is not None:
+        f.update(second=True, direction2=s.direction_ref(a["direction2"]), distance2=float(a.get("spacing2", a["spacing"])),
+                 count2=int(a.get("count2", 2)), flip2=False)
     return s.add_feature(f)
 
 
-@tool("circular_pattern", "Copy parts around an axis.", {"parts": PARTS, "axis": {"description": "'x'|'y'|'z' (through origin), {'origin','direction'}, or {'part','edge'} (a circular edge's axis)"},
-      "count": {"type": "integer"}, "angle": {"type": "number", "description": "Total angle, default 360 (equal spacing)"},
-      "operation": {"type": "string", "enum": ["new", "add"]}, "name": {"type": "string"}}, ["parts", "axis", "count"])
+@tool("circular_pattern", "Copy parts, or what features add and cut, around an axis.",
+      dict(SEED, axis={"description": "'x'|'y'|'z' (through origin), {'origin','direction'}, or {'part','edge'} (a circular edge's axis)"},
+           count={"type": "integer"}, angle={"type": "number", "description": "Total angle, default 360 (equal spacing)"},
+           skip=SKIP, operation=PATTERN_OP, name={"type": "string"}), ["axis", "count"])
 def t_cp(host, a):
     s = Session(host, a)
-    f = {"id": uid("F"), "type": "circularPattern", "name": a.get("name") or next_name(s.studio, "Circular pattern"), "parts": s.parts_refs(a["parts"]),
-         "axis": s.direction_ref(a["axis"]), "angle": float(a.get("angle", 360)), "count": int(a["count"]), "flip": False, "op": a.get("operation", "new")}
+    f = {"id": uid("F"), "type": "circularPattern", "name": a.get("name") or next_name(s.studio, "Circular pattern"),
+         "axis": s.direction_ref(a["axis"]), "angle": float(a.get("angle", 360)), "count": int(a["count"]), "flip": False}
+    f.update(seed_fields(s, a))
+    return s.add_feature(f)
+
+
+@tool("curve_pattern", "Copy parts, or what features add and cut, along a curve. Spread evenly over it, or every 'spacing' mm.",
+      dict(SEED, path=PATH, count={"type": "integer", "description": "Total instances including the original"},
+           spacing={"type": "number", "description": "mm along the curve. Leave out to spread evenly"},
+           keep_direction={"type": "boolean", "description": "Do not turn the copies with the curve"},
+           reverse={"type": "boolean", "description": "Start at the curve's other end"}, skip=SKIP, operation=PATTERN_OP, name={"type": "string"}),
+      ["path", "count"])
+def t_curve_pattern(host, a):
+    s = Session(host, a)
+    f = {"id": uid("F"), "type": "curvePattern", "name": a.get("name") or next_name(s.studio, "Curve pattern"), "path": path_refs(s, a["path"]),
+         "count": int(a["count"]), "spacing": "distance" if a.get("spacing") else "equal", "distance": float(a.get("spacing") or 10),
+         "orient": "keep" if a.get("keep_direction") else "follow", "flip": bool(a.get("reverse"))}
+    f.update(seed_fields(s, a))
+    return s.add_feature(f)
+
+
+@tool("sketch_pattern", "Put a copy of parts, or of what features add and cut, on every point of a sketch (type 'point' entities; without any, "
+      "the centres of its circles). measured_from: the spot of the original that lands on each point (default its middle).",
+      dict(SEED, sketch={"type": "string"}, measured_from={"type": "array", "items": {"type": "number"}, "description": "[x, y, z]"},
+           skip=SKIP, operation=PATTERN_OP, name={"type": "string"}), ["sketch"])
+def t_sketch_pattern(host, a):
+    s = Session(host, a)
+    sk = s.find_feature(a["sketch"])
+    f = {"id": uid("F"), "type": "sketchPattern", "name": a.get("name") or next_name(s.studio, "Sketch pattern"),
+         "sketch": {"kind": "sketch", "sketch": sk["id"], "key": "S|" + sk["id"], "label": sk["name"]},
+         "from": xyz_ref(a["measured_from"]) if a.get("measured_from") else None}
+    f.update(seed_fields(s, a))
+    return s.add_feature(f)
+
+
+@tool("fill_pattern", "Fill a sketch region or a flat face with copies of parts, or of what features add and cut (vent holes, lightening holes). "
+      "area: {'sketch':..., 'region': region selector} or {'part':..., 'face': face selector}.",
+      dict(SEED, area={"type": "object"}, spacing={"type": "number", "description": "mm between neighbours"},
+           layout={"type": "string", "enum": ["staggered", "square"]}, margin={"type": "number", "description": "Gap kept to the border, mm. Default 1"},
+           angle={"type": "number", "description": "Grid angle, degrees"}, skip=SKIP, operation=PATTERN_OP, name={"type": "string"}), ["area", "spacing"])
+def t_fill_pattern(host, a):
+    s = Session(host, a)
+    ar = a["area"]
+    area = s.region_refs(s.find_feature(ar["sketch"]), ar.get("region", "largest"))[0] if "sketch" in ar else s.face_refs(ar.get("part"), ar.get("face", "top"))[0]
+    f = {"id": uid("F"), "type": "fillPattern", "name": a.get("name") or next_name(s.studio, "Fill pattern"), "area": area,
+         "distance": float(a["spacing"]), "layout": "square" if a.get("layout") == "square" else "hex", "margin": float(a.get("margin", 1)),
+         "angle": float(a.get("angle", 0))}
+    f.update(seed_fields(s, a))
     return s.add_feature(f)
 
 
@@ -1522,12 +1895,13 @@ def t_transform(host, a):
     return s.add_feature(f)
 
 
-@tool("mirror", "Mirror parts about a plane.", {"parts": PARTS, "plane": PLANE, "operation": {"type": "string", "enum": ["new", "add"]}, "name": {"type": "string"}}, ["parts", "plane"])
+@tool("mirror", "Mirror parts, or what features add and cut, about a plane.",
+      dict(SEED, plane=PLANE, operation=PATTERN_OP, name={"type": "string"}), ["plane"])
 def t_mirror(host, a):
     s = Session(host, a)
     _, ref = s.plane_ref(a["plane"])
-    f = {"id": uid("F"), "type": "mirror", "name": a.get("name") or next_name(s.studio, "Mirror"), "mirrorType": "part",
-         "parts": s.parts_refs(a["parts"]), "plane": ref, "op": a.get("operation", "new")}
+    f = {"id": uid("F"), "type": "mirror", "name": a.get("name") or next_name(s.studio, "Mirror"), "plane": ref}
+    f.update(seed_fields(s, a, mirror=True))
     return s.add_feature(f)
 
 
@@ -1600,35 +1974,48 @@ def t_split(host, a):
 
 @tool("sweep", "Sweep sketch regions along a path made of another sketch's curves (all of them, in order), or along a Helix "
       "feature (path_sketch = the helix's name) for springs and threads: sketch the profile on a plane through the helix axis, "
-      "at the helix start (radius away from the axis, at the base).",
-      {"profile_sketch": {"type": "string"}, "regions": REGIONS, "path_sketch": {"type": "string", "description": "Sketch or Helix name/id"},
+      "at the helix start (radius away from the axis, at the base). 3D curve features work as paths too. twist turns the profile "
+      "along the way, scale is its size at the end.",
+      {"profile_sketch": {"type": "string"}, "regions": REGIONS, "path_sketch": {"type": "string", "description": "Sketch, Helix or 3D curve name/id"},
+       "twist": {"type": "number", "description": "Total twist in degrees (right-handed along the path)"},
+       "scale": {"type": "number", "description": "Size at the end of the path, 1 = the same"},
        "operation": OP, "keep_orientation": {"type": "boolean"}, "body": BODY, "curves": CURVES, "name": {"type": "string"}}, ["profile_sketch", "path_sketch"])
 def t_sweep(host, a):
     s = Session(host, a)
     prof = s.find_feature(a["profile_sketch"])
     path = s.find_feature(a["path_sketch"])
-    refs = curve_refs(path, "all")
+    refs = path_refs(s, path["id"])
     surf = a.get("body") == "surface"
     f = {"id": uid("F"), "type": "sweep", "name": a.get("name") or next_name(s.studio, "Sweep"), "op": a.get("operation", "new"),
          "regions": _surface_inputs(s, prof, a) if surf else s.region_refs(prof, a.get("regions", "all")), "path": refs,
-         "profileControl": "fixed" if a.get("keep_orientation") else "frenet", "mergeAll": True}
+         "profileControl": "fixed" if a.get("keep_orientation") else "frenet", "mergeAll": True,
+         "twist": abs(float(a.get("twist", 0))), "twistFlip": float(a.get("twist", 0)) < 0, "scale": float(a.get("scale", 1))}
     if surf:
         f["body"] = "surface"
     return s.add_feature(f)
 
 
 @tool("loft", "Loft through profiles in order. Each profile is {sketch, region} (region selector as in extrude, default 'largest'), "
-      "or in surface mode {sketch, curve: curve id} for an open curve.",
-      {"profiles": {"type": "array", "items": {"type": "object"}}, "ruled": {"type": "boolean"}, "operation": OP, "body": BODY,
+      "or in surface mode {sketch, curve: curve id} for an open curve. A profile can also be a part's flat face: {part, face}. "
+      "guides are curves that touch every profile and shape the sides. start / end: 'normal' leaves the profile square to it, "
+      "'tangent' carries on from the sides of the part whose face is that profile.",
+      {"profiles": {"type": "array", "items": {"type": "object"}}, "guides": PATH,
+       "start": {"type": "string", "enum": ["free", "normal", "tangent"]}, "end": {"type": "string", "enum": ["free", "normal", "tangent"]},
+       "start_strength": {"type": "number", "description": "How far the start condition reaches, default 1"}, "end_strength": {"type": "number"}, "ruled": {"type": "boolean"}, "operation": OP, "body": BODY,
        "name": {"type": "string"}}, ["profiles"])
 def t_loft(host, a):
     s = Session(host, a)
     refs = []
     for p in a["profiles"]:
+        if "face" in p:
+            refs += s.face_refs(p.get("part"), p["face"])[:1]
+            continue
         sk = s.find_feature(p["sketch"])
         refs += curve_refs(sk, [p["curve"]]) if p.get("curve") else s.region_refs(sk, p.get("region", "largest"))[:1]
     f = {"id": uid("F"), "type": "loft", "name": a.get("name") or next_name(s.studio, "Loft"), "op": a.get("operation", "new"),
-         "profiles": refs, "ruled": bool(a.get("ruled")), "closed": False, "mergeAll": True}
+         "profiles": refs, "ruled": bool(a.get("ruled")), "closed": False, "mergeAll": True,
+         "guides": path_refs(s, a["guides"]) if a.get("guides") else [], "startCondition": a.get("start", "free"), "endCondition": a.get("end", "free"),
+         "startWeight": float(a.get("start_strength", 1)), "endWeight": float(a.get("end_strength", 1))}
     if a.get("body") == "surface":
         f["body"] = "surface"
     return s.add_feature(f)
@@ -1674,6 +2061,109 @@ def t_helix(host, a):
          "radius": float(a.get("radius") or 10), "setRadius": a.get("radius") is not None,
          "leftHanded": bool(a.get("left_handed")), "flip": bool(a.get("reverse")), "startAngle": float(a.get("start_angle") or 0)}
     return s.add_feature(f)
+
+
+def xyz_ref(p):
+    p = [float(v) for v in p]
+    if len(p) != 3:
+        raise AgentError("A point is [x, y, z]")
+    return {"kind": "xyz", "p": p, "key": "xyz|%s" % ",".join("%g" % v for v in p), "label": "(%g, %g, %g)" % tuple(p)}
+
+
+@tool("curve_through_points", "A 3D curve through points, to sweep along, guide a loft, or place copies on. start_direction / end_direction fix "
+      "how a smooth curve leaves its first and reaches its last point.",
+      {"points": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}, "description": "[[x, y, z], ...] in order"},
+       "straight": {"type": "boolean", "description": "Straight segments instead of a smooth curve"}, "closed": {"type": "boolean"},
+       "start_direction": {"description": "'x'|'-z'..., {'direction':[x,y,z]} or {'part','edge'}"}, "end_direction": {"description": "Same"},
+       "name": {"type": "string"}}, ["points"])
+def t_curve_points(host, a):
+    s = Session(host, a)
+    f = {"id": uid("F"), "type": "curvePoints", "name": a.get("name") or next_name(s.studio, "Curve"), "points": [xyz_ref(p) for p in a["points"]],
+         "curveKind": "straight" if a.get("straight") else "smooth", "closed": bool(a.get("closed")),
+         "startDir": s.direction_ref(a["start_direction"]) if a.get("start_direction") else None,
+         "endDir": s.direction_ref(a["end_direction"]) if a.get("end_direction") else None}
+    return s.add_feature(f)
+
+
+@tool("project_curve", "Put curves onto faces of a part (curves + faces), or combine two sketches seen from two sides into one 3D curve "
+      "(curves + curves2, no faces). The result can be swept along or used as a loft guide.",
+      {"curves": PATH, "part": PART, "faces": FACES, "curves2": PATH,
+       "direction": {"description": "Default: square to the curves' sketch. 'x'|'-z'..., {'direction':[x,y,z]} or {'part','edge'}"},
+       "both_sides": {"type": "boolean", "description": "Also the far side of a round part"}, "name": {"type": "string"}}, ["curves"])
+def t_project_curve(host, a):
+    s = Session(host, a)
+    two = a.get("curves2") is not None
+    if not two and a.get("faces") is None:
+        raise AgentError("Give the faces to project onto, or curves2")
+    f = {"id": uid("F"), "type": "projectCurve", "name": a.get("name") or next_name(s.studio, "Project curve"), "mode": "sketches" if two else "face",
+         "curves": path_refs(s, a["curves"]), "curves2": path_refs(s, a["curves2"]) if two else [],
+         "faces": [] if two else s.face_refs(a.get("part"), a["faces"]),
+         "direction": s.direction_ref(a["direction"]) if a.get("direction") else None, "flip": False, "bothSides": bool(a.get("both_sides"))}
+    return s.add_feature(f)
+
+
+@tool("intersection_curve", "The curve where two things cross. a and b: a part name (all its faces), {'part':..., 'face': face selector} or a plane.",
+      {"a": {"description": "see above"}, "b": {"description": "see above"}, "name": {"type": "string"}}, ["a", "b"])
+def t_intersect_curve(host, a):
+    s = Session(host, a)
+
+    def ref(spec):
+        if isinstance(spec, dict) and "face" in spec:
+            return s.face_refs(spec.get("part"), spec["face"])[0]
+        try:
+            return s.plane_ref(spec)[1]
+        except AgentError:
+            return s.part_ref(spec)
+    return s.add_feature({"id": uid("F"), "type": "intersectCurve", "name": a.get("name") or next_name(s.studio, "Intersection curve"),
+                          "a": ref(a["a"]), "b": ref(a["b"])})
+
+
+@tool("move_face", "Push, pull, move or turn faces of a part, imported models included; the faces around them follow. type 'offset' (default): "
+      "distance along the outward normal (negative = inward; on a hole's wall it changes the radius), 'translate': distance along direction "
+      "(a hole's wall moves the hole), 'rotate': angle about axis.",
+      {"part": PART, "faces": FACES, "type": {"type": "string", "enum": ["offset", "translate", "rotate"]}, "distance": {"type": "number"},
+       "direction": {"description": "'x'|'-z'..., {'direction':[x,y,z]}, {'part','edge'} or {'part','face'}"},
+       "axis": {"description": "'x'|'y'|'z', {'origin','direction'} or {'part','edge'}"}, "angle": {"type": "number"}, "name": {"type": "string"}}, ["faces"])
+def t_move_face(host, a):
+    s = Session(host, a)
+    typ = a.get("type", "offset")
+    v = float(a.get("angle" if typ == "rotate" else "distance") or 0)
+    if not v:
+        raise AgentError("Give a%s" % ("n angle" if typ == "rotate" else " distance"))
+    f = {"id": uid("F"), "type": "moveFace", "name": a.get("name") or next_name(s.studio, "Move face"), "moveType": typ,
+         "faces": s.face_refs(a.get("part"), a["faces"]), "flip": v < 0}
+    f["angle" if typ == "rotate" else "distance"] = abs(v)
+    if typ != "offset":
+        k = "axis" if typ == "rotate" else "direction"
+        if a.get(k) is None:
+            raise AgentError("%s needs %s" % (typ, k))
+        f[k] = s.direction_ref(a[k])
+    return s.add_feature(f)
+
+
+@tool("thread", "Cut a real metric thread into a round rod or hole (for 3D printing). The rod's diameter is the thread's outside diameter; a hole is "
+      "opened to its thread's core. Threads take seconds to rebuild, so add them last. Printed pairs need about 0.1-0.2 mm clearance on both.",
+      {"part": PART, "face": FACES, "size": {"type": "string", "description": "'auto' (nearest coarse size, default), 'M8' ... or 'custom' with pitch"},
+       "pitch": {"type": "number"}, "length": {"type": "number", "description": "Leave out to thread the whole face"},
+       "clearance": {"type": "number"}, "left_handed": {"type": "boolean"}, "other_end": {"type": "boolean"}, "name": {"type": "string"}}, ["face"])
+def t_thread(host, a):
+    s = Session(host, a)
+    f = {"id": uid("F"), "type": "thread", "name": a.get("name") or next_name(s.studio, "Thread"), "face": s.face_refs(a.get("part"), a["face"])[0],
+         "size": a.get("size") or ("custom" if a.get("pitch") else "auto"), "pitch": float(a.get("pitch") or 1),
+         "extent": "length" if a.get("length") else "full", "length": float(a.get("length") or 10), "clearance": float(a.get("clearance") or 0),
+         "leftHanded": bool(a.get("left_handed")), "flip": bool(a.get("other_end"))}
+    return s.add_feature(f)
+
+
+@tool("wrap", "Raise or engrave sketch regions on a face (labels, grips, grooves). style 'wrap' (default) rolls the sketch around a cylinder or cone "
+      "and keeps its size: draw it on a plane along the axis. 'project' puts it straight onto any face.",
+      {"sketch": {"type": "string"}, "regions": REGIONS, "part": PART, "face": FACES, "depth": {"type": "number", "description": "Height or depth, mm"},
+       "engrave": {"type": "boolean"}, "style": {"type": "string", "enum": ["wrap", "project"]}, "name": {"type": "string"}}, ["sketch", "face", "depth"])
+def t_wrap(host, a):
+    s = Session(host, a)
+    return s.add_feature({"id": uid("F"), "type": "wrap", "name": a.get("name") or next_name(s.studio, "Wrap"), "op": "remove" if a.get("engrave") else "add",
+                          "regions": s.region_refs(s.find_feature(a["sketch"]), a.get("regions", "all")), "face": s.face_refs(a.get("part"), a["face"])[0],
+                          "depth": float(a["depth"]), "style": a.get("style", "wrap")})
 
 
 @tool("thicken", "Turn surfaces (or faces of a part) into a solid of the given thickness. side 'one' (default, along the face "
@@ -1797,104 +2287,7 @@ def t_partprops(host, a):
     return s.summary()
 
 
-# ---------------------------------------------------------------- sheet metal and foam board
-FOLD = {"type": "string", "enum": ["bend", "afold", "bfold", "cfold", "vgroove", "round"],
-        "description": "bend = sheet metal (radius + K-factor). Foam board folds (the outside paper is the hinge): bfold (strip one "
-                       "thickness wide taken out, square corner, the default for foam), afold (one cut through the foam), vgroove "
-                       "(two bevel cuts, mitred corner), cfold (strip two thicknesses wide, folds flat to 180 deg), round (score lines, "
-                       "uses radius). Leave out to use the sheet's own."}
-
-
-@tool("sheet_metal_base", "Start a sheet metal or foam board part (a base flange): a closed sketch region becomes a flat sheet; a chain "
-      "of sketch lines (curves) becomes a bent profile (lines are one face of the sheet, bends added at the corners) extruded by depth "
-      "along the sketch normal. material 'foam' = paper-faced foam board for RC models: thickness 5, sharp folds, fold_style bfold. "
-      "Then add edge_flange / fold, cut holes with extrude remove (they unfold), and get the cutting template with export_flat_pattern.",
-      {"sketch": {"type": "string"}, "regions": REGIONS, "curves": {"description": "line ids for a bent profile instead of regions ('all' or a list)"},
-       "material": {"type": "string", "enum": ["metal", "foam"]}, "thickness": {"type": "number"},
-       "radius": {"type": "number", "description": "inside bend radius (metal default = thickness, foam 0)"},
-       "k_factor": {"type": "number", "description": "neutral line position 0..1 from the inside (metal default 0.44)"},
-       "fold_style": FOLD, "depth": {"type": "number", "description": "bent profile only: width along the sketch normal"},
-       "reverse": {"type": "boolean", "description": "thickness to the other side"}, "name": {"type": "string"}}, ["sketch"])
-def t_sheet_base(host, a):
-    s = Session(host, a)
-    sk = s.find_feature(a["sketch"])
-    foam = a.get("material") == "foam"
-    refs = curve_refs(sk, a["curves"]) if a.get("curves") is not None else s.region_refs(sk, a.get("regions", "largest"))
-    t = float(a.get("thickness") or (5 if foam else 1))
-    f = {"id": uid("F"), "type": "sheetBase", "name": a.get("name") or next_name(s.studio, "Base flange"), "regions": refs,
-         "material": "foam" if foam else "metal", "foam": foam, "thickness": t,
-         "radius": float(a["radius"]) if a.get("radius") is not None else (0.0 if foam else t),
-         "kFactor": float(a["k_factor"]) if a.get("k_factor") is not None else (1.0 if foam else 0.44),
-         "foldStyle": a.get("fold_style") or ("bfold" if foam else "bend"), "depth": float(a.get("depth") or 30),
-         "flip": bool(a.get("reverse"))}
-    return s.add_feature(f)
-
-
-@tool("edge_flange", "Bend a flange up from straight edges of a sheet metal / foam board part. An edge on the sheet's top face bends "
-      "up (towards the top), on the bottom face down; reverse flips it. length is to the outside corner (length_type 'tangent': from "
-      "the end of the bend). position 'flush' keeps the outside of the flange flush with the old edge (shortens the sheet).",
-      {"part": PART, "edges": EDGES, "length": {"type": "number"}, "angle": {"type": "number", "description": "deg, default 90"},
-       "length_type": {"type": "string", "enum": ["outside", "tangent"]}, "position": {"type": "string", "enum": ["edge", "flush"]},
-       "radius": {"type": "number"}, "k_factor": {"type": "number"}, "fold_style": FOLD, "reverse": {"type": "boolean"},
-       "start_offset": {"type": "number"}, "end_offset": {"type": "number"},
-       "relief": {"type": "string", "enum": ["rect", "round", "none"], "description": "bend relief beside a flange shorter than its edge"},
-       "relief_width": {"type": "number"}, "relief_depth": {"type": "number"}, "name": {"type": "string"}}, ["edges", "length"])
-def t_edge_flange(host, a):
-    s = Session(host, a)
-    f = {"id": uid("F"), "type": "sheetFlange", "name": a.get("name") or next_name(s.studio, "Edge flange"),
-         "edges": s.edge_refs(a.get("part"), a["edges"]), "length": float(a["length"]), "angle": float(a.get("angle") or 90),
-         "lengthType": a.get("length_type") or "outside", "position": a.get("position") or "edge", "flip": bool(a.get("reverse")),
-         "startOffset": float(a.get("start_offset") or 0), "endOffset": float(a.get("end_offset") or 0), "relief": a.get("relief") or "rect"}
-    for k, key in (("radius", "radius"), ("k_factor", "kFactor"), ("relief_width", "reliefWidth"), ("relief_depth", "reliefDepth")):
-        if a.get(k) is not None:
-            f[key] = float(a[k])
-    if a.get("fold_style"):
-        f["foldStyle"] = a["fold_style"]
-    return s.add_feature(f)
-
-
-@tool("fold", "Fold a sheet metal / foam board part along a sketch line drawn on one of its flat faces (the line is the middle of "
-      "the fold; the side joined to the rest of the sheet stays put). reverse folds the other way, other_side moves the other half.",
-      {"sketch": {"type": "string"}, "line": {"type": "string", "description": "line id in the sketch"}, "angle": {"type": "number"},
-       "fold_style": FOLD, "radius": {"type": "number"}, "k_factor": {"type": "number"}, "reverse": {"type": "boolean"},
-       "other_side": {"type": "boolean"}, "name": {"type": "string"}}, ["sketch", "line"])
-def t_fold(host, a):
-    s = Session(host, a)
-    sk = s.find_feature(a["sketch"])
-    ref = curve_refs(sk, [a["line"]])[0]
-    if ref["kind"] != "skline":
-        raise AgentError("The fold line must be a straight line")
-    f = {"id": uid("F"), "type": "sheetBend", "name": a.get("name") or next_name(s.studio, "Fold"), "line": ref,
-         "angle": float(a.get("angle") or 90), "flip": bool(a.get("reverse")), "otherSide": bool(a.get("other_side"))}
-    for k, key in (("radius", "radius"), ("k_factor", "kFactor")):
-        if a.get(k) is not None:
-            f[key] = float(a[k])
-    if a.get("fold_style"):
-        f["foldStyle"] = a["fold_style"]
-    return s.add_feature(f)
-
-
-@tool("flat_pattern", "Add a Flat pattern feature: show sheet metal / foam board parts unfolded (all of them unless parts is given). "
-      "Sheet features must come before it.", {"parts": PARTS, "name": {"type": "string"}}, [])
-def t_flat_pattern(host, a):
-    s = Session(host, a)
-    f = {"id": uid("F"), "type": "flatPattern", "name": a.get("name") or next_name(s.studio, "Flat pattern"),
-         "parts": s.parts_refs(a["parts"]) if a.get("parts") not in (None, "all") else []}
-    return s.add_feature(f)
-
-
-@tool("export_flat_pattern", "The flat pattern (cutting template) of a sheet metal / foam board part. format 'dxf' (layers CUT, BEND, "
-      "FOAMCUT, BEVEL, SCORE, FOLD, GROOVE; *_BACK = on the back face) or 'svg' (1:1 in mm with a legend, printable) is written into "
-      "the exports folder and the path returned; 'json' returns the drawing (cut outline, fold marks, grooves, flat size, bends).",
-      {"part": PART, "format": {"type": "string", "enum": ["dxf", "svg", "json"]}}, ["format"])
-def t_export_flat(host, a):
-    s = Session(host, a)
-    p = s.find_part(a.get("part"))
-    fmt = "flat" if a["format"] == "json" else a["format"]
-    out = host.export(s.studio["features"], p["id"], fmt, s.part_name(p["id"]))
-    if fmt == "flat":
-        return dict(out, part=s.part_name(p["id"]))
-    return {"path": out, "part": s.part_name(p["id"])}
+# sheet metal and foam board tools come from the Sheet metal plugin (plugins/sheetmetal/engine/agent_tools.py)
 
 
 @tool("export_part", "Export a part as STEP or STL into the Groma 'exports' folder; returns the file path.",
@@ -2215,235 +2608,7 @@ def t_run_sim(host, a):
 
 
 
-# ======================================================================== generative part
-GEN_ROLES = ("design", "keep", "avoid", "off")
-GEN = {"type": "string", "description": "Generative Part tab name or id. Default: the last one."}
-
-
-def find_gen(s, sel):
-    gens = [t for t in s.doc["tabs"] if t["type"] == "generative"]
-    if not gens:
-        raise AgentError("This document has no Generative Part yet. Call create_generative_part.")
-    if sel in (None, "last"):
-        return gens[-1]
-    for t in gens:
-        if sel in (t["id"], t["name"]):
-            return t
-    raise AgentError("Generative Part %r not found. Generative Parts: %s" % (sel, ", ".join(t["name"] for t in gens)))
-
-
-def gen_session(host, a, t, s=None):
-    """A Session on the Generative Part's own Part Design (its parts), sharing s's document when given."""
-    gs = Session(host, dict(a, part_studio=t["studio"]))
-    if s is not None:
-        gs.doc = s.doc
-        gs.studio = next(x for x in s.doc["tabs"] if x["id"] == t["studio"])
-    return gs
-
-
-def gen_parts(gs, t):
-    return [{"id": p["id"], "name": gs.part_name(p["id"]), "role": (t.get("roles") or {}).get(p["id"], "design")}
-            for p in gs.result()["parts"]]
-
-
-def gen_req(gs, t):
-    st = gs.studio
-    feats = st["features"][:st["rollback"]] if st.get("rollback") is not None else st["features"]
-    ids = [p["id"] for p in gs.result()["parts"]]
-    roles = t.get("roles") or {}
-    return {"features": feats, "roles": {i: roles.get(i, "design") for i in ids}, "partNames": {i: gs.part_name(i) for i in ids},
-            "loads": [L for L in t.get("loads", []) if not L.get("suppressed")], "material": t.get("material") or "PLA",
-            "customMaterial": t.get("customMaterial") or None, "targetMode": t.get("targetMode") or "fill",
-            "volumeFraction": t.get("fill") or 30, "targetMass": t.get("targetMass"), "minThickness": t.get("minThickness") or 0,
-            "resolution": t.get("resolution") or "medium", "keepHolesOpen": t.get("keepHolesOpen", True) is not False,
-            "clearLoadFaces": t.get("clearLoadFaces", t.get("flatLoadFaces", True)) is not False,
-            "iterations": t.get("iterations") or None, "level": t.get("level") or 0.5, "doc": gs.doc_name, "tab": t["id"], "sig": None}
-
-
-def describe_gen(gs, t):
-    return {"generative_part": t["name"], "id": t["id"], "parts_tab": gs.studio["name"], "parts": gen_parts(gs, t),
-            "material": t.get("material"),
-            "target": ({"mass_g": t.get("targetMass")} if t.get("targetMode") == "mass" else {"fill_percent": t.get("fill")}),
-            "min_thickness_mm": t.get("minThickness") or "auto", "resolution": t.get("resolution"),
-            "keep_holes_open": t.get("keepHolesOpen", True) is not False,
-            "clear_load_faces": t.get("clearLoadFaces", t.get("flatLoadFaces", True)) is not False,
-            "loads": [describe_load(i, L) for i, L in enumerate(t.get("loads", []))]}
-
-
-@tool("create_generative_part", "Add a Generative Part tab: Groma grows the lightest stiff shape inside a design space "
-      "(topology optimisation) and returns a smooth, printable body. The tab has its own Part Design (parts_tab in the result): "
-      "build the design space and the bits to keep there with the usual tools (part_studio = parts_tab), or bring parts in from "
-      "another Part Design with from_part_design (+ parts). Then set_generative_part (roles, goal), add_generative_load, run_generative_part.",
-      {"name": {"type": "string"}, "from_part_design": {"type": "string", "description": "Link parts from this Part Design (they follow its changes)."},
-       "parts": PARTS}, [])
-def t_create_gen(host, a):
-    s = Session(host, dict(a, part_studio=None))
-    n = sum(1 for t in s.doc["tabs"] if t["type"] == "generative") + 1
-    name = a.get("name") or "Generative Part %d" % n
-    g = {"id": uid("T"), "type": "generative", "name": name, "roles": {}, "loads": [], "material": "PLA", "targetMode": "fill",
-         "fill": 30, "targetMass": None, "minThickness": 0, "resolution": "medium", "keepHolesOpen": True, "level": 0.5}
-    st = {"id": uid("T"), "type": "partStudio", "name": "%s (parts)" % name, "features": [], "rollback": None,
-          "partNames": {}, "partColors": {}, "hidden": {}, "genOf": g["id"]}
-    g["studio"] = st["id"]
-    if a.get("from_part_design"):
-        src = Session(host, {"document": s.doc_name, "part_studio": a["from_part_design"]})
-        sel = a.get("parts")
-        refs = ([p["id"] for p in src.result()["parts"]] if sel in (None, "all")
-                else [r["part"] for r in src.parts_refs(sel if isinstance(sel, list) else [sel])])
-        st["features"].append({"id": uid("F"), "type": "derived", "name": "Derived 1", "doc": s.doc_name, "tab": src.studio["id"],
-                               "parts": refs, "names": {p: src.part_name(p) for p in refs}})
-    s.doc["tabs"] += [g, st]
-    s.save()
-    return describe_gen(gen_session(host, a, g, s), g)
-
-
-@tool("set_generative_part", "Set up a Generative Part. roles = {part: 'design' (material may grow there) | 'keep' (stays exactly, e.g. "
-      "mounting plates, bolt bosses) | 'avoid' (stays empty, e.g. room for a shaft) | 'off' (ignored)}; parts default to 'design'. "
-      "changes: material (PLA, PETG, ... see list_materials), fill_percent (share of the design space, 5-80) or target_mass_g, "
-      "min_thickness_mm (0 = automatic), resolution ('coarse' ~1 min, 'medium', 'fine'), keep_holes_open (bool), "
-      "clear_load_faces (bool, default true: no material grows over the faces of Keep parts that carry a support or load), "
-      "level (surface threshold 0.2-0.8), loads ([] clears the loads).",
-      {"generative_part": GEN, "roles": {"type": "object"}, "changes": {"type": "object"}})
-def t_set_gen(host, a):
-    s = Session(host, dict(a, part_studio=None))
-    t = find_gen(s, a.get("generative_part"))
-    gs = gen_session(host, a, t, s)
-    for k, r in (a.get("roles") or {}).items():
-        r = str(r).lower()
-        if r not in GEN_ROLES:
-            raise AgentError("Role %r: use one of %s" % (r, ", ".join(GEN_ROLES)))
-        t.setdefault("roles", {})[gs.find_part(k)["id"]] = r
-    for k, v in (a.get("changes") or {}).items():
-        if k == "material":
-            t["material"] = str(v).upper()
-        elif k in ("fill_percent", "fill"):
-            t["fill"], t["targetMode"] = max(5.0, min(80.0, float(v))), "fill"
-        elif k in ("target_mass_g", "target_mass"):
-            t["targetMass"], t["targetMode"] = float(v), "mass"
-        elif k in ("min_thickness_mm", "min_thickness"):
-            t["minThickness"] = max(0.0, float(v or 0))
-        elif k == "resolution":
-            if v not in ("coarse", "medium", "fine"):
-                raise AgentError("resolution: coarse, medium or fine")
-            t["resolution"] = v
-        elif k == "keep_holes_open":
-            t["keepHolesOpen"] = bool(v)
-        elif k in ("clear_load_faces", "flat_load_faces"):
-            t["clearLoadFaces"] = bool(v)
-        elif k == "level":
-            t["level"] = max(0.2, min(0.8, float(v)))
-        elif k == "iterations":
-            t["iterations"] = int(v) if v else None
-        elif k == "loads":
-            t["loads"] = list(v or [])
-        else:
-            raise AgentError("Unknown setting %r" % k)
-    s.save()
-    return describe_gen(gs, t)
-
-
-@tool("add_generative_load", "Add a support or load to a Generative Part (faces of its own parts, usually the Keep parts): type fixed "
-      "(held in place), force (N, total, shared over the faces), pressure (MPa), gravity (in g), clear (a face of a Keep part that must "
-      "stay bare: a flat face stays flat, e.g. where a motor or servo sits; a round one stays round, e.g. a boss or shaft seat). It needs one fixed support and one load at least. "
-      "Change or delete loads with set_generative_part changes {'loads': [...]}.",
-      {"generative_part": GEN, "type": {"type": "string", "enum": ["fixed", "force", "pressure", "gravity", "clear"]}, "part": PART, "faces": FACES,
-       "value": {"type": "number"},
-       "direction": {"type": "string", "description": "force: 'normal' (push, default) | '-normal' (pull) | 'x'|'-x'|'y'|'-y'|'z'|'-z'. gravity: default '-z'."},
-       "name": {"type": "string"}}, ["type"])
-def t_add_genload(host, a):
-    s = Session(host, dict(a, part_studio=None))
-    t = find_gen(s, a.get("generative_part"))
-    gs = gen_session(host, a, t, s)
-    typ = "clear" if a["type"] == "flat" else a["type"]
-    L = {"id": uid("L"), "type": typ, "name": a.get("name") or "", "faces": [],
-         "value": float(a.get("value", 1 if typ == "gravity" else 0)), "direction": a.get("direction") or ("-z" if typ == "gravity" else "normal")}
-    if typ != "gravity":
-        if a.get("faces") is None:
-            raise AgentError("faces is required for %s" % typ)
-        L["faces"] = [{k: f[k] for k in ("kind", "part", "c", "n", "planar", "key", "label")} for f in gs.face_refs(a.get("part"), a["faces"])]
-        if typ not in ("fixed", "clear") and "value" not in a:
-            raise AgentError("value is required (N for force, MPa for pressure)")
-    t.setdefault("loads", []).append(L)
-    s.save()
-    return {"generative_part": t["name"], "loads": [describe_load(i, x) for i, x in enumerate(t["loads"])]}
-
-
-@tool("run_generative_part", "Generate the shape of a Generative Part and return its summary: mass (g), volume, fill, and the strength check "
-      "of the smooth result (lowest safety factor minFos, maxStress MPa, maxDisp mm). Coarse takes about a minute, medium a few, fine longer. "
-      "The open Groma window shows it growing. Follow a run started with wait=false with get_generative_part.",
-      {"generative_part": GEN, "wait": {"type": "boolean", "description": "Wait for the result (default true)."},
-       "check_strength": {"type": "boolean", "description": "Check the result with CalculiX (default true)."}})
-def t_run_gen(host, a):
-    s = Session(host, dict(a, part_studio=None))
-    t = find_gen(s, a.get("generative_part"))
-    req = gen_req(gen_session(host, a, t, s), t)
-    if not any(r == "design" for r in req["roles"].values()):
-        raise AgentError("Mark a part as the design space (set_generative_part roles)")
-    if not any(L["type"] == "fixed" for L in req["loads"]):
-        raise AgentError("Add a fixed support first (add_generative_load type 'fixed')")
-    if not any(L["type"] not in ("fixed", "clear", "flat") for L in req["loads"]):
-        raise AgentError("Add a force, pressure or gravity load first")
-    if req["targetMode"] == "mass" and not (req["targetMass"] or 0) > 0:
-        raise AgentError("Set a target mass (set_generative_part changes target_mass_g)")
-    req["verify"] = a.get("check_strength", True) is not False
-    out = host.run_generative(s.doc_name, t["id"], req, a.get("wait", True))
-    if out.get("state") == "error":
-        raise AgentError("Generative Part failed: %s" % out.get("error"))
-    out.pop("live", None)     # the summary says it all
-    out["generative_part"] = t["name"]
-    return out
-
-
-@tool("get_generative_part", "A Generative Part's setup (parts with roles, goal, loads) and its last run (state, progress, summary). "
-      "With several Generative Parts and no name, lists them.", {"generative_part": GEN})
-def t_get_gen(host, a):
-    s = Session(host, dict(a, part_studio=None))
-    gens = [t for t in s.doc["tabs"] if t["type"] == "generative"]
-    if a.get("generative_part") is None and len(gens) > 1:
-        return {"generative_parts": [t["name"] for t in gens]}
-    t = find_gen(s, a.get("generative_part"))
-    out = describe_gen(gen_session(host, a, t, s), t)
-    last = host.sim_last(s.doc_name, t["id"])
-    if last:
-        out["last_run"] = {k: last[k] for k in ("state", "stage", "progress", "elapsed", "error") if k in last}
-        if last.get("summary"):
-            out["last_run"]["summary"] = last["summary"]
-    return out
-
-
-@tool("export_generative_part", "Use the result of a Generative Part: to 'file' (STL or 3MF in the exports folder), 'part_design' (an "
-      "imported body in a Part Design, a new one unless part_design is given; insert it into an Assembly from there), or 'slicer' (open "
-      "it in an installed slicer; slicer ids as in open_in_slicer).",
-      {"generative_part": GEN, "to": {"type": "string", "enum": ["file", "part_design", "slicer"]},
-       "format": {"type": "string", "enum": ["stl", "3mf"]}, "part_design": {"type": "string"}, "slicer": {"type": "string"},
-       "name": {"type": "string"}}, ["to"])
-def t_export_gen(host, a):
-    s = Session(host, dict(a, part_studio=None))
-    t = find_gen(s, a.get("generative_part"))
-    res = (host.sim_last(s.doc_name, t["id"], full=True) or {}).get("result") or {}
-    if res.get("kind") != "generative" or not res.get("mesh"):
-        raise AgentError("No result yet: run_generative_part first")
-    name = a.get("name") or t["name"]
-    fmt = a.get("format") or ("3mf" if a["to"] == "slicer" else "stl")
-    if a["to"] == "file":
-        return {"generative_part": t["name"], "file": host.gen_file(res["mesh"], name, fmt, "file")}
-    if a["to"] == "slicer":
-        return host.gen_file(res["mesh"], name, fmt, "slicer", a.get("slicer"))
-    stored = host.gen_file(res["mesh"], name, "stl", "store")
-    if not a.get("part_design"):
-        n = sum(1 for x in s.doc["tabs"] if x["type"] == "partStudio" and not x.get("genOf")) + 1
-        st = {"id": uid("T"), "type": "partStudio", "name": "Part Design %d" % n, "features": [], "rollback": None,
-              "partNames": {}, "partColors": {}, "hidden": {}}
-        s.doc["tabs"].insert(s.doc["tabs"].index(t) + 1, st)
-        s.save()
-    ps = Session(host, {"document": s.doc_name, "part_studio": a.get("part_design") or st["id"]})
-    f = {"id": uid("F"), "type": "import", "name": next_name(ps.studio, "Import"), "file": stored["file"], "label": stored["name"],
-         "units": "mm", "placement": "file", "position": [0, 0, 0], "rotation": [0, 0, 0], "maxTriangles": 60000, "partName": name,
-         "bodies": "one"}
-    out = ps.add_feature(f)
-    if isinstance(out, dict):
-        out["part_design"] = ps.studio["name"]
-    return out
+# Generative Part tools come from the Generative plugin (plugins/generative/engine/agent_tools.py)
 
 
 # ======================================================================== math & variables
@@ -3072,6 +3237,7 @@ MATE_DOFS = {
     "ball": [("rz", "a", "Spin"), ("ry", "a", "Tilt Y"), ("rx", "a", "Tilt X")],
     "parallel": [("tx", "d", "X"), ("ty", "d", "Y"), ("tz", "d", "Gap (Z)"), ("rz", "a", "Angle")],
     "screw": [("rz", "a", "Angle")],
+    "tangent": [],
 }
 # the document spells pin slot "pinSlot" (the UI's key); agents use "pin_slot"
 MATE_TYPE_DOC = {"pin_slot": "pinSlot"}
@@ -3267,6 +3433,8 @@ class AsmMats(dict):
     """instance id -> world matrix; '<instance>/<part>' gives a part of a whole instance, moved by its joints"""
     doc = None
     insts = None
+    # filled in when mates close a loop or touch (see solve_assembly)
+    failed, loops, q, floats, linked = {}, frozenset(), {}, (), frozenset()
 
     def __missing__(self, key):
         pid = sub_part(key)
@@ -3289,8 +3457,13 @@ class AsmMats(dict):
             return d
 
 
-def solve_assembly(asm, doc=None):
-    """Python twin of ui/js/assembly.js solveAssembly: instance id (or '<instance>/<part>') -> world matrix."""
+CONTACT_TYPES = ("tangent",)       # mates that only make two faces touch: they never place a part on their own
+
+
+def solve_assembly(asm, doc=None, held=(), search=False):
+    """Python twin of ui/js/assembly.js solveAssembly: instance id (or '<instance>/<part>') -> world matrix.
+    held: 'mate id|dof' keys whose values must stay. Mates that close a loop are solved together (matesolver.py); the
+    result then also has failed {mate id: mm off}, loops, q {mate id: {dof: value}}, floats and linked."""
     insts = asm.get("instances", [])
     byid = {i["id"]: i for i in insts}
 
@@ -3303,10 +3476,17 @@ def solve_assembly(asm, doc=None):
         L = inst and part_local(studio_by_id(doc, inst["studio"]), pid, inst.get("joints"))
         return m_mul(L, M) if L else M
 
-    mates = [m for m in apply_relations(asm, asm.get("mates", [])) if not m.get("suppressed") and node_of((m.get("a") or {}).get("inst")) in byid
-             and node_of((m.get("b") or {}).get("inst")) in byid and node_of(m["a"]["inst"]) != node_of(m["b"]["inst"])]
+    def alive(m):
+        a, b = node_of((m.get("a") or {}).get("inst")), node_of((m.get("b") or {}).get("inst"))
+        return (not m.get("suppressed") and a in byid and b in byid and a != b
+                and not byid[a].get("suppressed") and not byid[b].get("suppressed"))
+
+    live = [m for m in asm.get("mates", []) if alive(m)]
+    contacts = [m for m in live if m["type"] in CONTACT_TYPES]
+    mates = [m for m in apply_relations(asm, asm.get("mates", [])) if alive(m) and m["type"] not in CONTACT_TYPES]
     mats = AsmMats()
     mats.doc, mats.insts = doc, byid
+    order, loose = [], set()
     roots = [i for i in insts if i.get("fixed")] or insts[:1]
     for r in roots:
         mats[r["id"]] = placement_matrix(r.get("placement"))
@@ -3321,17 +3501,145 @@ def solve_assembly(asm, doc=None):
             T = m_mul(m_mul(cm(m["a"]), mate_transform(m)), m_inv(cm(m["b"])))
             if A is not None:
                 mats[nb] = m_mul(A, T)
+                order.append({"mate": m["id"], "child": nb, "parent": na})
             else:
                 mats[na] = m_mul(B, m_inv_full(T))
+                order.append({"mate": m["id"], "child": na, "parent": nb})
             progress = True
         if not progress:
-            loose = next((i for i in insts if not dict.__contains__(mats, i["id"]) and any(node_of(m["a"]["inst"]) == i["id"] or node_of(m["b"]["inst"]) == i["id"] for m in mates)), None)
-            if loose:
-                mats[loose["id"]] = placement_matrix(loose.get("placement"))
+            free = next((i for i in insts if not dict.__contains__(mats, i["id"]) and any(node_of(m["a"]["inst"]) == i["id"] or node_of(m["b"]["inst"]) == i["id"] for m in mates)), None)
+            if free:
+                mats[free["id"]] = placement_matrix(free.get("placement"))
+                loose.add(free["id"])
                 progress = True
     for i in insts:
-        mats.setdefault(i["id"], placement_matrix(i.get("placement")))
+        if not dict.__contains__(mats, i["id"]):
+            mats[i["id"]] = placement_matrix(i.get("placement"))
+            loose.add(i["id"])
+    if len(order) < len(mates) or contacts:
+        _solve_loops(asm, doc, mats, [m for m in live if m["type"] not in CONTACT_TYPES], contacts, order, loose, cm, held, search)
     return mats
+
+
+def _solve_loops(asm, doc, mats, mates, contacts, order, loose, cm, held, search):
+    up = {e["child"]: e["parent"] for e in order}
+
+    def root(i):
+        while i in up:
+            i = up[i]
+        return i
+
+    # a loose part (or loose group) that touches something is moved by that contact
+    flt = {r for m in contacts for r in (root(node_of(m["a"]["inst"])), root(node_of(m["b"]["inst"]))) if r in loose}
+    hold = set(held)
+    # a value that follows the assembly's configuration is not the solver's to change
+    hold |= {"%s|%s" % (m["id"], mate_dofs(m)[0][0]) for m in mates if m.get("valueExpr") and mate_dofs(m)}
+    rows = lambda M: [float(x) for r in M[:3] for x in r]
+    sm = []
+    for m in mates:
+        ds = {d[0]: dof_get(m, d[0]) for d in mate_dofs(m)}
+        sm.append({"id": m["id"], "a": node_of(m["a"]["inst"]), "b": node_of(m["b"]["inst"]), "Ca": rows(cm(m["a"])), "Cb": rows(cm(m["b"])),
+                   "type": MATE_TYPE_DOC.get(m["type"], m["type"]), "rot": m.get("rot") or 0, "flip": bool(m.get("flip")), "lead": float(m.get("lead") or 0),
+                   "q": {k: float(d.get("value") or 0) for k, d in ds.items()}, "lim": {k: [_num(d.get("min")), _num(d.get("max"))] for k, d in ds.items()}})
+    sol = matesolver.solve_mechanism({
+        "bodies": {i["id"]: {"M": rows(dict.__getitem__(mats, i["id"])), "float": i["id"] in flt} for i in asm["instances"]},
+        "order": order, "mates": sm, "held": hold,
+        "contacts": [{"id": m["id"], "a": node_of(m["a"]["inst"]), "b": node_of(m["b"]["inst"]), "sa": _contact_surface(asm, doc, m["a"]),
+                      "sb": _contact_surface(asm, doc, m["b"]), "flip": bool(m.get("flip"))} for m in contacts],
+        "ties": [{"a": "%s|%s" % (r["a"]["mate"], r["a"]["dof"]), "b": "%s|%s" % (r["b"]["mate"], r["b"]["dof"]), "k": relation_k(r),
+                  "off": float(r.get("offset") or 0)} for r in live_relations(asm)]}, search=search)
+    for i, M in sol["bodies"].items():
+        mats[i] = [M[0:4], M[4:8], M[8:12], [0, 0, 0, 1]]
+    mats.failed = {i: e for i, e in sol["err"].items() if not e < matesolver.HOLDS}
+    mats.loops, mats.q, mats.floats, mats.linked = sol["loops"], sol["q"], sol["floats"], sol["linked"]
+
+
+def _contact_surface(asm, doc, c):
+    """the face or edge a tangent mate touches, in its instance's frame"""
+    s = dict({"t": "plane"}, **(c.get("surf") or {}))
+    s.update(o=c["o"], z=c["z"])
+    pid = sub_part(c["inst"])
+    if pid is not None and doc is not None:
+        inst = next((i for i in asm["instances"] if i["id"] == node_of(c["inst"])), None)
+        L = inst and part_local(studio_by_id(doc, inst["studio"]), pid, inst.get("joints"))
+        if L:
+            turn = lambda v: [sum(L[r][k] * v[k] for k in range(3)) for r in range(3)]
+            s["o"] = [x + L[r][3] for r, x in enumerate(turn(s["o"]))]
+            s["z"] = turn(s["z"])
+            if s.get("x"):
+                s["x"] = turn(s["x"])
+    return s
+
+
+def write_solved(asm, mats):
+    """twin of writeSolved: store what a solve moved, so the next one starts from this pose"""
+    for m in asm.get("mates", []):
+        q = mats.q.get(m["id"])
+        if q is None or m["id"] in mats.failed:
+            continue
+        for d in mate_dofs(m):
+            k = d[0]
+            if k in q and not driving_relation(asm, m["id"], k) and abs(q[k] - dof_value(m, k)) > 2e-6:
+                dof_put(m, k, round(q[k], 6))
+    for i in asm.get("instances", []):
+        if i["id"] in mats.floats:
+            i["placement"] = matrix_placement(mats[i["id"]])
+
+
+def pose_drivers(asm, doc, vals):
+    """Twin of poseDrivers: move motions to new values ([(key, value)], keys "M|mate", "M|mate|dof", "J|instance|joint")
+    and let the rest of the mechanism follow, a closed loop in small steps. Changes asm. Returns (mats, blocked)."""
+    ds = []
+    for key, v in vals:
+        p = key.split("|")
+        if p[0] == "M":
+            m = next((m for m in asm.get("mates", []) if m["id"] == p[1]), None)
+            k = p[2] if len(p) > 2 else (mate_dofs(m)[0][0] if m is not None and mate_dofs(m) else None)
+            if k:
+                ds.append((m, k, float(v)))
+        else:
+            i = next((i for i in asm.get("instances", []) if i["id"] == p[1]), None)
+            if i is not None:
+                ds.append((i, "J|" + p[2], float(v)))
+    held = {"%s|%s" % (o["id"], k) for o, k, _ in ds if not k.startswith("J|")}
+
+    def put(o, k, v):
+        if k.startswith("J|"):
+            o["joints"] = dict(o.get("joints") or {}, **{k[2:]: v})
+        else:
+            dof_put(o, k, v)
+
+    def now(o, k):
+        if not k.startswith("J|"):
+            return dof_value(o, k)
+        st = studio_by_id(doc, o["studio"]) if doc is not None else None
+        j = next((j for j in live_joints(st) if j["id"] == k[2:]), None)
+        return joint_value(j, st, o.get("joints")) if j else 0.0
+
+    mats = solve_assembly(asm, doc)
+    if not mats.loops:
+        for o, k, v in ds:
+            put(o, k, v)
+        return solve_assembly(asm, doc), False
+    write_solved(asm, mats)
+    before = len(mats.failed)
+    start = [now(o, k) for o, k, _ in ds]
+    go = lambda t: [put(o, k, a + (v - a) * t) for (o, k, v), a in zip(ds, start)]
+    n = min(120, max(1, math.ceil(max([abs(v - a) for (o, k, v), a in zip(ds, start)] or [0]) / 5)))
+    at, dt = 0.0, 1.0 / n
+    while at < 1 - 1e-9:
+        t = min(1.0, at + dt)
+        go(t)
+        nxt = solve_assembly(asm, doc, held)
+        if len(nxt.failed) > before:          # too far: a smaller step, down to about 0.01 degree
+            go(at)
+            dt /= 4
+            if dt * n < 1 / 300.0:
+                return solve_assembly(asm, doc, held), True
+            continue
+        at, mats = t, nxt
+        write_solved(asm, mats)
+    return mats, False
 
 
 def studio_parts(host, st):
@@ -3362,6 +3670,45 @@ def m_inv_full(M):
 
 
 def find_asm(s, sel):
+    asm = _find_asm(s, sel)
+    follow_connectors(s, asm)
+    return asm
+
+
+def follow_connectors(s, asm):
+    """keep mates on their faces and edges when parts changed size (connectors.py), as the window does after a rebuild"""
+    got = {}
+    insts = {i["id"]: i for i in asm.get("instances", [])}
+
+    def parts(sid):
+        if sid not in got:
+            st = studio_by_id(s.doc, sid)
+            res = None
+            if st is not None and (st.get("rollback") is None or st["rollback"] >= len(st["features"])):
+                try:
+                    res = s.host.regen(st["features"], None)
+                except Exception:
+                    res = None
+            got[sid] = {} if not res or res.get("errors") else {p["id"]: p for p in res.get("parts", [])}
+        return got[sid]
+
+    for m in asm.get("mates", []):
+        for c in (m.get("a"), m.get("b")):
+            inst = insts.get(node_of((c or {}).get("inst")))
+            if inst is None or not (c.get("ref") or c.get("label") in ("Face center", "Circular edge", "Edge midpoint")):
+                continue
+            p = parts(inst["studio"]).get(sub_part(c["inst"]) or inst.get("part"))
+            if p is not None:
+                connectors.follow(m, c, p, lambda i, inst=inst, p=p: _outline(s, inst["studio"], p, i))
+
+
+def _outline(s, sid, part, index):
+    st = studio_by_id(s.doc, sid)
+    fn = getattr(s.host, "face_outline", None)
+    return fn(st["features"], None, part["id"], index, part["faces"][index]["c"]) if fn else None
+
+
+def _find_asm(s, sel):
     asms = [t for t in s.doc["tabs"] if t["type"] == "assembly"]
     if not asms:
         raise AgentError("This document has no Assembly. Call create_tab type 'assembly'.")
@@ -3405,11 +3752,14 @@ def _mate_motion_summary(asm, m):
 
 
 @tool("get_assembly", "Instances (part, studio, solved world position/rotation, fixed), mates and their values, and flags for "
-      "interfering instances or mate mistakes.", {"assembly": ASM})
+      "mate mistakes.", {"assembly": ASM})
 def t_getasm(host, a):
     s = Session(host, a)
     asm = find_asm(s, a.get("assembly"))
     mats = solve_assembly(asm, s.doc)
+    if mats.loops:                 # show the values the mates have in the solved pose
+        asm = dict(asm, mates=[dict(m) for m in asm.get("mates", [])], instances=[dict(i) for i in asm["instances"]])
+        write_solved(asm, mats)
     names = {t["id"]: t["name"] for t in s.doc["tabs"]}
     insts = []
     for i in asm["instances"]:
@@ -3432,6 +3782,7 @@ def t_getasm(host, a):
                       "position": pl["t"], "rotation_deg": pl["r"]}, **extra))
     mates = [{"id": m["id"], "name": m.get("name"), "type": MATE_TYPE_AGENT.get(m["type"], m["type"]), "value": m.get("value"), "flip": bool(m.get("flip")),
               "quarter_turns": m.get("rot", 0), "suppressed": bool(m.get("suppressed")),
+              **({"closes_loop": True} if m["id"] in mats.loops and m["type"] not in CONTACT_TYPES else {}),
               "first": conn_summary(s, asm, m["a"]), "second": conn_summary(s, asm, m["b"]),
               **({"min": m["min"]} if m.get("min") is not None else {}), **({"max": m["max"]} if m.get("max") is not None else {}),
               **({"value_expression": m["valueExpr"]} if m.get("valueExpr") else {}),
@@ -3439,6 +3790,11 @@ def t_getasm(host, a):
               **_mate_motion_summary(asm, m)}
              for m in asm.get("mates", [])]
     out = {"assembly": asm["name"], "instances": insts, "mates": mates}
+    if asm.get("patterns"):       # the fastened mates of a pattern's copies are its own business
+        own = {m["id"] for m in asm["mates"] if m.get("pattern")}
+        out["mates"] = [m for m in mates if m["id"] not in own]
+        nm = {i["id"]: i["name"] for i in asm["instances"]}
+        out["patterns"] = [{"name": p["name"], "type": p["type"], "of": nm.get(p["seed"]), "count": p["count"], "step": p["step"]} for p in asm["patterns"]]
     if asm.get("relations"):
         mn = {m["id"]: m.get("name") or m["id"] for m in asm.get("mates", [])}
         out["relations"] = [{"id": r["id"], "name": r.get("name"), "type": r["type"], "driver": mn.get((r.get("a") or {}).get("mate"), "(deleted)"),
@@ -3472,12 +3828,9 @@ def conn_summary(s, asm, c):
 
 
 def quick_asm_flags(host, s, asm):
-    """problems worth telling an agent at once: interference and mate/fix mistakes (not the 'info' ones)"""
+    """problems worth telling an agent at once: mate/fix mistakes (not the 'info' ones, and never the slow overlap test)"""
     try:
-        fl = [f for f in asm_flags(s, asm) if f["severity"] != "info"]
-        if 1 < len(asm["instances"]) <= 20 and hasattr(host, "check_bodies"):
-            fl += [f for f in host.check_bodies(asm_bodies(s, asm)) if f["code"] == "overlap"]
-        return [f["message"] for f in fl]
+        return [f["message"] for f in asm_flags(s, asm) if f["severity"] != "info"]
     except Exception:
         return []
 
@@ -3591,6 +3944,97 @@ def add_whole_instance(host, s, asm, a):
             "note": "Mate it through one of its parts: connector {'instance': name, 'part': part name, 'face'|'edge': selector}"}
 
 
+def apply_pattern(asm, p, doc):
+    """make the instances and mates of an assembly match a pattern; twin of applyPattern in ui/js/asmpattern.js"""
+    seed = next(i for i in asm["instances"] if i["id"] == p["seed"])
+    S = solve_assembly(asm, doc)[p["seed"]]
+    old = {i["nth"]: i for i in asm["instances"] if i.get("pattern") == p["id"]}
+    want = [n for n in range(1, p["count"]) if n not in (p.get("skip") or [])]
+    gone = {i["id"] for n, i in old.items() if n not in want}
+    node = lambda c: str((c or {}).get("inst") or "").split("/")[0]
+    asm["instances"] = [i for i in asm["instances"] if i["id"] not in gone]
+    asm["mates"] = [m for m in asm.get("mates") or [] if m.get("pattern") != p["id"] and node(m.get("a")) not in gone and node(m.get("b")) not in gone]
+    base, used, q = re.sub(r" <\d+>$", "", seed["name"]), {i["name"] for i in asm["instances"]}, 2
+    names = []
+    for n in want:
+        M = joint_matrix({"type": "slider" if p["type"] == "linear" else "revolute", "axis": p["axis"]}, p["step"] * n)
+        c = old.get(n)
+        if not c:
+            while "%s <%d>" % (base, q) in used:
+                q += 1
+            c = dict(copy.deepcopy(seed), id=uid("I"), name="%s <%d>" % (base, q), pattern=p["id"], nth=n)
+            c.pop("fixed", None)
+            used.add(c["name"])
+            asm["instances"].append(c)
+        c["placement"] = matrix_placement(m_mul(S, M))
+        names.append(c["name"])
+        x, z, o = ([M[r][j] for r in range(3)] for j in (0, 2, 3))
+        asm["mates"].append({"id": uid("M"), "type": "fastened", "name": "%s %d" % (p["name"], n + 1), "pattern": p["id"], "value": 0, "flip": True,
+                             "a": {"inst": seed["id"], "o": o, "x": x, "z": z, "label": "Pattern"},
+                             "b": {"inst": c["id"], "o": [0, 0, 0], "x": [1, 0, 0], "z": [0, 0, 1], "label": "Pattern"}})
+    return names
+
+
+@tool("pattern_instance", "Repeat an instance in a row (linear: step mm along the direction) or round an axis (circular: step deg, default a full "
+      "circle). The copies are fastened to it and move with it. axis gives the direction or centre line: a connector ({'instance', 'face'|'edge'}; a hole's "
+      "edge = its axis) or {'z': [dx, dy, dz], 'origin': [x, y, z]} in assembly coordinates. To change or remove one, give pattern (its name) with a new "
+      "count, step or axis, or delete: true, which removes its copies.",
+      {"assembly": ASM, "instance": {"type": "string"}, "type": {"type": "string", "enum": ["linear", "circular"]}, "axis": {"type": "object"},
+       "count": {"type": "integer", "description": "how many in all, the first one included"}, "step": {"type": "number"}, "name": {"type": "string"},
+       "pattern": {"type": "string", "description": "an existing pattern to change"}, "delete": {"type": "boolean"}}, [])
+def t_patinst(host, a):
+    s = Session(host, a)
+    asm = find_asm(s, a.get("assembly"))
+    pats = asm.setdefault("patterns", [])
+    if a.get("pattern"):
+        p = next((x for x in pats if a["pattern"] in (x["name"], x["id"])), None)
+        if not p:
+            raise AgentError("No pattern '%s'. Patterns: %s" % (a["pattern"], ", ".join(x["name"] for x in pats) or "none"))
+        if not any(i["id"] == p["seed"] for i in asm["instances"]):
+            raise AgentError("The part this pattern repeats is gone")
+    else:
+        lack = [k for k in ("instance", "type", "axis", "count") if not a.get(k)]
+        if lack:
+            raise AgentError("pattern_instance needs " + ", ".join(lack))
+        if a["type"] not in ("linear", "circular"):
+            raise AgentError("type is linear or circular")
+        p = {"id": uid("P"), "name": a.get("name") or "%s pattern %d" % (a["type"].capitalize(), len(pats) + 1), "type": a["type"],
+             "seed": find_inst(asm, a["instance"])["id"]}
+        pats.append(p)
+    n = 1 if a.get("delete") else int(a.get("count") or p["count"])
+    if not a.get("delete") and not 2 <= n <= 200:
+        raise AgentError("count must be from 2 to 200")
+    if a.get("axis"):
+        ax, mats = a["axis"], solve_assembly(asm, s.doc)
+        if ax.get("instance"):
+            c = connector_for(host, s, asm, ax)
+            W, p["label"] = m_mul(mats[c["inst"]], connector_matrix(c)), c["label"]
+        elif ax.get("z") and norm(ax["z"]) > 1e-9:
+            W = connector_matrix({"o": [float(v) for v in ax.get("origin") or [0, 0, 0]], "z": [float(v) for v in ax["z"]]})
+            p["label"] = "Direction"
+        else:
+            raise AgentError("axis is {'instance': name, 'edge'|'face': selector} or {'z': [dx, dy, dz], 'origin': [x, y, z]}")
+        L = m_mul(m_inv(mats[p["seed"]]), W)
+        p["axis"] = {"o": [L[r][3] for r in range(3)], "z": [L[r][2] for r in range(3)]}
+    full = p["type"] == "circular" and (p.get("step") is None or abs(p["step"] * p["count"] - 360) < 1e-6)
+    if a.get("step") is not None:
+        p["step"] = float(a["step"])
+    elif full and n > 1:
+        p["step"] = 360.0 / n
+    if not p.get("step"):
+        raise AgentError("step (mm between two copies) is required for a linear pattern and must not be 0")
+    p["count"] = n
+    names = apply_pattern(asm, p, s.doc)
+    if a.get("delete"):
+        asm["patterns"] = [x for x in pats if x is not p]
+    s.save()
+    out = {"assembly": asm["name"], "pattern": p["name"], "copies": names}
+    if a.get("delete"):
+        out["deleted"] = True
+    fl = quick_asm_flags(host, s, asm)
+    return dict(out, flags=fl) if fl else out
+
+
 @tool("transform_instance", "Move/rotate an instance (absolute placement), or fix/unfree it. Mated instances follow their mates instead.",
       {"assembly": ASM, "instance": {"type": "string"}, "position": {"type": "array", "items": {"type": "number"}},
        "rotation": {"type": "array", "items": {"type": "number"}},
@@ -3616,7 +4060,7 @@ def t_xform(host, a):
     return t_getasm(host, {k: a.get(k) for k in ("document", "assembly")})
 
 
-def connector_for(host, s, asm, spec):
+def connector_for(host, s, asm, spec, tangent=False):
     if not isinstance(spec, dict) or not spec.get("instance"):
         raise AgentError("A mate connector is {'instance': name, 'face': selector} or {'instance': name, 'edge': selector}")
     inst = find_inst(asm, spec["instance"])
@@ -3631,8 +4075,33 @@ def connector_for(host, s, asm, spec):
                              % (inst["name"], ", ".join(ps.part_name(p["id"]) for p in ps.result()["parts"])))
         part = ps.find_part(spec["part"])["id"]
         iid = "%s/%s" % (inst["id"], part)
+    if tangent:
+        return dict(touch_from_spec(ps, part, spec), inst=iid)
     ax = axis_from_spec(ps, part, spec, "mate connector")
     return dict(ax, inst=iid)
+
+
+def touch_from_spec(ps, part, spec):
+    """what a tangent mate touches: a face (flat, round, ball, cone; or its smooth outline) or a straight edge"""
+    kind = "face" if spec.get("face") is not None else "edge" if spec.get("edge") is not None else None
+    if kind is None:
+        raise AgentError("A tangent mate needs a face (flat, round, ball, cone or a cam's side) or a straight edge of each instance")
+    p = ps.find_part(part)
+    ref = (ps.face_refs if kind == "face" else ps.edge_refs)(part, spec[kind])[0]
+    i = int(ref["key"].split("|")[-1])
+    e = p["faces" if kind == "face" else "edges"][i]
+    c = connectors.touch_of(kind, e)
+    if c is None:
+        raise AgentError("Use a face or a straight edge for a tangent mate")
+    c["ref"] = connectors.ref_of(kind, e)
+    want = spec.get("outline")
+    if kind == "face" and want is not False and (want or c["surf"] is None or c["ref"]["t"] == "cylinder"):
+        o = _outline(ps, ps.studio["id"], p, i)
+        if o and (c["surf"] is None or len(o["faces"]) > 1):
+            c.update(o=o["o"], z=o["z"], surf=o["surf"], stamp=connectors.stamp(p))
+    if c["surf"] is None:
+        raise AgentError("That face is neither flat, round nor a ball, and not the side of an extrusion, so nothing can roll along it")
+    return c
 
 
 def axis_from_spec(ps, part, spec, what):
@@ -3642,12 +4111,16 @@ def axis_from_spec(ps, part, spec, what):
         F = ps.find_part(part)["faces"][int(f["key"].split("|")[-1])]
         if what == "joint" and F.get("axis") and F.get("axisPt"):
             return {"o": F["axisPt"], "z": F["axis"], "label": "Cylinder axis"}
+        if what == "mate connector":
+            return dict(connectors.frame_of("face", F), ref=connectors.ref_of("face", F))
         return {"o": f["c"], "z": f["n"], "label": "Face center" if f.get("planar") else "Face"}
     if spec.get("edge") is not None:
         p = ps.find_part(part)
         e = ps.edge_refs(part, spec["edge"])[0]
         idx = int(e["key"].split("|")[-1])
         E = p["edges"][idx]
+        if what == "mate connector" and connectors.frame_of("edge", E):
+            return dict(connectors.frame_of("edge", E), ref=connectors.ref_of("edge", E))
         if E.get("kind") == "circle":
             return {"o": E["center"], "z": E["axis"], "label": "Circular edge"}
         if E.get("kind") == "line":
@@ -3685,11 +4158,14 @@ def _set_dofs(m, values=None, limits=None):
       "fastened = rigid; revolute = turns about the connector axis (value = angle, deg); slider = slides along it (value = mm); "
       "cylindrical = turns and slides on the axis; pin_slot = slides along the first connector's X axis and turns about Z; "
       "planar = slides in the connector plane (X, Y) and turns about Z; ball = turns any way about the connector point; "
-      "parallel = axes stay parallel, moves in X, Y, Z and turns about Z; screw = turning moves it along the axis by `lead` mm per turn. "
+      "parallel = axes stay parallel, moves in X, Y, Z and turns about Z; screw = turning moves it along the axis by `lead` mm per turn; "
+      "tangent = two faces stay in touch and roll or slide on each other (roller or ball on a flat face, pin in a slot, follower on a cam): give "
+      "a flat, round, ball or cone face or a straight edge of each; a round or curved side face counts with its whole smooth outline (a cam), "
+      "unless the connector has outline: false; flip = the other side. It places nothing by itself: give the parts their guides (slider, revolute...) first. "
       "value / min / max are for the first free motion (revolute, screw, cylindrical, ball: rz; slider: tz; pin_slot, planar, parallel: tx); "
       "the others go in values {dof: value} and limits {dof: [min, max]} (dof keys tx, ty, tz in mm, rx, ry, rz in deg). "
       "Tie two mates together with add_mate_relation (gears, rack and pinion).",
-      {"assembly": ASM, "type": {"type": "string", "enum": ["fastened", "revolute", "slider", "cylindrical", "pin_slot", "planar", "ball", "parallel", "screw"]},
+      {"assembly": ASM, "type": {"type": "string", "enum": ["fastened", "revolute", "slider", "cylindrical", "pin_slot", "planar", "ball", "parallel", "screw", "tangent"]},
        "first": CONNECTOR, "second": CONNECTOR,
        "value": {"type": "number"}, "flip": {"type": "boolean"}, "quarter_turns": {"type": "integer", "description": "Extra 90-degree turns about the axis (pin_slot: turns the slot direction)"},
        "min": {"type": "number", "description": "lowest value of the first free motion (dragging and Animate stay inside)"}, "max": {"type": "number"},
@@ -3700,8 +4176,11 @@ def _set_dofs(m, values=None, limits=None):
 def t_mate(host, a):
     s = Session(host, a)
     asm = find_asm(s, a.get("assembly"))
-    A = connector_for(host, s, asm, a["first"])
-    B = connector_for(host, s, asm, a["second"])
+    A = connector_for(host, s, asm, a["first"], a["type"] in CONTACT_TYPES)
+    B = connector_for(host, s, asm, a["second"], a["type"] in CONTACT_TYPES)
+    if a["type"] in CONTACT_TYPES and not matesolver.can_touch(A["surf"], B["surf"]):
+        raise AgentError("A cone can only touch a flat face" if "cone" in (A["surf"]["t"], B["surf"]["t"]) else
+                         "Two outlines cannot touch each other: give one side as a flat, round or ball face (outline: false)")
     if node_of(A["inst"]) == node_of(B["inst"]):
         raise AgentError("Pick connectors on two different instances (parts of one whole instance move with its joints instead)")
     typ = MATE_TYPE_DOC.get(a["type"], a["type"])
@@ -3722,6 +4201,21 @@ def t_mate(host, a):
             m[k] = float(a[k])
     _set_dofs(m, a.get("values"), a.get("limits"))
     asm.setdefault("mates", []).append(m)
+    # closing a loop: what was asked for stays, the rest of the mechanism follows; connectors can face either way
+    given = [dof_key(m, d[0]) for d in mate_dofs(m) if d[0] in (a.get("values") or {}) or (a.get("value") is not None and d is mate_dofs(m)[0])]
+    vals = [(k, dof_value(m, (k.split("|") + [mate_dofs(m)[0][0]])[2])) for k in given]
+    mats = solve_assembly(asm, s.doc, search=True)
+    if m["id"] in mats.failed and a.get("flip") is None:
+        m["flip"] = not m.get("flip")
+        other = solve_assembly(asm, s.doc, search=True)
+        if len(other.failed) < len(mats.failed):
+            mats = other
+        else:
+            m["flip"] = not m["flip"]
+    if mats.loops:
+        write_solved(asm, mats)
+        if vals:
+            pose_drivers(asm, s.doc, vals)
     s.save()
     return t_getasm(host, {k: a.get(k) for k in ("document", "assembly")})
 
@@ -3804,10 +4298,16 @@ def t_relation(host, a):
 def t_editasm(host, a):
     s = Session(host, a)
     asm = find_asm(s, a.get("assembly"))
+    blocked = False
     if a.get("mate"):
         m = next((m for m in asm.get("mates", []) if a["mate"] in (m["id"], m.get("name"))), None)
         if m is None:
             raise AgentError("Mate %r not found" % a["mate"])
+        was = {d[0]: dof_value(m, d[0]) for d in mate_dofs(m)}
+        kind = m["type"]
+        mats = solve_assembly(asm, s.doc)
+        if mats.loops:                    # nothing jumps when a mate of a closed loop goes away
+            write_solved(asm, mats)
         if a.get("delete"):
             asm["mates"].remove(m)
             if asm.get("relations"):
@@ -3815,6 +4315,8 @@ def t_editasm(host, a):
         ch = dict(a.get("changes") or {})
         if ch.get("type"):
             ch["type"] = MATE_TYPE_DOC.get(ch["type"], ch["type"])
+            if (ch["type"] in CONTACT_TYPES) != (m["type"] in CONTACT_TYPES):
+                raise AgentError("A tangent mate touches faces, other mates sit on connectors: delete it and add_mate the new one")
             if MATE_TYPE_AGENT.get(ch["type"], ch["type"]) not in MATE_DOFS:
                 raise AgentError("Unknown mate type %r" % ch["type"])
             if ch["type"] == "screw" and m.get("lead") is None:
@@ -3853,9 +4355,32 @@ def t_editasm(host, a):
                     m.pop("suppressedWhen", None)
         if not a.get("delete") and (dv or dl):
             _set_dofs(m, dv, dl)
+        if not a.get("delete") and mats.loops:
+            # a new value: walk there from the present one and let the loop follow
+            now_ = {d[0]: dof_value(m, d[0]) for d in mate_dofs(m)} if m["type"] == kind else {}
+            asked = [k for k in now_ if k in (dv or {}) or ("value" in ch and mate_dofs(m)[0][0] == k)]
+            if asked and not m.get("valueExpr"):
+                for k in asked:
+                    dof_put(m, k, was[k])
+                blocked = pose_drivers(asm, s.doc, [(dof_key(m, k), now_[k]) for k in asked])[1]
+            else:
+                write_solved(asm, solve_assembly(asm, s.doc, search=True))
     elif a.get("instance"):
         i = find_inst(asm, a["instance"])
         if a.get("delete"):
+            pose_ = solve_assembly(asm, s.doc)
+            for x in asm["instances"]:             # nothing that hung on it jumps
+                x["placement"] = matrix_placement(pose_[x["id"]])
+            for p in asm.get("patterns") or []:
+                if p["seed"] == i["id"]:           # its copies stay, free
+                    for x in asm["instances"]:
+                        if x.get("pattern") == p["id"]:
+                            x.pop("pattern", None)
+                            x.pop("nth", None)
+                elif i.get("pattern") == p["id"]:
+                    p["skip"] = sorted(set(p.get("skip") or []) | {i["nth"]})
+            if asm.get("patterns"):
+                asm["patterns"] = [p for p in asm["patterns"] if p["seed"] != i["id"]]
             asm["instances"].remove(i)
             asm["mates"] = [m for m in asm.get("mates", []) if i["id"] not in (node_of(m["a"]["inst"]), node_of(m["b"]["inst"]))]
         else:
@@ -3899,6 +4424,8 @@ def t_editasm(host, a):
     out = t_getasm(host, {k: a.get(k) for k in ("document", "assembly")})
     if errs:
         out["errors"] = errs
+    if blocked:
+        out["note"] = "The mechanism cannot reach that value (its closed loop ends before it); it stopped as close as it gets"
     return out
 
 
@@ -4381,6 +4908,8 @@ def t_newitem(host, a):
     if a.get("standard"):
         spec = next((c for c in host.standards() if c["kind"] == a["standard"]), None)
         if spec is None:
+            if not host.standards():
+                raise AgentError("Standard parts need the Libraries plugin, which is not loaded (GET /api/plugins)")
             raise AgentError("Unknown standard part %r. Kinds: %s" % (a["standard"], ", ".join(c["kind"] for c in host.standards())))
         vals = {q["key"]: q["default"] for q in spec["params"]}
         for k, v in (a.get("values") or {}).items():
@@ -4476,17 +5005,10 @@ def asm_flags(s, asm):
             flags.append({"severity": "error", "code": "missing_source", "instance": i["name"], "message": "%s's Part Design or Library model was deleted" % i["name"]})
     # mates that disagree with the solved positions (a loop of mates that cannot all hold)
     mats = solve_assembly(asm, s.doc)
-    for m in apply_relations(asm, asm.get("mates", [])):
-        if m.get("suppressed") or m["a"]["inst"] not in mats or m["b"]["inst"] not in mats:
-            continue
-        # connectors on parts of whole instances: compare the parts' matrices (they carry the joint poses)
-        T = m_mul(m_mul(connector_matrix(m["a"]), mate_transform(m)), m_inv(connector_matrix(m["b"])))
-        want = m_mul(mats[m["a"]["inst"]], T)
-        got = mats[m["b"]["inst"]]
-        err = max(abs(want[r][c] - got[r][c]) * (1 if c == 3 else 50) for r in range(3) for c in range(4))
-        if err > 0.05:
-            flags.append({"severity": "warning", "code": "mate_not_satisfied", "message": "Mate %s cannot hold together with the other mates (off by about %.2g mm)"
-                          % (m.get("name", m["id"]), err)})
+    names = {m["id"]: m.get("name", m["id"]) for m in asm.get("mates", [])}
+    for i, err in mats.failed.items():
+        flags.append({"severity": "warning", "code": "mate_not_satisfied", "message": "Mate %s cannot hold together with the other mates (off by about %.2g mm)"
+                      % (names[i], err)})
     return flags
 
 
@@ -4496,38 +5018,40 @@ def _new_motion_flags(flags, motion_flags):
     return [f for f in motion_flags if not (f.get("whole_range") and frozenset((f.get("a"), f.get("b"))) in static)]
 
 
-@tool("check_design", "Find problems without screenshots: in a Part Design, failed features, parts that overlap (intersect), "
-      "surfaces that are not solids, invalid geometry; in an Assembly, instances that interfere (overlap volume and region), "
-      "more than one fixed part, floating parts, broken or conflicting mates. Run it after a series of edits.",
+@tool("check_design", "Find problems without screenshots: in a Part Design, failed features, surfaces that are not "
+      "solids, invalid geometry; in an Assembly, more than one fixed part, floating parts, broken or conflicting mates. Run it "
+      "after a series of edits. Overlapping parts and collisions are only tested with overlaps: true, which can take minutes "
+      "in a big model: use it when the user asks whether parts overlap, collide or fit, not as a routine check.",
       {"part_studio": {"type": "string"}, "assembly": {"type": "string", "description": "Check this assembly instead (empty string = the active or first one)"},
-       "overlaps": {"type": "boolean", "description": "Test for overlaps (default true; slower with many parts)"},
+       "overlaps": {"type": "boolean", "description": "Also test every pair of parts for overlap: volume and region of each (default false; slow with many parts)"},
        "motion": {"type": "boolean", "description": "Also move every joint and limited revolute/slider mate through its range and report "
-                  "parts that collide on the way (motion_collision flags with the ranges where they hit; default true when "
-                  "something can move). Only moving parts are tested, and the test cannot step over a collision between samples."}}, [])
+                  "parts that collide on the way (motion_collision flags with the ranges where they hit; default: the same as "
+                  "overlaps, when something can move). Only moving parts are tested, and the test cannot step over a collision between samples."}}, [])
 def t_check(host, a):
     s = Session(host, a)
-    want_motion = a.get("motion", True) and a.get("overlaps", True) and hasattr(host, "check_motion")
+    test_overlaps = bool(a.get("overlaps", False))      # only when asked for: it can take long
+    want_motion = a.get("motion", test_overlaps) and hasattr(host, "check_motion")
     if a.get("assembly") is not None:
         asm = find_asm(s, a.get("assembly"))
         flags = asm_flags(s, asm)
-        if a.get("overlaps", True):
-            bodies = asm_bodies(s, asm)
+        bodies = asm_bodies(s, asm) if test_overlaps or want_motion else []
+        if test_overlaps:
             flags += host.check_bodies(bodies)
-            if want_motion and (any(mate_dofs(m) and not m.get("suppressed") for m in asm.get("mates", []))
-                                or any(i.get("whole") for i in asm["instances"])):
-                f, _ = host.check_motion(s.doc, asm=asm, bodies=bodies)
-                flags += _new_motion_flags(flags, f)
+        if want_motion and (any(mate_dofs(m) and not m.get("suppressed") for m in asm.get("mates", []))
+                            or any(i.get("whole") for i in asm["instances"])):
+            f, _ = host.check_motion(s.doc, asm=asm, bodies=bodies)
+            flags += _new_motion_flags(flags, f)
         where = {"assembly": asm["name"]}
     else:
         names = {f["id"]: f["name"] for f in s.studio["features"]}
         pn = {p["id"]: s.part_name(p["id"]) for p in s.result()["parts"]}
-        flags = host.check_studio(s.studio["features"], s.studio.get("rollback"), pn, names, a.get("overlaps", True))
+        flags = host.check_studio(s.studio["features"], s.studio.get("rollback"), pn, names, test_overlaps)
         if want_motion and live_joints(s.studio):
             f, _ = host.check_motion(s.doc, studio=dict(s.studio, partNames=pn))
             flags += _new_motion_flags(flags, f)
         where = {"part_studio": s.studio["name"]}
     n = {k: sum(1 for f in flags if f["severity"] == k) for k in ("error", "warning", "info")}
-    return dict(where, ok=not n["error"] and not n["warning"], counts=n, flags=flags)
+    return dict(where, ok=not n["error"] and not n["warning"], counts=n, flags=flags, overlaps_tested=test_overlaps)
 
 
 @tool("measure", "Exact measurements between parts or assembly instances: minimum distance (clearance; 0 = touching or "
@@ -4569,439 +5093,7 @@ def t_read_log(host, a):
     return host.read_log(a.get("lines") or 100, None if lvl in (None, "all") else lvl, a.get("contains"))
 
 
-# ---------------------------------------------------------------- technical drawings (engine/drawing.py, ui/js/drawing.js)
-DRAW_ORIENTS = ["front", "back", "top", "bottom", "left", "right", "iso"]
-DRAW_POS = ["right", "left", "above", "below", "ur", "ul", "dr", "dl"]
-
-
-def find_drawing(s, sel):
-    ds = [t for t in s.doc["tabs"] if t["type"] == "drawing"]
-    if not ds:
-        raise AgentError("This document has no Drawing. Call create_drawing.")
-    if sel in (None, ""):
-        act = next((t for t in ds if t["id"] == s.doc.get("activeTab")), None)
-        return act or ds[-1]
-    return find_tab(s, sel, "drawing")
-
-
-def drawing_source(s, model, part=None):
-    """a model name -> a view source {tab, part?}: a Part Design, an assembly or a library item"""
-    if not model:
-        t = s.studio
-    else:
-        t = next((x for x in s.doc["tabs"] if model in (x["id"], x["name"]) and x["type"] in ("partStudio", "assembly")), None) \
-            or next((i for _, i in library_items(s.doc) if model in (i["id"], i["name"])), None)
-    if t is None:
-        raise AgentError("Model %r not found: give a Part Design, Assembly or Library item name" % model)
-    src = {"tab": t["id"]}
-    if part:
-        if t.get("type") == "assembly":
-            raise AgentError("part applies to a Part Design, not an assembly")
-        res = s.host.regen(t["features"], t.get("rollback"))
-        p = next((q for q in res.get("parts", []) if part in (q["id"], q.get("defaultName"), (t.get("partNames") or {}).get(q["id"]))), None)
-        if p is None:
-            raise AgentError("Part %r not found in %s" % (part, t["name"]))
-        src["part"] = p["id"]
-    return src
-
-
-def drawing_summary(s, d, snaps=False):
-    r = s.host.drawing(s.doc, d["id"])
-    views = []
-    for m in r["views"]:
-        spec = next((v for v in d["views"] if v["id"] == m["id"]), {})
-        v = {"id": m["id"], "kind": m["kind"]}
-        for k in ("orientation", "pos", "parent", "letter"):
-            if spec.get(k) or m.get(k):
-                v[k] = spec.get(k) or m.get(k)
-        if m.get("error"):
-            v["error"] = m["error"]
-        else:
-            v["scale"] = m["scale"]
-            v["sheet_box"] = [round(x, 2) for x in m["box"]]
-            v["local_centre"] = [round(x, 3) for x in m["c"]]
-            if snaps:
-                v["points"] = m["snaps"][:400]
-                v["circles"] = [c[:3] for c in m["circles"]][:200]
-                v["anchors"] = m.get("anchors")
-            else:
-                v["n_points"] = len(m["snaps"])
-                v["n_circles"] = len(m["circles"])
-        views.append(v)
-    dims = [{"id": x["id"], "view": x["view"], "kind": x["kind"], "value": r["dims"].get(x["id"])} for x in d.get("dims", [])]
-    return {"drawing": d["name"], "id": d["id"], "sheet": "%s %s" % (r["size"], (d.get("sheet") or {}).get("orient", "landscape")),
-            "sheet_mm": [r["W"], r["H"]], "scale": r["scale"], "projection": r["angle"], "views": views, "dimensions": dims,
-            "notes": [{"id": x["id"], "text": x.get("text", "")} for x in d.get("notes", [])],
-            "balloons": [{"id": x["id"], "view": x["view"], "item": x.get("item")} for x in d.get("balloons", [])],
-            "parts_list": [{"item": it["item"], "name": it["name"], "qty": it["qty"]} for it in r["items"]] if (d.get("partsList") or {}).get("show") else None,
-            "problems": [e["message"] for e in r["errors"]],
-            "coordinates": "Sheet: mm from the top-left corner, y down. View points (points, circles, a, b, at for dims): the view's own "
-                           "2D model mm, x right and y up on the paper (get_drawing with points=true lists them)."}
-
-
-def _title(d, a):
-    t = dict(d.get("title") or {})
-    for k in ("title", "number", "revision", "author", "checked", "date", "material", "finish", "weight", "tolerance", "company"):
-        if a.get(k) is not None:
-            t[k] = str(a[k])
-    d["title"] = t
-
-
-TITLE_PROPS = {k: {"type": "string", "description": desc} for k, desc in (
-    ("title", "Title block: title"), ("number", "Drawing number"), ("revision", "Revision"), ("author", "Drawn by"),
-    ("checked", "Checked by"), ("date", "Date (empty: today)"), ("material", "Material"), ("finish", "Finish"),
-    ("weight", "Weight"), ("tolerance", "General tolerance (default ISO 2768-m)"), ("company", "Company"))}
-SHEET_PROPS = {"size": {"type": "string", "enum": ["A4", "A3", "A2", "A1", "A0", "Letter", "Tabloid", "ANSI C", "ANSI D"]},
-               "orientation_sheet": {"type": "string", "enum": ["landscape", "portrait"]},
-               "projection": {"type": "string", "enum": ["first", "third"], "description": "first angle (ISO, default) or third angle (US)"},
-               "scale": {"type": "string", "description": "'auto' (default: the largest standard scale that fits) or e.g. '1:2', '2:1'"},
-               "decimals": {"type": "integer", "description": "Decimals on dimensions (default 1; trailing zeros dropped)"}}
-
-
-def _sheet(d, a):
-    sh = dict(d.get("sheet") or {})
-    if a.get("size"):
-        sh["size"] = a["size"]
-    if a.get("orientation_sheet"):
-        sh["orient"] = a["orientation_sheet"]
-    if a.get("projection"):
-        sh["angle"] = a["projection"]
-    if a.get("scale"):
-        sh["scale"] = a["scale"]
-    if a.get("decimals") is not None:
-        sh["decimals"] = int(a["decimals"])
-    d["sheet"] = sh
-
-
-@tool("create_drawing", "Make a technical drawing (a Drawing tab) of a Part Design, an assembly or a library item: a sheet with a "
-      "title block and a base view, by default with the two views next to it (top and side, placed by the projection method) and an "
-      "isometric view, at a scale that fits. Views have hidden lines and centre marks. Add dimensions, sections, details, notes and "
-      "balloons with the other drawing tools, then export_drawing (PDF, DXF, SVG). An assembly gets a parts list.",
-      dict({"model": {"type": "string", "description": "Part Design, Assembly or Library item name (default: the active Part Design)"},
-            "part": {"type": "string", "description": "Only this part of the Part Design"},
-            "name": {"type": "string", "description": "Tab name (default Drawing n)"},
-            "orientation": {"type": "string", "enum": DRAW_ORIENTS, "description": "Base view (default front)"},
-            "projected_views": {"type": "boolean", "description": "Add the top and side views (default true)"},
-            "isometric": {"type": "boolean", "description": "Add an isometric view (default true)"},
-            "parts_list": {"type": "boolean", "description": "Show a parts list (default: true for an assembly)"}}, **SHEET_PROPS, **TITLE_PROPS), [])
-def t_create_drawing(host, a):
-    s = Session(host, a)
-    src = drawing_source(s, a.get("model"), a.get("part"))
-    st = next((x for x in s.doc["tabs"] if x["id"] == src["tab"]), None) or studio_by_id(s.doc, src["tab"])
-    n = sum(1 for t in s.doc["tabs"] if t["type"] == "drawing") + 1
-    d = {"id": uid("T"), "type": "drawing", "name": a.get("name") or "Drawing %d" % n,
-         "sheet": {"size": "A3", "orient": "landscape", "angle": "first", "scale": "auto", "decimals": 1},
-         "title": {"title": (st or {}).get("name", ""), "tolerance": "ISO 2768-m"}, "views": [], "dims": [], "notes": [], "balloons": [],
-         "partsList": {"show": a.get("parts_list", (st or {}).get("type") == "assembly")}}
-    _sheet(d, a)
-    _title(d, a)
-    b = {"id": uid("V"), "kind": "base", "source": src, "orientation": a.get("orientation") or "front"}
-    d["views"].append(b)
-    ang = d["sheet"]["angle"]
-    if a.get("projected_views", True):
-        d["views"].append({"id": uid("V"), "kind": "projected", "parent": b["id"], "pos": "above" if ang == "third" else "below"})
-        d["views"].append({"id": uid("V"), "kind": "projected", "parent": b["id"], "pos": "right"})
-    if a.get("isometric", True):
-        d["views"].append({"id": uid("V"), "kind": "projected", "parent": b["id"], "pos": "ur" if ang == "third" else "dr"})
-    s.doc["tabs"].append(d)
-    s.doc["activeTab"] = d["id"]
-    out = drawing_summary(s, d)
-    s.save()
-    return out
-
-
-@tool("get_drawing", "A drawing's sheet, views (id, kind, scale, box on the sheet), dimensions with their measured values, parts "
-      "list and problems. points=true also lists each view's snap points (edge ends, circle centres), circles [x, y, r] and "
-      "balloon anchors per parts-list item, in the view's own coordinates: use them for add_drawing_dimension.",
-      {"drawing": {"type": "string"}, "points": {"type": "boolean"}}, [])
-def t_get_drawing(host, a):
-    s = Session(host, a)
-    return drawing_summary(s, find_drawing(s, a.get("drawing")), bool(a.get("points")))
-
-
-@tool("set_drawing_sheet", "Change a drawing's sheet (size, orientation, projection method, scale, decimals) and title block fields.",
-      dict({"drawing": {"type": "string"}}, **SHEET_PROPS, **TITLE_PROPS), [])
-def t_set_sheet(host, a):
-    s = Session(host, a)
-    d = find_drawing(s, a.get("drawing"))
-    old = (d.get("sheet") or {}).get("angle")
-    _sheet(d, a)
-    _title(d, a)
-    if d["sheet"].get("angle") != old:
-        for v in d["views"]:
-            v.pop("off", None)
-    out = drawing_summary(s, d)
-    s.save()
-    return out
-
-
-@tool("add_drawing_view", "Add a view to a drawing. kind base: another model or orientation. projected: from a parent view, at "
-      "position right/left/above/below (orthographic) or ur/ul/dr/dl (pictorial corner view). section: a cut along the line "
-      "cut_from -> cut_to in the parent's coordinates (get_drawing points=true), hatched; flip looks the other way. detail: the "
-      "circle centre/radius of the parent enlarged (enlargement, default 2). Views are placed automatically unless at [x, y] "
-      "(sheet mm) is given.",
-      {"drawing": {"type": "string"}, "kind": {"type": "string", "enum": ["base", "projected", "section", "detail"]},
-       "parent": {"type": "string", "description": "Parent view id (projected, section, detail)"},
-       "model": {"type": "string"}, "part": {"type": "string"}, "orientation": {"type": "string", "enum": DRAW_ORIENTS},
-       "position": {"type": "string", "enum": DRAW_POS}, "cut_from": {"type": "array", "items": {"type": "number"}},
-       "cut_to": {"type": "array", "items": {"type": "number"}}, "flip": {"type": "boolean"},
-       "centre": {"type": "array", "items": {"type": "number"}}, "radius": {"type": "number"}, "enlargement": {"type": "number"},
-       "scale": {"type": "string", "description": "Own scale, e.g. '1:1' (default: the sheet's / the parent's)"},
-       "hidden_lines": {"type": "boolean"}, "at": {"type": "array", "items": {"type": "number"}}}, ["kind"])
-def t_add_view(host, a):
-    s = Session(host, a)
-    d = find_drawing(s, a.get("drawing"))
-    k = a["kind"]
-    v = {"id": uid("V"), "kind": k}
-    if k == "base":
-        v.update(source=drawing_source(s, a.get("model"), a.get("part")), orientation=a.get("orientation") or "front")
-    else:
-        par = next((x for x in d["views"] if x["id"] == a.get("parent")), None)
-        if par is None:
-            raise AgentError("parent must be a view id of this drawing: %s" % ", ".join(x["id"] for x in d["views"]))
-        v["parent"] = par["id"]
-        if k == "projected":
-            v["pos"] = a.get("position") or "right"
-            if v["pos"] not in DRAW_POS:
-                raise AgentError("position must be one of %s" % ", ".join(DRAW_POS))
-        elif k == "section":
-            if not a.get("cut_from") or not a.get("cut_to"):
-                raise AgentError("A section needs cut_from and cut_to (points in the parent view)")
-            v["cut"] = {"a": list(a["cut_from"])[:2], "b": list(a["cut_to"])[:2], "flip": bool(a.get("flip"))}
-        elif k == "detail":
-            if not a.get("centre") or not a.get("radius"):
-                raise AgentError("A detail needs centre and radius (in the parent view)")
-            v.update(c=list(a["centre"])[:2], r=float(a["radius"]), k=float(a.get("enlargement") or 2))
-    if a.get("scale"):
-        v["scale"] = a["scale"]
-    if a.get("hidden_lines") is not None:
-        v["hidden"] = bool(a["hidden_lines"])
-    if a.get("at"):
-        v["at"] = list(a["at"])[:2]
-    d["views"].append(v)
-    out = drawing_summary(s, d)
-    bad = next((x for x in out["views"] if x["id"] == v["id"] and x.get("error")), None)
-    if bad:
-        d["views"].remove(v)
-        raise AgentError("The view failed: %s" % bad["error"])
-    s.save()
-    out["added"] = v["id"]
-    return out
-
-
-def _view_meta(s, d, vid):
-    r = s.host.drawing(s.doc, d["id"])
-    m = next((x for x in r["views"] if x["id"] == vid), None)
-    if m is None or m.get("error") or not m.get("at"):
-        raise AgentError("View %r not found or failed. Views: %s" % (vid, ", ".join(x["id"] for x in r["views"])))
-    return m
-
-
-@tool("add_drawing_dimension", "Dimension a drawing view. kind h/v/aligned: between points a and b; diameter/radius: the circle "
-      "nearest point a (or give the centre in a); angle: between rays vertex->a and vertex->b; width/height: the overall "
-      "size of the view (picks the outermost points). Points are in the view's coordinates and snap to the nearest edge end or "
-      "circle centre, so the dimension follows the model. at: where the text goes (view coordinates; default beside the view). "
-      "text: override, <> stands for the value (e.g. '4x <> THRU'); tolerance e.g. '±0.1'.",
-      {"drawing": {"type": "string"}, "view": {"type": "string"},
-       "kind": {"type": "string", "enum": ["h", "v", "aligned", "diameter", "radius", "angle", "width", "height"]},
-       "a": {"type": "array", "items": {"type": "number"}}, "b": {"type": "array", "items": {"type": "number"}},
-       "vertex": {"type": "array", "items": {"type": "number"}}, "at": {"type": "array", "items": {"type": "number"}},
-       "text": {"type": "string"}, "tolerance": {"type": "string"}}, ["view", "kind"])
-def t_add_dim(host, a):
-    s = Session(host, a)
-    d = find_drawing(s, a.get("drawing"))
-    m = _view_meta(s, d, a["view"])
-    k = a["kind"]
-    pts = m["snaps"] or []
-    x0, y0, x1, y1 = (min(p[0] for p in pts), min(p[1] for p in pts), max(p[0] for p in pts), max(p[1] for p in pts)) if pts else (0, 0, 0, 0)
-    gap = 10.0 / m["scale"]
-    dim = {"id": uid("D"), "view": m["id"]}
-    if k in ("width", "height"):
-        if not pts:
-            raise AgentError("This view has no points to measure")
-        if k == "width":
-            lo = min(pts, key=lambda p: (p[0], p[1]))
-            hi = max(pts, key=lambda p: (p[0], -p[1]))
-            dim.update(kind="h", a=lo, b=hi, t=a.get("at") or [(x0 + x1) / 2, y0 - gap])
-        else:
-            lo = min(pts, key=lambda p: (p[1], -p[0]))
-            hi = max(pts, key=lambda p: (p[1], p[0]))
-            dim.update(kind="v", a=lo, b=hi, t=a.get("at") or [x1 + gap, (y0 + y1) / 2])
-    elif k in ("h", "v", "aligned"):
-        if not a.get("a") or not a.get("b"):
-            raise AgentError("Give a and b (points in the view; get_drawing points=true)")
-        A, B = list(a["a"])[:2], list(a["b"])[:2]
-        t = a.get("at") or ([(A[0] + B[0]) / 2, y0 - gap] if k == "h" else [x1 + gap, (A[1] + B[1]) / 2] if k == "v" else [(A[0] + B[0]) / 2 + gap / 2, (A[1] + B[1]) / 2 + gap / 2])
-        dim.update(kind=k, a=A, b=B, t=list(t))
-    elif k in ("diameter", "radius"):
-        if not a.get("a"):
-            raise AgentError("Give a: a point near the circle (or its centre)")
-        p = list(a["a"])[:2]
-        circ = min(m["circles"] or [], key=lambda c: min(abs(math.hypot(p[0] - c[0], p[1] - c[1]) - c[2]), math.hypot(p[0] - c[0], p[1] - c[1])), default=None)
-        if circ is None:
-            raise AgentError("This view has no circles")
-        t = a.get("at") or [circ[0] + circ[2] + gap, circ[1] + circ[2] + gap]
-        dim.update(kind=k, c=circ[:2], r=circ[2], t=list(t))
-    elif k == "angle":
-        if not (a.get("a") and a.get("b") and a.get("vertex")):
-            raise AgentError("An angle needs vertex, a and b")
-        c = list(a["vertex"])[:2]
-        A, B = list(a["a"])[:2], list(a["b"])[:2]
-        mid = [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2]
-        dim.update(kind="angle", c=c, a=A, b=B, t=list(a.get("at") or mid))
-    if a.get("text"):
-        dim["text"] = a["text"]
-    if a.get("tolerance"):
-        dim["tol"] = a["tolerance"]
-    d.setdefault("dims", []).append(dim)
-    out = drawing_summary(s, d)
-    s.save()
-    out["added"] = dim["id"]
-    out["value"] = next((x["value"] for x in out["dimensions"] if x["id"] == dim["id"]), None)
-    return out
-
-
-@tool("add_drawing_note", "A text note on a drawing (several lines with \\n). at: sheet mm from the top-left (default: lower left). "
-      "leader_view + leader_to: an arrow to a point of a view.",
-      {"drawing": {"type": "string"}, "text": {"type": "string"}, "at": {"type": "array", "items": {"type": "number"}},
-       "size": {"type": "number", "description": "Text height mm (default 3.5)"}, "bold": {"type": "boolean"},
-       "leader_view": {"type": "string"}, "leader_to": {"type": "array", "items": {"type": "number"}}}, ["text"])
-def t_add_note(host, a):
-    s = Session(host, a)
-    d = find_drawing(s, a.get("drawing"))
-    r = s.host.drawing(s.doc, d["id"])
-    n = {"id": uid("N"), "text": a["text"], "at": list(a.get("at") or [r["tb"][0] - 175, r["tb"][1] + 8])[:2]}
-    if a.get("size"):
-        n["size"] = float(a["size"])
-    if a.get("bold"):
-        n["bold"] = True
-    if a.get("leader_view") and a.get("leader_to"):
-        n["leader"] = {"view": a["leader_view"], "p": list(a["leader_to"])[:2]}
-    d.setdefault("notes", []).append(n)
-    out = drawing_summary(s, d)
-    s.save()
-    out["added"] = n["id"]
-    return out
-
-
-@tool("add_balloons", "Balloons (item numbers) pointing at each part in a view, matching the parts list (turned on if it was off). "
-      "items: only these item numbers (default all).",
-      {"drawing": {"type": "string"}, "view": {"type": "string", "description": "Default: the first base view"},
-       "items": {"type": "array", "items": {"type": "integer"}}}, [])
-def t_add_balloons(host, a):
-    s = Session(host, a)
-    d = find_drawing(s, a.get("drawing"))
-    d["partsList"] = dict(d.get("partsList") or {}, show=True)
-    vid = a.get("view") or next((v["id"] for v in d["views"] if v["kind"] == "base"), None)
-    m = _view_meta(s, d, vid)
-    anchors = m.get("anchors") or {}
-    if not anchors:
-        raise AgentError("No parts to point at in this view")
-    want = set(a.get("items") or [])
-    x0, y0, x1, y1 = m["box"]
-    cx, cy = m["c"]
-    added = []
-    keys = sorted(anchors, key=lambda k: int(k))
-    placed = []
-    # dimension text in this view: keep bubbles off it
-    busy = [x["t"] for x in d.get("dims", []) if x.get("view") == vid and x.get("t")]
-    busy += [x["t"] for x in d.get("balloons", []) if x.get("view") == vid and x.get("t")]
-    for i, k in enumerate(keys):
-        if want and int(k) not in want:
-            continue
-        p = anchors[k]
-        # bubbles just outside the view, in the direction of the part from the view centre
-        dx, dy = p[0] - cx, p[1] - cy
-        n = math.hypot(dx, dy)
-        if n < 1e-9:
-            ang = 2 * math.pi * i / max(1, len(keys))
-            dx, dy, n = math.cos(ang), math.sin(ang), 1.0
-        ux, uy = dx / n, dy / n
-        hw, hh = (x1 - x0) / 2 / m["scale"], (y1 - y0) / 2 / m["scale"]
-        reach = min(hw / abs(ux) if abs(ux) > 1e-9 else 1e18, hh / abs(uy) if abs(uy) > 1e-9 else 1e18)
-        R = reach + 12.0 / m["scale"]
-        t = [cx + ux * R, cy + uy * R]
-        # keep bubbles apart
-        # slide along the view's edge until clear of the bubbles already placed
-        tx, ty = (1.0, 0.0) if abs(uy) >= abs(ux) else (0.0, 1.0)
-        for step in range(1, 30):
-            if all(math.hypot(t[0] - q[0], t[1] - q[1]) * m["scale"] >= 11 for q in placed) and \
-               all(math.hypot(t[0] - q[0], t[1] - q[1]) * m["scale"] >= 14 for q in busy):
-                break
-            k2 = (step + 1) // 2 * (1 if step % 2 else -1)
-            t = [cx + ux * R + tx * k2 * 11 / m["scale"], cy + uy * R + ty * k2 * 11 / m["scale"]]
-        placed.append(t)
-        b = {"id": uid("B"), "view": vid, "p": p, "t": t, "item": int(k)}
-        d.setdefault("balloons", []).append(b)
-        added.append(b["id"])
-    out = drawing_summary(s, d)
-    s.save()
-    out["added"] = added
-    return out
-
-
-@tool("delete_drawing_item", "Remove a view (with the views made from it and their dimensions), a dimension, note or balloon by id.",
-      {"drawing": {"type": "string"}, "id": {"type": "string"}}, ["id"])
-def t_del_drawing_item(host, a):
-    s = Session(host, a)
-    d = find_drawing(s, a.get("drawing"))
-    i = a["id"]
-    if any(v["id"] == i for v in d["views"]):
-        gone = {i}
-        grew = True
-        while grew:
-            grew = False
-            for v in d["views"]:
-                if v.get("parent") in gone and v["id"] not in gone:
-                    gone.add(v["id"])
-                    grew = True
-        d["views"] = [v for v in d["views"] if v["id"] not in gone]
-        d["dims"] = [x for x in d.get("dims", []) if x["view"] not in gone]
-        d["balloons"] = [x for x in d.get("balloons", []) if x["view"] not in gone]
-    else:
-        n0 = sum(len(d.get(k, [])) for k in ("dims", "notes", "balloons"))
-        for k in ("dims", "notes", "balloons"):
-            d[k] = [x for x in d.get(k, []) if x["id"] != i]
-        if sum(len(d.get(k, [])) for k in ("dims", "notes", "balloons")) == n0:
-            raise AgentError("Nothing with id %r in this drawing" % i)
-    out = drawing_summary(s, d)
-    s.save()
-    return out
-
-
-@tool("move_drawing_item", "Move a view (at: sheet mm, its centre), a note (sheet mm), or a dimension's text / balloon (view coordinates).",
-      {"drawing": {"type": "string"}, "id": {"type": "string"}, "at": {"type": "array", "items": {"type": "number"}}}, ["id", "at"])
-def t_move_drawing_item(host, a):
-    s = Session(host, a)
-    d = find_drawing(s, a.get("drawing"))
-    at = list(a["at"])[:2]
-    v = next((x for x in d["views"] if x["id"] == a["id"]), None)
-    if v is not None:
-        if v["kind"] == "projected" and v.get("pos") in ("left", "right", "above", "below"):
-            pm = _view_meta(s, d, v["parent"])
-            v["off"] = at[0] - pm["at"][0] if v["pos"] in ("left", "right") else at[1] - pm["at"][1]
-        else:
-            v["at"] = at
-    else:
-        it = next((x for k in ("dims", "balloons", "notes") for x in d.get(k, []) if x["id"] == a["id"]), None)
-        if it is None:
-            raise AgentError("Nothing with id %r in this drawing" % a["id"])
-        if "view" in it:
-            it["t"] = at
-        else:
-            it["at"] = at
-    out = drawing_summary(s, d)
-    s.save()
-    return out
-
-
-@tool("export_drawing", "Save a drawing as PDF (default), DXF (AutoCAD R12, mm, layers per line type) or SVG. Returns the file path.",
-      {"drawing": {"type": "string"}, "format": {"type": "string", "enum": ["pdf", "dxf", "svg"]}}, [])
-def t_export_drawing(host, a):
-    s = Session(host, a)
-    d = find_drawing(s, a.get("drawing"))
-    path = host.export_drawing(s.doc, d["id"], a.get("format") or "pdf")
-    return {"path": path, "drawing": d["name"], "format": a.get("format") or "pdf"}
+# technical drawings: the Drawings plugin registers its tools (plugins/drawings/engine/agent_tools.py)
 
 
 # ---------------------------------------------------------------- reaching tools the client has not loaded yet
@@ -5009,7 +5101,7 @@ def t_export_drawing(host, a):
       "so tools added in a Groma update can be missing from your list: use call_tool to run them.", {})
 def t_listtools(host, a):
     return {"tools": [{"name": t["name"], "description": t["description"].split(". ")[0][:160],
-                       "parameters": sorted(k for k in t["inputSchema"]["properties"] if k != "document")} for t in TOOLS]}
+                       "parameters": sorted(k for k in t["inputSchema"]["properties"] if k != "document")} for t in all_tools()]}
 
 
 @tool("call_tool", "Run any Groma tool by name, e.g. one missing from your tool list after a Groma update "
@@ -5024,12 +5116,64 @@ def t_calltool(host, a):
     return call(host, a["name"], args)
 
 
+def all_tools():
+    """The core's tools and the ones loaded plugins registered (engine/plugins.py), plugin tools with COMMON too."""
+    import plugins
+    extra = []
+    for t in plugins.agent_tools():
+        if any(c["name"] == t["name"] for c in TOOLS):
+            continue          # a core tool keeps its name
+        sch = dict(t["inputSchema"], properties=dict(COMMON, **t["inputSchema"]["properties"]))
+        extra.append({"name": t["name"], "description": t["description"], "inputSchema": sch, "fn": t["fn"]})
+    return TOOLS + extra
+
+
 def call(host, name, args):
-    t = next((t for t in TOOLS if t["name"] == name), None)
+    t = next((t for t in all_tools() if t["name"] == name), None)
     if t is None:
+        import plugins
+        if plugins.missing_tool_message(name):
+            raise AgentError(plugins.missing_tool_message(name))
         raise AgentError("Unknown tool %r. Call list_tools (GET /api/agent/tools)." % name)
     return t["fn"](host, args or {})
 
 
+# What a tool can do, for apps that ask the user before a tool runs (Codex asks before every tool that says nothing).
+# Tools in neither list, and get_* / list_* aside, say nothing, so the app asks: they delete, restore, write files,
+# download, or start other programs.
+READ_TOOLS = {"project_file_status", "get_part_geometry", "max_edge_size", "screenshot", "compute", "design_propeller",
+              "simulation_status", "check_design", "measure", "read_log"}
+EDIT_TOOLS = {   # ordinary edits of the open document: visible in the window and undone with Ctrl+Z
+    "create_document", "create_sketch", "update_sketch", "extrude", "revolve", "hole", "draft", "rib", "fillet", "chamfer", "shell",
+    "create_plane",
+    "linear_pattern", "circular_pattern", "transform", "mirror", "boolean", "split", "sweep", "loft", "helix", "thicken",
+    "offset_surface", "fill_surface", "knit", "delete_face", "trim_surface", "curve_through_points", "project_curve",
+    "intersection_curve", "curve_pattern", "sketch_pattern", "fill_pattern", "move_face", "thread", "wrap", "update_feature", "move_feature", "set_rollback",
+    "set_part_properties", "set_variable", "set_configuration_inputs", "set_configuration", "build_blade", "build_propeller",
+    "create_tab", "add_instance", "transform_instance", "add_mate", "add_mate_relation", "add_joint", "set_joint_value",
+    "create_library_item", "set_library_parameters", "create_simulation", "add_simulation_load", "set_flow_openings",
+    "set_spinning_part", "update_simulation", "run_simulation",
+    # bundled plugins
+    "sheet_metal_base", "edge_flange", "fold", "flat_pattern", "create_drawing", "set_drawing_sheet", "add_drawing_view",
+    "add_drawing_dimension", "add_drawing_note", "add_balloons", "move_drawing_item", "create_generative_part",
+    "set_generative_part", "add_generative_load", "run_generative_part"}
+
+
+def annotations(name):
+    """MCP tool annotations, None for a tool the user should be asked about."""
+    if name in READ_TOOLS or name.startswith(("get_", "list_")):
+        return {"readOnlyHint": True, "openWorldHint": False}
+    if name in EDIT_TOOLS:
+        return {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False}
+    return None
+
+
 def tool_list():
-    return [{k: v for k, v in t.items() if k != "fn"} for t in TOOLS]
+    out = []
+    for t in all_tools():
+        d = {k: v for k, v in t.items() if k != "fn"}
+        a = annotations(t["name"])
+        if a:
+            d["annotations"] = a
+        out.append(d)
+    return out

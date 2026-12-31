@@ -22,6 +22,7 @@ import traceback
 import uuid
 
 import hostos
+from usererror import UserError
 
 # --------------------------------------------------------------------------- materials
 # E, strengths: typical FDM datasheet values (XY = along the layers, Z = across layers).
@@ -117,6 +118,8 @@ class Job:
                 raise Cancelled()
         code = self.proc.wait()
         self.proc = None
+        if self.cancelled:
+            raise Cancelled()
         if code != 0:
             fatal = next((i for i, l in enumerate(tail) if "FATAL" in l), None)
             msg = tail[fatal:fatal + 10] if fatal is not None else tail[-6:]
@@ -158,12 +161,20 @@ def start(kind, fn, *args):
             job.stage = "Cancelled"
             _log("info", "%s job %s cancelled after %.1fs", kind, job.id, time.time() - job.t0)
         except Exception as e:
-            traceback.print_exc()
+            if job.cancelled:     # the user pressed Cancel: a killed solver or mesher fails on its way out, that's expected
+                job.state = "cancelled"
+                job.stage = "Cancelled"
+                _log("info", "%s job %s cancelled after %.1fs (%s: %s)", kind, job.id, time.time() - job.t0,
+                     type(e).__name__, str(e)[:200])
+                return
+            if not isinstance(e, UserError):     # a UserError is the user's to fix: no traceback, no error report
+                traceback.print_exc()
             job.state = "error"
             job.error = str(e)
             job.stage = "Failed"
             job.say("Error: %s" % e)
-            _log("warn", "%s job %s failed after %.1fs: %s", kind, job.id, time.time() - job.t0, str(e)[:400])
+            _log("info" if isinstance(e, UserError) else "warn", "%s job %s %s after %.1fs: %s", kind, job.id,
+                 "stopped (needs the user)" if isinstance(e, UserError) else "failed", time.time() - job.t0, str(e)[:400])
     threading.Thread(target=runner, name="%s-%s" % (kind, job.id), daemon=True).start()
     return job
 
@@ -310,15 +321,15 @@ def structural(job, engine, req):
     loads = req.get("loads") or []
     custom = req.get("customMaterial") or None
     if not any(l.get("type") == "fixed" for l in loads):
-        raise RuntimeError("Add at least one Fixed support")
+        raise UserError("Add at least one Fixed support")
     if not any(l.get("type") in ("force", "pressure", "gravity") for l in loads):
-        raise RuntimeError("Add a load (force, pressure or gravity)")
+        raise UserError("Add a load (force, pressure or gravity)")
 
     # 1 ---- geometry: every body with its material; touching bodies are bonded where they touch
     job.step("Building geometry", 0.02)
     bodies = build_bodies(engine, req)
     if not bodies:
-        raise RuntimeError("No parts to simulate")
+        raise UserError("No parts to simulate")
     for bd in bodies:
         if str(bd["material"]).upper() == "CUSTOM":
             bd["mat"] = material_of((custom or {}).get("base", "PLA"), custom or {})
@@ -327,7 +338,7 @@ def structural(job, engine, req):
         bd["skin"], bd["core"], bd["t"] = print_props(bd["mat"], pr)
         bd["solids"] = list(bd["shape"].Solids)
         if not bd["solids"]:
-            raise RuntimeError("%s has no solid volume" % bd["name"])
+            raise UserError("%s has no solid volume" % bd["name"])
     allsolids = [x for bd in bodies for x in bd["solids"]]
     whole = allsolids[0] if len(allsolids) == 1 else Part.makeCompound(allsolids)
     bb = whole.BoundBox
@@ -488,7 +499,7 @@ def structural(job, engine, req):
             continue
         ents = match_faces(surf, L.get("faces") or [], diag)
         if not ents:
-            raise RuntimeError("%s: its faces could not be found on the mesh (were they changed?)" % (L.get("name") or typ))
+            raise UserError("%s: its faces could not be found on the mesh (were they changed?)" % (L.get("name") or typ))
         tris = [tr for e in ents for tr in surf[e]["tris"]]
         if typ == "fixed":
             for tr in tris:
@@ -511,7 +522,7 @@ def structural(job, engine, req):
                 for c in range(3):
                     acc_f[c] += F[c] / 3.0
     if not fixed_nodes:
-        raise RuntimeError("Fixed support has no nodes")
+        raise UserError("Fixed support has no nodes")
 
     # 4 ---- CalculiX input
     job.step("Writing solver input", 0.5)
@@ -988,10 +999,10 @@ def structural_mock(job, engine, req):
     job.step("Preview engine: approximate result (install FreeCAD for real analysis)", 0.1)
     parts = mock_parts(engine, req)
     if not parts:
-        raise RuntimeError("No parts to simulate")
+        raise UserError("No parts to simulate")
     loads = req.get("loads") or []
     if not any(l.get("type") == "fixed" for l in loads):
-        raise RuntimeError("Add at least one Fixed support")
+        raise UserError("Add at least one Fixed support")
     fixed = [f["c"] for l in loads if l.get("type") == "fixed" for f in (l.get("faces") or [])]
     loaded = [f["c"] for l in loads if l.get("type") in ("force", "pressure") for f in (l.get("faces") or [])]
     total = sum(abs(float(l.get("value", 0))) for l in loads if l.get("type") in ("force", "pressure", "gravity"))
@@ -1233,6 +1244,19 @@ def posix_setup_command(simulate):
     return ["pkexec", "bash", "-c", FOAM_INSTALL % ("-s" if simulate else "")]
 
 
+def openfoam_missing_message():
+    """What to tell the user when an airflow run needs OpenFOAM and it isn't installed, for this computer's system."""
+    if hostos.WINDOWS:
+        return ("OpenFOAM isn't installed. Press Set up OpenFOAM in the simulation panel "
+                "(or install it from openfoam.com), then run again.")
+    if hostos.MAC:
+        return "OpenFOAM isn't installed. Install it from openfoam.com for macOS (or its Docker image), then run again."
+    if posix_setup_command(False):
+        return ("OpenFOAM isn't installed. Press Set up OpenFOAM in the simulation panel "
+                "(or install it from openfoam.com), then run again.")
+    return "OpenFOAM isn't installed. Install it from openfoam.com with your package manager, then run again."
+
+
 FOAM_INSTALL = r"""
 set -e
 export DEBIAN_FRONTEND=noninteractive
@@ -1273,7 +1297,7 @@ def _setup_openfoam(job):
                            capture_output=True, creationflags=0x08000000)
         err = (r.stdout + r.stderr).decode("utf-8", "ignore")
         if r.returncode != 0 and ("canceled by the user" in err or "cancelled by the user" in err or "operation was canceled" in err.lower()):
-            raise RuntimeError("Windows didn't get permission to install WSL. Press Set up OpenFOAM again and choose Yes.")
+            raise UserError("Windows didn't get permission to install WSL. Press Set up OpenFOAM again and choose Yes.")
         job.say("wsl --install finished (exit %s)" % r.returncode)
         info = wsl_info()
         if not any(d["name"].lower().startswith("ubuntu") for d in info["distros"]) and shutil.which("ubuntu.exe"):
@@ -1303,7 +1327,7 @@ def _setup_openfoam(job):
     except RuntimeError as e:
         why = str(e).split("):", 1)[-1].strip()
         if "no OpenFOAM package" in why:
-            raise RuntimeError("openfoam.com has no OpenFOAM package for the Linux version in %s yet." % target)
+            raise UserError("openfoam.com has no OpenFOAM package for the Linux version in %s yet." % target)
         raise RuntimeError("Installing OpenFOAM in %s failed: %s" % (target, why))
     job.step("Checking the installation", 0.97)
     _remember_distro(target)
@@ -1320,7 +1344,7 @@ def _setup_openfoam_posix(job):
     simulate = os.environ.get("GROMA_OPENFOAM_SETUP_SIMULATE") == "1"      # tests: apt only pretends to install
     cmd = posix_setup_command(simulate)
     if not cmd:
-        raise RuntimeError("Install OpenFOAM from openfoam.com for your Linux (or use its Docker image), then run again.")
+        raise UserError("Install OpenFOAM from openfoam.com for your Linux (or use its Docker image), then run again.")
     job.step("Installing OpenFOAM from openfoam.com (about 400 MB; 5 to 15 minutes). Enter your password when asked", 0.1)
     seen = {"n": 0}
 
@@ -1337,9 +1361,9 @@ def _setup_openfoam_posix(job):
     except RuntimeError as e:
         why = str(e).split("):", 1)[-1].strip()
         if "exit 126" in str(e) or "exit 127" in str(e) or "code 126" in str(e) or "code 127" in str(e):
-            raise RuntimeError("Installing OpenFOAM needs your password: press Set up OpenFOAM again and enter it.")
+            raise UserError("Installing OpenFOAM needs your password: press Set up OpenFOAM again and enter it.")
         if "no OpenFOAM package" in why:
-            raise RuntimeError("openfoam.com has no OpenFOAM package for this Linux version yet.")
+            raise UserError("openfoam.com has no OpenFOAM package for this Linux version yet.")
         raise RuntimeError("Installing OpenFOAM failed: %s" % why)
     job.step("Checking the installation", 0.97)
     _FOAM_CACHE.update(t=0, v=None)
@@ -1987,7 +2011,7 @@ def fluid(job, engine, req):
         _FOAM_CACHE.update(t=0, v=None)
         inst = find_openfoam()
         if not inst or inst.get("kind") == "native":
-            raise RuntimeError("Windows blocked the OpenFOAM programs (%s) and no WSL install of OpenFOAM was found" % e)
+            raise UserError("Windows blocked the OpenFOAM programs (%s) and no WSL install of OpenFOAM was found" % e)
         job.say("Windows blocked the native OpenFOAM programs; running with OpenFOAM in WSL instead")
         job.series.pop("residuals", None)
         return _fluid(job, engine, req, inst)
@@ -1997,13 +2021,13 @@ def _fluid(job, engine, req, inst=None):
     import MeshPart
     inst = inst or find_openfoam()
     if not inst:
-        raise RuntimeError("OpenFOAM was not found. Install OpenFOAM for Windows (openfoam.com) and run again.")
+        raise UserError(openfoam_missing_message())
     fl = req.get("fluid") or {}
     job.step("Building geometry", 0.02)
     bodies = build_bodies(engine, req)
     shapes = [b["shape"] for b in bodies]
     if not shapes:
-        raise RuntimeError("No parts to simulate")
+        raise UserError("No parts to simulate")
     solid = shapes[0] if len(shapes) == 1 else shapes[0].fuse(shapes[1:]).removeSplitter()
     internal = fl.get("internal") or None
     # a chosen spinning part (propeller on an aircraft): its own surface, and a rotating zone fitted to it
@@ -2012,7 +2036,7 @@ def _fluid(job, engine, req, inst=None):
     if rot.get("rpm") and rot.get("part") and not internal:
         hit = [b for b in bodies if b.get("id") == rot["part"]]
         if not hit:
-            raise RuntimeError("The spinning part is no longer in this simulation. Pick it again under It spins.")
+            raise UserError("The spinning part is no longer in this simulation. Pick it again under It spins.")
         rotor_shape = hit[0]["shape"]
         rest = [b["shape"] for b in bodies if b is not hit[0]]
         if rest:
@@ -2180,7 +2204,7 @@ def _fluid_inside(job, req, fl, solid, case, inst):
     fluid, openings = fluid_volume(solid, ins.get("inlets"), ins.get("outlets"))
     groups = fluid_regions(fluid, openings)
     if not groups["inlet"] or not groups["outlet"]:
-        raise RuntimeError("Could not match the inlet and outlet to the fluid volume. Pick the end faces again.")
+        raise UserError("Could not match the inlet and outlet to the fluid volume. Pick the end faces again.")
     job.say("Fluid volume: %.0f mm3, %d inlet and %d outlet face(s)" % (fluid.Volume, len(groups["inlet"]), len(groups["outlet"])))
     write_region_stl(os.path.join(case, "constant", "triSurface", "fluid.stl"), groups, fluid)
     iters = int(fl.get("iterations") or {"coarse": 300, "medium": 500, "fine": 900}.get(fl.get("quality", "medium"), 500))
@@ -2889,15 +2913,15 @@ def fluid_volume(solid, inlet_refs, outlet_refs):
         for r in refs or []:
             f = find_shape_face(solid, r)
             if f is None:
-                raise RuntimeError("Could not find the %s face you picked on the part. Pick it again." % role)
+                raise UserError("Could not find the %s face you picked on the part. Pick it again." % role)
             picked.append((role, f))
     if not any(r == "inlet" for r, _ in picked) or not any(r == "outlet" for r, _ in picked):
-        raise RuntimeError("Flow inside needs at least one inlet face and one outlet face.")
+        raise UserError("Flow inside needs at least one inlet face and one outlet face.")
     hollow = [len(f.Wires) > 1 for _, f in picked]
     if not any(hollow):
         return solid, picked
     if not all(hollow):
-        raise RuntimeError("Pick either the ring-shaped end faces of a hollow part, or the faces of a solid that is the fluid itself, not a mix.")
+        raise UserError("Pick either the ring-shaped end faces of a hollow part, or the faces of a solid that is the fluid itself, not a mix.")
     lids = []
     for role, f in picked:
         outer = f.OuterWire
@@ -2907,7 +2931,7 @@ def fluid_volume(solid, inlet_refs, outlet_refs):
             try:
                 lids.append((role, Part.Face(w)))
             except Exception:
-                raise RuntimeError("The opening in the %s face is not flat, so Groma cannot close it with a lid." % role)
+                raise UserError("The opening in the %s face is not flat, so Groma cannot close it with a lid." % role)
     bb = solid.BoundBox
     m = bb.DiagonalLength * 0.1
     box = Part.makeBox(bb.XLength + 2 * m, bb.YLength + 2 * m, bb.ZLength + 2 * m)
@@ -2920,7 +2944,7 @@ def fluid_volume(solid, inlet_refs, outlet_refs):
              if s.BoundBox.XMin > bx.XMin + tol and s.BoundBox.YMin > bx.YMin + tol and s.BoundBox.ZMin > bx.ZMin + tol
              and s.BoundBox.XMax < bx.XMax - tol and s.BoundBox.YMax < bx.YMax - tol and s.BoundBox.ZMax < bx.ZMax - tol]
     if not inner:
-        raise RuntimeError("The openings you picked don't close off the inside of the part. Pick every opening as an inlet or outlet.")
+        raise UserError("The openings you picked don't close off the inside of the part. Pick every opening as an inlet or outlet.")
     fluid = inner[0] if len(inner) == 1 else inner[0].fuse(inner[1:]).removeSplitter()
     if len(inner) > 1:
         # several closed pockets: keep the ones touching a lid
@@ -3050,7 +3074,7 @@ def internal_case(case, fluid, groups, fl, iters, turb_given):
             inside = [v * 1e-3 + 1.37e-7 for v in p]
             break
     if inside is None:
-        raise RuntimeError("The passage at the inlet is too thin to mesh. Use a finer quality.")
+        raise UserError("The passage at the inlet is too thin to mesh. Use a finer quality.")
     lvl = int(fl["surface_level"][0]) if fl.get("surface_level") else 1
     nl = int(fl.get("layers") or 0)
     pinfo = "inlet { level (%d %d); patchInfo { type patch; } } outlet { level (%d %d); patchInfo { type patch; } } walls { level (%d %d); patchInfo { type wall; } }" % ((lvl,) * 6)
@@ -3373,7 +3397,7 @@ def internal_mock(job, fl, parts):
     """Preview of flow inside: a straight-pipe estimate (Darcy-Weisbach) and a pressure falling from inlet to outlet."""
     ins = fl.get("internal") or {}
     if not ins.get("inlets") or not ins.get("outlets"):
-        raise RuntimeError("Flow inside needs at least one inlet face and one outlet face.")
+        raise UserError("Flow inside needs at least one inlet face and one outlet face.")
     medium = FLUIDS.get(fl.get("medium", "air"), FLUIDS["air"])
     rho, nu = medium["rho"], medium["nu"]
     verts, tris = [], []
@@ -3418,7 +3442,7 @@ def fluid_mock(job, engine, req):
     job.step("Preview engine: approximate flow picture (install OpenFOAM for real results)", 0.1)
     parts = mock_parts(engine, req)
     if not parts:
-        raise RuntimeError("No parts to simulate")
+        raise UserError("No parts to simulate")
     if fl.get("internal"):
         return internal_mock(job, fl, parts)
     d = unit(AXES.get(str(fl.get("direction", "x")).lower(), [1, 0, 0]))

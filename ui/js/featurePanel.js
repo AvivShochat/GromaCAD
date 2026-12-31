@@ -1,17 +1,17 @@
 // Left panel: Feature list (with rollback bar) + Parts list, or Instances for assemblies.
-import { activeTab, app, commit, displayResult, partName, regenStudio, rollbackIndex, tabById } from './state.js';
+import { CURVE_FEATURES, activeTab, app, commit, displayResult, partName, regenStudio, rollbackIndex, tabById } from './state.js';
 import { activeDialog, editFeature } from './dialogs.js';
 import { featureIcon, icons } from './icons.js';
 import { contextMenu, el, ico, prompt, toast } from './util.js';
-import { exportPart, showFlatPattern, slicerMenuForAssembly, slicerMenuForPart, startTransform } from './actions.js';
+import { exportPart, slicerMenuForAssembly, slicerMenuForPart, startTransform } from './actions.js';
 import { renderSimPanel } from './simulation.js';
-import { renderDrawingPanel } from './drawing.js';
-import { renderGenPanel } from './generative.js';
 import { isQ, isSuppressed, variablesBefore } from './mathx.js';
 import { configNames, configPanel, editInputs, instanceConfig, instanceConfigLabel, isConfigurable, mateValueExpr, suppressWhen } from './configurations.js';
+import { applyPattern, deletePattern, duplicateInstance, removeInstances, startPattern } from './asmpattern.js';
 import { applyRelations, bakePlacements, canMoveMate, JOINT_TYPES, jointLimits, jointValue, liveJoints, MATE_TYPES, nodeOf, RELATION_TYPES, solveAssembly, startMate, startRelation } from './assembly.js';
 import { motionSection, startAnimate } from './motion.js';
-import { doneEditing, editItem, isLibraryInstance, renderLibrary } from './library.js';
+import { doneEditing, editItem, isLibraryInstance } from './libitems.js';
+import { CORE_TAB_TYPES, MENU_ITEMS, TAB_KINDS, missingPluginName } from './plugins.js';
 
 const panel = () => document.getElementById('leftPanel');
 const ui = { defaultOpen: false, filter: '' };
@@ -29,10 +29,17 @@ export function renderPanel() {
     p.append(el('div', { class: 'lib-banner' }, el('span', {}, ico('generative'), ' Parts of ', el('b', {}, gen.name)),
       el('button', { class: 'btn primary', onclick: () => app.switchTab(gen.id) }, 'Done')));
   }
+  const kind = TAB_KINDS[t.type];
+  if (kind) { kind.panel?.(t, p); return; }
+  if (!CORE_TAB_TYPES.includes(t.type)) {     // the plugin that draws this tab is missing: say so, keep its data
+    const name = missingPluginName('tab', t.type);
+    p.append(el('div', { class: 'plugin-missing' }, el('b', {}, t.name),
+      el('p', {}, name ? `This tab needs the ${name} plugin, which is not loaded.` : `This tab (“${t.type}”) needs a plugin that is not installed.`),
+      el('p', { class: 'muted' }, 'Its contents are kept in the document. Engine menu › Plugins… lists what is installed.')));
+    return;
+  }
   if (t.type === 'partStudio') renderStudio(t, p); else if (t.type === 'simulation') renderSimPanel(t, p);
-  else if (t.type === 'drawing') renderDrawingPanel(t, p);
-  else if (t.type === 'generative') renderGenPanel(t, p);
-  else if (t.type === 'library') renderLibrary(t, p); else renderAssembly(t, p);
+  else renderAssembly(t, p);
 }
 
 function renderStudio(st, p) {
@@ -93,7 +100,7 @@ function renderStudio(st, p) {
         el('span', { class: 'name' }, f.name, f.type === 'variable' ? el('span', { class: 'varval' }, ` = ${f.expr}${(() => { const v = variablesBefore(st.features, i + 1)[f.varName]; return v === undefined || String(+v) === String(f.expr).trim() ? '' : ` (${+(+v).toFixed(4)}${isQ(v) ? ' ' + v.units() : ''})`; })()}`) : null),
         f.suppressedWhen ? el('span', { class: 'cfg-when', title: `Suppressed when ${f.suppressedWhen}` }, 'ƒ') : null,
         (app.featureTimes?.[f.id] ?? 0) >= 0.3 && i < rb ? el('span', { class: 'ftime' + (app.featureTimes[f.id] >= 2 ? ' slow' : ''), title: 'Time this feature takes to rebuild' }, `${app.featureTimes[f.id] < 10 ? app.featureTimes[f.id].toFixed(1) : Math.round(app.featureTimes[f.id])} s`) : null,
-        f.type === 'sketch' || f.type === 'plane' || f.type === 'helix' ? eye(f.visible === false, () => commit(() => { tabById(st.id).features[i].visible = f.visible === false; }, { regen: false })) : null);
+        f.type === 'sketch' || f.type === 'plane' || CURVE_FEATURES.has(f.type) ? eye(f.visible === false, () => commit(() => { tabById(st.id).features[i].visible = f.visible === false; }, { regen: false })) : null);
       row.dataset.index = i;
       row.addEventListener('click', (e) => selectRow(e, { kind: 'feature', id: f.id, key: 'F|' + f.id, label: f.name }));
       row.addEventListener('dblclick', () => editFeature(st, i));
@@ -139,6 +146,7 @@ function selectRow(e, item) {
     if (['plane', 'part'].includes(item.kind) && d.acceptRef(item)) return;
     if (item.kind === 'feature') {
       const f = d.studio.features.find((x) => x.id === item.id);
+      if (f && d.studio.features.indexOf(f) < d.index && d.acceptRef(item)) return;
       if (f?.type === 'plane' && d.acceptRef({ kind: 'plane', datum: f.id, key: 'p|' + f.id, label: f.name })) return;
     }
   }
@@ -289,6 +297,13 @@ export function deleteFeatures(st, ids) {
   if (used.length) toast(`Features that referenced it now show errors: ${used.map((f) => f.name).join(', ')}`, 3500);
 }
 
+// part menu entries from plugins (groma.addMenuItem('part', {label, icon, when(st, pid, part), action(st, pid)}))
+function pluginPartItems(st, pid) {
+  const part = displayResult(st.id)?.parts?.find((p) => p.id === pid);
+  return MENU_ITEMS.part.filter((m) => !m.when || m.when(st, pid, part))
+    .map((m) => ({ label: m.label, icon: m.icon, action: () => m.action(st, pid) }));
+}
+
 export function partMenu(e, st, pid) {
   const hidden = !!st.hidden[pid];
   const colors = [['Default', null], ['Blue', '#6f9ad8'], ['Red', '#d9706a'], ['Green', '#79b27a'], ['Orange', '#e3a35a'], ['Dark', '#5a6068']];
@@ -308,11 +323,7 @@ export function partMenu(e, st, pid) {
     '-',
     { label: 'Export STEP…', icon: 'export', action: () => exportPart(st, pid, 'step') },
     { label: 'Export STL…', icon: 'export', action: () => exportPart(st, pid, 'stl') },
-    ...(displayResult(st.id)?.parts?.find((p) => p.id === pid)?.sheet ? [
-      { label: 'Flat pattern…', icon: 'flatPattern', action: () => showFlatPattern(st, pid) },
-      { label: 'Export flat pattern DXF…', icon: 'export', action: () => exportPart(st, pid, 'dxf') },
-      { label: 'Export flat pattern SVG…', icon: 'export', action: () => exportPart(st, pid, 'svg') },
-    ] : []),
+    ...pluginPartItems(st, pid),
     ...slicerMenuForPart(st, pid),
   ]);
 }
@@ -343,11 +354,15 @@ function renderAssembly(as, p) {
   p.append(list);
   const mates = as.mates || [];
   const ml = el('div', { class: 'parts-list' });
+  const shown = app.asmPreview?.id === as.id ? app.asmPreview : as;
+  const { failed } = solveAssembly(shown);
   for (const mt of mates) {
+    if (mt.pattern) continue;           // shown as one row, the pattern
     const key = 'M|' + mt.id;
-    const mDriven = [mt.valueExpr && `Value ${mt.valueExpr}`, mt.suppressedWhen && `Suppressed when ${mt.suppressedWhen}`].filter(Boolean).join('\n');
-    const row = el('div', { class: 'row' + (mt.suppressed ? ' suppressed' : '') + (app.selection.some((s) => s.key === key) ? ' selected' : ''), title: mDriven || null },
-      ico(MATE_TYPES[mt.type]?.icon || 'mate'), el('span', { class: 'name' }, mt.name), mDriven ? el('span', { class: 'cfg-when' }, 'ƒ') : null);
+    const off = failed.get(mt.id);
+    const mDriven = [off != null && `Cannot hold together with the other mates (off by ${off.toPrecision(2)} mm)`, mt.valueExpr && `Value ${mt.valueExpr}`, mt.suppressedWhen && `Suppressed when ${mt.suppressedWhen}`].filter(Boolean).join('\n');
+    const row = el('div', { class: 'row' + (mt.suppressed ? ' suppressed' : '') + (off != null ? ' error' : '') + (app.selection.some((s) => s.key === key) ? ' selected' : ''), title: mDriven || null },
+      ico(MATE_TYPES[mt.type]?.icon || 'mate'), el('span', { class: 'name' }, mt.name), mt.valueExpr || mt.suppressedWhen ? el('span', { class: 'cfg-when' }, 'ƒ') : null);
     row.addEventListener('click', (e) => selectRow(e, { kind: 'mate', id: mt.id, key, label: mt.name }));
     row.addEventListener('dblclick', () => startMate(as, mt.type, mt));
     row.addEventListener('contextmenu', (e) => {
@@ -355,7 +370,7 @@ function renderAssembly(as, p) {
       contextMenu(e.clientX, e.clientY, [
         { header: mt.name },
         { label: 'Edit…', icon: 'edit', action: () => startMate(as, mt.type, mt) },
-        mt.suppressedWhen ? null : { label: mt.suppressed ? 'Unsuppress' : 'Suppress', icon: 'suppress', action: () => commit(() => { tabById(as.id).mates.find((x) => x.id === mt.id).suppressed = !mt.suppressed; }, { regen: false }) },
+        mt.suppressedWhen ? null : { label: mt.suppressed ? 'Unsuppress' : 'Suppress', icon: 'suppress', action: () => commit(() => { const a = tabById(as.id); bakePlacements(a); a.mates.find((x) => x.id === mt.id).suppressed = !mt.suppressed; }, { regen: false }) },
         { label: 'Suppress when…', icon: 'configuration', action: () => suppressWhen(as, 'mate', mt.id) },
         canMoveMate(mt) ? { label: 'Value from configuration…', icon: 'variable', action: () => mateValueExpr(as, mt) } : null,
         '-',
@@ -363,6 +378,23 @@ function renderAssembly(as, p) {
           const a = tabById(as.id); bakePlacements(a); a.mates = a.mates.filter((x) => x.id !== mt.id);
           if (a.relations) a.relations = a.relations.filter((r) => r.a?.mate !== mt.id && r.b?.mate !== mt.id);
         }, { regen: false }) },
+      ]);
+    });
+    ml.append(row);
+  }
+  for (const pt of as.patterns || []) {
+    const seed = as.instances.find((i) => i.id === pt.seed);
+    if (!seed) continue;
+    const row = el('div', { class: 'row', title: `${seed.name} × ${pt.count}. Double-click to change` }, ico(pt.type === 'linear' ? 'pattern' : 'circularPattern'), el('span', { class: 'name' }, pt.name));
+    row.addEventListener('dblclick', () => startPattern(as, pt.seed, pt));
+    row.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      contextMenu(e.clientX, e.clientY, [
+        { header: pt.name },
+        { label: 'Edit…', icon: 'edit', action: () => startPattern(as, pt.seed, pt) },
+        pt.skip?.length ? { label: 'Bring back deleted copies', icon: 'eye', action: () => commit(() => { const a = tabById(as.id); applyPattern(a, { ...pt, skip: [] }); }, { regen: false }) } : null,
+        '-',
+        { label: 'Delete with its copies', icon: 'trash', action: () => deletePattern(as, pt.id) },
       ]);
     });
     ml.append(row);
@@ -391,7 +423,7 @@ function renderAssembly(as, p) {
   }
   if (!mates.length) ml.append(el('div', { class: 'empty-hint' }, 'Mate parts together: Fastened (J), Revolute, Slider, and more next to them in the toolbar'));
   p.append(el('div', { class: 'parts-section' },
-    el('div', { class: 'panel-head' }, el('span', {}, 'Mates', el('span', { class: 'count' }, `(${mates.length})`))), ml));
+    el('div', { class: 'panel-head' }, el('span', {}, 'Mates', el('span', { class: 'count' }, `(${mates.filter((m) => !m.pattern).length})`))), ml));
 }
 
 // a joint of a whole instance: its value here (drag the part in the viewport, or set it), and a lock
@@ -434,6 +466,9 @@ export function instanceMenu(e, as, inst) {
     { label: 'Hide others', icon: 'isolate', action: () => commit(() => { for (const x of tabById(as.id).instances) x.hidden = x.id !== inst.id; }, { regen: false }) },
     '-',
     { label: 'Transform…', icon: 'transform', kbd: 'T', action: () => startTransform(as, inst.id) },
+    { label: 'Duplicate', icon: 'insert', action: () => duplicateInstance(as, inst.id) },
+    inst.pattern ? null : { label: 'Linear pattern…', icon: 'pattern', action: () => startPattern(as, inst.id) },
+    inst.pattern ? null : { label: 'Circular pattern…', icon: 'circularPattern', action: () => startPattern(as, inst.id, null, 'circular') },
     { label: inst.fixed ? 'Unfix' : 'Fix', icon: 'fix', action: () => commit(() => {
       const a = tabById(as.id);
       const x = a.instances.find((i) => i.id === inst.id);
@@ -464,9 +499,7 @@ export function instanceMenu(e, as, inst) {
     })(),
     '-',
     { label: 'Delete', icon: 'trash', action: () => commit(() => {
-      const a = tabById(as.id);
-      a.instances = a.instances.filter((x) => x.id !== inst.id);
-      a.mates = (a.mates || []).filter((m) => nodeOf(m.a?.inst) !== inst.id && nodeOf(m.b?.inst) !== inst.id);   // its mates go with it
+      removeInstances(tabById(as.id), [inst.id]);          // its mates go with it
     }, { regen: false }) },
   ]);
 }

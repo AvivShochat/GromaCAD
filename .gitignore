@@ -12,3 +12,4 @@ documents/_files/
 logs/
 documents/_thumbs/
 *.groma
+documents/_built/

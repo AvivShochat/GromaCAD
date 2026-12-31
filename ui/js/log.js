@@ -62,8 +62,24 @@ window.addEventListener('error', (e) => {
 });
 window.addEventListener('unhandledrejection', (e) => {
   const r = e.reason;
+  if (r?.status >= 400 && r.status < 500) {
+    // the engine said no for a reason the user can fix (a missing pick, a bad name): show its message, don't report it
+    log('warn', `not done: ${r.message}`);
+    if (r.status !== 409) notice(r.message);
+    return;
+  }
   logError(`unhandled promise rejection: ${r?.message || r}${r?.stack ? '\n' + String(r.stack).split('\n').slice(0, 6).join('\n') : ''}`);
 });
+// a plain message in the toast line (util.js's toast; this file can't import util.js, util.js imports it)
+let noticeT = 0;
+function notice(msg) {
+  const t = document.getElementById('toast');
+  if (!t || !msg) return;
+  t.textContent = msg;
+  t.hidden = false;
+  clearTimeout(noticeT);
+  noticeT = setTimeout(() => (t.hidden = true), Math.min(9000, 2500 + msg.length * 40));
+}
 // the window closes or reloads: send what is left
 window.addEventListener('pagehide', () => {
   log('info', 'window closing or reloading');

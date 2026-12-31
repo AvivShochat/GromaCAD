@@ -2,8 +2,9 @@
 // Model:
 //   points:  { id: {x, y, fixed?} }      ('O' = origin, always fixed)
 //   curves:  [{id, type:'line', p1, p2} | {id, type:'circle', c, r} | {id, type:'arc', c, s, e}
-//             | {id, type:'ellipse', c, a (major-axis end point), r (minor radius)} | {id, type:'spline', pts:[...], closed}]
-//   cons:    [{id, type, ...refs, value?}]
+//             | {id, type:'ellipse', c, a (major-axis end point), r (minor radius)} | {id, type:'spline', pts:[...], closed}
+//             | {id, type:'text', pts:[bottom left, bottom right, top right, top left], text, font, outline, mirror?}]
+//   cons:    [{id, type, ...refs, value?, driven?}]   driven: a reference dimension; it shows a size and holds nothing
 // Solve = damped Gauss-Newton (Levenberg-Marquardt) on weighted residuals:
 //   constraints (weight 1) + weak "stay where you are" pulls + strong drag target pull.
 
@@ -63,7 +64,7 @@ function consVars(sk, L, k) {
     if (c.type === 'circle') { addP(c.c); const i = L.index[`r:${cid}`]; if (i !== undefined) out.add(i); }
     if (c.type === 'arc') { addP(c.c); addP(c.s); addP(c.e); }
     if (c.type === 'ellipse') { addP(c.c); addP(c.a); const i = L.index[`r:${cid}`]; if (i !== undefined) out.add(i); }
-    if (c.type === 'spline') c.pts.forEach(addP);
+    if (c.type === 'spline' || c.type === 'text') c.pts.forEach(addP);
   };
   for (const key of ['p', 'q', 'p1', 'p2', 'pt']) if (k[key]) addP(k[key]);
   for (const key of ['l', 'l1', 'l2', 'c', 'c1', 'c2', 'curve']) if (k[key]) addC(k[key]);
@@ -125,7 +126,19 @@ function residuals(sk, g, k) {
       const a = g.P(curveById(sk, k.c1).c), b = g.P(curveById(sk, k.c2).c);
       return [a[0] - b[0], a[1] - b[1]];
     }
-    case 'tangent': { // line l tangent to circle/arc c
+    case 'equalDistance': return [len(sub(g.P(k.p), g.P(k.q))) - len(sub(g.P(k.p1), g.P(k.p2)))];
+    case 'tangent': { // line l tangent to circle/arc c, or two circles/arcs c1, c2 tangent to each other
+      if (k.c1) {
+        const c1 = curveById(sk, k.c1), c2 = curveById(sk, k.c2);
+        const A = g.P(c1.c), B = g.P(c2.c);
+        const shared = c1.type === 'arc' && c2.type === 'arc' && [c1.s, c1.e].find((p) => p === c2.s || p === c2.e);
+        if (shared) { // tangent where they meet: that point and both centres lie on one line
+          const P = g.P(shared), u = sub(A, P), v = sub(B, P);
+          return [cross(u, v) / Math.max(len(u), len(v), 1e-9)];
+        }
+        const r1 = g.R(k.c1), r2 = g.R(k.c2);
+        return [len(sub(A, B)) - (k.inside ? Math.abs(r1 - r2) : r1 + r2)];
+      }
       const { a, d } = lineVec(sk, g, k.l);
       const c = curveById(sk, k.c);
       // line and arc share an endpoint: tangent <=> radius at that point is perpendicular to the line.
@@ -148,6 +161,12 @@ function residuals(sk, g, k) {
     case 'normal': { // line l passes through the centre of circle/arc c
       const { a, d } = lineVec(sk, g, k.l);
       return [cross(d, sub(g.P(curveById(sk, k.c).c), a)) / Math.max(len(d), 1e-9)];
+    }
+    case 'textBox': { // implicit: the box around a sketch text keeps the text's proportions
+      const c = curveById(sk, k.c);
+      const [A, B, C, D] = c.pts.map(g.P);
+      const up = sub(D, A), q = textRatio(c) * (c.mirror ? -1 : 1);
+      return [B[0] - A[0] - q * up[1], B[1] - A[1] + q * up[0], C[0] - B[0] - up[0], C[1] - B[1] - up[1]];
     }
     case 'arcRadius': { // implicit: arc start/end equidistant from center
       const c = curveById(sk, k.c);
@@ -180,10 +199,14 @@ function residuals(sk, g, k) {
   }
 }
 
-// Constraints that hold implicitly (arcs keep their radius consistent)
+// width / height of a text's box: from its baseline to the top of its capital letters
+export const textRatio = (c) => (c.outline && c.outline.h > 0 && c.outline.w > 0 ? c.outline.w / c.outline.h : 1);
+
+// Constraints that hold implicitly (arcs keep their radius consistent, texts keep their proportions)
 function allConstraints(sk) {
   const extra = sk.curves.filter((c) => c.type === 'arc').map((c) => ({ id: '_arc' + c.id, type: 'arcRadius', c: c.id }));
-  return [...sk.cons.filter((k) => !k.disabled), ...extra];
+  for (const c of sk.curves) if (c.type === 'text') extra.push({ id: '_text' + c.id, type: 'textBox', c: c.id });
+  return [...sk.cons.filter((k) => !k.disabled && !k.driven), ...extra];
 }
 
 // ------------------------------------------------------------ dense linear algebra
@@ -349,7 +372,7 @@ export function curveDetermined(sk, c, det) {
   if (c.type === 'circle') return det.has(c.c) && (c.fixedR || det.has(c.id));
   if (c.type === 'arc') return det.has(c.c) && det.has(c.s) && det.has(c.e);
   if (c.type === 'ellipse') return det.has(c.c) && det.has(c.a) && (c.fixedR || det.has(c.id));
-  if (c.type === 'spline') return c.pts.every((p) => det.has(p));
+  if (c.type === 'spline' || c.type === 'text') return c.pts.every((p) => det.has(p));
   return false;
 }
 
@@ -363,6 +386,11 @@ export function toEngineEntities(sk) {
     if (c.type === 'circle') out.push({ ...base, type: 'circle', c: P(c.c), r: c.r });
     if (c.type === 'ellipse') out.push({ ...base, type: 'ellipse', c: P(c.c), a: P(c.a), r: c.r });
     if (c.type === 'spline') out.push({ ...base, type: 'spline', pts: c.pts.map(P), closed: !!c.closed });
+    if (c.type === 'text' && c.outline?.c?.length) {
+      const [A, B, , D] = c.pts.map(P), { w, h } = c.outline;
+      // outline units -> sketch: A + x * u + y * v
+      out.push({ ...base, type: 'text', o: A, u: [(B[0] - A[0]) / w, (B[1] - A[1]) / w], v: [(D[0] - A[0]) / h, (D[1] - A[1]) / h], outline: c.outline });
+    }
     if (c.type === 'arc') {
       const C = P(c.c), S = P(c.s), E = P(c.e);
       const r = Math.hypot(S[0] - C[0], S[1] - C[1]);
@@ -371,6 +399,9 @@ export function toEngineEntities(sk) {
       while (a1 <= a0) a1 += 2 * Math.PI;
       out.push({ ...base, type: 'arc', c: C, r, a0, a1 });
     }
+  }
+  for (const [id, p] of Object.entries(sk.points)) {      // points drawn on their own (hole positions, pattern points)
+    if (p.standalone) out.push({ id, type: 'point', p: [p.x, p.y] });
   }
   return out;
 }

@@ -1,21 +1,24 @@
 // Phone viewer (ui/mobile.html): view-only. Lists the documents, opens one, shows its Part Designs and Assemblies
 // with touch navigation (one finger turns, two fingers pan and pinch to zoom, double tap fits), the feature and
-// part tree, show/hide, standard views, section view and sheet metal flat patterns.
+// part tree, show/hide, standard views, section view and sheet metal flat patterns. Technical drawings show as
+// their sheet (mobilePaper.js; the tab kind comes from the Drawings plugin's ui/phone.js).
 // It reuses the desktop window's document model and rebuild code (state.js), viewport (viewport.js) and assembly
 // solver (assembly.js). Nothing here commits or saves: show/hide and the section are this phone's own view.
 import * as THREE from 'three';
-import { app, applyAsmConfig, engineFeatures, partName, regenStudio, rollbackIndex, tabById } from './state.js';
+import { CURVE_FEATURES, app, applyAsmConfig, engineFeatures, partName, regenStudio, rollbackIndex, tabById } from './state.js';
 import { api } from './util.js';
 import { vp } from './viewport.js';
 import { flatInstances, solveAssembly, studioPoseMats } from './assembly.js';
 import { toEngineEntities } from './solver.js';
 import { icons } from './icons.js';
+import { fitPaper, loadPhonePlugins, panPaper, paperKind, paperTypes, setPaper, showPaper, zoomPaper } from './mobilePaper.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const CLOSE = '<svg viewBox="0 0 24 24" fill="none" stroke="#3b4148" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>';
 const BACK = '<svg viewBox="0 0 24 24" fill="none" stroke="#2f6fd6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>';
-const VIEWABLE = ['partStudio', 'assembly'];
+const MODEL_TABS = ['partStudio', 'assembly'];
+const viewable = (t) => MODEL_TABS.includes(t.type) || paperTypes().includes(t.type);
 
 const view = {
   docs: [],            // [{name, modified}]
@@ -28,6 +31,7 @@ const view = {
   sel: null,           // { kind: 'part'|'instance', id, label }
   sheet: null,         // which bottom sheet is open
   busy: 0,
+  paper: {},           // tab id -> { doc, r } | { doc, error }: the last sheet of a drawing
 };
 
 function toast(msg, ms = 2400) {
@@ -91,7 +95,7 @@ async function openDoc(name, tabId) {
     return;
   }
   const my = ++openSeq;
-  view.doc = name; view.vis = {}; view.fitted = {}; view.section = null; view.sel = null; view.planes = null;
+  view.doc = name; view.vis = {}; view.fitted = {}; view.section = null; view.sel = null; view.planes = null; view.paper = {};
   app.selection = [];
   $('m-docname').textContent = name;
   $('m-tabname').textContent = 'Loading…';
@@ -111,10 +115,10 @@ function takeDoc(d, tabId) {
   app.doc = d;
   app.docName = view.doc;
   app.results = {}; app.preview = null;
-  const viewable = d.tabs.filter((t) => VIEWABLE.includes(t.type));
-  const pick = [tabId, app.activeTabId, d.activeTab].find((id) => id && viewable.some((t) => t.id === id)) || viewable[0]?.id;
+  const tabs = d.tabs.filter(viewable);
+  const pick = [tabId, app.activeTabId, d.activeTab].find((id) => id && tabs.some((t) => t.id === id)) || tabs[0]?.id;
   app.activeTabId = pick || d.tabs[0]?.id;
-  if (!pick) { $('m-tabname').textContent = 'Nothing to show'; vp.setStudio(null); toast('This document has no Part Design or Assembly'); return; }
+  if (!pick) { showPaper(false); $('m-tabname').textContent = 'Nothing to show'; vp.setStudio(null); toast('This document has no Part Design or Assembly'); return; }
   switchTab(pick, false);
 }
 
@@ -127,6 +131,11 @@ function switchTab(id, push = true) {
   const t = curTab();
   $('m-tabname').textContent = t.name;
   setHash(view.doc, id, !push);
+  const flat = !!paperKind(t.type);
+  showPaper(flat);
+  $('m-chip').hidden = true;
+  for (const b of document.querySelectorAll('.m-tool')) b.hidden = flat && b.dataset.act !== 'fit';
+  if (flat && ['tree', 'views', 'section'].includes(view.sheet)) closeSheet();
   rebuild(t);
   draw();
   if (view.sheet === 'tree') renderTree();
@@ -134,6 +143,7 @@ function switchTab(id, push = true) {
 
 // rebuild what the tab shows (the engine keeps unchanged Part Designs cached; regenStudio skips them)
 function rebuild(t) {
+  if (paperKind(t.type)) { loadPaper(t); return; }
   if (t.type === 'partStudio') { regenStudio(t, { unchanged: true }); return; }
   if (t.type === 'assembly') {
     for (const sid of new Set(t.instances.map((i) => i.studio))) {
@@ -141,6 +151,18 @@ function rebuild(t) {
       if (st) regenStudio(st, { unchanged: true });
     }
   }
+}
+
+// a drawing: the engine projects its views and answers with the sheet; the last one stays until the new one is there
+async function loadPaper(t) {
+  const doc = app.doc;
+  if (view.paper[t.id]?.doc === doc) return;
+  const seen = (view.paper[t.id] = { ...view.paper[t.id], doc });
+  app.emit('busy', true);
+  try { seen.r = { ...await paperKind(t.type).paper(t, { name: view.doc, tabs: doc.tabs }), id: t.id }; seen.error = null; }
+  catch (e) { seen.error = e.message; seen.doc = null; }        // asked again next time
+  finally { app.emit('busy', false); }
+  if (view.paper[t.id] === seen && curTab()?.id === t.id) draw();
 }
 
 app.on('results', (sid) => {
@@ -165,6 +187,7 @@ function toggle(t, kind, id, now) { view.vis[`${t.id}|${kind}|${id}`] = !now; dr
 function draw() {
   const t = curTab();
   if (!t || !vpReady) return;
+  if (paperKind(t.type)) { setPaper(view.paper[t.id]?.r); showErrors(t); return; }
   if (t.type === 'assembly') drawAssembly(t); else drawStudio(t);
   applySection();
   vp.applyHighlight();
@@ -173,8 +196,8 @@ function draw() {
 
 function drawStudio(t) {
   const res = app.results[t.id];
-  const sketches = t.features.filter((f) => f.type === 'sketch' || f.type === 'helix').map((f) => ({ id: f.id, name: f.name,
-    entities: f.type === 'helix' ? [] : f.sketch ? toEngineEntities(f.sketch) : f.entities || [], visible: featShown(t, f) }));
+  const sketches = t.features.filter((f) => f.type === 'sketch' || CURVE_FEATURES.has(f.type)).map((f) => ({ id: f.id, name: f.name,
+    entities: CURVE_FEATURES.has(f.type) ? [] : f.sketch ? toEngineEntities(f.sketch) : f.entities || [], visible: featShown(t, f) }));
   const datumNames = {};
   for (const f of t.features) if (f.type === 'plane') datumNames[f.id] = { name: f.name, hidden: !featShown(t, f) };
   const hidden = {};
@@ -202,6 +225,12 @@ function drawAssembly(t) {
 
 function showErrors(t) {
   const box = $('m-errors');
+  if (paperKind(t.type)) {
+    const p = view.paper[t.id], notes = p?.error ? [p.error] : p?.r?.notes || [];
+    box.hidden = !notes.length;
+    box.textContent = notes.join('\n');
+    return;
+  }
   const errs = t.type === 'partStudio' ? Object.keys(app.results[t.id]?.errors || {}) : [];
   box.hidden = !errs.length;
   if (errs.length) box.textContent = `${errs.length} feature${errs.length > 1 ? 's' : ''} failed to build. Open Tree for details.`;
@@ -247,13 +276,14 @@ function bindTouch() {
   let lastTap = 0;
   const two = () => { const [a, b] = [...pts.values()]; return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) || 1 }; };
   const own = (e) => e.pointerType === 'touch';
+  const onPaper = () => !!paperKind(curTab()?.type);        // a drawing moves and zooms; it has nothing to turn or pick
   host.addEventListener('pointerdown', (e) => {
     if (!own(e)) return;
     e.stopPropagation(); e.preventDefault();
     try { host.setPointerCapture(e.pointerId); } catch { /* synthetic or already gone */ }
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pts.size === 1) {
-      const hit = vp.pick(e.clientX, e.clientY, ['face', 'edge']);
+      const hit = onPaper() ? null : vp.pick(e.clientX, e.clientY, ['face', 'edge']);
       g = { mode: 'orbit', x0: e.clientX, y0: e.clientY, t0: performance.now(), moved: false, multi: false,
         pivot: hit ? hit.point.clone() : vp.target.clone() };
     } else if (pts.size === 2 && g) {
@@ -270,11 +300,11 @@ function bindTouch() {
     if (g.mode === 'orbit') {
       if (!g.moved && Math.hypot(e.clientX - g.x0, e.clientY - g.y0) < 8) return;
       g.moved = true;
-      vp.rotateBy(dx, dy, g.pivot);
+      if (onPaper()) panPaper(dx, dy); else vp.rotateBy(dx, dy, g.pivot);
     } else if (g.mode === 'pinch' && pts.size >= 2) {
       const c = two();
-      vp.panBy(c.x - g.prev.x, c.y - g.prev.y);
-      vp.zoomAt(c.x, c.y, c.d / g.prev.d);
+      if (onPaper()) { panPaper(c.x - g.prev.x, c.y - g.prev.y); zoomPaper(c.x, c.y, c.d / g.prev.d); }
+      else { vp.panBy(c.x - g.prev.x, c.y - g.prev.y); vp.zoomAt(c.x, c.y, c.d / g.prev.d); }
       g.prev = c;
     }
   }, true);
@@ -292,8 +322,9 @@ function bindTouch() {
     g = null;
     if (!tap) return;
     const now = performance.now();
-    if (now - lastTap < 320) { lastTap = 0; vp.fit(); return; }
+    if (now - lastTap < 320) { lastTap = 0; fitView(); return; }
     lastTap = now;
+    if (onPaper()) return;
     select(vp.pick(e.clientX, e.clientY, ['face', 'edge']));
   };
   host.addEventListener('pointerup', up, true);
@@ -302,6 +333,17 @@ function bindTouch() {
   document.addEventListener('gesturestart', (e) => e.preventDefault());
   // mouse: a plain click selects too (handy when testing on a computer)
   vp.onPick = (e, hit) => select(hit);
+}
+
+const fitView = () => (paperKind(curTab()?.type) ? fitPaper() : vp.fit());
+
+// a mouse on a drawing: drag moves it, the wheel zooms
+function bindPaperMouse() {
+  const p = $('m-paper');
+  p.addEventListener('pointerdown', (e) => { if (e.pointerType === 'mouse') { e.stopPropagation(); p.setPointerCapture(e.pointerId); } });
+  p.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse' && e.buttons) panPaper(e.movementX, e.movementY); });
+  p.addEventListener('wheel', (e) => { e.preventDefault(); e.stopPropagation(); zoomPaper(e.clientX, e.clientY, Math.exp(-e.deltaY / 500)); }, { passive: false });
+  window.addEventListener('resize', () => { if (paperKind(curTab()?.type)) fitPaper(); });        // the phone was turned
 }
 
 // ------------------------------------------------------------ bottom sheets
@@ -332,7 +374,7 @@ function renderTree() {
     h += '<div class="m-group">Features</div>';
     if (!t.features.length) h += '<div class="m-empty">No features yet.</div>';
     t.features.forEach((f, i) => {
-      const canHide = f.type === 'sketch' || f.type === 'plane' || f.type === 'helix';
+      const canHide = f.type === 'sketch' || f.type === 'plane' || CURVE_FEATURES.has(f.type);
       const on = canHide ? featShown(t, f) : true;
       const err = errs[f.id] || f.__exprError;
       h += `<div class="m-row${err ? ' err' : ''}${i >= rb ? ' rolled' : ''}${f.suppressed ? ' off' : ''}">${ico(f.type === 'standard' ? 'library' : f.type)}
@@ -414,9 +456,9 @@ function renderSection() {
 }
 
 function renderTabPicker() {
-  const tabs = app.doc?.tabs.filter((t) => VIEWABLE.includes(t.type)) || [];
+  const tabs = app.doc?.tabs.filter(viewable) || [];
   openSheet('tabs', view.doc, tabs.map((t) => `<div class="m-row${t.id === app.activeTabId ? ' sel' : ''}" data-tab="${esc(t.id)}">
-    ${ico(t.type)}<span class="nm">${esc(t.name)}</span></div>`).join('') || '<div class="m-empty">Nothing to show.</div>');
+    ${ico(paperKind(t.type)?.icon || t.type)}<span class="nm">${esc(t.name)}</span></div>`).join('') || '<div class="m-empty">Nothing to show.</div>');
 }
 
 // ------------------------------------------------------------ flat pattern (sheet metal / foam board)
@@ -469,7 +511,7 @@ async function poll() {
   for (const t of d.tabs) if (t.type === 'assembly') { t.instances ||= []; t.mates ||= []; applyAsmConfig(t); }
   app.doc = d;
   app.results = results;           // keep what is drawn until the rebuild answers (no blank flash)
-  if (!d.tabs.some((t) => t.id === tab && VIEWABLE.includes(t.type))) { takeDoc(d); return; }
+  if (!d.tabs.some((t) => t.id === tab && viewable(t))) { takeDoc(d); return; }
   const t = curTab();
   $('m-tabname').textContent = t.name;
   rebuild(t);
@@ -497,11 +539,11 @@ function wire() {
   $('m-full-in').onclick = () => zoomFlat(1.5);
   $('m-full-out').onclick = () => zoomFlat(1 / 1.5);
   $('m-chip').onclick = () => select(null);
-  $('m-errors').onclick = renderTree;
+  $('m-errors').onclick = () => { if (!paperKind(curTab()?.type)) renderTree(); };
   for (const b of document.querySelectorAll('.m-tool')) {
     b.onclick = () => {
       const act = b.dataset.act;
-      if (act === 'fit') { vp.fit(); return; }
+      if (act === 'fit') { fitView(); return; }
       if (view.sheet === act) { closeSheet(); return; }
       ({ tree: renderTree, views: renderViews, section: renderSection })[act]();
     };
@@ -548,4 +590,5 @@ function wire() {
 }
 
 wire();
-route();
+bindPaperMouse();
+loadPhonePlugins(api).then(route);

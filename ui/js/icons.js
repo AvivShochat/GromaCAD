@@ -32,6 +32,8 @@ export const icons = {
   chamfer: wrap(`<path d="M5 20V10l6-6h8" /><path d="M5 10l6-6" stroke="${A}" stroke-width="2.4"/><path d="M5 20h14V4" stroke-dasharray="2 2"/>`),
   shell: wrap(`<path d="M4 8l8-4 8 4v9l-8 4-8-4z" /><path d="M7 9.5l5-2.5 5 2.5v6l-5 2.5-5-2.5z" stroke="${A}" fill="${F}"/>`),
   hole: wrap(`<path d="M4 9l8-4 8 4-8 4z" fill="${F}"/><ellipse cx="12" cy="9" rx="3" ry="1.5" stroke="${A}"/><path d="M9 9v9M15 9v9" stroke="${A}" stroke-dasharray="2 2"/><path d="M4 9v7l8 4 8-4V9"/>`),
+  draft: wrap(`<path d="M8 5h8l4 14H4z" fill="${F}"/><path d="M4 19V5M20 19V5" stroke-dasharray="2 2"/><path d="M8 5L4 19M16 5l4 14" stroke="${A}" stroke-width="2"/>`),
+  rib: wrap(`<path d="M4 4h4v12h12v4H4z"/><path d="M8 6l10 10H8z" fill="${F}" stroke="${A}"/>`),
   boolean: wrap(`<circle cx="9" cy="12" r="6" fill="${F}"/><circle cx="15" cy="12" r="6" stroke="${A}"/>`),
   split: wrap(`<path d="M4 8l8-4 8 4v8l-8 4-8-4z"/><path d="M2 13l20-3" stroke="${A}"/>`),
   transform: wrap(`<path d="M12 3v18M3 12h18" /><path d="M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3" stroke="${A}"/>`),
@@ -102,6 +104,8 @@ export const icons = {
   planarMate: wrap(`<path d="M2 16l6-5h14l-6 5z" fill="${F}"/><rect x="9" y="7" width="6" height="4" stroke="${A}"/><path d="M5 9l3-2M19 9l-3-2" stroke="${A}"/>`),
   ballMate: wrap(`<circle cx="12" cy="10" r="5" fill="${F}"/><path d="M7 10a5 2 0 0 0 10 0" stroke="${A}"/><path d="M12 15v6M8 21h8"/><path d="M4 6a9 9 0 0 1 4-3M20 6a9 9 0 0 0-4-3" stroke="${A}"/>`),
   parallelMate: wrap(`<path d="M3 9l5-4h13l-5 4z" fill="${F}"/><path d="M3 19l5-4h13l-5 4z" fill="${F}"/><path d="M12 9v6" stroke="${A}" stroke-dasharray="2 2"/><path d="M10 11l2-2 2 2M10 13l2 2 2-2" stroke="${A}"/>`),
+  tangentMate: wrap(`<circle cx="12" cy="9" r="6" fill="${F}"/><path d="M3 15h18" stroke="${A}"/><path d="M12 15v.01" stroke="${A}" stroke-width="3"/><path d="M6 19h12M15 17l3 2-3 2" stroke="${A}"/>`),
+  explode: wrap(`<rect x="8" y="9" width="8" height="6" fill="${F}"/><path d="M8 4h8v2H8zM8 18h8v2H8z"/><path d="M4 8V4M2.5 5.5L4 4l1.5 1.5M4 16v4M2.5 18.5L4 20l1.5-1.5" stroke="${A}"/>`),
   screwMate: wrap(`<path d="M9 3h6v4H9z" fill="${F}"/><path d="M10 7v13l2 2 2-2V7"/><path d="M10 10l4 1.5M10 13l4 1.5M10 16l4 1.5" stroke="${A}"/><path d="M18 5a3 2 0 0 1 0 4M17 9l1 0 0-1" stroke="${A}"/>`),
   gearRelation: wrap(`<circle cx="8" cy="10" r="4.5" fill="${F}"/><circle cx="17" cy="15" r="3" fill="${F}"/><path d="M8 3.5v2M8 14.5v2M1.5 10h2M12.5 10h2M3.4 5.4l1.4 1.4M11.2 13.2l1.4 1.4M3.4 14.6l1.4-1.4M11.2 6.8l1.4-1.4M17 10.5v1.5M17 18v1.5M21.5 15H20M14 15h-1.5" stroke="${A}"/>`),
   rackRelation: wrap(`<circle cx="12" cy="9" r="4.5" fill="${F}"/><path d="M12 2.5v2M12 13.5v2M5.5 9h2M16.5 9h2M7.4 4.4l1.4 1.4M15.2 12.2l1.4 1.4M7.4 13.6l1.4-1.4M15.2 5.8l1.4-1.4" stroke="${A}"/><path d="M2 18h20v3H2z" fill="${F}"/><path d="M5 18v-1.5M9 18v-1.5M13 18v-1.5M17 18v-1.5M21 18v-1.5" stroke="${A}"/>`),
@@ -111,6 +115,12 @@ export const icons = {
   ellipse: wrap(`<ellipse cx="12" cy="12" rx="9" ry="5.5" stroke="${A}" stroke-width="1.8"/><circle cx="12" cy="12" r="1.3" fill="#fff"/>`),
   slot: wrap(`<path d="M8 7h8a5 5 0 0 1 0 10H8A5 5 0 0 1 8 7z" stroke="${A}" stroke-width="1.8"/><path d="M8 12h8" stroke-dasharray="2 2"/>`),
   polygon: wrap(`<path d="M12 3l7.8 4.5v9L12 21l-7.8-4.5v-9z" stroke="${A}" stroke-width="1.8"/><circle cx="12" cy="12" r="1.3" fill="#fff"/>`),
+  skFillet: wrap(`<path d="M5 21V13a8 8 0 0 1 8-8h8" /><path d="M5 13a8 8 0 0 1 8-8" stroke="${A}" stroke-width="2.2"/><path d="M5 11V5h6" stroke-dasharray="1.5 2"/><circle cx="5" cy="13" r="1.4" fill="#fff"/><circle cx="13" cy="5" r="1.4" fill="#fff"/>`),
+  skChamfer: wrap(`<path d="M5 21v-8l8-8h8" /><path d="M5 13l8-8" stroke="${A}" stroke-width="2.2"/><path d="M5 11V5h6" stroke-dasharray="1.5 2"/><circle cx="5" cy="13" r="1.4" fill="#fff"/><circle cx="13" cy="5" r="1.4" fill="#fff"/>`),
+  skText: wrap(`<path d="M6 17L12 4l6 13M8.3 12h7.4" stroke="${A}" stroke-width="2"/><path d="M3 20.5h18" stroke-dasharray="2 2"/>`),
+  circle3: wrap(`<circle cx="12" cy="12" r="8" stroke="${A}" stroke-width="1.8"/><circle cx="12" cy="4" r="1.6" fill="#fff"/><circle cx="5" cy="16" r="1.6" fill="#fff"/><circle cx="19" cy="16" r="1.6" fill="#fff"/>`),
+  alignedRect: wrap(`<path d="M3 13L14 4l6 7-11 9z" stroke="${A}" stroke-width="1.8"/><circle cx="3" cy="13" r="1.6" fill="#fff"/><circle cx="9" cy="20" r="1.6" fill="#fff"/><circle cx="20" cy="11" r="1.6" fill="#fff"/>`),
+  skPoint: wrap(`<path d="M12 4v5M12 15v5M4 12h5M15 12h5"/><circle cx="12" cy="12" r="2.6" fill="${A}" stroke="${A}"/>`),
   spline: wrap(`<path d="M3 17c3-9 6-9 9-4s6 5 9-4" stroke="${A}" stroke-width="1.8"/><circle cx="3" cy="17" r="1.5" fill="#fff"/><circle cx="12" cy="13" r="1.5" fill="#fff"/><circle cx="21" cy="9" r="1.5" fill="#fff"/>`),
   tangentArc: wrap(`<path d="M3 18h8" /><path d="M11 18a7 7 0 0 0 7-7" stroke="${A}" stroke-width="1.8"/><circle cx="11" cy="18" r="1.5" fill="#fff"/>`),
   centerArc: wrap(`<path d="M18 12a6 6 0 1 1-6-6" stroke="${A}" stroke-width="1.8"/><circle cx="12" cy="12" r="1.4" fill="#fff"/><path d="M12 12l6 0" stroke-dasharray="2 2"/>`),
@@ -121,6 +131,15 @@ export const icons = {
   cSymmetric: wrap(`<path d="M12 3v18" stroke-dasharray="2 2"/><circle cx="6" cy="12" r="2" stroke="${A}" stroke-width="1.6"/><circle cx="18" cy="12" r="2" stroke="${A}" stroke-width="1.6"/>`),
   cNormal: wrap(`<circle cx="9" cy="12" r="6"/><path d="M3 12h19" stroke="${A}" stroke-width="1.8"/>`),
   cPierce: wrap(`<path d="M3 15l9-5 9 5-9 5z" fill="${F}"/><path d="M12 3v16" stroke="${A}" stroke-width="1.8"/><circle cx="12" cy="15" r="1.8" fill="${A}" stroke="none"/>`),
+  curvePoints: wrap(`<path d="M4 18C6 8 11 17 13 11s4-6 7-6" stroke="${A}"/><circle cx="4" cy="18" r="1.6" fill="${F}"/><circle cx="13" cy="11" r="1.6" fill="${F}"/><circle cx="20" cy="5" r="1.6" fill="${F}"/>`),
+  projectCurve: wrap(`<path d="M3 17c4-5 14-5 18 0v3c-4-5-14-5-18 0z" fill="${F}"/><path d="M6 4c3 3 6-1 12 1"/><path d="M6 6v7M18 7v6" stroke-dasharray="2 2"/><path d="M6 15.5c4-2 8-2 12 0" stroke="${A}" stroke-width="2"/>`),
+  intersectCurve: wrap(`<path d="M3 8l9-4v13l-9 4z" fill="${F}"/><path d="M12 6l9 4v11l-9-4"/><path d="M12 4v14" stroke="${A}" stroke-width="2.2"/>`),
+  moveFace: wrap(`<path d="M4 12l7-3 7 3-7 3z" fill="${F}" stroke="${A}"/><path d="M4 12v6l7 3 7-3v-6"/><path d="M11 9V2M8.5 4.5L11 2l2.5 2.5" stroke="${A}"/>`),
+  thread: wrap(`<path d="M8 3h8M8 21h8"/><path d="M8 3L6 5l2 2-2 2 2 2-2 2 2 2-2 2 2 2v1M16 3l2 2-2 2 2 2-2 2 2 2-2 2 2 2-2 2v1"/><path d="M8 7l8-2M8 11l8-2M8 15l8-2M8 19l8-2" stroke="${A}"/>`),
+  wrap: wrap(`<path d="M6 5v14c0 3 12 3 12 0V5" fill="${F}"/><ellipse cx="12" cy="5" rx="6" ry="2"/><path d="M9 12v5M9 14.5c2 .6 3 .6 4 .4M13 12.5v5" stroke="${A}" stroke-width="1.8"/>`),
+  curvePattern: wrap(`<path d="M3 19C5 9 12 7 21 6" stroke-dasharray="2 2"/><rect x="1.5" y="15" width="5" height="5" fill="${F}"/><rect x="7" y="7" width="5" height="5" stroke="${A}"/><rect x="16.5" y="3.5" width="5" height="5" stroke="${A}"/>`),
+  sketchPattern: wrap(`<path d="M3 3h18v18H3z" stroke-dasharray="2 2"/><circle cx="8" cy="8" r="2.2" fill="${F}"/><circle cx="16" cy="10" r="2.2" stroke="${A}"/><circle cx="10" cy="16" r="2.2" stroke="${A}"/>`),
+  fillPattern: wrap(`<path d="M4 9l6-6 10 5-3 12-11 1z"/><circle cx="10" cy="8" r="1.5" fill="${F}"/><circle cx="15" cy="9" r="1.5" stroke="${A}"/><circle cx="8" cy="13" r="1.5" stroke="${A}"/><circle cx="13" cy="13.5" r="1.5" stroke="${A}"/><circle cx="10" cy="17.5" r="1.5" stroke="${A}"/>`),
   importModel: wrap(`<path d="M12 3v10" stroke="${A}"/><path d="M8 9l4 4 4-4" stroke="${A}"/><path d="M4 14l8 4 8-4"/><path d="M4 14v4l8 4 8-4v-4"/>`),
   library: wrap(`<rect x="3" y="4" width="4" height="16" fill="${F}"/><rect x="8" y="4" width="4" height="16"/><path d="M14 5.5l3.8-1 3.7 14.5-3.8 1z" stroke="${A}"/>`),
   inspect: wrap(`<circle cx="10" cy="10" r="6"/><path d="M14.5 14.5L20 20" stroke-width="2"/><path d="M10 7v4" stroke="${A}" stroke-width="1.8"/><circle cx="10" cy="13.2" r=".7" fill="${A}" stroke="${A}"/>`),
@@ -149,11 +168,16 @@ export const icons = {
   flatPattern: wrap(`<path d="M8 3h8v5h5v8h-5v5H8v-5H3V8h5z" fill="${F}"/><path d="M8 8h8M8 16h8M8 8v8M16 8v8" stroke="${A}" stroke-dasharray="2 1.6"/>`),
 };
 
+// feature icons that plugins add (ui/js/plugins.js registerFeatureDialog)
+export const pluginFeatureIcons = {};
+
 export const featureIcon = (type) => ({
   sketch: icons.sketch, extrude: icons.extrude, revolve: icons.revolve, fillet: icons.fillet,
-  chamfer: icons.chamfer, plane: icons.plane, origin: icons.origin, shell: icons.shell, mirror: icons.mirror,
+  chamfer: icons.chamfer, hole: icons.hole, draft: icons.draft, rib: icons.rib, plane: icons.plane, origin: icons.origin, shell: icons.shell, mirror: icons.mirror,
   linearPattern: icons.pattern, circularPattern: icons.circularPattern, boolean: icons.boolean,
   sweep: icons.sweep, loft: icons.loft, helix: icons.helix, thicken: icons.thicken, offsetSurface: icons.offsetSurface,
-  fillSurface: icons.fillSurface, knit: icons.knit, deleteFace: icons.deleteFace, trimSurface: icons.trimSurface, split: icons.split, derived: icons.derived, variable: icons.variable, import: icons.importModel, standard: icons.library, transform: icons.transform,
+  fillSurface: icons.fillSurface, knit: icons.knit, deleteFace: icons.deleteFace, trimSurface: icons.trimSurface, split: icons.split, curvePoints: icons.curvePoints, projectCurve: icons.projectCurve, intersectCurve: icons.intersectCurve,
+  moveFace: icons.moveFace, thread: icons.thread, wrap: icons.wrap, curvePattern: icons.curvePattern, sketchPattern: icons.sketchPattern, fillPattern: icons.fillPattern,
+  derived: icons.derived, variable: icons.variable, import: icons.importModel, standard: icons.library, transform: icons.transform,
   sheetBase: icons.sheetBase, sheetFlange: icons.sheetFlange, sheetBend: icons.sheetBend, flatPattern: icons.flatPattern,
-}[type] || icons.part);
+}[type] || pluginFeatureIcons[type] || icons.part);

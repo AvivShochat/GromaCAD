@@ -149,14 +149,26 @@ def studio_drivers(st):
     return out
 
 
+def _limited(m, k):
+    d = agent.dof_get(m, k)
+    return d.get("min") not in (None, "") and d.get("max") not in (None, "")
+
+
 def asm_drivers(doc, asm):
     """the same list as the Animate panel (ui/js/motion.js drivers)"""
     out = []
+    # in a closed loop one motion drives the others: the limited ones, or else the first that turns
+    linked = agent.solve_assembly(asm, doc).linked
+    lm = [(m, d) for m in asm.get("mates", []) if m["id"] in linked and not m.get("suppressed") for d in agent.mate_dofs(m)]
+    limited = any(_limited(m, d[0]) for m, d in lm)
+    first = next(((m["id"], d[0]) for m, d in lm if d[1] == "a"), None)
     for m in asm.get("mates", []):
         if m.get("suppressed"):
             continue
         dofs = agent.mate_dofs(m)
         for k, kind, lab in dofs:
+            if m["id"] in linked and not (_limited(m, k) if limited else (m["id"], k) == first):
+                continue          # follows the motion that drives its closed loop
             if agent.driving_relation(asm, m["id"], k):
                 continue          # follows its driver through a gear / rack relation
             unit = "deg" if kind == "a" else "mm"
@@ -193,23 +205,29 @@ def asm_pose(doc, asm, ids, drivers):
                 tabs.append(dict(_fixed_studio(st), id=inst["studio"]))
     fdoc = {"tabs": tabs}
 
+    copy_ = lambda a: dict(a, mates=[dict(m) for m in a.get("mates", [])],
+                           instances=[dict(i, joints=dict(i.get("joints") or {})) for i in a.get("instances", [])])
+    at = lambda t: [(d["key"], d["from"] + (d["to"] - d["from"]) * t) for d in drivers]
+    rest = copy_(asm)
+    loops = bool(agent.solve_assembly(rest, fdoc).loops)
+    solved = {}          # closed loops: every pose is reached from the nearest one known, so the mechanism never jumps
+
     def pose(t):
-        a2 = dict(asm, mates=[dict(m) for m in asm.get("mates", [])],
-                  instances=[dict(i, joints=dict(i.get("joints") or {})) for i in asm.get("instances", [])])
-        for d in drivers:
-            v = d["from"] + (d["to"] - d["from"]) * t
-            parts = d["key"].split("|")
-            if parts[0] == "M":
-                for m in a2["mates"]:
-                    if m["id"] == parts[1]:
-                        ds = agent.mate_dofs(m)
-                        agent.dof_put(m, parts[2] if len(parts) > 2 else (ds[0][0] if ds else "rz"), v)
-            else:
-                for i in a2["instances"]:
-                    if i["id"] == parts[1]:
-                        i["joints"][parts[2]] = v
-        mats = agent.solve_assembly(a2, fdoc)
+        a2 = copy_(rest)
+        if loops:
+            if not solved:
+                agent.pose_drivers(a2, fdoc, at(0.0))
+                solved[0.0] = copy_(a2)
+            near = min(solved, key=lambda q: abs(q - t))
+            a2 = copy_(solved[near])
+            mats, blocked = agent.pose_drivers(a2, fdoc, at(t))
+            solved[t] = a2
+            if blocked:
+                pose.blocked = True
+        else:
+            mats = agent.pose_drivers(a2, fdoc, at(t))[0]
         return {i: mats[i] for i in ids}
+    pose.blocked = False
     return pose
 
 
@@ -505,8 +523,12 @@ def check_all(bodies, drivers, pose_for, motions=None, budget=BUDGET, local=None
             continue
         # share what is left between the motions still to check
         dl = time.time() + left / max(1, len(motions) - k) if k < len(motions) - 1 else deadline
-        f, s = check_motion(bodies, pose_for(m["drivers"]), m, dl, local=local, meshes=meshes)
+        pose = pose_for(m["drivers"])
+        f, s = check_motion(bodies, pose, m, dl, local=local, meshes=meshes)
         flags += f
+        if getattr(pose, "blocked", False):
+            flags.append({"severity": "info", "code": "motion_blocked", "motion_key": m.get("key"), "message": "%s cannot go through its "
+                          "whole range: the closed loop of mates stops it on the way (narrow its limits)" % m["label"]})
         stats.append(s)
         if s.get("errors"):
             flags.append({"severity": "info", "code": "motion_errors", "message": "%d geometry tests failed while checking %s: "

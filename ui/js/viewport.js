@@ -35,6 +35,38 @@ function setPartNormals(geo, p) {
   else geo.computeVertexNormals();
 }
 
+// The buffers of a part, made once per engine result and shared by every instance of it in an assembly.
+// (Disposing them only frees the graphics memory; three.js uploads them again if another instance still draws them.)
+const partGeos = new WeakMap();
+function partGeometry(p) {
+  let G = partGeos.get(p);
+  if (G) return G;
+  // one position and one normal buffer for the whole part, shared by every face. (Computing normals per face
+  // made a full-size normal array for each face: a circuit board with 5000 faces needed gigabytes.)
+  const posAttr = new THREE.BufferAttribute(new Float32Array(p.verts), 3);
+  const all = new THREE.BufferGeometry();
+  all.setAttribute('position', posAttr);
+  all.setIndex(p.idx);
+  setPartNormals(all, p);
+  const nrmAttr = all.getAttribute('normal');
+  const idxArr = p.idx.length > 65535 * 3 || p.verts.length / 3 > 65535 ? Uint32Array : Uint16Array;
+  const faces = p.groups.map(([start, count]) => {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', posAttr);
+    geo.setAttribute('normal', nrmAttr);
+    geo.setIndex(new THREE.BufferAttribute(idxArr.from(p.idx.slice(start * 3, (start + count) * 3)), 1));
+    return geo;
+  });
+  const edges = p.edges.map((e) => {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(e.p), 3));
+    return geo;
+  });
+  G = { all, faces, edges };
+  partGeos.set(p, G);
+  return G;
+}
+
 class Viewport {
   constructor() { this.onViewChange = []; }
 
@@ -62,6 +94,7 @@ class Viewport {
     this.parts = new THREE.Group();
     this.sketches = new THREE.Group();
     this.overlay = new THREE.Group();
+    this.measureGroup = new THREE.Group();   // Measure: the min distance line and picked vertices
     this.asm = new THREE.Group();
     this.origin = new THREE.Group();
     this.datums = new THREE.Group();
@@ -70,7 +103,7 @@ class Viewport {
     this.sim = new THREE.Group();
     this.simGlyphs = new THREE.Group();
     this.sectionCaps = new THREE.Group();
-    this.scene.add(this.datums, this.planes, this.parts, this.sketches, this.asm, this.overlay, this.origin, this.manipGroup, this.sim, this.simGlyphs, this.sectionCaps);
+    this.scene.add(this.datums, this.planes, this.parts, this.sketches, this.asm, this.overlay, this.measureGroup, this.origin, this.manipGroup, this.sim, this.simGlyphs, this.sectionCaps);
     this.buildPlanes();
     this.buildOrigin();
 
@@ -314,34 +347,22 @@ class Viewport {
   buildPart(p, color, ident, matrix) {
     if (p.groups.length > BIG_PART_FACES) return this.buildBigPart(p, color, ident, matrix);
     const g = new THREE.Group();
-    // one position and one normal buffer for the whole part, shared by every face. (Computing normals per face
-    // made a full-size normal array for each face: a circuit board with 5000 faces needed gigabytes.)
-    const posAttr = new THREE.BufferAttribute(new Float32Array(p.verts), 3);
-    const all = new THREE.BufferGeometry();
-    all.setAttribute('position', posAttr);
-    all.setIndex(p.idx);
-    setPartNormals(all, p);
-    const nrmAttr = all.getAttribute('normal');
-    const idxArr = p.idx.length > 65535 * 3 || p.verts.length / 3 > 65535 ? Uint32Array : Uint16Array;
+    const { all, faces: faceGeos, edges: edgeGeos } = partGeometry(p);
     const baseColor = color != null ? new THREE.Color(color) : new THREE.Color(p.surface ? THEME.surface : THEME.part);
-    for (const [start, count, fi] of p.groups) {
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', posAttr);
-      geo.setAttribute('normal', nrmAttr);
-      geo.setIndex(new THREE.BufferAttribute(idxArr.from(p.idx.slice(start * 3, (start + count) * 3)), 1));
+    p.groups.forEach(([, , fi], gi) => {
+      const geo = faceGeos[gi];
       // colours from the imported file, unless the part was given a colour in Groma
       const fc = color == null && p.faceColors?.[fi] != null ? new THREE.Color(p.faceColors[fi]) : baseColor;
       const mat = new THREE.MeshPhongMaterial({ color: fc, shininess: 25, specular: 0x1a1a1a,
         side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
       const m = new THREE.Mesh(geo, mat);
       const f = p.faces[fi] || {};
-      m.userData = { kind: 'face', ...ident, faceIndex: fi, c: f.c, n: f.n, planar: f.planar, axis: f.axis, axisPt: f.axisPt,
+      m.userData = { kind: 'face', ...ident, faceIndex: fi, c: f.c, n: f.n, planar: f.planar, axis: f.axis, axisPt: f.axisPt, area: f.area, surf: f.surf, r: f.r, center: f.center, cone: f.angle, inner: f.inner,
         key: `f|${ident.inst || ident.part}|${fi}`, baseColor: fc.getHex() };
       g.add(m);
-    }
+    });
     p.edges.forEach((e, i) => {
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(e.p), 3));
+      const geo = edgeGeos[i];
       const l = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: THEME.edge }));
       l.userData = { kind: 'edge', ...ident, edgeIndex: i, c: e.c, key: `e|${ident.inst || ident.part}|${i}`, baseColor: THEME.edge,
         curve: e.kind, center: e.center, axis: e.axis, r: e.r, a: e.a, b: e.b, len: e.len };
@@ -428,7 +449,7 @@ class Viewport {
       clippingPlanes: this.clipList() }));
     const f = B.p.faces[fi] || {};
     const ident = { part: g.userData.part, ...(g.userData.inst ? { inst: g.userData.inst, studio: g.userData.studio } : {}) };
-    m.userData = { kind: 'face', ...ident, faceIndex: fi, c: f.c, n: f.n, planar: f.planar, axis: f.axis, axisPt: f.axisPt,
+    m.userData = { kind: 'face', ...ident, faceIndex: fi, c: f.c, n: f.n, planar: f.planar, axis: f.axis, axisPt: f.axisPt, area: f.area, surf: f.surf, r: f.r, center: f.center, cone: f.angle, inner: f.inner,
       key, baseColor: hex, proxy: true };
     m.visible = false;
     g.add(m);
@@ -511,22 +532,31 @@ class Viewport {
   // Entities -> line segments in world space
   entityLines(frame, entities, color, sketchId, sketchName) {
     const g = new THREE.Group();
-    const add = (pts2d, construction) => {
+    const add = (pts2d, construction, pairs) => {
       const pts = pts2d.map((p) => this.sk2w(frame, p));
       const geo = new THREE.BufferGeometry().setFromPoints(pts);
       const mat = construction
         ? new THREE.LineDashedMaterial({ color: THEME.construction, dashSize: 2, gapSize: 1.5, depthTest: false, transparent: true })
         : new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true });
-      const l = new THREE.Line(geo, mat);
+      const l = pairs ? new THREE.LineSegments(geo, mat) : new THREE.Line(geo, mat);
       if (construction) l.computeLineDistances();
       l.renderOrder = 5;
       g.add(l);
       return l;
     };
     for (const e of entities || []) {
+      if (e.type === 'point') {
+        const m = new THREE.Points(new THREE.BufferGeometry().setFromPoints([this.sk2w(frame, e.p)]),
+          new THREE.PointsMaterial({ color, size: 7, sizeAttenuation: false, depthTest: false, transparent: true }));
+        m.renderOrder = 6;
+        m.userData = sketchId ? { kind: 'skpoint', sketch: sketchId, entity: e.id, p: e.p, key: `l|${sketchId}|${e.id}`, baseColor: color,
+          label: `Point of ${sketchName || 'sketch'}` } : { entity: e.id };
+        g.add(m);
+        continue;
+      }
       const pts = entityPolyline(e);
       if (!pts) continue;
-      const l = add(pts, e.construction);
+      const l = add(e.type === 'text' ? textLoops(e).flatMap((p) => p.slice(1).flatMap((q, i) => [p[i], q])) : pts, e.construction, e.type === 'text');
       l.userData = { entity: e.id };
       if (sketchId && e.type === 'line') {
         l.userData = { kind: 'skline', sketch: sketchId, entity: e.id, a: e.a, b: e.b, key: `l|${sketchId}|${e.id}`,
@@ -543,6 +573,12 @@ class Viewport {
   setAssembly(instances, partLookup, matrices) {
     this.clearGroup(this.parts);
     this.clearGroup(this.sketches);
+    // keep what is already drawn of an instance whose part and colour didn't change (not one faded by a design check:
+    // that starts from a fresh one)
+    const drawn = new Map();
+    for (const g of [...this.asm.children]) {
+      if (g.userData.src && !drawn.has(g.userData.inst) && !g.children.some((o) => o.userData.checkFade)) { drawn.set(g.userData.inst, g); this.asm.remove(g); }
+    }
     this.clearGroup(this.asm);
     this.clearGroup(this.datums);
     this.planes.visible = false;
@@ -550,8 +586,20 @@ class Viewport {
       const p = partLookup(inst);
       if (!p || inst.hidden) continue;
       const m = matrices?.get(inst.id) || placementMatrix(inst.placement);
-      this.asm.add(this.buildPart(p.data, p.color, { inst: inst.id, part: inst.part, studio: inst.studio, ...(inst.owner ? { owner: inst.owner } : {}) }, m));
+      const old = drawn.get(inst.id), u = old?.userData;
+      if (old && u.src === p.data && u.srcColor === p.color && u.part === inst.part && u.studio === inst.studio && u.owner === inst.owner) {
+        drawn.delete(inst.id);
+        old.matrixAutoUpdate = false; old.matrix.copy(m); old.matrixWorldNeedsUpdate = true;
+        this.asm.add(old);
+        continue;
+      }
+      const g = this.buildPart(p.data, p.color, { inst: inst.id, part: inst.part, studio: inst.studio, ...(inst.owner ? { owner: inst.owner } : {}) }, m);
+      g.userData.src = p.data; g.userData.srcColor = p.color;
+      this.asm.add(g);
     }
+    const gone = new THREE.Group();
+    for (const g of drawn.values()) gone.add(g);
+    this.clearGroup(gone);
     this.applySection();
     this.rebuildPickables();
     this.applyHighlight();
@@ -723,7 +771,7 @@ class Viewport {
   // ------------------------------------------------------------ picking
   rebuildPickables() {
     this.pickables = [];
-    const visit = (o) => { if (o.userData?.kind && o.visible !== false && (o.isMesh || o.isLine)) this.pickables.push(o); };
+    const visit = (o) => { if (o.userData?.kind && o.visible !== false && (o.isMesh || o.isLine || o.isPoints)) this.pickables.push(o); };
     for (const g of [this.parts, this.sketches, this.asm, this.origin]) g.traverseVisible(visit);
     for (const g of this.planes.children) if (g.visible) visit(g.children[0]);
     for (const g of this.datums.children) visit(g.children[0]);
@@ -743,6 +791,7 @@ class Viewport {
     this.raycaster.setFromCamera(this.ndc(x, y), this.camera);
     const wpp = this.worldPerPixel();
     this.raycaster.params.Line.threshold = wpp * 5;
+    this.raycaster.params.Points.threshold = wpp * 7;
     let hits = this.raycaster.intersectObjects(this.pickables, false);
     if (this.section) hits = this.sectionHits(hits);
     hits = hits.map((h) => this.resolveBigHit(h)).filter(Boolean);
@@ -750,8 +799,8 @@ class Viewport {
     const front = hits.find((h) => h.object.isMesh && h.object.userData.kind !== 'plane' && h.object.userData.kind !== 'region');
     const frontDist = front ? front.distance : Infinity;
     const tol = wpp * 2;
-    const tiers = [['origin'], ['edge', 'skline', 'skcurve'], ['face', 'region'], ['plane']];
-    const onTop = ['face', 'plane', 'region', 'skline', 'skcurve'];   // sketches draw over parts, so they stay pickable
+    const tiers = [['origin', 'skpoint'], ['edge', 'skline', 'skcurve'], ['face', 'region'], ['plane']];
+    const onTop = ['face', 'plane', 'region', 'skline', 'skcurve', 'skpoint'];   // sketches draw over parts, so they stay pickable
     for (const tier of tiers) {
       const h = hits.find((h) => tier.includes(h.object.userData.kind) && ok(h) &&
         (onTop.includes(h.object.userData.kind) || h.distance <= frontDist + tol + 1e-6));
@@ -826,7 +875,8 @@ class Viewport {
     for (const g of [this.parts, this.sketches, this.asm]) g.traverse(paint);
     for (const g of [...this.planes.children, ...this.datums.children]) paint(g.children[0]);
     // whole-part selection (from parts list) tints every face
-    const partSel = new Set(app.selection.filter((s) => s.kind === 'part' || s.kind === 'instance').map((s) => s.inst || s.part));
+    // (an instance picked by one of its faces, edges or vertices shows only that piece: it carries .sub)
+    const partSel = new Set(app.selection.filter((s) => (s.kind === 'part' || s.kind === 'instance') && !s.sub).map((s) => s.inst || s.part));
     for (const g of [...this.parts.children, ...this.asm.children]) {
       const B = g.userData?.big;
       if (!B) continue;
@@ -1014,7 +1064,11 @@ class Viewport {
     c.addEventListener('pointerup', (e) => {
       const d = drag; drag = null;
       if (!d) return;
-      if (d.mode === 'manip') { d.m.onEnd?.(); return; }
+      if (d.mode === 'manip') {
+        if (d.m.onClick && Math.abs(e.clientX - d.x0) + Math.abs(e.clientY - d.y0) < 5) d.m.onClick();
+        d.m.onEnd?.();
+        return;
+      }
       if (d.mode === 'rotate' && !d.moved && d.button === 2) {
         const hit = this.pick(e.clientX, e.clientY);
         this.onContext?.(e, hit);
@@ -1066,6 +1120,14 @@ class Viewport {
     for (const m of this.manips) {
       if (!m.obj) continue;
       if (m.kind === 'angle') { this.layoutAngleManip(m, s); continue; }
+      if (m.kind === 'dot') {      // a spot to click: m = { kind:'dot', o, on, onClick() }
+        m.obj.shaft.visible = m.obj.cone.visible = false;
+        m._end = new THREE.Vector3(...m.o);
+        m.obj.ball.position.copy(m._end);
+        m.obj.ball.scale.setScalar(s * (m.hot ? 7 : 5.5));
+        m.obj.mat.color.setHex(m.hot ? 0xf08c00 : m.on ? 0x2f6fd6 : 0xb4b9c0);
+        continue;
+      }
       const o = new THREE.Vector3(...m.o), d = new THREE.Vector3(...m.d).normalize();
       const tip = o.clone().addScaledVector(d, m.value);
       const len = 55 * s; // visual arrow length beyond the tip (constant on screen)
@@ -1137,6 +1199,7 @@ class Viewport {
   }
 
   manipValue(m, x, y) {
+    if (m.kind === 'dot') return NaN;
     if (m.kind === 'angle') return this.angleValue(m, x, y);
     this.raycaster.setFromCamera(this.ndc(x, y), this.camera);
     const ro = this.raycaster.ray.origin, rd = this.raycaster.ray.direction;
@@ -1222,6 +1285,10 @@ export function entityPolyline(e) {
     return Array.from({ length: n + 1 }, (_, i) => { const t = i / n * 2 * Math.PI; return [e.c[0] + u[0] * Math.cos(t) + w[0] * Math.sin(t), e.c[1] + u[1] * Math.cos(t) + w[1] * Math.sin(t)]; });
   }
   if (e.type === 'spline') return splinePolyline(e.pts, e.closed);
+  if (e.type === 'text') {     // its box; textLoops gives the letters
+    const { o, u, v, outline: { w, h } } = e, X = [u[0] * w, u[1] * w], Y = [v[0] * h, v[1] * h];
+    return [o, [o[0] + X[0], o[1] + X[1]], [o[0] + X[0] + Y[0], o[1] + X[1] + Y[1]], [o[0] + Y[0], o[1] + Y[1]], o];
+  }
   if (e.type === 'arc') {
     const n = 48;
     return Array.from({ length: n + 1 }, (_, i) => {
@@ -1230,6 +1297,25 @@ export function entityPolyline(e) {
     });
   }
   return null;
+}
+
+// The letters of a text entity as closed polylines in sketch coordinates (contour format: engine/textoutline.py)
+export function textLoops(e) {
+  const { o, u, v } = e;
+  const at = (x, y) => [o[0] + x * u[0] + y * v[0], o[1] + x * u[1] + y * v[1]];
+  return e.outline.c.map((c) => {
+    const out = [at(c[0][0], c[0][1])];
+    let [x0, y0] = c[0];
+    for (const q of c.slice(1)) {
+      if (q.length === 4) {
+        for (let i = 1; i < 6; i++) { const t = i / 6, a = (1 - t) * (1 - t), b = 2 * t * (1 - t), d = t * t; out.push(at(a * x0 + b * q[0] + d * q[2], a * y0 + b * q[1] + d * q[3])); }
+      }
+      [x0, y0] = q.slice(-2);
+      out.push(at(x0, y0));
+    }
+    out.push(out[0]);
+    return out;
+  });
 }
 
 // Interpolating spline through the points: a C2 cubic spline with chord-length parameters and

@@ -49,7 +49,7 @@ while time.time() < stop and alive():
     ts = [threading.Thread(target=lambda: out.append(call("run_simulation", simulation="Sim", wait=False)))]
     for det in ("coarse", "fine", "coarse", "fine"):
         ts.append(threading.Thread(target=lambda d=det: out.append(post("/api/regen", {"features": feats, "detail": d}))))
-    ts.append(threading.Thread(target=lambda: out.append(call("check_design"))))
+    ts.append(threading.Thread(target=lambda: out.append(call("check_design", overlaps=True))))
     ts.append(threading.Thread(target=lambda: out.append(call("export_part", part="Part 1", format="stl"))))
     for t in ts:
         t.start()

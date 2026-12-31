@@ -3,7 +3,7 @@
 Release feed (update.json in the package root):
     {"repo": "owner/name"}   GitHub releases. The newest release counts, pre-releases included while
                              PRERELEASES is True (every release is marked experimental for now); drafts and
-                             develop builds (tag ending -dev.<n>, e.g. v0.29-dev.1) never.
+                             develop builds ("previews", tag ending -dev, e.g. v0.30-dev) never.
                              scripts/update.ps1 and the installers follow the same rule.
     {"folder": "<path>"}     a folder holding release.json and the files make_package.py writes.
 version.json (package root) says what is installed: {"build", "runtime" | "runtimes": {platform: id}, ...}.
@@ -61,7 +61,7 @@ UPDATES_ENABLED = True
 # False: only the latest full release counts. scripts/update.ps1 reads this line too.
 PRERELEASES = True
 API = os.environ.get("GROMA_UPDATE_API", "https://api.github.com")   # tests point this at a local fake
-PROGRAM_DIRS = ("engine", "ui", "mcp", "scripts", "docs", "licenses")
+PROGRAM_DIRS = ("engine", "ui", "plugins", "mcp", "scripts", "docs", "licenses")   # plugins: the bundled (official) ones
 KEEP_FILES = {"version.json", "update.json"}
 
 
@@ -69,16 +69,17 @@ class UpdateError(Exception):
     pass
 
 
-_VER = re.compile(r"^v?(\d+(?:\.\d+)*)(?:-dev\.?(\d+))?$")
+_VER = re.compile(r"^v?(\d+(?:\.\d+)*)(-dev(?:\.?(\d+))?)?$")
 
 
 def is_dev(tag):
-    """A develop build (v0.29-dev.1): downloadable from the release page, never offered as an update."""
+    """A develop build (v0.30-dev, shown as "0.30 Preview"; before that v0.29-dev.1): downloadable from the release page, never offered as an update."""
     return bool(re.search(r"-dev(\.?\d+)?$", tag or ""))
 
 
 def version_key(tag):
-    """v0.28 -> ((0, 28), 1, 0); v0.29-dev.2 -> ((0, 29), 0, 2) (a dev build comes before its release).
+    """v0.28 -> ((0, 28), 1, 0); v0.30-dev -> ((0, 30), 0, 0); v0.29-dev.2 -> ((0, 29), 0, 2) (a
+    dev build comes before a release of the same number).
     None for tags in another form."""
     m = _VER.match(tag or "")
     if not m:
@@ -86,7 +87,7 @@ def version_key(tag):
     nums = tuple(int(x) for x in m.group(1).split("."))
     while len(nums) > 1 and nums[-1] == 0:
         nums = nums[:-1]
-    return (nums, 0, int(m.group(2))) if m.group(2) else (nums, 1, 0)
+    return (nums, 0, int(m.group(3) or 0)) if m.group(2) else (nums, 1, 0)
 
 
 def newer(latest, current):
@@ -288,6 +289,15 @@ def check(root, timeout=8):
         return out
     out["latest"] = rel["build"]
     out["available"] = newer(rel["build"], out["current"])
+    if out["available"]:
+        try:                       # plugins the new version would turn off: shown in the same prompt
+            import pluginupdates
+            api = pluginupdates.release_plugin_api(Feed(cfg, timeout), rel)
+            if api:
+                out["plugin_api"] = api
+                out["breaks"] = pluginupdates.broken_by(api)
+        except Exception as e:     # never stop the app update check over this
+            out["plugins_error"] = str(e)
     return out
 
 
@@ -368,7 +378,9 @@ def apply(root, force=False, timeout=8):
         new_ver = read_json(os.path.join(app_dir, "version.json")) or {}
         rid = runtime_of(new_ver, plat)
         have_rt = os.path.exists(hostos.freecad_python_in(os.path.join(root, "freecad")) or os.path.join(root, "-none-"))
-        if rid and (runtime_of(cur, plat) != rid or not have_rt or force):
+        # Setup (GromaCAD.iss) with "use the FreeCAD already installed": no runtime of our own
+        system_fc = (read_json(os.path.join(root, "setup.json")) or {}).get("engine") == "system" and not have_rt
+        if rid and not system_fc and (runtime_of(cur, plat) != rid or not have_rt or force):
             if full:
                 rt_dir = os.path.join(app_dir, "freecad")
             else:

@@ -1,0 +1,9 @@
+{
+  "id": "hello",
+  "name": "Hello (test plugin)",
+  "version": "1.2.0",
+  "api": "^1.0",
+  "description": "A test fixture: one feature type, one route, one agent tool and a toolbar button.",
+  "provides": { "features": ["helloBlock"], "routes": ["ping"], "agent_tools": ["hello_block"], "toolbar": ["partStudio"] },
+  "permissions": []
+}

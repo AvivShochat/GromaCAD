@@ -114,12 +114,15 @@ End Function
 
 ' Shortcuts and the .groma file type (refreshed every launch so they follow the folder if it moves)
 On Error Resume Next
-RenameOldShortcut sh.SpecialFolders("Desktop")
-RenameOldShortcut sh.SpecialFolders("Programs")
-MakeShortcut sh.SpecialFolders("Desktop")
-MakeShortcut sh.SpecialFolders("Programs")
-MakeServerShortcut sh.SpecialFolders("Programs")
-RegisterFileType
+' Installed with Setup (setup.json): Setup made the shortcuts and the file type the user asked for
+If Not fso.FileExists(root & "\setup.json") Then
+  RenameOldShortcut sh.SpecialFolders("Desktop")
+  RenameOldShortcut sh.SpecialFolders("Programs")
+  MakeShortcut sh.SpecialFolders("Desktop")
+  MakeShortcut sh.SpecialFolders("Programs")
+  MakeServerShortcut sh.SpecialFolders("Programs")
+  RegisterFileType
+End If
 On Error GoTo 0
 
 Dim openPath
@@ -141,7 +144,8 @@ If Not EngineUp() Then
   sh.Environment("Process")("FREECAD_DIR") = fc
   sh.Environment("Process")("GROMA_ROOT") = root
   sh.Run "cmd /c " & Q(Q(fc & "\bin\python.exe") & " " & Q(root & "\engine\server.py") & " --idle-exit > " & Q(root & "\engine.log") & " 2>&1"), 0, False
-  For i = 1 To 80
+  ' the first start after installing is slow (cold disk, virus scan): wait up to 90 seconds
+  For i = 1 To 360
     WScript.Sleep 250
     If EngineUp() Then Exit For
   Next

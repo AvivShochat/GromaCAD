@@ -36,6 +36,8 @@ except ImportError:          # parsing and checking work without FreeCAD (tests,
     App = Part = None
     V = None
 
+from elementnames import drop_names
+
 VERSION = 1
 
 # ---------------------------------------------------------------- limits
@@ -1202,7 +1204,7 @@ class Ctx:
         if self.solids > self.limits["solids"]:
             raise ArgError("too many solids made (limit %d)" % self.limits["solids"])
         self.kernel_op()
-        return Solid(shape)
+        return Solid(drop_names(shape))     # a loop of cuts must not pile up element names
 
 
 class Interp:
@@ -1747,10 +1749,8 @@ def _face_center(face):
 
 
 def _is_planar(face):
-    try:
-        return face.Surface.TypeId == "Part::GeomPlane" or bool(face.isPlanar())
-    except Exception:
-        return False
+    from regen import is_planar      # not at the top: regen needs FreeCAD, the language itself doesn't
+    return is_planar(face)
 
 
 def _face_frame(face):

@@ -9,6 +9,8 @@ import math
 import os
 
 import mathx
+import plugins
+import textoutline
 
 DOC_DIR = None
 
@@ -28,6 +30,10 @@ def sketch_to_entities(sk):
             out.append(dict(base, type="ellipse", c=P(c["c"]), a=P(c["a"]), r=c["r"]))
         elif t == "spline":
             out.append(dict(base, type="spline", pts=[P(i) for i in c["pts"]], closed=bool(c.get("closed"))))
+        elif t == "text":
+            e = textoutline.entity(c, P)
+            if e:
+                out.append(dict(base, **e))
         elif t == "arc":
             C, S, E = P(c["c"]), P(c["s"]), P(c["e"])
             a0 = math.atan2(S[1] - C[1], S[0] - C[0])
@@ -35,6 +41,9 @@ def sketch_to_entities(sk):
             while a1 <= a0:
                 a1 += 2 * math.pi
             out.append(dict(base, type="arc", c=C, r=math.hypot(S[0] - C[0], S[1] - C[1]), a0=a0, a1=a1))
+    for pid, p in pts.items():      # points drawn on their own (hole positions, pattern points)
+        if p.get("standalone"):
+            out.append({"id": pid, "type": "point", "p": [p.get("x", 0.0), p.get("y", 0.0)]})
     return out
 
 
@@ -193,15 +202,54 @@ def prism(loop, d):
     return verts, idx, groups, faces, edges
 
 
+class MockContext:
+    """What a plugin's mock builder gets: add parts as meshes (add_box for a quick stand-in)."""
+
+    def __init__(self, parts, order, counter):
+        self.parts, self.order, self.counter = parts, order, counter
+
+    def add_part(self, pid, mesh):
+        if pid not in self.parts:
+            self.order.append(pid)
+            self.counter[0] += 1
+        self.parts[pid] = dict(mesh, id=pid, defaultName=mesh.get("defaultName") or "Part %d" % self.counter[0])
+
+    def add_box(self, pid, lo, hi):
+        loop = [(lo[0], lo[1], lo[2]), (hi[0], lo[1], lo[2]), (hi[0], hi[1], lo[2]), (lo[0], hi[1], lo[2])]
+        verts, idx, groups, faces, edges = prism(loop, (0, 0, hi[2] - lo[2]))
+        self.add_part(pid, {"verts": verts, "idx": idx, "groups": groups, "faces": faces, "edges": edges, "volume": 0})
+
+
 def regenerate(features, rollback=None, detail="fine"):
     rollback = len(features) if rollback is None else rollback
     features = mathx.resolve_features(features)
     parts, order, sketches, errors, datums = {}, [], {}, {}, {}
     counter = [0]
+    blocked = None
     for i, f in enumerate(features):
         if i >= rollback or f.get("suppressed"):
             continue
         t = f["type"]
+        if blocked:          # an earlier feature's plugin is missing: the rest waits (see regen.Studio.run)
+            errors[f["id"]] = "Not rebuilt: %s above %s" % (blocked[0], blocked[1][0].lower() + blocked[1][1:])
+            continue
+        if not plugins.known_feature(t):
+            errors[f["id"]] = plugins.missing_feature_message(t)
+            blocked = ("“%s”" % (f.get("name") or t), errors[f["id"]])
+            continue
+        entry = plugins.feature_entry(t)
+        if entry and entry.get("plugin"):     # a plugin's feature: its mock stand-in, if it has one
+            if not entry.get("mock"):
+                errors[f["id"]] = "Mock engine: %s needs the FreeCAD engine" % t
+                continue
+            ctx = MockContext(parts, order, counter)
+            try:
+                entry["mock"](ctx, f)
+            except plugins.FeatureError as e:
+                errors[f["id"]] = str(e)
+            except Exception as e:
+                errors[f["id"]] = "Regeneration failed: %s" % e
+            continue
         if f.get("__exprError"):
             errors[f["id"]] = "Expression error: " + f["__exprError"]
             continue
@@ -258,6 +306,21 @@ def regenerate(features, rollback=None, detail="fine"):
                     for k in range(1, len(pts) - 1):
                         idx.extend((0, k, k + 1))
                     regs.append({"c": r4(c), "a": round(area, 4), "verts": verts, "idx": idx, "_loop": pts})
+            for e in ents:                   # sketch text: one region for the whole text (letters drawn without their holes)
+                if e["type"] != "text":
+                    continue
+                loops = [[to_world(fr, p) for p in c] for c in textoutline.polylines(e)]
+                verts, idx, area = [], [], 0
+                for c2, loop in zip(textoutline.polylines(e), loops):
+                    k0 = len(verts) // 3
+                    for p in loop:
+                        verts.extend(r4(p))
+                    for k in range(1, len(loop) - 1):
+                        idx.extend((k0, k0 + k, k0 + k + 1))
+                    area += abs(poly_area(c2))
+                every = [p for loop in loops for p in loop]
+                regs.append({"c": r4(mul(tuple(map(sum, zip(*every))), 1.0 / len(every))), "a": round(area, 4), "verts": verts, "idx": idx,
+                             "_loop": max(loops, key=len)})
             sketches[f["id"]] = {"id": f["id"], "frame": {"o": r4(fr[0]), "x": r4(fr[1]), "y": r4(fr[2]),
                                                           "n": r4(fr[3])}, "regions": regs}
         elif t == "extrude":
@@ -310,8 +373,11 @@ def regenerate(features, rollback=None, detail="fine"):
         elif t in ("linearPattern", "mirror", "circularPattern"):
             ids = [r if isinstance(r, str) else r.get("part") for r in f.get("parts") or []]
             ids = [i for i in ids if i in parts]
-            if not ids:
+            if not ids and not (f.get("what") == "feature" or f.get("mirrorType") == "feature"):
                 errors[f["id"]] = "Select parts"
+                continue
+            if f.get("what") == "feature" or f.get("mirrorType") == "feature" or f.get("second"):
+                errors[f["id"]] = "Mock engine: this pattern needs the FreeCAD engine"
                 continue
             xforms = []
             if t == "linearPattern":

@@ -11,8 +11,9 @@ It runs <file.py> (default: engine/server.py) in this process with runpy, then, 
      "modules": [real paths of every sys.modules __file__],
      "libraries": [real paths of every loaded dynamic library]}
 
-Libraries: macOS via dyld (_dyld_image_count / _dyld_get_image_name), Linux from /proc/self/maps;
-Windows is skipped (an empty list). Standard library only.
+Libraries: macOS via dyld (_dyld_image_count / _dyld_get_image_name), Linux from /proc/self/maps, Windows via
+K32EnumProcessModules. TRACE_EVERY=<seconds> also writes the file that often while running (Windows: a test
+harness can only kill the process, which skips the final write). Standard library only.
 """
 import atexit
 import ctypes
@@ -21,6 +22,7 @@ import os
 import runpy
 import signal
 import sys
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _done = [False]
@@ -56,6 +58,23 @@ def library_files():
                     out.add(_real(n.decode("utf-8", "replace")))
         except Exception as e:  # noqa: BLE001
             out.add("<dyld error: %s>" % e)
+    elif sys.platform == "win32":
+        try:
+            from ctypes import wintypes
+            k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            k32.GetCurrentProcess.restype = wintypes.HANDLE
+            k32.K32EnumProcessModules.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.HMODULE), wintypes.DWORD,
+                                                  ctypes.POINTER(wintypes.DWORD)]
+            k32.GetModuleFileNameW.argtypes = [wintypes.HMODULE, wintypes.LPWSTR, wintypes.DWORD]
+            proc, need = k32.GetCurrentProcess(), wintypes.DWORD()
+            mods = (wintypes.HMODULE * 4096)()
+            if k32.K32EnumProcessModules(proc, mods, ctypes.sizeof(mods), ctypes.byref(need)):
+                buf = ctypes.create_unicode_buffer(32768)
+                for i in range(min(need.value // ctypes.sizeof(wintypes.HMODULE), 4096)):
+                    if mods[i] and k32.GetModuleFileNameW(mods[i], buf, 32768):
+                        out.add(_real(buf.value))
+        except Exception as e:  # noqa: BLE001
+            out.add("<psapi error: %s>" % e)
     elif sys.platform.startswith("linux"):
         try:
             with open("/proc/self/maps") as f:
@@ -78,18 +97,19 @@ def freecad_version():
         return "<error: %s>" % e
 
 
-def dump(path):
+def dump(path, final=True):
     if _done[0]:
         return
-    _done[0] = True
+    _done[0] = final
     data = {"platform": sys.platform, "python": sys.version, "executable": _real(sys.executable),
             "freecad_version": freecad_version(), "modules": module_files(), "libraries": library_files()}
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=1)
     os.replace(tmp, path)
-    print("trace_runtime: %d modules, %d libraries -> %s" % (len(data["modules"]), len(data["libraries"]), path),
-          file=sys.stderr, flush=True)
+    if final:
+        print("trace_runtime: %d modules, %d libraries -> %s" % (len(data["modules"]), len(data["libraries"]), path),
+              file=sys.stderr, flush=True)
 
 
 def main():
@@ -112,6 +132,18 @@ def main():
     signal.signal(signal.SIGTERM, on_signal)
     signal.signal(signal.SIGINT, on_signal)
     atexit.register(dump, out)
+    every = float(os.environ.get("TRACE_EVERY", "0") or 0)
+    if every > 0:
+        import threading
+
+        def loop():
+            while not _done[0]:
+                time.sleep(every)
+                try:
+                    dump(out, final=False)
+                except Exception:  # noqa: BLE001
+                    pass
+        threading.Thread(target=loop, daemon=True).start()
     sys.argv = [script] + rest
     sys.path.insert(0, os.path.dirname(script))
     try:

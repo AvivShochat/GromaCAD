@@ -1,6 +1,6 @@
 # Build and check the macOS packages: trace the engine on the full FreeCAD, trim FreeCAD to what it loaded,
 # prove the trimmed copy by rerunning the tests on it, package it, and install the package offline.
-# No release is created here. macOS minutes on a private repo count 10x: started by hand only (a pushed tag, or
+# No release is created here. Started by hand only (a pushed tag, or
 # workflow_dispatch once this file is on the default branch).
 #   tag mac-build-<n>         a check; the build is named mac-ci-<run number>
 #   tag mac-release-<build>   the same, built as <build> (e.g. mac-release-v0.27 -> --build v0.27); the runtime and
@@ -8,6 +8,9 @@
 name: mac-build
 
 on:
+  workflow_call:            # release.yml: build and keep the files as version <build>
+    inputs:
+      build: { type: string, required: true }
   workflow_dispatch:
     inputs:
       fc_version:
@@ -32,7 +35,7 @@ jobs:
             arch: x86_64
             plat: macos-x64
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 75       # the Intel machines are slow
     defaults:
       run:
         shell: bash          # = bash -eo pipefail: a failing command before | tee fails the step
@@ -52,9 +55,10 @@ jobs:
           echo "FCR=$RUNNER_TEMP/fc/Resources" >> "$GITHUB_ENV"
           echo "RT=$RUNNER_TEMP/rt" >> "$GITHUB_ENV"
           case "$GITHUB_REF_NAME" in
-            mac-release-?*) build=${GITHUB_REF_NAME#mac-release-} ;;
+            mac-release-?*) build=${GITHUB_REF_NAME#mac-release-}; echo "RELEASE=1" >> "$GITHUB_ENV" ;;
             *) build=mac-ci-${{ github.run_number }} ;;
           esac
+          [ -z "${{ inputs.build }}" ] || { build="${{ inputs.build }}"; echo "RELEASE=1" >> "$GITHUB_ENV"; }
           echo "BUILD=$build" >> "$GITHUB_ENV"; echo "Build: $build"
 
       - name: Download, verify and copy FreeCAD
@@ -86,7 +90,7 @@ jobs:
           du -sh "$RT" | tee "$OUT/sizes.txt"
           test -x "$RT/bin/python"
           echo "== quick import from the trimmed copy"
-          PYTHONPATH="$RT/lib" "$RT/bin/python" -c "import FreeCAD, Part, Mesh, MeshPart; print(FreeCAD.Version())" 2>&1 | tee -a "$OUT/sizes.txt" || true
+          PYTHONPATH="$RT/lib" "$RT/bin/python" -c "import FreeCAD, Part, Mesh, MeshPart, TechDraw; print(FreeCAD.Version())" 2>&1 | tee -a "$OUT/sizes.txt"
           # nothing may fall back to the full FreeCAD from here on
           mv "$RUNNER_TEMP/fc" "$RUNNER_TEMP/fc.off"
 
@@ -159,7 +163,7 @@ jobs:
       # a check uploads the whole package only (it holds the runtime too); a release build also keeps the runtime
       # archive, the app zip and release.json, which go to the GitHub release
       - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() && steps.rt.outcome == 'success' && !startsWith(github.ref_name, 'mac-release-') }}
+        if: ${{ !cancelled() && steps.rt.outcome == 'success' && env.RELEASE != '1' }}
         with:
           name: mac-package-${{ matrix.plat }}
           path: ${{ runner.temp }}/pkg/GromaCAD-*-${{ matrix.plat }}.tar.gz
@@ -167,7 +171,7 @@ jobs:
           retention-days: 7
 
       - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() && steps.rt.outcome == 'success' && startsWith(github.ref_name, 'mac-release-') }}
+        if: ${{ !cancelled() && steps.rt.outcome == 'success' && env.RELEASE == '1' }}
         with:
           name: mac-release-${{ matrix.plat }}
           path: |

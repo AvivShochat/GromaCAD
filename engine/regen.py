@@ -15,17 +15,16 @@ import FreeCAD as App
 import Part
 
 import mathx
-import sheetmetal
+import plugins
+import textoutline
+from elementnames import drop_names
 
 try:
     import MeshPart as _MeshPart
 except Exception:   # pragma: no cover
     _MeshPart = None
 
-try:
-    import numpy as _np
-except Exception:   # pragma: no cover
-    _np = None
+import numpy as _np      # part of every FreeCAD; the display meshes are prepared with it
 
 V = App.Vector
 
@@ -39,8 +38,7 @@ PLANES = {
 THROUGH_ALL = 2000.0  # mm
 
 
-class FeatureError(Exception):
-    pass
+FeatureError = plugins.FeatureError    # defined in plugins.py so plugins can raise it without importing FreeCAD
 
 
 # ---------------------------------------------------------------- helpers
@@ -68,6 +66,9 @@ def face_normal(face):
 
 
 def face_center(face):
+    if face.ShapeType == "Compound":         # the letters of a sketch text
+        a = sum(f.Area for f in face.Faces) or 1.0
+        return sum((f.CenterOfMass * (f.Area / a) for f in face.Faces), V(0, 0, 0))
     try:
         return face.CenterOfMass
     except Exception:
@@ -75,9 +76,14 @@ def face_center(face):
         return face.valueAt(u, v)
 
 
+ROUND_SURFACES = ("Part::GeomCylinder", "Part::GeomCone", "Part::GeomSphere", "Part::GeomToroid")
+
+
 def is_planar(face):
+    """Is the face flat? Also when it isn't stored as a plane, like the sides of a loft between two squares (B-splines)."""
     try:
-        return face.Surface.TypeId == "Part::GeomPlane" or face.isPlanar()
+        t = face.Surface.TypeId
+        return t == "Part::GeomPlane" or (t not in ROUND_SURFACES and face.findPlane(1e-5) is not None)
     except Exception:
         return False
 
@@ -117,12 +123,29 @@ def make_compound(solids):
     return Part.makeCompound(solids)
 
 
+def shares_point(a, b):
+    """True when a corner or the middle of solid a is in or on solid b: a quick yes for touches(), since the exact
+    distance compares every face with every face. False only means that it didn't find such a point."""
+    if not a.Solids or not b.Solids:
+        return False
+    bb = b.BoundBox
+    bb.enlarge(1e-6)
+    a = a.Solids[0]      # one solid of a row of holes that touches is enough
+    pts = [v.Point for v in a.Vertexes[:4]]
+    m = a.CenterOfMass
+    if a.isInside(m, 1e-7, True):      # the middle of a ring is not in the ring
+        pts.insert(0, m)
+    return any(bb.isInside(p) and b.isInside(p, 1e-6, True) for p in pts)
+
+
 def touches(a, b):
     try:
         bb = a.BoundBox
         bb.enlarge(1e-3)
         if not bb.intersect(b.BoundBox):
             return False
+        if shares_point(a, b):
+            return True
         return a.distToShape(b)[0] < 1e-5
     except Exception:
         return False
@@ -265,6 +288,75 @@ def make_spline(frame, pts2, closed):
     return bs
 
 
+def _loop_edges(frame, loop):
+    """Edges of one closed text contour (lines and quadratic curves)."""
+    edges, p = [], to_world(frame, loop[0])
+    for q in loop[1:] + [loop[0][:2]]:
+        b = to_world(frame, q[-2:])
+        if (b - p).Length < 1e-7:
+            continue
+        if len(q) == 4:
+            bz = Part.BezierCurve()
+            bz.setPoles([p, to_world(frame, q[:2]), b])
+            edges.append(bz.toShape())
+        else:
+            edges.append(Part.LineSegment(p, b).toShape())
+        p = b
+    return edges
+
+
+def text_face(frame, e):
+    """A sketch text as one shape: the filled letters, with their holes (a compound when they don't touch)."""
+    faces = []
+    pl = Part.Plane(to_world(frame, (0, 0)), frame[3])
+    for group in textoutline.groups(e):
+        if group["clean"]:
+            for outer, holes in group["letters"]:
+                wires = [Part.Wire(es) for es in (_loop_edges(frame, l) for l in [outer] + holes) if len(es) > 1]
+                if not wires:
+                    continue
+                fc = Part.Face(pl, wires[0])
+                faces += (fc.cut([Part.Face(pl, w) for w in wires[1:]]) if len(wires) > 1 else fc).Faces
+            continue
+        # outlines that cross themselves or each other (script fonts, many variable fonts): cut the plane along
+        # all of them and keep what lies inside, counting how often each outline goes round a piece
+        pieces = sketch_regions(frame, [], [x for l in group["contours"] for x in _loop_edges(frame, l)])
+        kept = []
+        for f in pieces:
+            u, v = _point_in_face(f)
+            q = f.valueAt(u, v) - frame[0]
+            if textoutline.winding((q.dot(frame[1]), q.dot(frame[2])), group["polys"]):
+                kept.append(f)
+        if len(kept) > 1:
+            kept = kept[0].fuse(kept[1:]).removeSplitter().Faces
+        faces += kept
+    if not faces:
+        raise FeatureError("The text has no outline to use")
+    return faces[0] if len(faces) == 1 else Part.Compound(faces)
+
+
+def _point_in_face(f):
+    """Parameters of a point inside a planar face (its middle can lie in a hole)."""
+    pts, tris = f.tessellate(0.01)
+    a, b, c = max(tris, key=lambda t: (pts[t[1]] - pts[t[0]]).cross(pts[t[2]] - pts[t[0]]).Length)
+    return f.Surface.parameter((pts[a] + pts[b] + pts[c]) * (1 / 3.0))
+
+
+def regions_with_text(regions, texts):
+    """Each text is one region. The areas it lies on lose the letters: a plate with text cut out of it, and the
+    insides of letters such as O as small regions of their own."""
+    for t in texts:
+        out = []
+        for r in regions:
+            if r.BoundBox.intersect(t.BoundBox):
+                c = r.cut(t)
+                out.extend(c.Faces)
+            else:
+                out.append(r)
+        regions = out
+    return regions + texts
+
+
 def entity_edge(frame, e):
     """One edge for a sketch entity (used as sweep paths)."""
     t = e["type"]
@@ -278,6 +370,8 @@ def entity_edge(frame, e):
         pts = [to_world(frame, (c[0] + r * math.cos(u), c[1] + r * math.sin(u)))
                for u in (e["a0"], (e["a0"] + e["a1"]) / 2.0, e["a1"])]
         return Part.Arc(pts[0], pts[1], pts[2]).toShape()
+    if t == "text":
+        return Part.Compound(text_face(frame, e).Edges)
     if t == "spline":
         return make_spline(frame, e["pts"], e.get("closed")).toShape()
     if t == "ellipse":
@@ -308,6 +402,10 @@ def sketch_to_entities(sk):
             out.append(dict(base, type="ellipse", c=P(c["c"]), a=P(c["a"]), r=c["r"]))
         elif t == "spline":
             out.append(dict(base, type="spline", pts=[P(i) for i in c["pts"]], closed=bool(c.get("closed"))))
+        elif t == "text":
+            e = textoutline.entity(c, P)
+            if e:
+                out.append(dict(base, **e))
         elif t == "arc":
             C, S, E = P(c["c"]), P(c["s"]), P(c["e"])
             r = math.hypot(S[0] - C[0], S[1] - C[1])
@@ -316,6 +414,9 @@ def sketch_to_entities(sk):
             while a1 <= a0:
                 a1 += 2 * math.pi
             out.append(dict(base, type="arc", c=C, r=r, a0=a0, a1=a1))
+    for pid, p in pts.items():      # points drawn on their own (hole positions, pattern points)
+        if p.get("standalone"):
+            out.append({"id": pid, "type": "point", "p": [p.get("x", 0.0), p.get("y", 0.0)]})
     return out
 
 
@@ -712,6 +813,9 @@ class _TDict(dict):
         dict.__init__(self, data)
         self._st, self._nm = st, name
 
+    def __setitem__(self, k, v):      # every part a feature or plugin makes comes through here
+        dict.__setitem__(self, k, drop_names(v) if self._nm == "parts" else v)
+
     def _r(self, k):
         rec = self._st._rec
         if rec is not None:
@@ -855,7 +959,13 @@ def sketch_regions(frame, loops, lines):
         if out or not loops:
             return out
     except Exception:
-        traceback.print_exc()
+        # handled: the fallback below finds the regions. A warning in the log, not an error to report
+        try:
+            import logs
+            logs.warn("sketch regions: splitting the sketch failed, using its closed loops only\n%s",
+                      traceback.format_exc().rstrip())
+        except Exception:
+            pass
     # fallback: the closed loops only (the old way)
     faces = []
     for w in loops:
@@ -869,7 +979,10 @@ def sketch_regions(frame, loops, lines):
     return list(result.Faces)
 
 
-class Studio:
+from advanced import AdvancedShapes, polyline    # noqa: E402  (needs the helpers above)
+
+
+class Studio(AdvancedShapes):
     def __init__(self, features, rollback=None, depth=0):
         self.depth = depth
         self.features = mathx.resolve_features(features)
@@ -880,7 +993,8 @@ class Studio:
         self.part_default_names = {}
         self.sketches = {}     # featureId -> {"frame":..., "regions":[(face, center, area)]}
         self.datums = {}       # featureId -> frame (construction planes)
-        self.sheets = {}       # partId -> sheet metal model (engine/sheetmetal.py) of sheet metal / foam board parts
+        self.tools = {}        # featureId -> what it added or removed (advanced.py note_tool), for patterns of features
+        self.sheets = {}       # partId -> sheet metal model (plugins/sheetmetal) of sheet metal / foam board parts
         self.errors = {}
         self.notes = {}       # warnings that do not stop a feature (shown as a tooltip)
         self.custom_logs = {}
@@ -893,14 +1007,15 @@ class Studio:
     def snapshot(self):
         return (dict.copy(self.parts), list.copy(self.part_order), self.part_counter, dict.copy(self.part_default_names),
                 dict.copy(self.sketches), dict.copy(self.datums), dict.copy(self.errors), dict.copy(self.notes),
-                dict.copy(self.custom_logs), dict.copy(self.sheets))
+                dict.copy(self.custom_logs), dict.copy(self.sheets), dict.copy(self.tools))
 
     def restore(self, snap):
-        (parts, order, counter, names, sketches, datums, errors, notes, logs, sheets) = snap
+        (parts, order, counter, names, sketches, datums, errors, notes, logs, sheets, tools) = snap
         self.parts, self.part_order, self.part_counter = _TDict(self, "parts", parts), _TList(self, "order", order), counter
         self.part_default_names = _TDict(self, "names", names)
         self.sketches, self.datums = _TDict(self, "sketches", sketches), _TDict(self, "datums", datums)
         self.sheets = _TDict(self, "sheets", sheets)
+        self.tools = _TDict(self, "tools", tools)
         self.errors, self.notes, self.custom_logs = dict(errors), dict(notes), dict(logs)
 
     # -- part bookkeeping
@@ -935,7 +1050,7 @@ class Studio:
             f = self.features[i]
             if f.get("type") == "derived":     # depends on another document: never reuse past it
                 cacheable = False
-            h = _feature_hash(h, f)
+            h = _feature_hash(h + plugins.builder_tag(f.get("type")), f)
             keys.append(h if cacheable else None)
         start = 0
         for i in range(n - 1, -1, -1):
@@ -945,8 +1060,15 @@ class Studio:
                 start = i + 1
                 break
         self.reused = start
+        blocked = self._blocked_from(n)
         for i in range(start, n):
             f = self.features[i]
+            if blocked and i > blocked[0] and not f.get("suppressed"):
+                # an earlier feature has no builder (its plugin is missing or off): later ones would build on a
+                # model that is not what the user made, so they wait. Their data is untouched.
+                self.errors[f["id"]] = "Not rebuilt: %s above %s" % (blocked[1], blocked[2][0].lower() + blocked[2][1:])
+                self.timings[f["id"]] = 0
+                continue
             t0 = _time.time()
             if not self._from_feature_cache(f):
                 self._run_recorded(f)
@@ -960,6 +1082,16 @@ class Studio:
                     _PREFIX.popitem(last=False)
         return self
 
+    def _blocked_from(self, n):
+        """(index, name, message) of the first feature, before n, whose type has no builder; None when all have one."""
+        for i in range(n):
+            f = self.features[i]
+            t = f.get("type")
+            if f.get("suppressed") or t in ("variable", "configuration") or plugins.feature_builder(t):
+                continue
+            return i, "“%s”" % (f.get("name") or t), plugins.missing_feature_message(t)
+        return None
+
     def run_one(self, f):
         if f.get("suppressed") or f.get("type") in ("variable", "configuration") and not f.get("__exprError"):
             return
@@ -971,10 +1103,10 @@ class Studio:
                     f = mathx.resolve_deferred(f, self.measure_link)
                 except mathx.MathError as e:
                     raise FeatureError("Expression error: %s" % e)
-            fn = getattr(self, "f_" + f["type"], None)
+            fn = plugins.feature_builder(f["type"])   # core f_<type> methods and plugin features, one registry
             if fn is None:
-                raise FeatureError("Unsupported feature type: %s" % f["type"])
-            fn(f)
+                raise FeatureError(plugins.missing_feature_message(f["type"]))
+            fn(self, f)
         except FeatureError as e:
             self.errors[f["id"]] = str(e)
         except Exception as e:  # kernel failure
@@ -1061,13 +1193,13 @@ class Studio:
     # -- per-feature cache: a feature whose inputs are the same objects as last time is not rebuilt
     def _state(self):
         return {"parts": dict.copy(self.parts), "names": dict.copy(self.part_default_names),
-                "sketches": dict.copy(self.sketches), "datums": dict.copy(self.datums), "sheets": dict.copy(self.sheets), "errors": dict(self.errors),
+                "sketches": dict.copy(self.sketches), "datums": dict.copy(self.datums), "sheets": dict.copy(self.sheets), "tools": dict.copy(self.tools), "errors": dict(self.errors),
                 "notes": dict(self.notes), "logs": dict(self.custom_logs)}
 
     def _feature_key(self, f):
         if not FEATURE_CACHE or f.get("type") in ("derived", "variable", "configuration") or f.get("suppressed"):
             return None
-        return _feature_hash("feature%d" % self.depth, f)
+        return _feature_hash("feature%d|%s" % (self.depth, plugins.builder_tag(f.get("type"))), f)
 
     def _run_recorded(self, f):
         key = self._feature_key(f)
@@ -1123,7 +1255,7 @@ class Studio:
 
     def _reads_hold(self, reads):
         cont = {"parts": self.parts, "names": self.part_default_names, "sketches": self.sketches, "datums": self.datums,
-                "sheets": self.sheets}
+                "sheets": self.sheets, "tools": self.tools}
         touch = []
         for (name, k), v in reads.items():
             if name == "order":
@@ -1158,7 +1290,7 @@ class Studio:
     def _replay(self, entry):
         reads, delta, added, dc = entry
         cont = {"parts": self.parts, "names": self.part_default_names, "sketches": self.sketches, "datums": self.datums,
-                "sheets": self.sheets, "errors": self.errors, "notes": self.notes, "logs": self.custom_logs}
+                "sheets": self.sheets, "tools": self.tools, "errors": self.errors, "notes": self.notes, "logs": self.custom_logs}
         c0 = self.part_counter
         for name, (sets, dels) in delta.items():
             d = cont[name]
@@ -1249,10 +1381,15 @@ class Studio:
         frame = self.resolve_frame(f.get("plane"))
         loops = []
         lines = []
+        texts, text_edges = [], {}
         for e in f.get("entities", []):
             if e.get("construction"):
                 continue
             t = e["type"]
+            if t == "text":
+                texts.append(text_face(frame, e))
+                text_edges[e.get("id")] = Part.Compound(texts[-1].Edges)
+                continue
             if t == "rect":
                 (x1, y1), (x2, y2) = e["p1"], e["p2"]
                 if abs(x2 - x1) < 1e-6 or abs(y2 - y1) < 1e-6:
@@ -1298,11 +1435,11 @@ class Studio:
                 pts = [to_world(frame, (e["c"][0] + r * math.cos(t), e["c"][1] + r * math.sin(t)))
                        for t in (a0, (a0 + a1) / 2.0, a1)]
                 lines.append(Part.Arc(pts[0], pts[1], pts[2]).toShape())
-        regions = sketch_regions(frame, loops, lines)
+        regions = regions_with_text(sketch_regions(frame, loops, lines), texts)
         curves = {}
         for e in f.get("entities", []):
             try:
-                edge = entity_edge(frame, e)
+                edge = text_edges.get(e.get("id")) or entity_edge(frame, e)
                 if edge is not None and e.get("id"):
                     curves[e["id"]] = edge
             except Exception:
@@ -1311,6 +1448,7 @@ class Studio:
             "frame": frame,
             "regions": [(r, face_center(r), r.Area) for r in regions],
             "curves": curves,
+            "points": {e["id"]: to_world(frame, e["p"]) for e in f.get("entities", []) if e["type"] == "point"},
         }
 
     def f_extrude(self, f):
@@ -1319,31 +1457,8 @@ class Studio:
         sel = f.get("regions") or []
         if not sel:
             raise FeatureError("Select faces or sketch regions to extrude")
-        depth = float(f.get("depth", 25))
-        end = f.get("endType", "blind")
-        if end == "throughAll":
-            depth = THROUGH_ALL
-        if depth <= 0:
-            raise FeatureError("Depth must be greater than zero")
-        flip = -1.0 if f.get("flip") else 1.0
-        tools = []
-        for ref in sel:
-            if ref.get("kind") == "region":
-                face, n = self.resolve_region(ref)
-            else:
-                face = self.resolve_face(ref)
-                if not is_planar(face):
-                    raise FeatureError("Only planar faces can be extruded")
-                n = face_normal(face)
-            n = V(n.x, n.y, n.z)
-            n.normalize()
-            d = n * (depth * flip)
-            if end == "symmetric" or (end == "throughAll" and f.get("bothSides")):
-                face = face.copy()
-                face.translate(d * -0.5) if end == "symmetric" else face.translate(d * -1.0)
-                d = d if end == "symmetric" else d * 2.0
-            tools.append(face.extrude(d))
-        tool = tools[0] if len(tools) == 1 else tools[0].fuse(tools[1:]).removeSplitter()
+        import parttools
+        tool = parttools.extrude_tool(self, f)
         self.apply_boolean(f, tool)
 
     def f_revolve(self, f):
@@ -1399,7 +1514,7 @@ class Studio:
                 if e is None:
                     raise FeatureError("Missing reference: sketch curve")
                 loose.extend(e.Edges)
-                if loose_n is None and not sk.get("helix"):
+                if loose_n is None and not sk.get("helix") and not sk.get("curve3d"):
                     loose_n = V(sk["frame"][3])
             elif k == "edge":
                 for es in self.resolve_edges([r]).values():
@@ -1441,6 +1556,7 @@ class Studio:
 
     def apply_boolean(self, f, tool):
         op = f.get("op", "new")
+        self.note_tool(f, op, [tool])
         if op == "new":
             for k, s in enumerate(solids_of(tool)):
                 self.add_part("%s.%d" % (f["id"], k), s)
@@ -1466,8 +1582,9 @@ class Studio:
                 raise FeatureError("Remove did not intersect any part")
             for p in targets:
                 m = self.sheets.get(p)
-                if m is not None and m.get("shape") is self.parts[p] and not m.get("flat"):
-                    self.set_sheet(p, sheetmetal.cut(m, tool))   # holes go into the sheet model, so they unfold
+                sm = plugins.service("sheetmetal")      # the Sheet metal plugin
+                if sm and m is not None and m.get("shape") is self.parts[p] and not m.get("flat"):
+                    sm.cut(self, p, m, tool)            # holes go into the sheet model, so they unfold
                     continue
                 self.set_part_result(p, self.parts[p].cut(tool).removeSplitter())
         elif op == "intersect":
@@ -1479,6 +1596,9 @@ class Studio:
             raise FeatureError("Unknown operation " + op)
 
     def f_fillet(self, f):
+        if f.get("variable") and f.get("edges"):
+            import parttools
+            return parttools.variable_fillet(self, f)
         self._edge_op(f, "fillet")
 
     def f_chamfer(self, f):
@@ -1523,7 +1643,7 @@ class Studio:
                 cand = res.makeFillet(size, [cls._match_edge(res, e)]) if kind == "fillet" \
                     else res.makeChamfer(size, [cls._match_edge(res, e)])
                 if cand.isValid() and cand.Solids:
-                    res = cand
+                    res = drop_names(cand)
                 else:
                     failed += 1
             except Exception:
@@ -1696,7 +1816,7 @@ class Studio:
             if cand is None:
                 failed += len(done)
             else:
-                res = cand
+                res = drop_names(cand)
             plan = [it for it in plan if not any(it is x for x in done)]
         return res, failed
 
@@ -1799,7 +1919,18 @@ class Studio:
         """A 3D point from a reference: vertex, circle centre, edge midpoint, face centre or plane origin."""
         k = ref.get("kind")
         if k == "vertex":
-            return vec(ref["p"])
+            p, sh = vec(ref["p"]), self.parts.get(ref.get("part"))
+            if sh is None or not sh.Vertexes:
+                return p
+            q = min((v.Point for v in sh.Vertexes), key=lambda v: (v - p).Length)      # follows the part when it changes
+            if (q - p).Length > max(2.0, sh.BoundBox.DiagonalLength * 0.1):
+                raise FeatureError("Missing reference: vertex not found")
+            return V(q)
+        if k == "skpoint":
+            p = ((self.sketches.get(ref.get("sketch")) or {}).get("points") or {}).get(ref.get("entity"))
+            if p is None:
+                raise FeatureError("Missing reference: sketch point")
+            return V(p)
         if k in ("plane", "datum"):
             return self.resolve_frame(ref)[0]
         if k == "face":
@@ -1832,62 +1963,7 @@ class Studio:
                 raise FeatureError("Shell failed: try a smaller thickness")
             self.set_part_result(pid, res)
 
-    # -- mirror parts about a plane
-    def f_mirror(self, f):
-        pids = self.resolve_parts(f.get("parts"))
-        if not pids:
-            raise FeatureError("Select parts to mirror")
-        plane = f.get("plane")
-        if not plane:
-            raise FeatureError("Select a mirror plane")
-        o, _, _, n = self.resolve_frame(plane)
-        copies = [self.parts[p].mirror(o, n) for p in pids]
-        self.apply_copies(f, pids, copies)
-
-    # -- linear pattern
-    def f_linearPattern(self, f):
-        pids = self.resolve_parts(f.get("parts"))
-        if not pids:
-            raise FeatureError("Select parts to pattern")
-        if not f.get("direction"):
-            raise FeatureError("Select a direction (edge or face)")
-        _, d = self.resolve_direction(f["direction"])
-        if f.get("flip"):
-            d = d * -1.0
-        n = int(f.get("count", 2))
-        step = float(f.get("distance", 10))
-        if n < 2:
-            raise FeatureError("Instance count must be at least 2")
-        copies = []
-        for p in pids:
-            for k in range(1, n):
-                c = self.parts[p].copy()
-                c.translate(d * (step * k))
-                copies.append(c)
-        self.apply_copies(f, pids, copies)
-
-    # -- circular pattern
-    def f_circularPattern(self, f):
-        pids = self.resolve_parts(f.get("parts"))
-        if not pids:
-            raise FeatureError("Select parts to pattern")
-        if not f.get("axis"):
-            raise FeatureError("Select an axis (circular or straight edge)")
-        c0, axis = self.resolve_direction(f["axis"])
-        n = int(f.get("count", 4))
-        ang = float(f.get("angle", 360))
-        if n < 2:
-            raise FeatureError("Instance count must be at least 2")
-        step = 360.0 / n if abs(abs(ang) - 360) < 1e-9 else ang / (n - 1)
-        if f.get("flip"):
-            step = -step
-        copies = []
-        for p in pids:
-            for k in range(1, n):
-                c = self.parts[p].copy()
-                c.rotate(c0, axis, step * k)
-                copies.append(c)
-        self.apply_copies(f, pids, copies)
+    # -- mirror and patterns: advanced.py
 
     # -- move or rotate parts (optionally as copies)
     def _transform_dir(self, ref):
@@ -1943,7 +2019,9 @@ class Studio:
             for p, s in zip(pids, moved):
                 self.parts[p] = s
 
-    def apply_copies(self, f, pids, copies):
+    def apply_copies(self, f, pids, copies, ks=None):
+        """New parts for copies, or joined to the parts they touch. ks: a stable number for each copy's part id."""
+        ks = list(range(len(copies))) if ks is None else ks
         if f.get("op", "new") == "add":
             for p in pids:
                 if not self.parts[p].Solids:
@@ -1951,8 +2029,9 @@ class Studio:
                 touching = [c for c in copies if c.Solids and touches(c, self.parts[p])]
                 if touching:
                     self.set_part_result(p, self.parts[p].fuse(touching).removeSplitter())
+                    ks = [k for k, c in zip(ks, copies) if c not in touching]
                     copies = [c for c in copies if c not in touching]
-        for k, c in enumerate(copies):
+        for k, c in zip(ks, copies):
             if is_surface(c):
                 self.add_part("%s.%d" % (f["id"], k * 100), c)
                 continue
@@ -1992,6 +2071,8 @@ class Studio:
     def resolve_profile(self, ref):
         if ref.get("kind") == "region":
             face, _ = self.resolve_region(ref)
+            if face.ShapeType == "Compound":
+                raise FeatureError("Sketch text can be extruded or revolved, not swept or lofted")
             return face
         face = self.resolve_face(ref)
         if not is_planar(face):
@@ -2057,6 +2138,7 @@ class Studio:
             except Exception:
                 pass
         rmin = 1.0 / kmax if kmax > 1e-12 else None
+        shaped = float(f.get("twist") or 0) or float(f.get("scale") or 1) != 1
         tools = []
         for ref in profiles:
             face = self.resolve_profile(ref)
@@ -2073,6 +2155,11 @@ class Studio:
                                        "profile smaller or the path's curves gentler." % (rmin, reach))
             pn = face_normal(face)
             p0 = path.Vertexes[0].Point if path.Vertexes else face_center(face)
+
+            if shaped:
+                axis = next((self.sketches[r["sketch"]]["frame"][3] for r in f["path"] if helical and r.get("sketch") in self.sketches), None)
+                tools.append(self.twisted_sweep(f, face, path, axis and [axis.x, axis.y, axis.z]))
+                continue
 
             def sweep(wire):
                 ps = Part.BRepOffsetAPI.MakePipeShell(path)
@@ -2121,6 +2208,8 @@ class Studio:
             except Exception as e:
                 raise FeatureError("Loft failed: profiles may be twisted or self-intersecting (%s)" % e)
             return self.add_surface(f, [tool])
+        if f.get("guides") or any((f.get(k) or "free") != "free" for k in ("startCondition", "endCondition")):
+            return self.apply_boolean(f, self.guided_loft(f, refs))
         wires = [self.resolve_profile(r).OuterWire for r in refs]
         try:
             tool = Part.makeLoft(wires, True, bool(f.get("ruled")), bool(f.get("closed")))
@@ -2491,18 +2580,7 @@ class Studio:
                 self.add_part("%s.%d" % (f["id"], len(self.part_order) * 10 + k), s2)
 
     # -- derived: parts from another document's Part Design, re-read on every regen
-    def f_standard(self, f):
-        """a standard part from the catalogue (engine/standards.py) for Library tabs"""
-        import standards
-        try:
-            shape, cols, name = standards.build(f)
-        except ValueError as e:
-            raise FeatureError(str(e))
-        pid = "%s.0" % f["id"]
-        self.add_part(pid, shape)
-        self.part_default_names[pid] = f.get("partName") or name
-        if cols and len(cols) == len(shape.Faces):
-            set_face_colours(shape, cols)
+    # (standard parts, f_standard, moved to the Libraries plugin: plugins/libraries/engine)
 
     def f_custom(self, f):
         """a custom feature written in Groma Script (engine/featlang.py); the UI sends its code along"""
@@ -2594,205 +2672,8 @@ class Studio:
         if notes:
             self.notes[f["id"]] = "; ".join(notes)
 
-    # -- sheet metal and foam board (geometry in engine/sheetmetal.py)
-    def set_sheet(self, pid, m):
-        try:
-            shape = sheetmetal.flat_shape(m) if m.get("flat") else sheetmetal.build3d(m)
-        except sheetmetal.SheetError as e:
-            raise FeatureError(str(e))
-        m = dict(m, shape=shape)
-        if pid in self.parts:
-            self.parts[pid] = shape
-        else:
-            self.add_part(pid, shape)
-        self.sheets[pid] = m
-
-    def sheet_of(self, pid):
-        m = self.sheets.get(pid)
-        if m is None or pid not in self.parts:
-            raise FeatureError("Pick a sheet metal part (one made with Base flange)")
-        if m.get("flat"):
-            raise FeatureError("This part is shown flat by a Flat pattern feature: put this feature above it")
-        if m.get("shape") is not self.parts[pid]:
-            raise FeatureError("A feature that isn't a sheet metal feature changed this part. Put sheet metal "
-                               "features before it (holes made with Extrude remove are fine)")
-        return m
-
-    def _sheet_params(self, f):
-        foam = bool(f.get("foam")) or f.get("material") == "foam"
-        t = float(f.get("thickness", 5.0 if foam else 1.0))
-        r = float(f.get("radius", 0.0 if foam else t))
-        k = float(f.get("kFactor", 1.0 if foam else 0.44))
-        style = f.get("foldStyle") or ("bfold" if foam else sheetmetal.METAL)
-        if style != sheetmetal.METAL and style not in sheetmetal.FOAM_STYLES:
-            raise FeatureError("Unknown fold style %s" % style)
-        if foam and style == sheetmetal.METAL:
-            style = "bfold"
-        return t, r, k, foam, style
-
-    def f_sheetBase(self, f):
-        t, r, k, foam, style = self._sheet_params(f)
-        refs = f.get("regions") or []
-        curves = [x for x in refs if x.get("kind") in ("skline", "skcurve", "edge")]
-        closed = [x for x in refs if x.get("kind") in ("region", "face")]
-        if not refs:
-            raise FeatureError("Select a sketch region (a flat sheet) or sketch lines (a bent profile)")
-        try:
-            if closed and not curves:
-                m = self._sheet_from_regions(f, closed, t, r, k, foam, style)
-            elif curves and not closed:
-                m = self._sheet_from_lines(f, curves, t, r, k, foam, style)
-            else:
-                raise FeatureError("Select either sketch regions or sketch lines, not both")
-        except sheetmetal.SheetError as e:
-            raise FeatureError(str(e))
-        self.set_sheet("%s.0" % f["id"], m)
-
-    def _sheet_from_regions(self, f, refs, t, r, k, foam, style):
-        faces, frame = [], None
-        for ref in refs:
-            if ref.get("kind") == "region":
-                face, _ = self.resolve_region(ref)
-                fr = self.sketches[ref["sketch"]]["frame"]
-            else:
-                face = self.resolve_face(ref)
-                if not is_planar(face):
-                    raise FeatureError("Only planar faces can be a base flange")
-                fr = plane_frame_from_face(face)
-            if frame is None:
-                frame = fr
-            faces.append(face)
-        o, x, y, n = frame
-        base = sheetmetal.frame_placement(o, x, y, n)
-        loc = [sheetmetal.xf(fc, base.inverse()) for fc in faces]
-        if any(abs(v.Point.z) > 1e-4 for fc in loc for v in fc.Vertexes):
-            raise FeatureError("The base flange's regions must lie in one plane")
-        face = loc[0] if len(loc) == 1 else sheetmetal.as_region(loc[0].fuse(loc[1:]).removeSplitter())
-        root = sheetmetal.frame_placement(o - n * t, x, y, n) if f.get("flip") else base
-        return sheetmetal.new_model(t, r, k, foam, style, root, face)
-
-    def _sheet_from_lines(self, f, refs, t, r, k, foam, style):
-        wire = self.resolve_path_edges(refs)
-        if wire.isClosed():
-            raise FeatureError("A bent profile must be open: for a closed outline select its region instead")
-        for e in wire.Edges:
-            if e.Curve.TypeId not in ("Part::GeomLine", "Part::GeomLineSegment"):
-                raise FeatureError("A bent profile is made of straight lines; the bends are added at the corners")
-        sk = None
-        for ref in refs:
-            sk = self.sketches.get(ref.get("sketch"))
-            if sk:
-                break
-        if sk is None:
-            raise FeatureError("Select lines of a sketch")
-        n = V(sk["frame"][3])
-        pts = [v.Point for v in wire.OrderedVertexes]
-        segs = []
-        for a, b in zip(pts, pts[1:]):
-            d = b - a
-            L = d.Length
-            d.normalize()
-            if segs and segs[-1][1].getAngle(d) < 1e-6:
-                segs[-1] = (segs[-1][0], d, segs[-1][2] + L)
-            else:
-                segs.append((a, d, L))
-        depth = float(f.get("depth", 20))
-        if depth <= 0:
-            raise FeatureError("Depth must be greater than zero")
-        side = -1.0 if f.get("flip") else 1.0
-        corners = []
-        for (a0, e0, _), (a1, e1, _) in zip(segs, segs[1:]):
-            th = math.degrees(e0.getAngle(e1))
-            if th > 179.5:
-                raise FeatureError("The profile turns back on itself")
-            up = (e0.cross(e1).dot(n) * side) > 0
-            rr = r if style in (sheetmetal.METAL, "round") else 0.0
-            sb = sheetmetal.outside_setback(style, th, r, t) if up else rr * math.tan(math.radians(th) / 2.0)
-            corners.append((th, up, sb))
-        lens = []
-        for i, (_, _, L) in enumerate(segs):
-            lc = L - (corners[i - 1][2] if i > 0 else 0) - (corners[i][2] if i < len(corners) else 0)
-            if lc <= 1e-3:
-                raise FeatureError("Line %d is too short for its bends (radius and thickness)" % (i + 1))
-            lens.append(lc)
-        x = V(segs[0][1])
-        z = n.cross(x) * side
-        y = z.cross(x)
-        root = sheetmetal.frame_placement(V(segs[0][0]), x, y, z)
-        y0, y1 = (0.0, depth) if y.dot(n) > 0 else (-depth, 0.0)
-        X, Y = V(1, 0, 0), V(0, 1, 0)
-        m = sheetmetal.new_model(t, r, k, foam, style, root, sheetmetal.rect_face(V(0, 0, 0), Y, X, y0, y1, 0.0, lens[0]))
-        cur, xe = 0, lens[0]
-        for i, (th, up, _) in enumerate(corners):
-            p = V(xe, 0, 0)
-            child = sheetmetal.rect_face(p, Y, X, y0, y1, 0.0, lens[i + 1])
-            b = sheetmetal.add_bend(m, cur, p, Y, X, y0, y1, th, up, r, k, style, child)
-            cur, xe = b["child"], xe + lens[i + 1]
-        return m
-
-    def f_sheetFlange(self, f):
-        refs = f.get("edges") or []
-        if not refs:
-            raise FeatureError("Select edges of a sheet metal part")
-        done = {}
-        try:
-            for ref in refs:
-                pid = ref.get("part")
-                m = done.get(pid) or self.sheet_of(pid)
-                done[pid] = sheetmetal.edge_flange(
-                    m, vec(ref["c"]), length=float(f.get("length", 20)), angle=float(f.get("angle", 90)),
-                    length_type=f.get("lengthType", "outside"), position=f.get("position", "edge"),
-                    r=f.get("radius"), k=f.get("kFactor"), style=f.get("foldStyle"), flip=bool(f.get("flip")),
-                    start_offset=float(f.get("startOffset", 0) or 0), end_offset=float(f.get("endOffset", 0) or 0),
-                    relief=f.get("relief", "rect"), relief_width=f.get("reliefWidth"), relief_depth=f.get("reliefDepth"))
-        except sheetmetal.SheetError as e:
-            raise FeatureError(str(e))
-        for pid, m in done.items():
-            self.set_sheet(pid, m)
-
-    def f_sheetBend(self, f):
-        line = f.get("line")
-        if not line:
-            raise FeatureError("Select a sketch line on the sheet to fold along")
-        sk = self.sketches.get(line.get("sketch"))
-        e = sk and sk["curves"].get(line.get("entity"))
-        if e is None:
-            raise FeatureError("Missing reference: fold line")
-        if e.Curve.TypeId not in ("Part::GeomLine", "Part::GeomLineSegment"):
-            raise FeatureError("The fold line must be a straight sketch line")
-        a, b = e.Vertexes[0].Point, e.Vertexes[-1].Point
-        pids = [f["part"]] if f.get("part") else [p for p in self.part_order if p in self.sheets]
-        last = None
-        for pid in pids:
-            m = self.sheets.get(pid)
-            if m is None or m.get("flat") or m.get("shape") is not self.parts.get(pid):
-                continue
-            try:
-                m2 = sheetmetal.fold_line(m, a, b, angle=float(f.get("angle", 90)), r=f.get("radius"), k=f.get("kFactor"),
-                                          style=f.get("foldStyle"), flip=bool(f.get("flip")), other_side=bool(f.get("otherSide")))
-            except sheetmetal.SheetError as ex:
-                last = str(ex)
-                continue
-            self.set_sheet(pid, m2)
-            return
-        raise FeatureError(last or "No sheet metal part under the fold line")
-
-    def f_flatPattern(self, f):
-        refs = f.get("parts") or []
-        pids = self.resolve_parts(refs) if refs else [p for p in self.part_order if p in self.sheets]
-        sizes = []
-        for pid in pids:
-            m = self.sheet_of(pid)
-            self.set_sheet(pid, dict(m, flat=True))
-            try:
-                d = sheetmetal.flat_data(m)
-                sizes.append("%.1f x %.1f mm" % tuple(d["size"]))
-            except sheetmetal.SheetError:
-                pass
-        if not pids:
-            raise FeatureError("There is no sheet metal part to flatten")
-        if sizes:
-            self.notes[f["id"]] = "Flat size: " + ", ".join(sizes)
+    # sheet metal and foam board features come from the Sheet metal plugin (plugins/sheetmetal); self.sheets
+    # holds their sheet models so Extrude remove can cut holes into them (they unfold).
 
     def f_derived(self, f):
         doc, tab, pids = f.get("doc"), f.get("tab"), f.get("parts") or []
@@ -2849,10 +2730,39 @@ def tessellate_triangles(shape):
             "bbox": [bb.XMin, bb.YMin, bb.ZMin, bb.XMax, bb.YMax, bb.ZMax]}
 
 
-def _exact_normals(face, pts, tol):
-    """The surface normal at each mesh point (None where there is none, like the tip of a revolved nose),
-    read at the mesher's own (u, v) nodes and matched to the points by position."""
-    out = [None] * len(pts)
+def _cylinder_normals(face, srf, P, n0, tol):
+    """Outward normals at points of a cylindrical face (holes, pins and most fillets), straight from its axis; None
+    when the points don't fit the cylinder (a placement FreeCAD hasn't applied to the surface)."""
+    c, a = srf.Center, srf.Axis
+    c, a = _np.array((c.x, c.y, c.z)), _np.array((a.x, a.y, a.z))
+
+    def radial(Q):
+        d = Q - c
+        d = d - _np.outer(d @ a, a)
+        L = _np.linalg.norm(d, axis=1)
+        return d / _np.maximum(L, 1e-30)[:, None], L
+
+    N, L = radial(P)
+    if _np.abs(L - srf.Radius).max() > max(tol * 0.02, 1e-6):
+        return None
+    m = face.valueAt(*face_mid(face))
+    side = float(radial(_np.array([(m.x, m.y, m.z)]))[0][0] @ (n0.x, n0.y, n0.z))
+    return N if side > 0.99 else -N if side < -0.99 else None
+
+
+def _exact_normals(face, P, tol, n0):
+    """The surface normal at each mesh point (zero where there is none, like the tip of a revolved nose),
+    read at the mesher's own (u, v) nodes and matched to the points by position. P: n x 3 array."""
+    out = _np.zeros_like(P)
+    srf = None
+    try:
+        srf = face.Surface
+        if srf.TypeId == "Part::GeomCylinder":
+            N = _cylinder_normals(face, srf, P, n0, tol)
+            if N is not None:
+                return N
+    except Exception:
+        pass
     try:
         uv = face.getUVNodes()
     except Exception:
@@ -2863,7 +2773,7 @@ def _exact_normals(face, pts, tol):
     slow = lambda u, v: (face.valueAt(u, v), face.normalAt(u, v))
     ev = slow
     try:
-        srf, pl = face.Surface, face.Placement
+        pl = face.Placement
         rot, sgn = pl.Rotation, (-1.0 if face.Orientation == "Reversed" else 1.0)
         fast = lambda u, v: (pl.multVec(srf.value(u, v)), rot.multVec(srf.normal(u, v)) * sgn)
         checks = 0
@@ -2887,12 +2797,11 @@ def _exact_normals(face, pts, tol):
         except Exception:
             continue
         if nn.Length > 0.5:
-            exact[(round(p.x / q), round(p.y / q), round(p.z / q))] = nn
+            exact[(round(p.x / q), round(p.y / q), round(p.z / q))] = (nn.x, nn.y, nn.z)
     if not exact:
         return out
     near = [(dx, dy, dz) for dx in (0, -1, 1) for dy in (0, -1, 1) for dz in (0, -1, 1)]
-    for i, p in enumerate(pts):
-        kx, ky, kz = round(p.x / q), round(p.y / q), round(p.z / q)
+    for i, (kx, ky, kz) in enumerate(_np.rint(P / q).astype(_np.int64).tolist()):
         for dx, dy, dz in near:
             nn = exact.get((kx + dx, ky + dy, kz + dz))
             if nn is not None:
@@ -2901,8 +2810,8 @@ def _exact_normals(face, pts, tol):
     return out
 
 
-def _orient_and_normals(face, pts, tris, tol, n0, planar):
-    """Wind the face's triangles outward and give every mesh point a shading normal.
+def _orient_and_normals(face, P, T, tol, n0, planar):
+    """Wind the face's triangles outward and give every mesh point a shading normal -> (n x 3 normals, triangles).
 
     The viewer used to average the triangle normals around each point. That goes wrong on long thin
     triangles, which the mesher makes on gently curved faces like a fuselage: neighbouring points got
@@ -2913,64 +2822,35 @@ def _orient_and_normals(face, pts, tris, tol, n0, planar):
     Winding is decided against those exact normals, triangle by triangle in a vote. (Comparing the first
     triangle with the normal at the middle of the face flipped revolved faces, where the two can sit on
     opposite sides of the axis.)"""
-    n = len(pts)
+    n0 = _np.array((n0.x, n0.y, n0.z))
     if planar:
-        a, b, c = pts[tris[0][0]], pts[tris[0][1]], pts[tris[0][2]]
-        if (b - a).cross(c - a).dot(n0) < 0:
-            tris = [(t[0], t[2], t[1]) for t in tris]
-        return [(round(n0.x, 3), round(n0.y, 3), round(n0.z, 3))] * n, tris
-    ex = _exact_normals(face, pts, tol)
-    if _np is not None:
-        P = _np.array([(p.x, p.y, p.z) for p in pts])
-        T = _np.array(tris, dtype=_np.int64)
-        W = _np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]])
-        acc = _np.zeros_like(P)   # area-weighted triangle normals summed at each point, as the mesher wound them
-        for k in range(3):
-            _np.add.at(acc, T[:, k], W)
-        have = _np.array([e is not None for e in ex])
-        E = _np.array([(e.x, e.y, e.z) if e is not None else (0.0, 0.0, 0.0) for e in ex])
-        # the vote: how far the triangles agree with the surface normals, over the whole face
-        vote = float((acc * E).sum()) if have.any() else 0.0
-        if vote == 0.0:
-            vote = float(W[0].dot((n0.x, n0.y, n0.z)))
-        if vote < 0:
-            tris = [(t[0], t[2], t[1]) for t in tris]
-            acc = -acc
-        L = _np.linalg.norm(acc, axis=1)
-        avg = _np.where(L[:, None] > 1e-30, acc / _np.maximum(L, 1e-30)[:, None], (n0.x, n0.y, n0.z))
-        # an exact normal that points against the triangles around it is a bad match: average instead
-        use = have & ((acc * E).sum(1) >= 0)
-        return _np.where(use[:, None], E, avg).round(3).tolist(), tris
-    acc = [[0.0, 0.0, 0.0] for _ in range(n)]
-    for t in tris:
-        a, b, c = pts[t[0]], pts[t[1]], pts[t[2]]
-        w = (b - a).cross(c - a)
-        for i in t:
-            s = acc[i]
-            s[0] += w.x; s[1] += w.y; s[2] += w.z
-    vote = sum(s[0] * e.x + s[1] * e.y + s[2] * e.z for s, e in zip(acc, ex) if e is not None)
+        a, b, c = P[T[0]]
+        if _np.cross(b - a, c - a) @ n0 < 0:
+            T = T[:, (0, 2, 1)]
+        return _np.tile(n0.round(3), (len(P), 1)), T
+    E = _exact_normals(face, P, tol, V(*n0))
+    W = _np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]])
+    # area-weighted triangle normals summed at each point, as the mesher wound them
+    acc = _np.stack([_np.bincount(T.ravel(), _np.repeat(W[:, k], 3), len(P)) for k in range(3)], 1)
+    have = E.any(1)
+    # the vote: how far the triangles agree with the surface normals, over the whole face
+    vote = float((acc * E).sum()) if have.any() else 0.0
     if vote == 0.0:
-        a, b, c = pts[tris[0][0]], pts[tris[0][1]], pts[tris[0][2]]
-        vote = (b - a).cross(c - a).dot(n0)
+        vote = float(W[0] @ n0)
     if vote < 0:
-        tris = [(t[0], t[2], t[1]) for t in tris]
-        acc = [[-s[0], -s[1], -s[2]] for s in acc]
-    out = []
-    for i in range(n):
-        s, e = acc[i], ex[i]
-        if e is not None and s[0] * e.x + s[1] * e.y + s[2] * e.z >= 0:
-            out.append((round(e.x, 3), round(e.y, 3), round(e.z, 3)))
-            continue
-        L = (s[0] * s[0] + s[1] * s[1] + s[2] * s[2]) ** 0.5
-        q = (s[0] / L, s[1] / L, s[2] / L) if L > 1e-30 else (n0.x, n0.y, n0.z)
-        out.append((round(q[0], 3), round(q[1], 3), round(q[2], 3)))
-    return out, tris
+        T = T[:, (0, 2, 1)]
+        acc = -acc
+    L = _np.linalg.norm(acc, axis=1)
+    avg = _np.where(L[:, None] > 1e-30, acc / _np.maximum(L, 1e-30)[:, None], n0)
+    # an exact normal that points against the triangles around it is a bad match: average instead
+    use = have & ((acc * E).sum(1) >= 0)
+    return _np.where(use[:, None], E, avg).round(3), T
 
 
 HOLLOW_PULL_MAX = 0.4   # mm: the most a mesh point is moved by _pull_back_hollows
 
 
-def _pull_back_hollows(pts, tris, nrm, limit):
+def _pull_back_hollows(P, T, N, limit):
     """Keep a hollow (concave) curved face from being drawn in front of where it really is.
 
     Flat triangles cut the corners of a curved face. On an outward bulge that puts the drawn surface just
@@ -2981,11 +2861,8 @@ def _pull_back_hollows(pts, tris, nrm, limit):
     most `limit`. Returns how far each point should move; points on the face's border move too (a sleeve
     0.15 mm inside a fuselage crossed it right at the wall's end), and tessellate_part moves the matching
     points of the neighbouring faces by the same amount so the faces still meet."""
-    if _np is None or len(pts) < 4:
+    if len(P) < 4:
         return None
-    P = _np.array([(p.x, p.y, p.z) for p in pts])
-    N = _np.array(nrm, dtype=float)
-    T = _np.array(tris, dtype=_np.int64)
     off = _np.zeros(len(P))
     for a, b in ((0, 1), (1, 2), (2, 0)):
         i, j = T[:, a], T[:, b]
@@ -3001,14 +2878,11 @@ def _pull_back_hollows(pts, tris, nrm, limit):
 MESH_MIN_ANGLE = 0.1    # radians: the finest angle limit tessellate_part re-meshes a face with
 
 
-def _chord_sag(pts, tris, nrm):
+def _chord_sag(P, T, N):
     """How far the worst triangle edge of a curved face cuts across the real surface (bulge or hollow),
     estimated from the surface normals at its ends: sag = chord x angle / 8 for an arc."""
-    if _np is None or len(pts) < 3:
+    if len(P) < 3:
         return 0.0
-    P = _np.array([(p.x, p.y, p.z) for p in pts])
-    N = _np.array(nrm, dtype=float)
-    T = _np.array(tris, dtype=_np.int64)
     worst = 0.0
     for a, b in ((0, 1), (1, 2), (2, 0)):
         i, j = T[:, a], T[:, b]
@@ -3017,28 +2891,19 @@ def _chord_sag(pts, tris, nrm):
     return worst
 
 
-def _move_points(faces_pts, moves):
+def _move_points(P, moves):
     """Apply the _pull_back_hollows moves. A point shared by several faces (a face border) gets the largest
-    move any of them asks for, also in faces that asked for none (the flat end of a tube), so no crack opens."""
-    if not any(m is not None for m in moves):
-        return faces_pts
-    key = lambda p: (round(p.x, 3), round(p.y, 3), round(p.z, 3))
-    best = {}
-    for pts, mv in zip(faces_pts, moves):
-        if mv is None:
-            continue
-        for p, d in zip(pts, mv):
-            k = key(p)
-            if k not in best or d.dot(d) > best[k].dot(best[k]):
-                best[k] = d
-    out = []
-    for pts in faces_pts:
-        q = []
-        for p in pts:
-            d = best.get(key(p))
-            q.append(p if d is None else V(p.x + float(d[0]), p.y + float(d[1]), p.z + float(d[2])))
-        out.append(q)
-    return out
+    move any of them asks for, also in faces that asked for none (the flat end of a tube), so no crack opens.
+    P: the points of all faces; moves: their moves, zero where none was asked for."""
+    if not moves.any():
+        return P
+    at = _np.ascontiguousarray(_np.rint(P * 1000).astype(_np.int64)).view(_np.dtype((_np.void, 24))).ravel()
+    _, which = _np.unique(at, return_inverse=True)
+    which = which.ravel()
+    order = _np.argsort((moves * moves).sum(1), kind="stable")
+    best = _np.zeros((which.max() + 1, 3))
+    best[which[order]] = moves[order]        # the last one written stays: the largest
+    return P + best[which]
 
 
 def tessellate_part(shape, level="fine"):
@@ -3049,7 +2914,7 @@ def tessellate_part(shape, level="fine"):
     diag = max(shape.BoundBox.DiagonalLength, 1.0)
     k, ang = MESH_LEVELS.get(level, MESH_LEVELS["fine"])
     tol = max(0.01, diag * 0.0015) * k
-    verts, norms, idx, groups, faces = [], [], [], [], []
+    groups, faces = [], []
     meshed = []        # per face: index, face, normal, planar, points, point normals, triangles, hollow moves
     for fi, face in enumerate(shape.Faces):
         n = face_normal(face)
@@ -3063,7 +2928,6 @@ def tessellate_part(shape, level="fine"):
                 try:
                     m = _MeshPart.meshFromShape(Shape=face, LinearDeflection=tol, AngularDeflection=a, Relative=False)
                     pts, tris = m.Topology
-                    pts = [V(p[0], p[1], p[2]) for p in pts]
                 except Exception:
                     pts = tris = None
             if not tris:
@@ -3073,34 +2937,51 @@ def tessellate_part(shape, level="fine"):
                     pts = tris = None
             if not tris:
                 break
-            nrm, tris = _orient_and_normals(face, pts, tris, tol, n, planar)
+            pts = _np.array([(p.x, p.y, p.z) for p in pts])
+            nrm, tris = _orient_and_normals(face, pts, _np.array(tris, dtype=_np.int64), tol, n, planar)
             # the mesher does not always keep to LinearDeflection: on a fuselage skin (a revolved B-spline) its
             # triangles left the real surface by 1.5 mm at a 0.38 mm tolerance, so a servo tray and a sleeve
             # fitted 0.15-0.3 mm inside showed through. Re-mesh such a face with a finer angle limit.
             if planar or a <= MESH_MIN_ANGLE or _chord_sag(pts, tris, nrm) <= 1.5 * tol:
                 break
             a = max(a / 2.0, MESH_MIN_ANGLE)
-        if not tris:
+        if tris is None or not len(tris):
             continue
         mv = None if planar else _pull_back_hollows(pts, tris, nrm, min(tol, HOLLOW_PULL_MAX))
         meshed.append((fi, face, n, planar, pts, nrm, tris, mv))
-    moved = _move_points([m[4] for m in meshed], [m[7] for m in meshed])
-    for (fi, face, n, planar, _, nrm, tris, _), pts in zip(meshed, moved):
-        base = len(verts) // 3
-        for p in pts:
-            verts.extend((round(p.x, 4), round(p.y, 4), round(p.z, 4)))
-        for q in nrm:
-            norms.extend(q)
-        start = len(idx) // 3
-        for t in tris:
-            idx.extend((base + t[0], base + t[1], base + t[2]))
+    if meshed:
+        verts = _np.concatenate([m[4] for m in meshed])
+        verts = _move_points(verts, _np.concatenate([_np.zeros_like(m[4]) if m[7] is None else m[7] for m in meshed]))
+        first = _np.cumsum([0] + [len(m[4]) for m in meshed])      # where each face's points start
+        verts = verts.round(4).ravel().tolist()
+        norms = _np.concatenate([m[5] for m in meshed]).ravel().tolist()
+        idx = _np.concatenate([m[6] + k for m, k in zip(meshed, first)]).ravel().tolist()
+    else:
+        verts, norms, idx = [], [], []
+    start = 0
+    for (fi, face, n, planar, _, _, tris, _) in meshed:
         groups.append([start, len(tris), fi])
+        start += len(tris)
         frec = {"c": arr(face_center(face)), "n": arr(n, 5), "planar": planar, "area": round(face.Area, 4)}
         try:      # round faces carry their axis (a mate connector on a cylinder or cone sits on it)
             srf = face.Surface
             if srf.TypeId in ("Part::GeomCylinder", "Part::GeomCone"):
                 ap = srf.Center if srf.TypeId == "Part::GeomCylinder" else srf.Apex
                 frec.update(axis=arr(srf.Axis, 6), axisPt=arr(ap))
+                if srf.TypeId == "Part::GeomCylinder":     # the Measure panel shows its radius and diameter
+                    frec.update(surf="cylinder", r=round(srf.Radius, 5))
+                else:
+                    frec.update(surf="cone", angle=round(math.degrees(srf.SemiAngle), 4))
+            elif srf.TypeId == "Part::GeomSphere":
+                frec.update(surf="sphere", center=arr(srf.Center), r=round(srf.Radius, 5))
+            if frec.get("surf") in ("cylinder", "sphere"):        # inside of a hole or socket: its normal points to the axis
+                u, v = face_mid(face)
+                q = face.Surface.value(u, v)
+                d = q.sub(srf.Center)
+                if srf.TypeId == "Part::GeomCylinder":
+                    d = d.sub(V(srf.Axis).multiply(d.dot(srf.Axis)))
+                if n.dot(d) < 0:
+                    frec["inner"] = True
         except Exception:
             pass
         faces.append(frec)
@@ -3171,6 +3052,8 @@ def max_edge_size(features, index, budget=20.0):
     f = st.features[index]
     if f.get("type") not in ("fillet", "chamfer"):
         return {"error": "Only fillets and chamfers have a largest size"}
+    if f.get("variable"):
+        return {"error": "A variable-radius fillet has no single largest size"}
     try:
         return st.max_edge_size(f, float(budget))
     except FeatureError as e:
@@ -3196,8 +3079,8 @@ def regenerate(features, rollback=None, detail="fine"):
             d["surface"] = True
             d["volume"] = 0.0
         sm = dict.get(st.sheets, pid)
-        if sm is not None and sm.get("shape") is shape:
-            d["sheet"] = sheetmetal.summary(sm)
+        if sm is not None and sm.get("shape") is shape and plugins.service("sheetmetal"):
+            d["sheet"] = plugins.service("sheetmetal").summary(sm)
         parts.append(d)
     sketches = []
     for sid, sk in st.sketches.items():
@@ -3213,13 +3096,10 @@ def regenerate(features, rollback=None, detail="fine"):
                 _MESH[k] = (face, (verts, idx))
             regs.append({"c": arr(center), "a": round(area, 4), "verts": verts, "idx": idx})
         out = {"id": sid, "frame": {"o": arr(o), "x": arr(x, 6), "y": arr(y, 6), "n": arr(n, 6)}, "regions": regs}
-        if sk.get("helix"):       # a 3D curve (Helix feature): drawn and picked as a polyline in world space
+        if sk.get("helix") or sk.get("curve3d"):       # a 3D curve (Helix and the curve features): drawn and picked as a polyline in world space
             out["curves"] = []
             for ent, w in sk["curves"].items():
-                pts = []
-                for e in w.Edges:
-                    q = e.discretize(Deflection=max(0.01, w.BoundBox.DiagonalLength * 0.0005))
-                    pts.extend(q if not pts else q[1:])
+                pts = polyline(w, max(0.01, w.BoundBox.DiagonalLength * 0.0005))
                 flat = []
                 for q in pts:
                     flat.extend((round(q.x, 4), round(q.y, 4), round(q.z, 4)))
@@ -3228,24 +3108,41 @@ def regenerate(features, rollback=None, detail="fine"):
     planes = []
     for pid, (o, x, y, n) in st.datums.items():
         planes.append({"id": pid, "frame": {"o": arr(o), "x": arr(x, 6), "y": arr(y, 6), "n": arr(n, 6)}})
-    return {"parts": parts, "sketches": sketches, "planes": planes, "errors": st.errors, "notes": st.notes, "logs": getattr(st, "custom_logs", {}),
+    return {"parts": parts, "sketches": sketches, "planes": planes, "patterns": {k[1:]: v for k, v in dict.items(st.tools) if k[0] == "#"}, "errors": st.errors, "notes": st.notes, "logs": getattr(st, "custom_logs", {}),
             "timings": st.timings, "reused": st.reused, "skipped": st.skipped, "detail": detail, "buildTime": round(t1 - t0, 3), "totalTime": round(_time.time() - t0, 3)}
 
 
 def flat_pattern(features, part_id, fmt="json", name="Flat pattern"):
-    """the flat pattern of a sheet metal part: drawing data (json), SVG or DXF text"""
+    """the flat pattern of a sheet metal part: drawing data (json), SVG or DXF text (None: not a sheet metal part).
+    Needs the Sheet metal plugin (plugins/sheetmetal)."""
+    sm = plugins.service("sheetmetal")
+    if sm is None:
+        raise FeatureError("Flat patterns need the Sheet metal plugin, which is not loaded")
     st = Studio(features).run()
     m = dict.get(st.sheets, part_id)
     if m is None:
         return None
-    data = sheetmetal.flat_data(m)
-    if fmt == "svg":
-        return sheetmetal.to_svg(data, name)
-    if fmt == "dxf":
-        return sheetmetal.to_dxf(data)
-    return data
+    return sm.flat(m, fmt, name)
+
+
+def face_outline(features, rollback, part_id, index, c=None):
+    """the smooth outline through a side face, for a tangent mate (outline.py); None when it has none"""
+    import outline
+    if rollback is not None:
+        features = features[:rollback]
+    sh = Studio(features).run().parts.get(part_id)
+    if sh is None or not 0 <= index < len(sh.Faces):
+        return None
+    if c is not None and (face_center(sh.Faces[index]) - V(*c)).Length > 1e-3:        # the index names another face now
+        index = min(range(len(sh.Faces)), key=lambda i: (face_center(sh.Faces[i]) - V(*c)).Length)
+    return outline.face_outline(sh, index)
 
 
 def build_part_shape(features, part_id):
     st = Studio(features).run()
     return st.parts.get(part_id)
+
+
+import parttools  # noqa: E402  (needs the names above): Hole, Draft, Rib, extrude end options
+parttools.install(Studio)
+plugins.register_core_features(Studio)

@@ -6,6 +6,8 @@ import { app, scheduleSave } from './state.js';
 import { api, contextMenu, el, modal, toast } from './util.js';
 import { log } from './log.js';
 import { openReport } from './report.js';
+import { MENU_ITEMS, showPlugins } from './plugins.js';
+import { showUpdates } from './updates.js';
 
 const STUCK_AFTER = 20;   // seconds of "Rebuilding…" before the chip offers a restart
 let restarting = false;
@@ -64,6 +66,10 @@ function engineMenu(e) {
     { header: 'Engine' },
     { label: 'Restart engine (stops simulations)', action: () => restartEngine('engine menu') },
     { label: 'Report a problem…', action: () => openReport(true) },
+    { header: 'Plugins' },
+    { label: 'Plugins…', action: () => showPlugins() },
+    { label: 'Updates…', action: () => showUpdates() },
+    ...MENU_ITEMS.engine.map((m) => ({ label: m.label, icon: m.icon, action: m.action })),
   ]);
 }
 

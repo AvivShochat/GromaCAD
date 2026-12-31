@@ -209,6 +209,9 @@ function afterChange(regen) {
 // Sketches are stored as constraint models; the engine wants plain curves.
 // A sketch whose dimensions are formulas over variables (k.expr) is solved again with the variables'
 // current values (a configuration change moves it); a formula that fails or can't be solved shows on the sketch.
+// features that make a curve in space (drawn and picked like sketch curves)
+export const CURVE_FEATURES = new Set(['helix', 'curvePoints', 'projectCurve', 'intersectCurve']);
+
 export function engineFeatures(features) {
   return features.map((f, i) => {
     if (f.type !== 'sketch' || !f.sketch) return f;
@@ -226,24 +229,58 @@ export function engineFeatures(features) {
 let seq = 0;
 const latest = {};
 const requested = {};   // studio id -> the features + rollback its last rebuild was asked for
+const inFlight = {};    // studio id -> { sig, promise } of the rebuild that is still on its way
 
 // unchanged: when the Part Design is exactly what was last sent, keep its result instead of rebuilding
 // (an edit in one tab used to rebuild and redraw every tab). Parts derived from other documents are always re-read.
-export async function regenStudio(st, { features, rollback, preview = false, unchanged = false } = {}) {
+const built = {};          // Part Design id -> the request its shown result answers
+// The same goes for one that was asked for and hasn't answered yet: a big assembly asks for its missing Part Designs
+// every time one of them arrives, which used to replace (and so restart) the rebuilds that were already waiting.
+export function regenStudio(st, { features, rollback, preview = false, unchanged = false } = {}) {
   const body = { features: engineFeatures(features || st.features), rollback: rollback ?? rollbackIndex(st) };
   const sig = preview ? null : JSON.stringify(body);
-  if (unchanged && sig === requested[st.id] && app.results[st.id] && !body.features.some((f) => f.type === 'derived')) return app.results[st.id];
+  if (unchanged && sig === requested[st.id]) {
+    if (inFlight[st.id]?.sig === sig) return inFlight[st.id].promise;
+    if (app.results[st.id] && !body.features.some((f) => f.type === 'derived')) return Promise.resolve(app.results[st.id]);
+  }
+  const promise = runRegen(st, body, sig, preview);
+  if (!preview) {
+    const mine = inFlight[st.id] = { sig, promise };
+    const done = () => { if (inFlight[st.id] === mine) delete inFlight[st.id]; };
+    promise.then(done, done);
+  }
+  return promise;
+}
+
+// A model that came from disk has no shapes in the engine yet. Build them once the user looks at that Part Design
+// (not for every part of an assembly), so the first edit only rebuilds what it changes.
+const cold = {};        // studio id -> the rebuild to do when its tab is opened
+function warm(st, body) {
+  cold[st.id] = { features: body.features, rollback: body.rollback };
+  warmActive();
+}
+export function warmActive() {
+  const id = app.activeTabId, b = cold[id];
+  if (!b) return;
+  delete cold[id];
+  api('/api/regen/warm', b).catch(() => {});
+}
+
+async function runRegen(st, body, sig, preview) {
   const my = ++seq;
   const lk = st.id + (preview ? ':p' : '');
   latest[lk] = my;
   if (!preview) requested[st.id] = sig;
   body.key = `${app.clientId}|${st.id}${preview ? ':p' : ''}`;
   body.seq = my;
+  // how many Part Designs of this document have no result yet: when it is several, the engine builds them side by side
+  if (!preview && !app.results[st.id]) body.missing = [...studios(), ...libItems()].filter((s) => !app.results[s.id]).length;
   const apply = (res) => {
     if (res.timings) Object.assign(app.featureTimes ||= {}, Object.fromEntries(Object.entries(res.timings).filter(([, v]) => v > 0)));
     if (preview) { app.preview = { studioId: st.id, result: res }; }
     else {
       app.results[st.id] = res;
+      built[st.id] = sig;
       // a dialog just committed: swap its preview for the real result without a flicker
       if (app.preview?.studioId === st.id && !app.previewOwner) app.preview = null;
     }
@@ -275,6 +312,8 @@ export async function regenStudio(st, { features, rollback, preview = false, unc
   } finally {
     app.emit('busy', false);
   }
+  if (res.saved) { warm(st, body); return res; }     // built before: this already is the full detail
+  delete cold[st.id];
   // 2. then the full-detail mesh in the background (the model itself is already built and cached)
   if (res.engine !== 'mock' && (res.parts || []).length) {
     api('/api/regen', { ...body, seq: my + 0.5, detail: 'fine' }).then((fine) => {
@@ -284,6 +323,13 @@ export async function regenStudio(st, { features, rollback, preview = false, unc
     }).catch(() => {});
   }
   return res;
+}
+
+/** is the shown result of a Part Design (or Library size) the document's present state, whole and without errors? */
+export function resultCurrent(id) {
+  const st = tabById(id), res = app.results[id];
+  if (!st || !res || Object.keys(res.errors || {}).length || rollbackIndex(st) < st.features.length) return false;
+  return built[id] === JSON.stringify({ features: engineFeatures(st.features), rollback: rollbackIndex(st) });
 }
 
 export async function regenAll() {
