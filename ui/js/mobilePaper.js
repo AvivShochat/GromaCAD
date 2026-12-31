@@ -2,12 +2,19 @@
 // the tab kind and answers with an SVG; this shows it: one finger moves it, a pinch zooms, a double tap fits.
 const kinds = {};            // tab type -> { label, icon, paper(tab, doc) -> { svg, W, H, notes: [text] } }
 
+// a plugin shows only its own tab types: the ones its manifest provides, and none twice
+const add = (p) => (type, spec) => {
+  if (!p.provides?.tabs?.includes(type)) throw new Error(`tab type “${type}” is not in the plugin's provides.tabs`);
+  if (paperKind(type)) throw new Error(`tab type “${type}” is already there`);
+  kinds[type] = spec;
+};
+
 // plugins with a ui/phone.js: activate({ addTabKind }) (docs/PLUGINS.md)
 export async function loadPhonePlugins(api) {
   let list = [];
   try { list = (await api('/api/plugins')).plugins || []; } catch { return; }
   await Promise.all(list.filter((p) => p.loaded && p.phone).map(async (p) => {
-    try { (await import(p.phone)).activate({ id: p.id, addTabKind: (type, spec) => { kinds[type] = spec; } }); }
+    try { (await import(p.phone)).activate({ id: p.id, addTabKind: add(p) }); }
     catch (e) { console.error(`plugin ${p.id} (phone):`, e); }
   }));
 }

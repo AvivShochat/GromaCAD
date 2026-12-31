@@ -12,7 +12,7 @@ Plugins come from two places:
   - the app's own plugins/ folder (bundled with GromaCAD, official), and
   - the user plugins folder (<config dir>/plugins, or GROMA_PLUGIN_DIR). Plugins there are listed but never run
     yet: running a plugin that did not come from the official source needs the user's OK first, and the prompt
-    for that is a later step. They show as "not loaded: needs your OK".
+    for that is a later step. They show as "not loaded: needs your OK". run_refusal() is the one place that decides.
 
 `official` is set here from where the plugin was found; a manifest cannot claim it.
 
@@ -27,9 +27,11 @@ import sys
 import threading
 import traceback
 
-PLUGIN_API_VERSION = "1.0.0"     # the plugin API, separate from the app version (see docs/PLUGINS.md > Versioning)
+PLUGIN_API_VERSION = "1.1.0"     # the plugin API, separate from the app version (see docs/PLUGINS.md > Versioning)
 
 ID_RE = re.compile(r"^[a-z][a-z0-9-]{1,39}$")
+# ids that are the core's own prefixes for actions ("sk.line") or would read as the core
+RESERVED_IDS = ("core", "groma", "gromacad", "tool", "view", "rotate", "toggle", "check", "project", "sk", "sim", "asm", "lib", "dw", "gen")
 PERMISSIONS = ("network", "files", "processes")
 
 
@@ -39,6 +41,10 @@ class FeatureError(Exception):
 
 class PluginError(Exception):
     pass
+
+
+# Tab types the core draws itself: no plugin may take them.
+CORE_TAB_TYPES = ("partStudio", "assembly", "simulation")
 
 
 # Part Design feature types the core builds itself (regen.Studio's f_<type> methods; tests check the two agree).
@@ -190,6 +196,8 @@ def missing_feature_message(ftype):
     for pid, c in OFFICIAL_CATALOG.items():
         if ftype in c.get("features", ()):
             return "Needs the %s plugin, which is not installed" % c["name"]
+    if "." in str(ftype):                    # third-party names start with the plugin's id (Groma.own_name)
+        return "Needs the “%s” plugin, which is not installed" % ftype.split(".", 1)[0]
     return "Unsupported feature type: %s (it may need a plugin that is not installed)" % ftype
 
 
@@ -294,12 +302,25 @@ class Groma:
         self.plugin = info
         self.id = info.id
 
+    def own_name(self, name, what, sep="."):
+        """Names saved in documents (feature and tab types) or shared by everyone (services, agent tools) must not clash
+        with another plugin's or with one the core adds later. Official plugins use short names; every other plugin's
+        start with its own id: "gears.spur" (agent tools: "gears_spur"). A document then also says what it needs."""
+        pre = (self.id.replace("-", "_") if sep == "_" else self.id) + sep
+        if not self.plugin.official and not (name.startswith(pre) and len(name) > len(pre)):
+            raise PluginError("%s %r must start with %r (the plugin's id)" % (what, name, pre))
+        return name
+
     # -- Part Design features
     def feature(self, ftype, build=None, mock=None):
         """Register the builder of a feature type: build(ctx, f) where ctx is the rebuild (regen.Studio: add_part,
         resolve_face, ...) and f the feature dict. mock(ctx, f) is an optional stand-in for the mock engine.
         Usable as a decorator: @groma.feature("gear")."""
+        self.own_name(ftype, "feature type")
+
         def deco(fn):
+            if ftype in CORE_FEATURE_TYPES or ftype in ("variable", "configuration"):
+                raise PluginError("feature type %r belongs to the core" % ftype)
             if ftype in FEATURES and FEATURES[ftype]["plugin"] != self.id:
                 raise PluginError("feature type %r is already provided by %s" % (ftype, FEATURES[ftype]["plugin"] or "the core"))
             FEATURES[ftype] = {"build": fn, "mock": mock, "plugin": self.id}
@@ -315,8 +336,11 @@ class Groma:
 
     # -- AI agent tools (MCP and /api/agent/call): fn(host, args) like the core's tools in agent.py
     def agent_tool(self, name, description, props, required=(), fn=None):
+        self.own_name(name, "agent tool", "_")
+
         def deco(f):
-            if any(t["name"] == name for t in AGENT_TOOLS):
+            core = getattr(sys.modules.get("agent"), "TOOLS", ())
+            if any(t["name"] == name for t in list(AGENT_TOOLS) + list(core)):
                 raise PluginError("agent tool %r is already registered" % name)
             AGENT_TOOLS.append({"name": name, "description": description, "plugin": self.id, "fn": f,
                                 "inputSchema": {"type": "object", "properties": dict(props), "required": list(required)}})
@@ -325,6 +349,9 @@ class Groma:
 
     # -- tab kinds this plugin adds (their UI comes from ui/main.js)
     def tab_kind(self, kind, label=None):
+        self.own_name(kind, "tab type")
+        if kind in CORE_TAB_TYPES or (kind in TAB_KINDS and TAB_KINDS[kind]["plugin"] != self.id):
+            raise PluginError("tab type %r is already provided by %s" % (kind, (TAB_KINDS.get(kind) or {}).get("plugin") or "the core"))
         TAB_KINDS[kind] = {"plugin": self.id, "label": label or kind}
 
     # -- events: "engine_started", "doc_saved" (name, doc)
@@ -336,6 +363,7 @@ class Groma:
 
     # -- something the core or other plugins can use: plugins.service(name)
     def provide(self, name, obj):
+        self.own_name(name, "service")
         if name in SERVICES and SERVICES[name][0] != self.id:
             raise PluginError("service %r is already provided by %s" % (name, SERVICES[name][0]))
         SERVICES[name] = (self.id, obj)
@@ -343,6 +371,17 @@ class Groma:
     def service(self, name):
         """What the core or another plugin provides under this name (None when nothing does)."""
         return service(name)
+
+    # -- long work: run(job, req) in the background, with progress and Cancel
+    def start_job(self, run, req=None, doc=None, tab=None, kind=None):
+        """Start run(job, req) on a thread and return the job at once; a route usually returns job.status(). In run, call
+        job.step("Meshing", 0.3) often: it reports progress and stops the run when the user cancelled. What run returns
+        (JSON) is the result. With doc and tab (document name, tab id) it is stored beside the document, so it is there
+        after a restart. The window follows it with groma.job(id, onStatus)."""
+        jobs = service("jobs")
+        if jobs is None:
+            raise PluginError("background jobs need the GromaCAD engine")
+        return jobs.start(kind or self.id, run, {} if req is None else req, doc, tab)
 
     @property
     def mock(self):
@@ -383,6 +422,7 @@ class PluginInfo:
         self.loaded = False
         self.error = None
         self.module = None
+        self.order = None           # place in the load order: a plugin comes after the ones it requires
         self.source = "bundled" if official else "user"     # bundled | update (an official update) | user
 
     def ui_url(self, name):
@@ -400,6 +440,7 @@ class PluginInfo:
         return {"id": self.id, "name": self.name, "version": self.version, "api": self.api, "description": self.description,
                 "official": self.official, "enabled": self.enabled, "loaded": self.loaded, "error": self.error,
                 "requires": self.requires, "provides": self.provides, "permissions": self.permissions, "source": self.source,
+                "order": self.order,
                 "ui": self.ui_url("main.js"), "phone": self.ui_url("phone.js")}
 
 
@@ -439,6 +480,8 @@ def read_manifest(info):
     pid = m.get("id")
     if not isinstance(pid, str) or not ID_RE.match(pid):
         raise PluginError("bad id %r (lowercase letters, digits and '-', 2-40 characters)" % pid)
+    if pid in RESERVED_IDS:
+        raise PluginError("the id %r is reserved; pick another" % pid)
     if pid != os.path.basename(info.path):
         raise PluginError("id %r does not match its folder name %r" % (pid, os.path.basename(info.path)))
     info.id = pid
@@ -517,6 +560,17 @@ def discover(root=None):
     return found + _scan(user_dir(), False, "user")
 
 
+def run_refusal(info):
+    """Why a plugin that is otherwise fine may not run, or None when it may. Every plugin passes through here before any
+    of its code runs, so this is where the user's OK for a third-party plugin goes when that becomes a feature.
+    Until then only a development engine (GROMA_DEV=1) runs them, and only the ids in GROMA_TRUST_PLUGINS=a,b."""
+    if info.official:
+        return None
+    if os.environ.get("GROMA_DEV") and info.id in [x.strip() for x in os.environ.get("GROMA_TRUST_PLUGINS", "").split(",")]:
+        return None
+    return "needs your OK to run (it did not come from the official source)"
+
+
 def _import_engine(info):
     pkg = os.path.join(info.path, "engine")
     init = os.path.join(pkg, "__init__.py")
@@ -557,8 +611,8 @@ def load_all(root=None):
                 continue
             if not satisfies(PLUGIN_API_VERSION, info.api):
                 info.error = "needs plugin API %s; this GromaCAD has %s" % (info.api, PLUGIN_API_VERSION)
-            elif not info.official:
-                info.error = "needs your OK to run (it did not come from the official source)"
+            else:
+                info.error = run_refusal(info)
         # load in dependency order: a plugin loads once everything it requires has loaded
         pending = [p for p in PLUGINS.values() if not p.error and p.enabled]
         progress = True
@@ -599,8 +653,9 @@ def _load_one(info):
         info.module = mod
         if mod is not None and hasattr(mod, "register"):
             mod.register(Groma(info))
+        info.order = sum(1 for p in PLUGINS.values() if p.loaded)
         info.loaded = True
-    except Exception as e:
+    except (Exception, SystemExit) as e:     # nothing a plugin does while loading may stop the engine
         _unregister(info.id)
         info.error = "failed to load: %s: %s" % (type(e).__name__, e)
         _log("warn", "plugin %s failed to load (a plugin problem, not a GromaCAD error):\n%s", info.id, traceback.format_exc().rstrip())

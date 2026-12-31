@@ -21,9 +21,10 @@ import { initEngineControls } from './enginectl.js';
 import { engineCrashed, engineErrors } from './report.js';
 import { exitSection, sectionDialog, sectionFromSpec, sectionOf, startSection, syncSection } from './section.js';
 import { adoptSimJobs, setSimView, loadSimCatalog, newSimTab, refreshSimViewport, simAction, simHover } from './simulation.js';
-import { activeMateDialog, assemblyHandlers, bakePlacements, connectorFromHit, drawConnectors, flatInstances, nodeOf, solveAssembly, startMate, startRelation, studioPoseMats } from './assembly.js';
+import { followConnectors } from './connectors.js';
+import { activeMateDialog, assemblyHandlers, bakePlacements, drawConnectors, pickConnector, flatInstances, nodeOf, solveAssembly, startMate, startRelation, studioPoseMats } from './assembly.js';
 import { activeJointDialog, animating, startAnimate, startJoint } from './motion.js';
-import { CORE_TAB_TYPES, MENU_ITEMS, TAB_KINDS, loadPlugins, setCoreHooks } from './plugins.js';
+import { CORE_TAB_TYPES, MENU_ITEMS, PLUGIN_ACTIONS, TAB_KINDS, loadPlugins, setCoreHooks } from './plugins.js';
 
 // ------------------------------------------------------------ mode helpers
 const mode = () => (TAB_KINDS[activeTab().type] ? TAB_KINDS[activeTab().type].toolset || activeTab().type
@@ -483,6 +484,7 @@ function run(action, e) {
     const r = TAB_KINDS[t.type]?.handle?.(action, t, e);
     if (r !== undefined) return r;
   }
+  if (Object.hasOwn(PLUGIN_ACTIONS, action)) return PLUGIN_ACTIONS[action](t, e);      // groma.addAction
   if (action.startsWith('sk.')) {
     if (!sketch.active) return false;
     sketchTool(action.slice(3));
@@ -587,7 +589,7 @@ function run(action, e) {
     case 'asm.insert': if (t.type !== 'assembly') return false; startInsert(t); return true;
     case 'asm.animate': if (t.type !== 'assembly') return false; startAnimate(t); return true;
     case 'asm.fastened': case 'asm.revolute': case 'asm.slider': case 'asm.cylindrical': case 'asm.pinSlot':
-    case 'asm.planar': case 'asm.ball': case 'asm.parallel': case 'asm.screw':
+    case 'asm.planar': case 'asm.ball': case 'asm.parallel': case 'asm.screw': case 'asm.tangent':
       if (t.type !== 'assembly') return false;
       startMate(t, action.slice(4)); return true;
     case 'asm.gear': case 'asm.rack':
@@ -1087,7 +1089,7 @@ async function boot() {
   bindShortcuts(contexts, run);
   setCoreHooks({ renderPanel, refreshToolbar, refreshViewport, refreshAll });
 
-  app.on('doc', refreshAll);
+  app.on('doc', () => { followConnectors(); refreshAll(); });
   app.on('tab', () => { firstFit = true; refreshAll(); if (activeTab().type === 'assembly') setTimeout(() => vp.fit(false), 60); });
   app.on('selection', () => { renderPanel(); vp.applyHighlight(); updateSelCount(); });
   // rebuild indicator: shows after a short moment so quick rebuilds don't flicker
@@ -1106,6 +1108,7 @@ async function boot() {
   });
   app.on('results', (id) => {
     const t = activeTab();
+    if (tabById(id)?.type !== 'assembly') followConnectors();          // a part was rebuilt: mates stay on their faces and edges
     if (id === t.id || t.type === 'assembly' || TAB_KINDS[t.type]?.refreshOn?.includes('results') || (t.type === 'simulation' && t.studio === id)) { refreshViewport(); renderPanel(); scheduleMeasure(); }
   });
   app.on('libchange', () => { renderPanel(); refreshViewport(); refreshToolbar(); });
@@ -1132,7 +1135,7 @@ async function boot() {
   app.on('asm:hover', (hit) => {
     const md = activeMateDialog();
     if (!md) return;
-    const c = connectorFromHit(hit);
+    const c = pickConnector(md.m, hit);
     app.asmHoverConnector = c ? { ...c, hover: true } : null;
     drawConnectors([md.m.a, md.m.b, app.asmHoverConnector], app.asmMats || new Map());
   });

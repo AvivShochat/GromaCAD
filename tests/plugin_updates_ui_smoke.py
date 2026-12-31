@@ -53,6 +53,8 @@ os.makedirs(os.path.join(tmp, "documents"))
 for x in ("engine", "ui", "docs", "mcp", "licenses", "CHANGELOG.md", "plugins"):
     if os.path.exists(os.path.join(ROOT, x)):
         os.symlink(os.path.join(ROOT, x), os.path.join(tmp, x))
+with open(os.path.join(ROOT, "plugins", "libraries", "plugin.json"), encoding="utf-8") as fh:
+    BUNDLED = json.load(fh)["version"]
 # the feed: Libraries 1.1.0 and 1.2.0-dev.1 (copies of the bundled plugin with a new version and changelog)
 feed = os.path.join(tmp, "feed")
 for ver in ("1.1.0", "1.2.0-dev.1"):
@@ -111,7 +113,7 @@ def restart(pg):
 
 try:
     wait_engine()
-    check("bundled Libraries 1.0.0 is loaded", libs().get("version") == "1.0.0" and libs().get("source") == "bundled", libs())
+    check("bundled Libraries %s is loaded" % BUNDLED, libs().get("version") == BUNDLED and libs().get("source") == "bundled", libs())
     with sync_playwright() as p:
         b = p.chromium.launch(executable_path=CHROME, args=["--use-gl=swiftshader", "--enable-unsafe-swiftshader"])
         pg = b.new_page(viewport={"width": 1400, "height": 900})
@@ -129,17 +131,17 @@ try:
             pg.wait_for_timeout(250)
         row = pg.locator('.updates-page .upd-row[data-plugin="libraries"]')
         txt = row.inner_text() if row.count() else ""
-        check("Libraries 1.0.0 → 1.1.0 is offered", "1.0.0 → 1.1.0" in txt, txt)
+        check("Libraries %s → 1.1.0 is offered" % BUNDLED, BUNDLED + " → 1.1.0" in txt, txt)
         check("the core row is there", pg.locator('.updates-page .upd-row[data-plugin="core"]').count() == 1)
         row.locator("summary").click()
         check("its changelog shows", "Test entry for 1.1.0" in row.inner_text())
         pg.screenshot(path=os.path.join(OUT, "updates-1-page.png"))
-        check("nothing installed before the click", libs().get("version") == "1.0.0" and not os.path.exists(os.path.join(tmp, "config", "plugin-updates", ".staging")))
+        check("nothing installed before the click", libs().get("version") == BUNDLED and not os.path.exists(os.path.join(tmp, "config", "plugin-updates", ".staging")))
 
         dev = pg.locator(".upd-dev input")
         dev.check()
         pg.wait_for_timeout(1500)
-        check("opting in shows the development build", "1.0.0 → 1.2.0-dev.1" in pg.locator('.updates-page .upd-row[data-plugin="libraries"]').inner_text())
+        check("opting in shows the development build", BUNDLED + " → 1.2.0-dev.1" in pg.locator('.updates-page .upd-row[data-plugin="libraries"]').inner_text())
         pg.locator(".upd-dev input").uncheck()
         pg.wait_for_timeout(1500)
         row = pg.locator('.updates-page .upd-row[data-plugin="libraries"]')
@@ -151,7 +153,7 @@ try:
                 break
             pg.wait_for_timeout(250)
         check("the update is downloaded and waits for a restart", "restart the engine" in pg.locator(".updates-page").inner_text().lower())
-        check("still 1.0.0 until the restart", libs().get("version") == "1.0.0")
+        check("still %s until the restart" % BUNDLED, libs().get("version") == BUNDLED)
         pg.screenshot(path=os.path.join(OUT, "updates-2-staged.png"))
         restart(pg)
         check("after the restart Libraries 1.1.0 runs", libs().get("version") == "1.1.0" and libs().get("source") == "update" and libs().get("loaded"), libs())
@@ -166,7 +168,7 @@ try:
         row.locator("button").filter(has_text="Use bundled").click()
         pg.wait_for_timeout(800)
         restart(pg)
-        check("Use bundled goes back to 1.0.0", libs().get("version") == "1.0.0" and libs().get("source") == "bundled", libs())
+        check("Use bundled goes back to %s" % BUNDLED, libs().get("version") == BUNDLED and libs().get("source") == "bundled", libs())
         b.close()
 finally:
     # the restarted engine is a new process: stop every engine running from this test's folder

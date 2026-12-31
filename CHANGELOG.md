@@ -22,6 +22,18 @@
   - CI: windows-setup.yml installs, opens and uninstalls a freshly built Setup on Windows whenever it changes.
   - README: installing is one step per system; the details moved below it.
   - A website with one download button that fits your computer: https://avivshochat.github.io/GromaCAD/ (site/).
+- **Tangent mate.** Two faces stay in touch and roll or slide on each other: a roller or ball on a flat face, a pin in
+  a slot, a follower on a cam. It is with the other mates in the assembly toolbar; pick a face of each part.
+  - Touching pairs: flat, round (outside or inside of a hole), ball, cone on flat, a sharp straight edge, and any
+    extruded side face. **Follow the smooth outline** carries on from the picked face onto the ones it runs into
+    smoothly, all the way round a cam or a slot. **Other side** switches between outside and inside.
+  - Tangent mates work with dragging, typed values, Animate, Check design and AI agents (add_mate type "tangent").
+  - Engine: engine/outline.py cuts and samples the outline (POST /api/outline). Tests: tests/outline_engine.py and
+    tests/tangent_engine.py, both in CI.
+- **Mates follow their part.** When a part changes size, its mates stay on the same face or edge: a part fastened on top
+  of a plate goes up when the plate gets thicker, and mates on a hole follow the hole. They used to stay at the old
+  spot. A mate picks up on this the first time the assembly is shown with the part unchanged.
+- A mate on a round face now sits on the axis of the cylinder or hole. It used to point out of the side of it.
 - **Closed-loop mechanisms.** Mates may now form loops: four-bar linkages, crank sliders, scissor lifts, clamps. The
   last mate closes the loop and every joint in it moves together, in the window and in the engine alike.
   - Drag any part and the point you grabbed follows the mouse; all joints on the way give. This is also how parts on
@@ -41,6 +53,17 @@
   - Groma's tools now say what they do (only read, or make an ordinary edit you can undo), so Codex doesn't ask before
     every step. It still asks before tools that delete, restore, write files, download or start another program.
   - The steps for GromaCAD on another computer include Codex too. (engine/codexconfig.py, tests/codex_setup_test.py)
+- **Groundwork for plugins as a feature later.** Nothing changes in use, and plugins from other people still do not
+  run. Plugin API 1.1 (additive):
+  - Plugins import from a small stable toolkit (engine/groma_sdk.py, ui/js/plugin-sdk.js) instead of the core's own
+    modules, so the core can change without breaking them. The bundled plugins use it.
+  - A third-party plugin's features, tabs and tools must start with its id, so names saved in documents never clash
+    and a document always says which plugin it needs.
+  - New for plugins: background jobs with progress and Cancel, toolbar actions, shortcuts and Help guides.
+  - A plugin that fails to start leaves nothing behind in the window, and plugins start in a fixed order.
+  - `python scripts/new_plugin.py <id> "<name>"` makes a working plugin to start from. docs/PLUGINS.md lists what is
+    left before other people's plugins can be offered.
+  - Tests: tests/plugin_contract_test.py, and third-party plugins in tests/plugins_ui_smoke.py.
 - **Sketch points can be picked in the 3D view**, for hole positions and as the point of a plane. Points drawn with
   the sketch Point tool reach the engine as `{type: 'point'}` entities, and agents can draw them (`{type:'point', x, y}`).
 - **Much faster rebuilds of parts with many features.** Every Add, Remove or Union on the same part used to take
