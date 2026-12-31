@@ -31,6 +31,8 @@ tabs = [{"id": "st%d" % i, "type": "partStudio", "name": "Part Design %d" % (i +
     {"id": "S", "type": "sketch", "name": "S", "plane": "Top", "entities": [{"id": "r", "type": "rect", "p1": [0, 0], "p2": [20, 20]}]},
     {"id": "B", "type": "extrude", "name": "Base", "op": "new", "endType": "blind", "depth": 5 + i, "regions": [{"kind": "region", "sketch": "S", "c": [10, 10, 0]}]}]}
     for i in range(N)]
+# a sketch full of lines makes the last one the slowest by far
+tabs[N - 1]["features"].insert(0, {"id": "Q", "type": "sketch", "name": "Q", "plane": "Top", "entities": [{"id": "l%d" % k, "type": "line", "a": [k / 100, 0], "b": [k / 100, 1]} for k in range(600)]})
 tabs.append({"id": "asm", "type": "assembly", "name": "Assembly", "mates": [], "instances": [
     {"id": "i%d_%d" % (i, k), "studio": "st%d" % i, "part": "B.0", "name": "Block %d <%d>" % (i, k + 1), "placement": {"t": [i * 40, k * 40, 0], "r": [0, 0, 0]}}
     for i in range(N) for k in range(EACH)]})
@@ -52,7 +54,7 @@ def until(pg, js, seconds=20):              # (wait_for_function takes a promise
     return ok
 
 
-errors, block = [], {"on": True}
+errors, asked, block = [], [], {"on": True}
 with sync_playwright() as p:
     b = p.chromium.launch(executable_path=CHROME, args=["--no-sandbox", "--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
     pg = b.new_page(viewport={"width": 1400, "height": 850})
@@ -62,6 +64,7 @@ with sync_playwright() as p:
 
     def regen(route):                       # st0 is answered at once, the others when the test lets them
         r = json.loads(route.request.post_data)
+        asked.append(r["key"].split("|")[1])
         if r["key"].endswith("st0") or not block["on"]:
             route.continue_()
         else:
@@ -90,6 +93,7 @@ with sync_playwright() as p:
     until(pg, "import('/js/viewport.js').then(({ vp }) => vp.asm.children.length === %d && vp.standins.children.filter((o) => o.isMesh).length === %d)" % (EACH, EACH))
     pg.wait_for_timeout(700)
     s = pg.evaluate(STATE)
+    check("the slowest part is started along with the first quick ones", "st%d" % (N - 1) in asked[:3] and "st0" in asked[:3], asked)
     check("parts that are ready are shown in place", s["drawn"] == EACH, s)
     check("the others as boxes of their size", s["boxes"] == (N - 2) * EACH and s["top"] == 5 + N - 1, s)
     check("or as an earlier version built them", s["models"] == EACH, s)

@@ -265,7 +265,7 @@ export function regenStudio(st, { features, rollback, preview = false, unchanged
 // quietly: few at a time, in helper processes that give way to the window and the engine (engine/buildpool.py).
 // Opening a tab moves what it shows to the front. Previews and the open Part Design never wait in this line.
 // A browser sends about 6 requests at a time to one address: the line keeps some of them free for edits and saving.
-// The parts of an open assembly are built quickest first, so most of it is there soon.
+// The parts of an open assembly are built from both ends: the slowest and the quickest first (pump).
 app.slots = { front: 3, back: 1 };      // helpers, from /api/status; back 0: none, then only while the user pauses
 const line = [];                        // jobs that wait for their turn: { id, now, cost, go }
 const running = { engine: 0, front: 0, back: 0, big: 0 };
@@ -318,8 +318,11 @@ function pump() {
   // only quick ones for the engine: while it is inside one long operation it answers nobody
   if (todo.length && !running.engine && (todo[0].cost < QUICK || !app.slots.front)) start(todo.shift(), 'engine');
   while (todo.length && running.front < app.slots.front && running.front + running.back < 3) {
-    // one that takes longer than an even share of all the work left would hold up the end: it starts now
-    const left = todo.reduce((s, j) => s + j.cost, 0), big = !running.big && todo[todo.length - 1].cost * (app.slots.front + 1) > left;
+    // with three helpers, two start with the slowest parts while the third and the engine bring the quick ones, so they
+    // all end at about the same time. With fewer that only made most parts come later: there the slowest one starts
+    // early only when it takes longer than an even share of all the work left
+    const left = todo.reduce((s, j) => s + j.cost, 0);
+    const big = app.slots.front > 2 ? running.big < app.slots.front - 1 : !running.big && todo[todo.length - 1].cost * (app.slots.front + 1) > left;
     start(big ? todo.pop() : todo.shift(), 'front', big);
   }
   if ((line.length || sweep.length) && !running.front && !running.engine && !line.some(wanted) && running.back < Math.max(app.slots.back, 1)) {

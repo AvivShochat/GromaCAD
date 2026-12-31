@@ -4,7 +4,7 @@
 - **Selecting a plane no longer breaks the Measure panel.** Picking Top, Front, Right or a plane of your own raised an error,
   so the panel stayed as it was. With a face or point picked too, it shows the distance to the plane again.
 - **Something to see while parts are built.** An assembly shows a box in place of every part right away, and each real part
-  as soon as it is ready, quickest first. After an update that builds shapes in a new way you see the parts as they were
+  as soon as it is ready. Simple parts come first while some helpers already work on the slow ones, so all finish together. After an update that builds shapes in a new way you see the parts as they were
   last time, faded, instead of boxes. A Part Design that takes long is shown growing, feature by feature. The note at the
   top says how far it is ("Building parts: 43 of 60 ready", "Building Fillet 3, 14 of 40"). None of these stand-ins can be
   picked, mated or measured, and the view now fits everything from the start instead of jumping.
