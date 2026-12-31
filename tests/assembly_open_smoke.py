@@ -40,7 +40,12 @@ with sync_playwright() as p:
         time.sleep(0.15)
         route.continue_()
 
+    def own_document(route):       # an agent test that ran just before must not pull the window to its document
+        r = route.fetch()
+        route.fulfill(response=r, json=dict(r.json(), open=None))
+
     pg.route("**/api/regen", slow)
+    pg.route("**/api/ui/poll*", own_document)
     pg.add_init_script("localStorage.setItem('groma.lastDoc', %s)" % json.dumps(DOC))
     pg.goto(URL)
     drawn = "import('/js/viewport.js').then(({vp}) => vp.asm.children.length)"

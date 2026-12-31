@@ -1,6 +1,11 @@
 # Changelog
 
 ## Unreleased (develop)
+- **The overlap check only runs when you ask for it.** It used to run by itself after every edit an AI agent made (Part
+  Designs up to 25 parts, assemblies up to 20). Now it runs from Check design, from Check collisions in Animate, or
+  when an agent is asked for it (check_design with `overlaps: true`; its answer says `overlaps_tested`).
+- **Faster overlap checks in assemblies.** The same two parts in the same position to each other, like a bolt in each
+  hole, are tested once, and moving a whole group tests nothing again. (tests/overlap_repeats_engine.py)
 - **Documents open without rebuilding.** A Part Design that was built before is read from disk instead, in full
   detail: a test assembly of 60 Part Designs and 500 parts opens in about a second instead of 26. Models are kept in
   documents/_built (at most 300 MB; the ones used longest ago go first) and are only used while the features, imported

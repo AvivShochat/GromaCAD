@@ -27,6 +27,7 @@ Run with FreeCAD's Python (see scripts/run.bat) or `python server.py --mock`.
 """
 import base64
 import gzip
+import hashlib
 import json
 import os
 import re
@@ -1623,12 +1624,17 @@ def find_slicers():
 
 
 # ---------------------------------------------------------------- design checks (engine/analysis.py)
-def _mat(shape, m, col_major):
+def _matrix(m, col_major):
     import FreeCAD
+    if not m:
+        return FreeCAD.Matrix()
     if col_major:      # three.js Matrix4.elements
-        M = FreeCAD.Matrix(m[0], m[4], m[8], m[12], m[1], m[5], m[9], m[13], m[2], m[6], m[10], m[14], 0, 0, 0, 1)
-    else:              # [[r0],[r1],[r2],[r3]]
-        M = FreeCAD.Matrix(*[v for r in m[:3] for v in r], 0, 0, 0, 1)
+        return FreeCAD.Matrix(m[0], m[4], m[8], m[12], m[1], m[5], m[9], m[13], m[2], m[6], m[10], m[14], 0, 0, 0, 1)
+    return FreeCAD.Matrix(*[v for r in m[:3] for v in r], 0, 0, 0, 1)      # [[r0],[r1],[r2],[r3]]
+
+
+def _mat(shape, m, col_major):
+    M = _matrix(m, col_major)
     shape = shape.copy()
     shape.transformShape(M, True)
     return shape
@@ -1693,7 +1699,7 @@ def check_bodies(bodies, col_major=True, meshes=None):
     if MOCK:
         return [{"severity": "info", "code": "mock", "message": "Design checks need the FreeCAD engine"}]
     import analysis
-    cache, items = {}, []
+    cache, items, poses = {}, [], {}
     with ENGINE_LOCK:
         for b in bodies:
             key = json.dumps(b.get("features", []), sort_keys=True)
@@ -1702,10 +1708,12 @@ def check_bodies(bodies, col_major=True, meshes=None):
             sh = cache[key].parts.get(b.get("part"))
             if sh is None:
                 continue
+            if not any(f.get("type") in ("derived", "import") for f in b.get("features", [])):    # those read files too
+                poses[b.get("id")] = (hashlib.sha1((key + "|" + str(b.get("part"))).encode()).hexdigest(), _matrix(b.get("matrix"), col_major))
             if b.get("matrix"):
                 sh = _mat(sh, b["matrix"], col_major)
             items.append((b.get("id"), b.get("name") or b.get("id"), sh))
-        return analysis.check_bodies(items, meshes)
+        return analysis.check_bodies(items, meshes, poses)
 
 
 # ---- collisions through motion (engine/motion.py): joints and limited mates moved through their ranges
@@ -1846,8 +1854,8 @@ MCP_INSTRUCTIONS = (
     "Start with get_document. Build parts the way a person would: create_sketch on a plane or face, then extrude/revolve, "
     "then fillet/chamfer/shell/pattern. Everything you create is a normal editable feature with real sketch dimensions; "
     "change things later with update_feature / update_sketch instead of rebuilding. "
-    "Check your work with check_design (overlaps, failed features, mate problems) and measure (clearances) instead of screenshots; "
-    "edit results already carry 'flags' when something overlaps. Screws, nuts, washers and electronics come from Library tabs "
+    "Check your work with check_design (failed features, mate problems) and measure (clearances) instead of screenshots; it tests "
+    "for overlapping parts only with overlaps: true, which is slow in a big model: do that when the user asks for it. Screws, nuts, washers and electronics come from Library tabs "
     "(list_library, create_library_item, add_instance library_item + parameters). import_model imports STEP/STL files, "
     "downloading a url on the user's computer itself. If a tool named in the guide is missing from your list, run it with call_tool. "
     "Read /llms-full.txt on the server for the full guide.")

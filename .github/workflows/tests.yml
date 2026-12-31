@@ -168,6 +168,8 @@ jobs:
         run: $PY tests/long_feature_list_engine.py
       - name: Saved models (opening a document without rebuilding)
         run: $PY tests/saved_models_engine.py
+      - name: Overlap check of repeated parts
+        run: $PY tests/overlap_repeats_engine.py
       - name: Groma Script language and geometry
         run: $PY tests/custom_features_smoke.py
       - name: Plugin features in the real rebuild
