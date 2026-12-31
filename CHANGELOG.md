@@ -1,6 +1,17 @@
 # Changelog
 
 ## Unreleased (develop)
+- **Groundwork for plugins as a feature later.** Nothing changes in use, and plugins from other people still do not
+  run. Plugin API 1.1 (additive):
+  - Plugins import from a small stable toolkit (engine/groma_sdk.py, ui/js/plugin-sdk.js) instead of the core's own
+    modules, so the core can change without breaking them. The bundled plugins use it.
+  - A third-party plugin's features, tabs and tools must start with its id, so names saved in documents never clash
+    and a document always says which plugin it needs.
+  - New for plugins: background jobs with progress and Cancel, toolbar actions, shortcuts and Help guides.
+  - A plugin that fails to start leaves nothing behind in the window, and plugins start in a fixed order.
+  - `python scripts/new_plugin.py <id> "<name>"` makes a working plugin to start from. docs/PLUGINS.md lists what is
+    left before other people's plugins can be offered.
+  - Tests: tests/plugin_contract_test.py, and third-party plugins in tests/plugins_ui_smoke.py.
 - **Much faster rebuilds of parts with many features.** Every Add, Remove or Union on the same part used to take
   about twice as long as the one before it, because FreeCAD kept a hidden history name on each face and edge that
   doubled in length every time. Groma never uses those names, so the engine now drops them. A plate with 20 pegs and

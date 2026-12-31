@@ -1,9 +1,8 @@
 // Libraries plugin: the Library tab. Standard parts (screws, nuts, washers, electronics...), imported models and
 // your own models, each with parameters. Each item is a small Part Design; "Edit model" opens it with the normal
 // tools (the core's ui/js/libitems.js, which assemblies use too).
-import { app, commit, configId, itemDefaults, partName, regenStudio, tabById } from '/js/state.js';
-import { icons } from '/js/icons.js';
-import { api, contextMenu, el, ico, modal, prompt, toast, uid } from '/js/util.js';
+import { api, app, commit, contextMenu, el, ico, icons, modal, partName, prompt, regenStudio, tabById, toast, uid } from '/js/plugin-sdk.js';
+import { configId, itemDefaults } from '/js/state.js';
 import { doneEditing, editItem, paramField, paramText } from '/js/libitems.js';
 export { doneEditing, editItem };
 
@@ -167,7 +166,7 @@ function addImport(t) {
     if (!file) return;
     toast(`Uploading ${file.name}…`, 6000);
     try {
-      const { uploadModel } = await import('/js/dialogs.js');
+      const { uploadModel } = await import('/js/plugin-sdk.js');
       const up = await uploadModel(file);
       const stem = up.name.replace(/\.[^.]+$/, '');
       const f = { id: uid('F'), type: 'import', name: stem, file: up.file, label: up.name, units: 'mm', placement: 'floor', bodies: 'one',

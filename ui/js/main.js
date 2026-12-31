@@ -22,7 +22,7 @@ import { exitSection, sectionDialog, sectionFromSpec, sectionOf, startSection, s
 import { adoptSimJobs, setSimView, loadSimCatalog, newSimTab, refreshSimViewport, simAction, simHover } from './simulation.js';
 import { activeMateDialog, assemblyHandlers, bakePlacements, connectorFromHit, drawConnectors, flatInstances, nodeOf, solveAssembly, startMate, startRelation, studioPoseMats } from './assembly.js';
 import { activeJointDialog, animating, startAnimate, startJoint } from './motion.js';
-import { CORE_TAB_TYPES, MENU_ITEMS, TAB_KINDS, loadPlugins, setCoreHooks } from './plugins.js';
+import { CORE_TAB_TYPES, MENU_ITEMS, PLUGIN_ACTIONS, TAB_KINDS, loadPlugins, setCoreHooks } from './plugins.js';
 
 // ------------------------------------------------------------ mode helpers
 const mode = () => (TAB_KINDS[activeTab().type] ? TAB_KINDS[activeTab().type].toolset || activeTab().type
@@ -481,6 +481,7 @@ function run(action, e) {
     const r = TAB_KINDS[t.type]?.handle?.(action, t, e);
     if (r !== undefined) return r;
   }
+  if (Object.hasOwn(PLUGIN_ACTIONS, action)) return PLUGIN_ACTIONS[action](t, e);      // groma.addAction
   if (action.startsWith('sk.')) {
     if (!sketch.active) return false;
     sketchTool(action.slice(3));

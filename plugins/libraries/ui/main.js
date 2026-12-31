@@ -1,8 +1,6 @@
 // Libraries plugin, window side: the Library tab kind, its toolbar, the Standard part dialog and the catalogue.
-import { app } from '/js/state.js';
-import { vp } from '/js/viewport.js';
+import { app, uid, vp } from '/js/plugin-sdk.js';
 import { studioPoseMats } from '/js/assembly.js';
-import { uid } from '/js/util.js';
 import { CATALOG, addImportFile, libraryResult, loadStandards, previewId, renderLibrary, runLibraryAction } from './library.js';
 
 export async function activate(groma) {

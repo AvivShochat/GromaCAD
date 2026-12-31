@@ -49,6 +49,8 @@ jobs:
         run: python tests/custom_features_smoke.py
       - name: Plugin host (manifests, versions, loading, missing plugins)
         run: python tests/plugins_test.py
+      - name: Plugin contract (names, SDK, third-party plugins, what bundled plugins may use)
+        run: python tests/plugin_contract_test.py
       - name: Official plugin updates (signed index, install, rollback)
         run: python tests/plugin_updates_test.py
 

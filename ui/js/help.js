@@ -1,6 +1,7 @@
 // Help: step-by-step guides in a side panel (Markdown files in ui/guides), plus the keyboard shortcuts.
 import { el } from './util.js';
 import { SHORTCUT_HELP } from './shortcuts.js';
+import { PLUGIN_GUIDES } from './plugins.js';
 import { aiConnected, availableDemos, demoFor, startDemo } from './demos.js';
 
 let index = null;
@@ -9,9 +10,10 @@ const history = [];
 
 async function loadIndex() {
   if (!index) index = await fetch('guides/index.json').then((r) => r.json()).catch(() => []);
-  return index;
+  return [...index, ...PLUGIN_GUIDES];
 }
 
+let imgBase = 'guides/';     // where the guide being shown keeps its pictures (a plugin's guide: its own folder)
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 function inline(s) {
@@ -19,8 +21,8 @@ function inline(s) {
     .replace(/`([^`]+)`/g, '<code>$1</code>')
     .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
     .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, '$1<i>$2</i>')
-    .replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (m, alt, src) => `<img alt="${alt}" src="guides/${src}">`)
-    .replace(/\[([^\]]+)\]\(#([\w-]+)\)/g, '<a href="#" data-guide="$2">$1</a>')
+    .replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (m, alt, src) => `<img alt="${alt}" src="${imgBase}${src}">`)
+    .replace(/\[([^\]]+)\]\(#([\w.-]+)\)/g, '<a href="#" data-guide="$2">$1</a>')
     .replace(/\[([^\]]+)\]\((https?:[^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
 }
 
@@ -118,8 +120,9 @@ export async function openHelp() {
 export async function openGuide(id) {
   const list = await loadIndex();
   const g = list.find((x) => x.id === id);
-  const md = await fetch(`guides/${id}.md`).then((r) => (r.ok ? r.text() : Promise.reject(new Error(r.status)))).catch(() => null);
+  const md = await fetch(g?.url || `guides/${id}.md`).then((r) => (r.ok ? r.text() : Promise.reject(new Error(r.status)))).catch(() => null);
   const body = el('div', { class: 'hp-body hp-doc' });
+  imgBase = g?.base || 'guides/';
   body.innerHTML = md ? renderMarkdown(md) : '<p>This guide could not be loaded.</p>';
   const h1 = body.querySelector('h1');
   if (h1) h1.remove();
