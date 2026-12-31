@@ -26,7 +26,13 @@ tabs.append({"id": "asm", "type": "assembly", "name": "Assembly", "mates": [], "
     {"id": "i%d_%d" % (i, k), "studio": "st%d" % i, "part": "B.0", "name": "Block %d <%d>" % (i, k + 1), "placement": {"t": [i * 40, k * 40, 0], "r": [0, 0, 0]}}
     for i in range(N) for k in range(EACH)]})
 doc = {"format": "groma/1", "name": DOC, "activeTab": "asm", "versions": [], "tabs": tabs}
-urllib.request.urlopen(urllib.request.Request(URL + "api/doc?name=" + DOC.replace(" ", "%20"), json.dumps(doc).encode(), {"Content-Type": "application/json"})).read()
+
+
+def save(d):
+    urllib.request.urlopen(urllib.request.Request(URL + "api/doc?name=" + DOC.replace(" ", "%20"), json.dumps(d).encode(), {"Content-Type": "application/json"})).read()
+
+
+save(doc)
 
 asked, errors = collections.Counter(), []
 with sync_playwright() as p:
@@ -67,5 +73,7 @@ with sync_playwright() as p:
     check("a moved instance moves without being made again", same["kept"] and same["y"] == -100 and same["n"] == N * EACH, same)
     check("a recoloured part is redrawn, and only that", same["red"] == ["st1"] and same["reds"] == EACH and same["hex"] == 0xff0000, same)
     b.close()
+# the next test's window opens the newest document: leave it an empty Part Design, not a small part it zooms in on
+save(dict(doc, activeTab="st0", tabs=[dict(tabs[0], name="Part Design 1", features=[])]))
 check("no page errors", not errors, errors[:3])
 sys.exit(1 if fails else 0)
