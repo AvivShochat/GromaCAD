@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-15, macos-15-intel, macos-14]     # each gets another OpenFOAM build (engine/openfoam_mac.py)
+        runner: [macos-15, macos-15-intel]     # Apple chip and Intel get different OpenFOAM builds; GitHub has no macOS 14 machine
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
