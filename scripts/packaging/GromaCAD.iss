@@ -1,6 +1,6 @@
 ; GromaCAD Setup for Windows (Inno Setup 6). Built by .github/workflows/windows-build.yml:
 ;
-;   iscc /DBuild=v0.29-dev.2 /DAppDir=<unpacked app zip> /DRuntimeId=fc-... /DRuntimeSha256=<sha of the runtime zip>
+;   iscc /DBuild=v0.30-dev /DAppDir=<unpacked app zip> /DRuntimeId=fc-... /DRuntimeSha256=<sha of the runtime zip>
 ;        /DRuntimeUrl=<https url of GromaCAD-runtime-<id>.zip> /DOutDir=<folder> scripts\packaging\GromaCAD.iss
 ;
 ; A small Setup: it carries the program files and downloads the trimmed FreeCAD engine (the runtime zip of the
@@ -17,7 +17,8 @@
 #ifndef Build
   #error Pass /DBuild=<build id>
 #endif
-#define AppVer Copy(Build, 2, 100)
+; v0.30-dev is shown as "0.30 Preview"
+#define AppVer StringChange(Copy(Build, 2, 100), "-dev", " Preview")
 #ifndef OutDir
   #define OutDir "."
 #endif

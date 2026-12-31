@@ -2,11 +2,14 @@
 # to what was loaded, rerun the tests on the trimmed copy, package it, install the package offline, check the
 # installed copy. No release is created here. Runs when the packaging scripts change, and by hand:
 #   tag linux-build-<n>          a check; the build is named linux-ci-<run number>
-#   tag linux-release-<build>    the same, built as <build> (e.g. linux-release-v0.29-dev.3 -> v0.29-dev.3); the
+#   tag linux-release-<build>    the same, built as <build> (e.g. linux-release-v0.30-dev -> v0.30-dev); the
 #                                runtime, app zip and package are kept as artifacts for 30 days, for the release
 name: linux-build
 
 on:
+  workflow_call:            # release.yml: build and keep the files as version <build>
+    inputs:
+      build: { type: string, required: true }
   workflow_dispatch:
   push:
     tags: ["linux-build-*", "linux-release-*"]
@@ -48,6 +51,7 @@ jobs:
             linux-release-?*) build=${GITHUB_REF_NAME#linux-release-} ;;
             *) build=linux-ci-${{ github.run_number }} ;;
           esac
+          [ -z "${{ inputs.build }}" ] || build="${{ inputs.build }}"
           echo "BUILD=$build" >> "$GITHUB_ENV"; echo "Build: $build"
 
       - name: Download, verify and unpack FreeCAD

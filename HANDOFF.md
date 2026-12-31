@@ -219,8 +219,12 @@ Versions are git tags with notes in CHANGELOG.md. Since v0.27 releases are GitHu
 AvivShochat/GromaCAD, built with scripts/packaging/make_package.py (publish.ps1 builds and uploads one on
 Windows; Mac packages are built on GitHub's macOS runners); each carries the app zip, the trimmed FreeCAD runtime per platform, full packages and the
 installers. Installed copies offer the newest newer release in the window and install it only when the user accepts
-(engine/updater.py); develop builds (tags ending -dev.<n>) are never offered or picked by the one-line installers. Before v0.27,
+(engine/updater.py); previews built from develop (tags ending -dev, like v0.30-dev = "0.30 Preview") are never offered or picked by the one-line installers. Before v0.27,
 zips were posted on a "Download Strata" claude.ai page.
+
+Every release gets the next number, preview or stable (Aviv, 2026-12-31): 0.30 Preview, then 0.31, and so on. To publish
+one, write .github/releases/<tag>.md and push the commit as branch release/<tag> (v0.30-dev from develop, v0.31 from
+master, only what Aviv approved); .github/workflows/release.yml builds and tests all systems, then publishes.
 
 ## Conventions
 

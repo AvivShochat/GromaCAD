@@ -53,7 +53,7 @@ if ($src) {
   if (Test-Path $tokFile) { $headers['Authorization'] = 'Bearer ' + (Get-Content $tokFile -Raw).Trim() }
   try {
     # the newest release, pre-releases included (every GromaCAD release is experimental for now), never a
-    # develop build (-dev.<n>): those are downloaded from the release page
+    # develop build (-dev): those are downloaded from the release page
     $rel = @(Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases?per_page=20" -Headers $headers) |
       Where-Object { -not $_.draft -and $_.tag_name -notmatch '-dev(\.?\d+)?$' } | Select-Object -First 1
     if (-not $rel) { throw "no release yet" }

@@ -3,7 +3,7 @@
 Release feed (update.json in the package root):
     {"repo": "owner/name"}   GitHub releases. The newest release counts, pre-releases included while
                              PRERELEASES is True (every release is marked experimental for now); drafts and
-                             develop builds (tag ending -dev.<n>, e.g. v0.29-dev.1) never.
+                             develop builds ("previews", tag ending -dev, e.g. v0.30-dev) never.
                              scripts/update.ps1 and the installers follow the same rule.
     {"folder": "<path>"}     a folder holding release.json and the files make_package.py writes.
 version.json (package root) says what is installed: {"build", "runtime" | "runtimes": {platform: id}, ...}.
@@ -69,16 +69,17 @@ class UpdateError(Exception):
     pass
 
 
-_VER = re.compile(r"^v?(\d+(?:\.\d+)*)(?:-dev\.?(\d+))?$")
+_VER = re.compile(r"^v?(\d+(?:\.\d+)*)(-dev(?:\.?(\d+))?)?$")
 
 
 def is_dev(tag):
-    """A develop build (v0.29-dev.1): downloadable from the release page, never offered as an update."""
+    """A develop build (v0.30-dev, shown as "0.30 Preview"; before that v0.29-dev.1): downloadable from the release page, never offered as an update."""
     return bool(re.search(r"-dev(\.?\d+)?$", tag or ""))
 
 
 def version_key(tag):
-    """v0.28 -> ((0, 28), 1, 0); v0.29-dev.2 -> ((0, 29), 0, 2) (a dev build comes before its release).
+    """v0.28 -> ((0, 28), 1, 0); v0.30-dev -> ((0, 30), 0, 0); v0.29-dev.2 -> ((0, 29), 0, 2) (a
+    dev build comes before a release of the same number).
     None for tags in another form."""
     m = _VER.match(tag or "")
     if not m:
@@ -86,7 +87,7 @@ def version_key(tag):
     nums = tuple(int(x) for x in m.group(1).split("."))
     while len(nums) > 1 and nums[-1] == 0:
         nums = nums[:-1]
-    return (nums, 0, int(m.group(2))) if m.group(2) else (nums, 1, 0)
+    return (nums, 0, int(m.group(3) or 0)) if m.group(2) else (nums, 1, 0)
 
 
 def newer(latest, current):

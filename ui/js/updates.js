@@ -9,6 +9,8 @@ import { api, el, modal, toast } from './util.js';
 
 const POLL_MS = 30 * 60 * 1000;
 let pill = null;
+// v0.30-dev, a build from develop, is shown as "0.30 Preview"
+const verName = (b) => b && b.replace(/^v(.+)-dev$/, '$1 Preview');
 
 function ensurePill() {
   if (pill) return pill;
@@ -28,7 +30,7 @@ function show(st) {
   p.disabled = !!st.applying;
   p.hidden = !st.available;
   p.textContent = st.applying ? 'Updating…' : `Update ${st.latest} available`;
-  p.title = `Installed: ${st.current || 'unknown'}. Click to install ${st.latest}.`;
+  p.title = `Installed: ${verName(st.current) || 'unknown'}. Click to install ${st.latest}.`;
   p._st = st;
 }
 
@@ -45,7 +47,7 @@ async function offer() {
   const st = pill._st;
   if (!st) return;
   const r = await modal('Install the update?',
-    el('div', {}, el('div', {}, `GromaCAD ${st.latest} is out (you have ${st.current || 'an older version'}). ` +
+    el('div', {}, el('div', {}, `GromaCAD ${st.latest} is out (you have ${verName(st.current) || 'an older version'}). ` +
       'Installing restarts the engine; your documents are saved first and are not touched by the update.'), breaksNote(st)),
     [{ label: 'Later', value: null }, { label: 'Install and restart', primary: true, value: 'go' }]);
   if (r !== 'go') return;
@@ -130,7 +132,7 @@ export async function showUpdates() {
     ]);
     const coreRow = el('div', { class: 'upd-row', 'data-plugin': 'core' },
       el('div', { class: 'upd-head' }, el('b', {}, 'GromaCAD'),
-        el('span', { class: 'upd-ver' }, core.available ? `${core.current || '?'} → ${core.latest}` : (core.current || 'development copy')),
+        el('span', { class: 'upd-ver' }, core.available ? `${verName(core.current) || '?'} → ${core.latest}` : (verName(core.current) || 'development copy')),
         el('span', { class: 'muted upd-status' }, core.disabled ? `updates are off here (${core.disabled})` : core.error ? core.error : core.available ? 'update available' : 'up to date'),
         el('span', { class: 'grow' }),
         core.available ? el('button', { class: 'btn primary', onclick: async () => {

@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased (develop)
+## v0.30-dev, "0.30 Preview" — 2026-12-31
+- **Every release has its own number.** Previews are no longer v0.29-dev.1, v0.29-dev.2: this is 0.30 Preview (tag
+  `v0.30-dev`), the next release is 0.31, and stable versions have no label. A preview is never offered an older stable version.
+- **Releases are built and published in one step** for Windows, Linux and macOS (.github/workflows/release.yml).
 - **The download page offers both versions**: the stable one first, the develop preview below it, for each system.
   `install.sh` with `GROMA_DEVELOP=1` installs the newest develop build on Linux and macOS.
 - **Fixes.**
