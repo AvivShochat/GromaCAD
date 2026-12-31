@@ -9,6 +9,17 @@
 - **Duplicate** in a part's right-click menu puts a free copy next to it.
 - **Exploded view** in the assembly toolbar pulls the parts apart along the mates that hold them, with a slider. Only the
   picture changes. (ui/js/asmpattern.js, tests/pattern_smoke.py)
+- **Simpler setup.** Getting from the download to a first part takes fewer steps.
+  - Windows Setup has two pages before it installs (folder, options) instead of four; updating shows only the options.
+    The licence and summary pages are gone, and it asks about FreeCAD only when the computer already has one to use.
+    A failed engine download can be tried again without losing the copy that is installed.
+  - A new install opens with a start card: watch a first part being made, start a sketch, or open a .groma file.
+    It goes away once you start something. (ui/js/welcome.js, tests/welcome_smoke.py)
+  - The first start may take up to 90 seconds before GromaCAD says the engine didn't start (it was 20, which a slow
+    disk or a virus scan could exceed right after installing).
+  - CI: windows-setup.yml installs, opens and uninstalls a freshly built Setup on Windows whenever it changes.
+  - README: installing is one step per system; the details moved below it.
+  - A website with one download button that fits your computer: https://avivshochat.github.io/GromaCAD/ (site/).
 - **Tangent mate.** Two faces stay in touch and roll or slide on each other: a roller or ball on a flat face, a pin in
   a slot, a follower on a cam. It is with the other mates in the assembly toolbar; pick a face of each part.
   - Touching pairs: flat, round (outside or inside of a hole), ball, cone on flat, a sharp straight edge, and any

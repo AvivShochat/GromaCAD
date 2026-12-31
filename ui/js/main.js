@@ -16,6 +16,7 @@ import { loadSlicers, startInsert, startTransform } from './actions.js';
 import { clearFlow } from './flowviz.js';
 import { runCheck } from './checks.js';
 import { startUpdateChecks } from './updates.js';
+import { hideWelcome, showWelcome } from './welcome.js';
 import { initEngineControls } from './enginectl.js';
 import { engineCrashed, engineErrors } from './report.js';
 import { exitSection, sectionDialog, sectionFromSpec, sectionOf, startSection, syncSection } from './section.js';
@@ -478,6 +479,7 @@ function onContext(e, hit) {
 
 // ------------------------------------------------------------ actions / shortcuts
 function run(action, e) {
+  if (action.startsWith('tool.')) hideWelcome();
   const t = activeTab();
   const d = activeDialog();
   {   // a plugin tab may take any action first (the drawing sheet takes escape / delete / fit and refuses 3D views)
@@ -1162,6 +1164,7 @@ async function boot() {
     setDoc(newDoc(), 'Untitled document');
     scheduleSave();
   }
+  showWelcome(docs.length, { run, openProject });
   loadSlicers();
   loadSimCatalog().then(() => { if (activeTab().type === 'simulation') renderPanel(); });
   app.switchTab = switchTab;
