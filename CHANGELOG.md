@@ -1,6 +1,15 @@
 # Changelog
 
 ## Unreleased (develop)
+- **Simpler setup.** Getting from the download to a first part takes fewer steps.
+  - Windows Setup has two pages before it installs (folder, options) instead of four; updating shows only the options.
+    The licence and summary pages are gone, and it asks about FreeCAD only when the computer already has one to use.
+    A failed engine download can be tried again without losing the copy that is installed.
+  - A new install opens with a start card: watch a first part being made, start a sketch, or open a .groma file.
+    It goes away once you start something. (ui/js/welcome.js, tests/welcome_smoke.py)
+  - The first start may take up to 90 seconds before GromaCAD says the engine didn't start (it was 20, which a slow
+    disk or a virus scan could exceed right after installing).
+  - README: installing is one step per system; the details moved below it.
 - **Much faster rebuilds of parts with many features.** Every Add, Remove or Union on the same part used to take
   about twice as long as the one before it, because FreeCAD kept a hidden history name on each face and edge that
   doubled in length every time. Groma never uses those names, so the engine now drops them. A plate with 20 pegs and
