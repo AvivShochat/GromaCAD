@@ -139,6 +139,14 @@ export async function activate(groma) {
 | `on(event, fn)`, `app` | the window's events and state (`doc`, `tab`, `results`, `selection`, …) |
 | `ui` | `el`, `toast`, `modal`, `contextMenu`, `icons` |
 
+### On the phone viewer: `ui/phone.js`
+
+Optional. The phone viewer (view only) doesn't load `ui/main.js`; it loads `ui/phone.js` and calls its
+`activate(groma)`, where `groma` has just `id` and `addTabKind(type, spec)`. A tab kind added there is listed next to the
+Part Designs and assemblies and shown as a flat sheet to move and zoom. `spec`: `{ label, icon, paper(tab, doc) }`, and
+`paper` returns (or resolves to) `{ svg, W, H, notes }`: the sheet, its size and lines of text to show under it. When
+it throws, the message is shown. Example: plugins/drawings/ui/phone.js.
+
 ## When a plugin is missing
 
 Documents keep everything. A feature whose type no loaded plugin builds is left as it is in the document, turns red

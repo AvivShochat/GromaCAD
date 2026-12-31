@@ -62,7 +62,8 @@ when its addresses change, signed by the same CA, so other computers don't insta
 
 A phone that opens the server address gets a touch viewer after the access code: the document list, then the
 Part Designs and Assemblies in 3D (one finger turns, two fingers pan and pinch, double tap fits), the feature and
-part tree with show/hide, standard views, section view and sheet metal flat patterns. It is view only: nothing is
+part tree with show/hide, standard views, section view and sheet metal flat patterns, and technical drawings as their
+sheet. It is view only: nothing is
 changed or saved from the phone. **Desktop** at the top of the document list opens the full window in that tab;
 `/mobile.html` opens the viewer on any device. Install the certificate first (above) so the phone trusts the server.
 

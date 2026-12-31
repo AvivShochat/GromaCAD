@@ -1,6 +1,16 @@
 # Changelog
 
 ## Unreleased (develop)
+- **Linux and Mac: technical drawings work in the installed app.** Their bundled FreeCAD was trimmed before drawings
+  existed and had no TechDraw, so every view failed (Windows was fixed in v0.29-dev.2). The Linux package is now built
+  and checked by .github/workflows/linux-build.yml like the other two: a drawing is made and exported on the trimmed
+  copy and on the installed one.
+- **Drawings on the phone.** The phone viewer lists a document's drawings next to its Part Designs and assemblies and
+  shows the sheet: one finger moves it, a pinch zooms, a double tap fits. View only. A plugin can add its own kind of
+  sheet there with a `ui/phone.js` (docs/PLUGINS.md). Test: tests/phone_drawing_smoke.py.
+- **Measure: hover ΔX, ΔY or ΔZ to see what it measures.** The model shows the way between the two points along the axes,
+  with the hovered part thick, in its axis colour and labelled. Also for a point's or a circle centre's X, Y, Z (from
+  the origin), a part's size and the span of several picks.
 - **Much faster rebuilds of parts with many features.** Every Add, Remove or Union on the same part used to take
   about twice as long as the one before it, because FreeCAD kept a hidden history name on each face and edge that
   doubled in length every time. Groma never uses those names, so the engine now drops them. A plate with 20 pegs and
