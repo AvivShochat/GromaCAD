@@ -92,6 +92,13 @@ kbd { font: 600 13px Inter, sans-serif; border: 1px solid var(--line); border-bo
 .stage .seg { position: absolute; left: 50%; top: 6px; transform: translateX(-50%); width: min(480px, 94%); background: rgba(255, 255, 255, .6); backdrop-filter: blur(10px); }
 .stage .seg button[aria-selected=true] { background: var(--ink); color: #fff; }
 .hint { position: absolute; left: 0; right: 0; top: 66px; text-align: center; font-size: 14px; color: var(--dim); pointer-events: none; }
+.pull { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+#cord { stroke: var(--ink); stroke-width: 2.5; stroke-dasharray: 1 6; }
+.grip { fill: #fff; stroke: var(--ink); stroke-width: 2; transition: r .15s; } #ring path { stroke: var(--ink); stroke-width: 1.6; }
+.hint { transition: opacity .2s; } .held ~ .hint { opacity: 0; }
+.hot .grip { r: 16px; }
+.wave { stroke: var(--ink); stroke-width: 2; opacity: 0; animation: wave 2s ease-out 4; } .used .wave { animation: none; }
+@keyframes wave { from { r: 13px; opacity: .7; } to { r: 34px; opacity: 0; } }
 .stage canvas:focus-visible { outline: 0; }
 .stage:has(canvas:focus-visible) { outline: 3px solid var(--ink); outline-offset: -6px; border-radius: 16px; }
 .panel { position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%); width: min(620px, 94%); background: rgba(255, 255, 255, .82); backdrop-filter: blur(12px); border-radius: 16px; padding: 12px 16px; box-shadow: 0 10px 30px -10px rgba(20, 45, 95, .25); }
@@ -169,7 +176,7 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
   .stage .seg button { font-size: 14px; padding-inline: 2px; }
   .wide { display: none; } .mini { min-width: 60px; } #v-air .row { gap: 10px; }
 }
-@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } * { transition: none !important; } }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } * { transition: none !important; animation: none !important; } }
 </style>
 </head>
 <body>
@@ -265,7 +272,8 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
 
   <div class="stage" id="stage">
     <canvas id="gl" tabindex="0" role="application" aria-roledescription="3D model" aria-label="A groma, a Roman surveying tool with a cross and five plumb lines, modelled in GromaCAD. Drag it or use the arrow keys to turn it."></canvas>
-    <p class="hint">A groma, the Roman surveying tool. Drag to turn it.</p>
+    <svg class="pull" id="pull" hidden aria-hidden="true"><path id="cord"/><g id="ring"><circle class="wave" r="13"/><circle class="grip" r="13"/><path d="M0-7.5V7.5M-7.5 0H7.5M-2.5-5L0-7.5 2.5-5M-2.5 5L0 7.5 2.5 5M-5-2.5L-7.5 0-5 2.5M5-2.5L7.5 0 5 2.5"/></g></svg>
+    <p class="hint" id="hint">A groma, the Roman surveying tool. Drag to turn it.</p>
     <div class="seg" role="tablist" aria-label="What to show">
       <button role="tab" id="m-model" aria-controls="v-model" aria-selected="true">Model</button>
       <button role="tab" id="m-assemble" aria-controls="v-assemble" aria-selected="false">Assemble</button>
@@ -278,7 +286,7 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
       <div class="row"><label for="explode">Pull apart</label><input type="range" id="explode" min="0" max="100" value="100"></div>
     </div>
     <div class="panel" role="tabpanel" id="v-test" aria-labelledby="m-test" hidden>
-      <div class="row"><label for="load">Weight on the cross</label><input type="range" id="load" min="0" max="800" step="10" value="600"><output id="loadOut" for="load"></output></div>
+      <div class="row"><label for="load">Force<span class="wide"> on the cross</span></label><input type="range" id="load" min="0" max="800" step="10" value="300"><output id="loadOut" for="load"></output></div>
       <div class="nums"><span>Highest stress <b id="stress"></b></span><span>Safety factor <b id="fos"></b></span>
         <span class="ramp">0 <i></i> 244 MPa</span></div>
     </div>
@@ -328,7 +336,7 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
   <a href="https://github.com/AvivShochat/GromaCAD/blob/master/CHANGELOG.md">What's new</a>
   <a href="https://github.com/AvivShochat/GromaCAD/blob/master/LICENSE-TERMS.md">License (GPL-3.0 or later)</a>
   <a href="https://github.com/AvivShochat/GromaCAD/blob/master/THIRD_PARTY_NOTICES.md">Third-party notices</a>
-  <p>The groma on this page: aluminium 6061 with the foot held, solved in GromaCAD as one solid piece without the plumb lines, at 400 N, and scaled to the weight you pick; its bending is drawn 3 times larger. The airflow was solved with OpenFOAM in GromaCAD at 10 m/s, without the plumb lines and with the weights hanging still, and plays about 80 times slower than real. The way the weights sway in it is a separate estimate: the push of that wind on small aluminium weights, with gusts added. GromaCAD uses FreeCAD's geometry engine. It is an independent project, not affiliated with or endorsed by FreeCAD or any CAD vendor. This offering is not approved or endorsed by OpenCFD Limited, producer and distributor of the OpenFOAM software via www.openfoam.com, and owner of the OPENFOAM® and OpenCFD® trade marks.</p>
+  <p>The groma on this page: aluminium 6061 with the foot held, solved in GromaCAD as one solid piece without the plumb lines, pulled with 400 N in three directions and combined for the force you choose; its bending is drawn 5 times larger. The airflow was solved with OpenFOAM in GromaCAD at 10 m/s, without the plumb lines and with the weights hanging still, and plays about 80 times slower than real. The way the weights sway in it is a separate estimate: the push of that wind on small aluminium weights, with gusts added. GromaCAD uses FreeCAD's geometry engine. It is an independent project, not affiliated with or endorsed by FreeCAD or any CAD vendor. This offering is not approved or endorsed by OpenCFD Limited, producer and distributor of the OpenFOAM software via www.openfoam.com, and owner of the OPENFOAM® and OpenCFD® trade marks.</p>
 </div></footer>
 
 <script>
@@ -420,6 +428,6 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
   }).catch(() => {});
 }
 </script>
-<script src="part.js?v=6" defer></script>
+<script src="part.js?v=7" defer></script>
 </body>
 </html>
