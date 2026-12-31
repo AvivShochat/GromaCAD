@@ -233,6 +233,15 @@ r = updater.apply(root)
 check("whole-package release", r["updated"] and read(root, "engine", "server.py") == "engine v8" and
       read(root, "freecad", "id.txt") == "fc-d", r)
 
+# updated by a version from before plugins, which leaves the plugins folder out: the copy inside engine/ takes its place
+import plugins  # noqa: E402
+pre = os.path.join(root, "pre-plugins")
+os.makedirs(os.path.join(pre, "engine"))
+with zipfile.ZipFile(os.path.join(pre, "engine", "bundled-plugins.zip"), "w") as z:
+    z.writestr("demo/plugin.json", "{}")
+check("missing plugins folder restored", plugins.restore_bundled(pre) and os.path.isfile(os.path.join(pre, "plugins", "demo", "plugin.json")))
+check("an existing plugins folder is left alone", not plugins.restore_bundled(pre))
+
 # develop builds (-dev.<n>) are never offered or installed; a release is offered only when it is newer
 check("is_dev", updater.is_dev("v0.29-dev.1") and updater.is_dev("v1-dev2") and not updater.is_dev("v0.28")
       and not updater.is_dev("v3-beta"))

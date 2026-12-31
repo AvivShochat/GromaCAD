@@ -458,6 +458,26 @@ def bundled_dir(root=None):
     return os.environ.get("GROMA_BUNDLED_PLUGINS") or os.path.join(root or _ROOT[0] or "", "plugins")
 
 
+def restore_bundled(root=None):
+    """Copies of GromaCAD from before plugins (v0.28, v0.29-dev.1 and .2) update themselves with a list of folders that
+    has no plugins folder, so the update leaves it out. The app zip carries the plugins once more inside engine/
+    (bundled-plugins.zip, made by make_package.py); put them in place when the folder is missing."""
+    root = root or _ROOT[0]
+    if not root or os.environ.get("GROMA_BUNDLED_PLUGINS"):
+        return False
+    dst, src = os.path.join(root, "plugins"), os.path.join(root, "engine", "bundled-plugins.zip")
+    if os.path.exists(dst) or not os.path.isfile(src):
+        return False
+    import shutil
+    import zipfile
+    tmp = dst + ".new"
+    shutil.rmtree(tmp, ignore_errors=True)
+    with zipfile.ZipFile(src) as z:
+        z.extractall(tmp)
+    os.rename(tmp, dst)
+    return True
+
+
 def _disabled_ids():
     """Plugins the user turned off: <config>/plugins.json {"disabled": [...]}, plus GROMA_DISABLE_PLUGINS=a,b."""
     out = set(x.strip() for x in os.environ.get("GROMA_DISABLE_PLUGINS", "").split(",") if x.strip())
@@ -597,6 +617,10 @@ def load_all(root=None):
         for pid in list(PLUGINS):
             _unregister(pid)
         PLUGINS.clear()
+        try:
+            restore_bundled(root)
+        except Exception as e:  # noqa: BLE001   start without them rather than not at all
+            print("plugins: could not restore the bundled plugins: %s" % e, flush=True)
         disabled = _disabled_ids()
         infos = discover(root)
         for info in infos:

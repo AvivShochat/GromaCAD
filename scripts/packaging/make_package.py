@@ -130,6 +130,15 @@ def main():
                "commit": commit + ("+local" if dirty else ""), "date": time.strftime("%Y-%m-%d %H:%M")}
     meta = {"version.json": json.dumps(version, indent=1), "update.json": json.dumps({"repo": a.repo}, indent=1)}
 
+    # the plugins once more inside engine/: copies from before plugins update themselves without the plugins folder
+    # (engine/plugins.py restore_bundled puts it in place at the next start)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for n in files:
+            if n.startswith("plugins/"):
+                z.write(os.path.join(ROOT, n), n[len("plugins/"):])
+    meta["engine/bundled-plugins.zip"] = buf.getvalue()
+
     app_zip = os.path.join(out, "GromaCAD-app-%s.zip" % build)
     with zipfile.ZipFile(app_zip, "w", zipfile.ZIP_DEFLATED) as z:
         for n in files:
