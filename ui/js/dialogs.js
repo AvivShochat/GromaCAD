@@ -4,6 +4,7 @@ import { app, clearPreview, commit, displayResult, dropPendingPreviews, engineFe
 import { api, clone, debounce, el, ico, parseLength, toast, uid } from './util.js';
 import { icons } from './icons.js';
 import { vp } from './viewport.js';
+import { vertexNear } from './measure.js';
 import { emptySketch } from './solver.js';
 import { evaluate, evaluateQ, fieldKind, fieldText, fieldValue, isExpr, kindOfUnit, linkEnv, parseField, parseValue, variablesBefore } from './mathx.js';
 
@@ -267,9 +268,10 @@ export class FeatureDialog {
   note(text) { this.body.append(el('div', { class: 'fd-note' }, text)); }
 
   // Selection box. key holds an array of refs (or a single ref when single:true)
-  selField(label, key, kinds, { single = false, filter = null, placeholder, asPart = false } = {}) {
+  // map: turns a picked ref into the one to keep (e.g. any curve of a sketch into the sketch), or null to refuse it
+  selField(label, key, kinds, { single = false, filter = null, placeholder, asPart = false, map = null } = {}) {
     const box = el('div', { class: 'selbox' });
-    const field = { key, kinds, single, filter, box, asPart };
+    const field = { key, kinds, single, filter, box, asPart, map };
     const items = () => (single ? (this.f[key] ? [this.f[key]] : []) : (this.f[key] || []));
     const paint = () => {
       box.innerHTML = '';
@@ -306,10 +308,13 @@ export class FeatureDialog {
   }
 
   // Viewport pick while dialog open. Returns true if consumed.
-  acceptPick(hit) {
+  acceptPick(hit, e) {
     if (!hit) return false;
     if (this.numField && this.linkEdge(hit)) return true;
-    const ref = refFromHit(hit, this.studio);
+    // a field that takes vertices: a click near an edge's end picks that end
+    const vx = e && this.activeField?.kinds.includes('vertex') && vertexNear(hit, e.clientX, e.clientY);
+    const ref = vx ? { kind: 'vertex', part: hit.data.part, p: vx.local, key: `v|${hit.data.part}|${vx.local.map((v) => v.toFixed(4)).join(',')}`,
+      label: `Vertex of ${partName(this.studio, hit.data.part)}` } : refFromHit(hit, this.studio);
     const asPart = ref && this.activeField?.asPart && (ref.kind === 'face' || ref.kind === 'edge') ? { kind: 'part', part: ref.part } : ref;
     if (!this.existedBefore(asPart)) {
       toast(`That is part of this ${this.f.name}'s own result. Pick something that exists before it.`);
@@ -325,6 +330,8 @@ export class FeatureDialog {
       ref = { kind: 'part', part: ref.part, key: 'P|' + ref.part, label: partName(this.studio, ref.part) };
     }
     if (!ref || !field.kinds.includes(ref.kind)) return false;
+    if (field.map) ref = field.map(ref);
+    if (!ref) return true;
     if (field.filter && !field.filter(ref)) return true;
     if (field.single) {
       this.f[field.key] = ref;
@@ -342,9 +349,11 @@ export class FeatureDialog {
   }
 
   prefill() {
-    for (const s of app.selection) {
+    for (const picked of app.selection) {
+      let s = picked;
       const field = this.fields.find((f) => f.kinds.includes(s.kind) && (!f.filter || f.filter(s)));
-      if (!field) continue;
+      if (field?.map) s = field.map(s);
+      if (!field || !s) continue;
       if (field.single) { if (!this.f[field.key]) this.f[field.key] = s; }
       else (this.f[field.key] ||= []).push(s);
       this.spec.onChange?.(this, field.key, s);
@@ -433,7 +442,7 @@ function bodyTabs(d) {
   d.seg('body', [['solid', 'Solid'], ['surface', 'Surface'], ['thin', 'Thin']], { disabled: ['thin'], cls: 'tabs' });
   if (!isSurf(d)) d.seg('op', [['new', 'New'], ['add', 'Add'], ['remove', 'Remove'], ['intersect', 'Intersect']]);
 }
-const CURVES = ['skline', 'skcurve', 'edge'];
+export const CURVES = ['skline', 'skcurve', 'edge'];
 
 // "Merge with all", or only the parts picked
 export function mergeScope(d, label = 'Merge with all') {
@@ -639,7 +648,7 @@ FEATURES.chamfer = {
   errorHint: (d) => edgeMaxHint(d, 'distance'),
 };
 
-const partField = (d, label = 'Parts') => d.selField(label, 'parts', ['part', 'face', 'edge'], { asPart: true, placeholder: 'Select parts…' });
+export const partField = (d, label = 'Parts') => d.selField(label, 'parts', ['part', 'face', 'edge'], { asPart: true, placeholder: 'Select parts…' });
 
 FEATURES.plane = {
   label: 'Plane', icon: icons.plane,
@@ -699,7 +708,7 @@ FEATURES.plane = {
 
 // ---- drag arrows shared by several features
 // A plane/face reference's centre and normal from the current regeneration result.
-function refFrame(ref, res) {
+export function refFrame(ref, res) {
   if (ref.kind === 'face') return ref.c && ref.n ? { o: ref.c, n: ref.n } : null;
   const N = { Top: [0, 0, 1], Front: [0, -1, 0], Right: [1, 0, 0] };
   if (ref.kind === 'plane' && !ref.datum) return N[ref.name] ? { o: [0, 0, 0], n: N[ref.name] } : null;
@@ -728,7 +737,7 @@ export function linearManip(d, key, o, dir, { flipKey, scale = 1, min = 0.01, ma
   return m;
 }
 
-function partCenter(part) {
+export function partCenter(part) {
   const bb = part?.bbox;
   if (bb) return [(bb[0] + bb[3]) / 2, (bb[1] + bb[4]) / 2, (bb[2] + bb[5]) / 2];
   const v = part?.verts;
@@ -739,7 +748,7 @@ function partCenter(part) {
 }
 
 // A rotating handle that drags an angle field (degrees) around an axis.
-function angleManip(d, key, o, axis, r0, { flipKey, min = 0, max = 360 } = {}) {
+export function angleManip(d, key, o, axis, r0, { flipKey, min = 0, max = 360 } = {}) {
   const sign = flipKey && d.f[flipKey] ? -1 : 1;
   const m = {
     kind: 'angle', o, axis: axis.map((x) => x * sign), r0, value: d.num(key) || 0,
@@ -755,7 +764,7 @@ function angleManip(d, key, o, axis, r0, { flipKey, min = 0, max = 360 } = {}) {
 }
 
 // A straight edge or sketch line as world points + unit direction.
-function lineOf(ref, res) {
+export function lineOf(ref, res) {
   let a, b;
   if (ref.kind === 'skline') {
     const sk = res?.sketches?.find((q) => q.id === ref.sketch);
@@ -773,7 +782,7 @@ function lineOf(ref, res) {
   return { a, b, dir: t.map((v) => v / L) };
 }
 
-const perpTo = (a) => {
+export const perpTo = (a) => {
   const ref = Math.abs(a[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0];
   const k = ref[0] * a[0] + ref[1] * a[1] + ref[2] * a[2];
   const v = ref.map((x, i) => x - a[i] * k);
@@ -901,79 +910,11 @@ FEATURES.shell = {
   },
 };
 
-FEATURES.mirror = {
-  label: 'Mirror', icon: icons.mirror,
-  defaults: () => ({ mirrorType: 'part', parts: [], plane: null, op: 'new' }),
-  build(d) {
-    d.seg('mirrorType', [['part', 'Part mirror'], ['feature', 'Feature mirror'], ['face', 'Face mirror']], { disabled: ['feature', 'face'], cls: 'tabs' });
-    partField(d, 'Entities to mirror');
-    d.selField('Mirror plane', 'plane', ['plane', 'face'], { single: true, filter: planarFace, placeholder: 'Select a plane or planar face…' });
-    d.seg('op', [['new', 'New'], ['add', 'Add']]);
-  },
-};
-
-FEATURES.linearPattern = {
-  label: 'Linear pattern', icon: icons.pattern,
-  defaults: () => ({ parts: [], direction: null, distance: 20, count: 3, flip: false, op: 'new' }),
-  build(d) {
-    partField(d, 'Entities to pattern');
-    d.selField('Direction', 'direction', ['edge', 'face'], { single: true, placeholder: 'Select an edge or planar face…' });
-    d.number('Distance', 'distance', { flipKey: 'flip' });
-    d.number('Instance count', 'count', { unit: '', min: 2 });
-    d.seg('op', [['new', 'New'], ['add', 'Add']]);
-  },
-  beforeOk(d) { if (!isExpr(d.f.count)) d.f.count = Math.round(d.f.count); },
-  manipulators(d, res) {
-    const dirRef = d.f.direction;
-    const p = (d.f.parts || [])[0];
-    const part = res?.parts?.find((q) => q.id === (p?.part || p));
-    const ctr = partCenter(part);
-    if (!dirRef || !ctr) return [];
-    let dir = dirRef.n;
-    if (!dir && dirRef.kind === 'edge') {
-      const pe = res.parts.find((q) => q.id === dirRef.part);
-      const e = pe?.edges?.[+String(dirRef.key || '').split('|')[2]];
-      if (e?.kind === 'line') { const t = e.b.map((v, i) => v - e.a[i]); const L = Math.hypot(...t) || 1; dir = t.map((v) => v / L); }
-      else if (e?.kind === 'circle') dir = e.axis;
-    }
-    if (!dir) return [];
-    return [linearManip(d, 'distance', ctr, dir, { flipKey: 'flip' })];
-  },
-};
-
-FEATURES.circularPattern = {
-  label: 'Circular pattern', icon: icons.circularPattern,
-  defaults: () => ({ parts: [], axis: null, angle: 360, count: 4, flip: false, op: 'new' }),
-  build(d) {
-    partField(d, 'Entities to pattern');
-    d.selField('Axis of pattern', 'axis', ['edge'], { single: true, placeholder: 'Select a circular or straight edge…' });
-    d.number('Angle', 'angle', { flipKey: 'flip', unit: 'deg' });
-    d.number('Instance count', 'count', { unit: '', min: 2 });
-    d.seg('op', [['new', 'New'], ['add', 'Add']]);
-  },
-  beforeOk(d) { if (!isExpr(d.f.count)) d.f.count = Math.round(d.f.count); },
-  manipulators(d, res) {
-    const ref = d.f.axis;
-    const base = d.baseResult || res;
-    const pe = base?.parts?.find((q) => q.id === ref?.part);
-    const e = pe?.edges?.[+String(ref?.key || '').split('|')[2]];
-    let o, axis;
-    if (e?.kind === 'circle') { o = e.center; axis = e.axis; }
-    else if (e?.kind === 'line') { o = e.a; const t = e.b.map((v, i) => v - e.a[i]); const L = Math.hypot(...t) || 1; axis = t.map((v) => v / L); }
-    if (!o || !axis) return [];
-    const p = (d.f.parts || [])[0];
-    const ctr = partCenter(base.parts.find((q) => q.id === (p?.part || p)));
-    let r0 = ctr ? ctr.map((v, i) => v - o[i]) : perpTo(axis);
-    const k = r0.reduce((s2, v, i) => s2 + v * axis[i], 0);
-    r0 = r0.map((v, i) => v - axis[i] * k);
-    if (Math.hypot(...r0) < 1e-6) r0 = perpTo(axis);
-    return [angleManip(d, 'angle', o, axis, r0, { flipKey: 'flip' })];
-  },
-};
+// mirror, patterns and the other advanced features: ui/js/advanced.js
 
 const unitV = (v) => { const L = Math.hypot(...v) || 1; return v.map((x) => x / L); };
 // a part's edge or face record (from a regeneration result) for a picked edge/face reference
-const pickedGeom = (ref, res) => {
+export const pickedGeom = (ref, res) => {
   const pe = res?.parts?.find((q) => q.id === ref?.part);
   const i = +String(ref?.key || '').split('|')[2];
   return ref?.kind === 'edge' ? pe?.edges?.[i] : ref?.kind === 'face' ? pe?.faces?.[i] : null;
@@ -1051,25 +992,42 @@ FEATURES.boolean = {
 
 FEATURES.sweep = {
   label: 'Sweep', icon: icons.sweep,
-  defaults: () => ({ op: 'new', regions: [], path: [], profileControl: 'frenet', mergeAll: true }),
+  defaults: () => ({ op: 'new', regions: [], path: [], profileControl: 'frenet', twist: 0, twistFlip: false, scale: 1, mergeAll: true }),
   build(d) {
     bodyTabs(d);
     if (isSurf(d)) d.selField('Profile curves or regions to sweep', 'regions', ['region', 'face', ...CURVES], { filter: planarFace, placeholder: 'Select sketch curves or regions…' });
     else d.selField('Faces and sketch regions to sweep', 'regions', ['region', 'face'], { filter: planarFace });
-    d.selField('Sweep path', 'path', ['skline', 'skcurve', 'edge'], { placeholder: 'Select sketch curves, edges or a helix…' });
+    d.selField('Sweep path', 'path', ['skline', 'skcurve', 'edge'], { placeholder: 'Select sketch curves, edges, a helix or a 3D curve…' });
     d.select('Profile control', 'profileControl', [['frenet', 'Follow path (Frenet)'], ['fixed', 'Keep orientation']]);
+    if (!isSurf(d)) {
+      d.number('Twist', 'twist', { unit: 'deg', flipKey: 'twistFlip' });
+      d.number('Scale at the end', 'scale', { unit: '', min: 0.001 });
+    }
     if (d.f.op !== 'new' && !isSurf(d)) d.checkbox('Merge with all', 'mergeAll');
   },
 };
 
 FEATURES.loft = {
   label: 'Loft', icon: icons.loft,
-  defaults: () => ({ op: 'new', profiles: [], ruled: false, closed: false, mergeAll: true }),
+  defaults: () => ({ op: 'new', profiles: [], guides: [], startCondition: 'free', endCondition: 'free', startWeight: 1, endWeight: 1, ruled: false, closed: false, mergeAll: true }),
+  onChange(d, key) { if (key === 'guides') setTimeout(() => { if (activeDialog() === d) d.rebuild(); }, 0); },
   build(d) {
+    for (const k of ['startCondition', 'endCondition']) d.f[k] ||= 'free';      // lofts saved before these options
     bodyTabs(d);
     d.selField('Profiles (in order)', 'profiles', isSurf(d) ? ['region', 'face', 'skline', 'skcurve'] : ['region', 'face'], { filter: planarFace, placeholder: 'Select at least two profiles…' });
-    d.checkbox('Ruled (straight sections)', 'ruled');
-    d.checkbox('Close loft back to the first profile', 'closed');
+    if (!isSurf(d)) {
+      d.selField('Guide curves (optional)', 'guides', CURVES, { placeholder: 'Curves that touch every profile…' });
+      const ends = [['free', 'Free'], ['normal', 'Square to the profile'], ['tangent', 'Tangent to the part']];
+      d.select('Start', 'startCondition', ends);
+      if (d.f.startCondition !== 'free') d.number('Start strength', 'startWeight', { unit: '', min: 0.01 });
+      d.select('End', 'endCondition', ends);
+      if (d.f.endCondition !== 'free') d.number('End strength', 'endWeight', { unit: '', min: 0.01 });
+      if ([d.f.startCondition, d.f.endCondition].includes('tangent')) d.note('Tangent carries on from the sides of a part: pick a flat face of the part as that end\'s profile.');
+    }
+    if (isSurf(d) || !(d.f.guides?.length || d.f.startCondition !== 'free' || d.f.endCondition !== 'free')) {
+      d.checkbox('Ruled (straight sections)', 'ruled');
+      d.checkbox('Close loft back to the first profile', 'closed');
+    }
     if (d.f.op !== 'new' && !isSurf(d)) d.checkbox('Merge with all', 'mergeAll');
   },
 };

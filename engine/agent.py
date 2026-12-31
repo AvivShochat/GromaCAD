@@ -1392,8 +1392,36 @@ BODY = {"type": "string", "enum": ["solid", "surface"],
 CURVES = {"description": "Surface mode only: the sketch's curves to use instead of regions: 'all' or a list of curve ids (open curves are fine)."}
 
 
+def space_curve_refs(s, f):
+    """Refs to the curves a curve_through_points, project_curve or intersection_curve feature made."""
+    made = next((k for k in s.result()["sketches"] if k["id"] == f["id"]), None)
+    if not made or not made.get("curves"):
+        raise AgentError("%s has no curves (is it rolled back or failing?)" % f["name"])
+    return [{"kind": "skcurve", "sketch": f["id"], "entity": c["entity"], "key": "l|%s|%s" % (f["id"], c["entity"]), "label": f["name"]}
+            for c in made["curves"]]
+
+
+def path_refs(s, spec):
+    """Curves to follow or project: a sketch / helix / 3D curve name, {'sketch', 'curves': [ids]}, {'part', 'edges'}, or a list."""
+    out = []
+    for it in spec if isinstance(spec, list) else [spec]:
+        if isinstance(it, dict) and ("edges" in it or "edge" in it):
+            out += s.edge_refs(it.get("part"), it.get("edges", it.get("edge")))
+        else:
+            f = s.find_feature(it["sketch"] if isinstance(it, dict) else it)
+            out += space_curve_refs(s, f) if f["type"] in SPACE_CURVES else curve_refs(f, it.get("curves", "all") if isinstance(it, dict) else "all")
+    return out
+
+
+SPACE_CURVES = ("curvePoints", "projectCurve", "intersectCurve")
+PATH = {"description": "Curves: a sketch, helix or 3D curve feature name (all its curves), {'sketch':..., 'curves': [curve ids]}, "
+                       "{'part':..., 'edges': edge selector}, or a list of these."}
+
+
 def curve_refs(sk, sel):
     """Sketch curve refs (as the app makes them) for a sketch feature, or a Helix feature's curve."""
+    if "sketch" not in sk and sk.get("type") != "helix":
+        raise AgentError("%s is not a sketch or helix" % sk.get("name"))
     if sk.get("type") == "helix":
         return [{"kind": "skcurve", "sketch": sk["id"], "entity": "helix", "key": "l|%s|helix" % sk["id"], "label": sk["name"]}]
     curves = [c for c in sk["sketch"]["curves"] if not c.get("construction")]
@@ -1734,24 +1762,105 @@ def t_plane(host, a):
     return s.add_feature(f)
 
 
-@tool("linear_pattern", "Copy parts along a direction.", {"parts": PARTS, "direction": {"description": "'x'|'y'|'z'|'-x'..., {'origin','direction'}, or {'part','edge'}"},
-      "spacing": {"type": "number"}, "count": {"type": "integer", "description": "Total instances including the original"},
-      "operation": {"type": "string", "enum": ["new", "add"]}, "name": {"type": "string"}}, ["parts", "direction", "spacing", "count"])
+SEED = {
+    "parts": dict(PARTS, description="Parts to repeat: ids/names, or 'all'. Leave out when giving features."),
+    "features": {"type": "array", "items": {"type": "string"}, "description": "Repeat what these features add to or cut from their part "
+                 "(hole, extrude, revolve, sweep, loft ... names), instead of whole parts"},
+}
+SKIP = {"type": "string", "description": "Instances to leave out, e.g. '3, 5-7' (the original is 1)"}
+PATTERN_OP = {"type": "string", "enum": ["new", "add"], "description": "Whole parts only: new = separate parts (default), add = merge into the original"}
+
+
+def seed_fields(s, a, mirror=False):
+    """The fields of a pattern or mirror that say what it repeats."""
+    key = "mirrorType" if mirror else "what"
+    if a.get("features"):
+        if a.get("parts"):
+            raise AgentError("Give parts or features, not both")
+        refs = []
+        for n in a["features"]:
+            x = s.find_feature(n)
+            refs.append({"kind": "feature", "id": x["id"], "key": "F|" + x["id"], "label": x["name"]})
+        out = {key: "feature", "features": refs}
+    elif a.get("parts"):
+        out = {key: "part", "parts": s.parts_refs(a["parts"]), "op": a.get("operation", "new")}
+    else:
+        raise AgentError("Give the parts or the features to repeat")
+    if a.get("skip"):
+        out["skip"] = str(a["skip"])
+    return out
+
+
+@tool("linear_pattern", "Copy parts, or what features add and cut, along one or two directions (a grid).",
+      dict(SEED, direction={"description": "'x'|'y'|'z'|'-x'..., {'origin','direction'}, or {'part','edge'}"},
+           spacing={"type": "number"}, count={"type": "integer", "description": "Total instances including the original"},
+           direction2={"description": "Second direction of a grid, like direction"}, spacing2={"type": "number"}, count2={"type": "integer"},
+           skip=SKIP, operation=PATTERN_OP, name={"type": "string"}), ["direction", "spacing", "count"])
 def t_lp(host, a):
     s = Session(host, a)
-    f = {"id": uid("F"), "type": "linearPattern", "name": a.get("name") or next_name(s.studio, "Linear pattern"), "parts": s.parts_refs(a["parts"]),
-         "direction": s.direction_ref(a["direction"]), "distance": float(a["spacing"]), "count": int(a["count"]), "flip": False,
-         "op": a.get("operation", "new")}
+    f = {"id": uid("F"), "type": "linearPattern", "name": a.get("name") or next_name(s.studio, "Linear pattern"),
+         "direction": s.direction_ref(a["direction"]), "distance": float(a["spacing"]), "count": int(a["count"]), "flip": False}
+    f.update(seed_fields(s, a))
+    if a.get("direction2") is not None:
+        f.update(second=True, direction2=s.direction_ref(a["direction2"]), distance2=float(a.get("spacing2", a["spacing"])),
+                 count2=int(a.get("count2", 2)), flip2=False)
     return s.add_feature(f)
 
 
-@tool("circular_pattern", "Copy parts around an axis.", {"parts": PARTS, "axis": {"description": "'x'|'y'|'z' (through origin), {'origin','direction'}, or {'part','edge'} (a circular edge's axis)"},
-      "count": {"type": "integer"}, "angle": {"type": "number", "description": "Total angle, default 360 (equal spacing)"},
-      "operation": {"type": "string", "enum": ["new", "add"]}, "name": {"type": "string"}}, ["parts", "axis", "count"])
+@tool("circular_pattern", "Copy parts, or what features add and cut, around an axis.",
+      dict(SEED, axis={"description": "'x'|'y'|'z' (through origin), {'origin','direction'}, or {'part','edge'} (a circular edge's axis)"},
+           count={"type": "integer"}, angle={"type": "number", "description": "Total angle, default 360 (equal spacing)"},
+           skip=SKIP, operation=PATTERN_OP, name={"type": "string"}), ["axis", "count"])
 def t_cp(host, a):
     s = Session(host, a)
-    f = {"id": uid("F"), "type": "circularPattern", "name": a.get("name") or next_name(s.studio, "Circular pattern"), "parts": s.parts_refs(a["parts"]),
-         "axis": s.direction_ref(a["axis"]), "angle": float(a.get("angle", 360)), "count": int(a["count"]), "flip": False, "op": a.get("operation", "new")}
+    f = {"id": uid("F"), "type": "circularPattern", "name": a.get("name") or next_name(s.studio, "Circular pattern"),
+         "axis": s.direction_ref(a["axis"]), "angle": float(a.get("angle", 360)), "count": int(a["count"]), "flip": False}
+    f.update(seed_fields(s, a))
+    return s.add_feature(f)
+
+
+@tool("curve_pattern", "Copy parts, or what features add and cut, along a curve. Spread evenly over it, or every 'spacing' mm.",
+      dict(SEED, path=PATH, count={"type": "integer", "description": "Total instances including the original"},
+           spacing={"type": "number", "description": "mm along the curve. Leave out to spread evenly"},
+           keep_direction={"type": "boolean", "description": "Do not turn the copies with the curve"},
+           reverse={"type": "boolean", "description": "Start at the curve's other end"}, skip=SKIP, operation=PATTERN_OP, name={"type": "string"}),
+      ["path", "count"])
+def t_curve_pattern(host, a):
+    s = Session(host, a)
+    f = {"id": uid("F"), "type": "curvePattern", "name": a.get("name") or next_name(s.studio, "Curve pattern"), "path": path_refs(s, a["path"]),
+         "count": int(a["count"]), "spacing": "distance" if a.get("spacing") else "equal", "distance": float(a.get("spacing") or 10),
+         "orient": "keep" if a.get("keep_direction") else "follow", "flip": bool(a.get("reverse"))}
+    f.update(seed_fields(s, a))
+    return s.add_feature(f)
+
+
+@tool("sketch_pattern", "Put a copy of parts, or of what features add and cut, on every point of a sketch (type 'point' entities; without any, "
+      "the centres of its circles). measured_from: the spot of the original that lands on each point (default its middle).",
+      dict(SEED, sketch={"type": "string"}, measured_from={"type": "array", "items": {"type": "number"}, "description": "[x, y, z]"},
+           skip=SKIP, operation=PATTERN_OP, name={"type": "string"}), ["sketch"])
+def t_sketch_pattern(host, a):
+    s = Session(host, a)
+    sk = s.find_feature(a["sketch"])
+    f = {"id": uid("F"), "type": "sketchPattern", "name": a.get("name") or next_name(s.studio, "Sketch pattern"),
+         "sketch": {"kind": "sketch", "sketch": sk["id"], "key": "S|" + sk["id"], "label": sk["name"]},
+         "from": xyz_ref(a["measured_from"]) if a.get("measured_from") else None}
+    f.update(seed_fields(s, a))
+    return s.add_feature(f)
+
+
+@tool("fill_pattern", "Fill a sketch region or a flat face with copies of parts, or of what features add and cut (vent holes, lightening holes). "
+      "area: {'sketch':..., 'region': region selector} or {'part':..., 'face': face selector}.",
+      dict(SEED, area={"type": "object"}, spacing={"type": "number", "description": "mm between neighbours"},
+           layout={"type": "string", "enum": ["staggered", "square"]}, margin={"type": "number", "description": "Gap kept to the border, mm. Default 1"},
+           angle={"type": "number", "description": "Grid angle, degrees"}, skip=SKIP, operation=PATTERN_OP, name={"type": "string"}), ["area", "spacing"])
+def t_fill_pattern(host, a):
+    s = Session(host, a)
+    ar = a["area"]
+    area = s.region_refs(s.find_feature(ar["sketch"]), ar.get("region", "largest"))[0] if "sketch" in ar else s.face_refs(ar.get("part"), ar.get("face", "top"))[0]
+    f = {"id": uid("F"), "type": "fillPattern", "name": a.get("name") or next_name(s.studio, "Fill pattern"), "area": area,
+         "distance": float(a["spacing"]), "layout": "square" if a.get("layout") == "square" else "hex", "margin": float(a.get("margin", 1)),
+         "angle": float(a.get("angle", 0))}
+    f.update(seed_fields(s, a))
     return s.add_feature(f)
 
 
@@ -1786,12 +1895,13 @@ def t_transform(host, a):
     return s.add_feature(f)
 
 
-@tool("mirror", "Mirror parts about a plane.", {"parts": PARTS, "plane": PLANE, "operation": {"type": "string", "enum": ["new", "add"]}, "name": {"type": "string"}}, ["parts", "plane"])
+@tool("mirror", "Mirror parts, or what features add and cut, about a plane.",
+      dict(SEED, plane=PLANE, operation=PATTERN_OP, name={"type": "string"}), ["plane"])
 def t_mirror(host, a):
     s = Session(host, a)
     _, ref = s.plane_ref(a["plane"])
-    f = {"id": uid("F"), "type": "mirror", "name": a.get("name") or next_name(s.studio, "Mirror"), "mirrorType": "part",
-         "parts": s.parts_refs(a["parts"]), "plane": ref, "op": a.get("operation", "new")}
+    f = {"id": uid("F"), "type": "mirror", "name": a.get("name") or next_name(s.studio, "Mirror"), "plane": ref}
+    f.update(seed_fields(s, a, mirror=True))
     return s.add_feature(f)
 
 
@@ -1864,35 +1974,48 @@ def t_split(host, a):
 
 @tool("sweep", "Sweep sketch regions along a path made of another sketch's curves (all of them, in order), or along a Helix "
       "feature (path_sketch = the helix's name) for springs and threads: sketch the profile on a plane through the helix axis, "
-      "at the helix start (radius away from the axis, at the base).",
-      {"profile_sketch": {"type": "string"}, "regions": REGIONS, "path_sketch": {"type": "string", "description": "Sketch or Helix name/id"},
+      "at the helix start (radius away from the axis, at the base). 3D curve features work as paths too. twist turns the profile "
+      "along the way, scale is its size at the end.",
+      {"profile_sketch": {"type": "string"}, "regions": REGIONS, "path_sketch": {"type": "string", "description": "Sketch, Helix or 3D curve name/id"},
+       "twist": {"type": "number", "description": "Total twist in degrees (right-handed along the path)"},
+       "scale": {"type": "number", "description": "Size at the end of the path, 1 = the same"},
        "operation": OP, "keep_orientation": {"type": "boolean"}, "body": BODY, "curves": CURVES, "name": {"type": "string"}}, ["profile_sketch", "path_sketch"])
 def t_sweep(host, a):
     s = Session(host, a)
     prof = s.find_feature(a["profile_sketch"])
     path = s.find_feature(a["path_sketch"])
-    refs = curve_refs(path, "all")
+    refs = path_refs(s, path["id"])
     surf = a.get("body") == "surface"
     f = {"id": uid("F"), "type": "sweep", "name": a.get("name") or next_name(s.studio, "Sweep"), "op": a.get("operation", "new"),
          "regions": _surface_inputs(s, prof, a) if surf else s.region_refs(prof, a.get("regions", "all")), "path": refs,
-         "profileControl": "fixed" if a.get("keep_orientation") else "frenet", "mergeAll": True}
+         "profileControl": "fixed" if a.get("keep_orientation") else "frenet", "mergeAll": True,
+         "twist": abs(float(a.get("twist", 0))), "twistFlip": float(a.get("twist", 0)) < 0, "scale": float(a.get("scale", 1))}
     if surf:
         f["body"] = "surface"
     return s.add_feature(f)
 
 
 @tool("loft", "Loft through profiles in order. Each profile is {sketch, region} (region selector as in extrude, default 'largest'), "
-      "or in surface mode {sketch, curve: curve id} for an open curve.",
-      {"profiles": {"type": "array", "items": {"type": "object"}}, "ruled": {"type": "boolean"}, "operation": OP, "body": BODY,
+      "or in surface mode {sketch, curve: curve id} for an open curve. A profile can also be a part's flat face: {part, face}. "
+      "guides are curves that touch every profile and shape the sides. start / end: 'normal' leaves the profile square to it, "
+      "'tangent' carries on from the sides of the part whose face is that profile.",
+      {"profiles": {"type": "array", "items": {"type": "object"}}, "guides": PATH,
+       "start": {"type": "string", "enum": ["free", "normal", "tangent"]}, "end": {"type": "string", "enum": ["free", "normal", "tangent"]},
+       "start_strength": {"type": "number", "description": "How far the start condition reaches, default 1"}, "end_strength": {"type": "number"}, "ruled": {"type": "boolean"}, "operation": OP, "body": BODY,
        "name": {"type": "string"}}, ["profiles"])
 def t_loft(host, a):
     s = Session(host, a)
     refs = []
     for p in a["profiles"]:
+        if "face" in p:
+            refs += s.face_refs(p.get("part"), p["face"])[:1]
+            continue
         sk = s.find_feature(p["sketch"])
         refs += curve_refs(sk, [p["curve"]]) if p.get("curve") else s.region_refs(sk, p.get("region", "largest"))[:1]
     f = {"id": uid("F"), "type": "loft", "name": a.get("name") or next_name(s.studio, "Loft"), "op": a.get("operation", "new"),
-         "profiles": refs, "ruled": bool(a.get("ruled")), "closed": False, "mergeAll": True}
+         "profiles": refs, "ruled": bool(a.get("ruled")), "closed": False, "mergeAll": True,
+         "guides": path_refs(s, a["guides"]) if a.get("guides") else [], "startCondition": a.get("start", "free"), "endCondition": a.get("end", "free"),
+         "startWeight": float(a.get("start_strength", 1)), "endWeight": float(a.get("end_strength", 1))}
     if a.get("body") == "surface":
         f["body"] = "surface"
     return s.add_feature(f)
@@ -1938,6 +2061,109 @@ def t_helix(host, a):
          "radius": float(a.get("radius") or 10), "setRadius": a.get("radius") is not None,
          "leftHanded": bool(a.get("left_handed")), "flip": bool(a.get("reverse")), "startAngle": float(a.get("start_angle") or 0)}
     return s.add_feature(f)
+
+
+def xyz_ref(p):
+    p = [float(v) for v in p]
+    if len(p) != 3:
+        raise AgentError("A point is [x, y, z]")
+    return {"kind": "xyz", "p": p, "key": "xyz|%s" % ",".join("%g" % v for v in p), "label": "(%g, %g, %g)" % tuple(p)}
+
+
+@tool("curve_through_points", "A 3D curve through points, to sweep along, guide a loft, or place copies on. start_direction / end_direction fix "
+      "how a smooth curve leaves its first and reaches its last point.",
+      {"points": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}, "description": "[[x, y, z], ...] in order"},
+       "straight": {"type": "boolean", "description": "Straight segments instead of a smooth curve"}, "closed": {"type": "boolean"},
+       "start_direction": {"description": "'x'|'-z'..., {'direction':[x,y,z]} or {'part','edge'}"}, "end_direction": {"description": "Same"},
+       "name": {"type": "string"}}, ["points"])
+def t_curve_points(host, a):
+    s = Session(host, a)
+    f = {"id": uid("F"), "type": "curvePoints", "name": a.get("name") or next_name(s.studio, "Curve"), "points": [xyz_ref(p) for p in a["points"]],
+         "curveKind": "straight" if a.get("straight") else "smooth", "closed": bool(a.get("closed")),
+         "startDir": s.direction_ref(a["start_direction"]) if a.get("start_direction") else None,
+         "endDir": s.direction_ref(a["end_direction"]) if a.get("end_direction") else None}
+    return s.add_feature(f)
+
+
+@tool("project_curve", "Put curves onto faces of a part (curves + faces), or combine two sketches seen from two sides into one 3D curve "
+      "(curves + curves2, no faces). The result can be swept along or used as a loft guide.",
+      {"curves": PATH, "part": PART, "faces": FACES, "curves2": PATH,
+       "direction": {"description": "Default: square to the curves' sketch. 'x'|'-z'..., {'direction':[x,y,z]} or {'part','edge'}"},
+       "both_sides": {"type": "boolean", "description": "Also the far side of a round part"}, "name": {"type": "string"}}, ["curves"])
+def t_project_curve(host, a):
+    s = Session(host, a)
+    two = a.get("curves2") is not None
+    if not two and a.get("faces") is None:
+        raise AgentError("Give the faces to project onto, or curves2")
+    f = {"id": uid("F"), "type": "projectCurve", "name": a.get("name") or next_name(s.studio, "Project curve"), "mode": "sketches" if two else "face",
+         "curves": path_refs(s, a["curves"]), "curves2": path_refs(s, a["curves2"]) if two else [],
+         "faces": [] if two else s.face_refs(a.get("part"), a["faces"]),
+         "direction": s.direction_ref(a["direction"]) if a.get("direction") else None, "flip": False, "bothSides": bool(a.get("both_sides"))}
+    return s.add_feature(f)
+
+
+@tool("intersection_curve", "The curve where two things cross. a and b: a part name (all its faces), {'part':..., 'face': face selector} or a plane.",
+      {"a": {"description": "see above"}, "b": {"description": "see above"}, "name": {"type": "string"}}, ["a", "b"])
+def t_intersect_curve(host, a):
+    s = Session(host, a)
+
+    def ref(spec):
+        if isinstance(spec, dict) and "face" in spec:
+            return s.face_refs(spec.get("part"), spec["face"])[0]
+        try:
+            return s.plane_ref(spec)[1]
+        except AgentError:
+            return s.part_ref(spec)
+    return s.add_feature({"id": uid("F"), "type": "intersectCurve", "name": a.get("name") or next_name(s.studio, "Intersection curve"),
+                          "a": ref(a["a"]), "b": ref(a["b"])})
+
+
+@tool("move_face", "Push, pull, move or turn faces of a part, imported models included; the faces around them follow. type 'offset' (default): "
+      "distance along the outward normal (negative = inward; on a hole's wall it changes the radius), 'translate': distance along direction "
+      "(a hole's wall moves the hole), 'rotate': angle about axis.",
+      {"part": PART, "faces": FACES, "type": {"type": "string", "enum": ["offset", "translate", "rotate"]}, "distance": {"type": "number"},
+       "direction": {"description": "'x'|'-z'..., {'direction':[x,y,z]}, {'part','edge'} or {'part','face'}"},
+       "axis": {"description": "'x'|'y'|'z', {'origin','direction'} or {'part','edge'}"}, "angle": {"type": "number"}, "name": {"type": "string"}}, ["faces"])
+def t_move_face(host, a):
+    s = Session(host, a)
+    typ = a.get("type", "offset")
+    v = float(a.get("angle" if typ == "rotate" else "distance") or 0)
+    if not v:
+        raise AgentError("Give a%s" % ("n angle" if typ == "rotate" else " distance"))
+    f = {"id": uid("F"), "type": "moveFace", "name": a.get("name") or next_name(s.studio, "Move face"), "moveType": typ,
+         "faces": s.face_refs(a.get("part"), a["faces"]), "flip": v < 0}
+    f["angle" if typ == "rotate" else "distance"] = abs(v)
+    if typ != "offset":
+        k = "axis" if typ == "rotate" else "direction"
+        if a.get(k) is None:
+            raise AgentError("%s needs %s" % (typ, k))
+        f[k] = s.direction_ref(a[k])
+    return s.add_feature(f)
+
+
+@tool("thread", "Cut a real metric thread into a round rod or hole (for 3D printing). The rod's diameter is the thread's outside diameter; a hole is "
+      "opened to its thread's core. Threads take seconds to rebuild, so add them last. Printed pairs need about 0.1-0.2 mm clearance on both.",
+      {"part": PART, "face": FACES, "size": {"type": "string", "description": "'auto' (nearest coarse size, default), 'M8' ... or 'custom' with pitch"},
+       "pitch": {"type": "number"}, "length": {"type": "number", "description": "Leave out to thread the whole face"},
+       "clearance": {"type": "number"}, "left_handed": {"type": "boolean"}, "other_end": {"type": "boolean"}, "name": {"type": "string"}}, ["face"])
+def t_thread(host, a):
+    s = Session(host, a)
+    f = {"id": uid("F"), "type": "thread", "name": a.get("name") or next_name(s.studio, "Thread"), "face": s.face_refs(a.get("part"), a["face"])[0],
+         "size": a.get("size") or ("custom" if a.get("pitch") else "auto"), "pitch": float(a.get("pitch") or 1),
+         "extent": "length" if a.get("length") else "full", "length": float(a.get("length") or 10), "clearance": float(a.get("clearance") or 0),
+         "leftHanded": bool(a.get("left_handed")), "flip": bool(a.get("other_end"))}
+    return s.add_feature(f)
+
+
+@tool("wrap", "Raise or engrave sketch regions on a face (labels, grips, grooves). style 'wrap' (default) rolls the sketch around a cylinder or cone "
+      "and keeps its size: draw it on a plane along the axis. 'project' puts it straight onto any face.",
+      {"sketch": {"type": "string"}, "regions": REGIONS, "part": PART, "face": FACES, "depth": {"type": "number", "description": "Height or depth, mm"},
+       "engrave": {"type": "boolean"}, "style": {"type": "string", "enum": ["wrap", "project"]}, "name": {"type": "string"}}, ["sketch", "face", "depth"])
+def t_wrap(host, a):
+    s = Session(host, a)
+    return s.add_feature({"id": uid("F"), "type": "wrap", "name": a.get("name") or next_name(s.studio, "Wrap"), "op": "remove" if a.get("engrave") else "add",
+                          "regions": s.region_refs(s.find_feature(a["sketch"]), a.get("regions", "all")), "face": s.face_refs(a.get("part"), a["face"])[0],
+                          "depth": float(a["depth"]), "style": a.get("style", "wrap")})
 
 
 @tool("thicken", "Turn surfaces (or faces of a part) into a solid of the given thickness. side 'one' (default, along the face "
@@ -4921,7 +5147,8 @@ EDIT_TOOLS = {   # ordinary edits of the open document: visible in the window an
     "create_document", "create_sketch", "update_sketch", "extrude", "revolve", "hole", "draft", "rib", "fillet", "chamfer", "shell",
     "create_plane",
     "linear_pattern", "circular_pattern", "transform", "mirror", "boolean", "split", "sweep", "loft", "helix", "thicken",
-    "offset_surface", "fill_surface", "knit", "delete_face", "trim_surface", "update_feature", "move_feature", "set_rollback",
+    "offset_surface", "fill_surface", "knit", "delete_face", "trim_surface", "curve_through_points", "project_curve",
+    "intersection_curve", "curve_pattern", "sketch_pattern", "fill_pattern", "move_face", "thread", "wrap", "update_feature", "move_feature", "set_rollback",
     "set_part_properties", "set_variable", "set_configuration_inputs", "set_configuration", "build_blade", "build_propeller",
     "create_tab", "add_instance", "transform_instance", "add_mate", "add_mate_relation", "add_joint", "set_joint_value",
     "create_library_item", "set_library_parameters", "create_simulation", "add_simulation_load", "set_flow_openings",

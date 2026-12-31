@@ -373,8 +373,11 @@ def regenerate(features, rollback=None, detail="fine"):
         elif t in ("linearPattern", "mirror", "circularPattern"):
             ids = [r if isinstance(r, str) else r.get("part") for r in f.get("parts") or []]
             ids = [i for i in ids if i in parts]
-            if not ids:
+            if not ids and not (f.get("what") == "feature" or f.get("mirrorType") == "feature"):
                 errors[f["id"]] = "Select parts"
+                continue
+            if f.get("what") == "feature" or f.get("mirrorType") == "feature" or f.get("second"):
+                errors[f["id"]] = "Mock engine: this pattern needs the FreeCAD engine"
                 continue
             xforms = []
             if t == "linearPattern":

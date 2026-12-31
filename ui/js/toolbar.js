@@ -14,7 +14,12 @@ export const TOOLSETS = {
     ['tool.revolve', 'revolve', 'Revolve', 'Shift+W'],
     ['tool.sweep', 'sweep', 'Sweep'],
     ['tool.loft', 'loft', 'Loft'],
-    ['tool.helix', 'helix', 'Helix: a coil curve to sweep springs and threads along'],
+    { group: [
+      ['tool.helix', 'helix', 'Helix: a coil curve to sweep springs and threads along'],
+      ['tool.curvePoints', 'curvePoints', 'Curve through points: a 3D curve to sweep along or guide a loft'],
+      ['tool.projectCurve', 'projectCurve', 'Project curve: put sketch curves on a face, or combine two sketches'],
+      ['tool.intersectCurve', 'intersectCurve', 'Intersection curve: where two faces, parts or planes cross'],
+    ] },
     ['tool.thicken', 'thicken', 'Thicken: turn a surface or faces into a solid'],
     { group: [
       ['tool.offsetSurface', 'offsetSurface', 'Offset surface: a copy of faces at a distance'],
@@ -30,6 +35,11 @@ export const TOOLSETS = {
     { group: [
       ['tool.draft', 'draft', 'Draft: lean side faces by an angle, so a part comes out of its mould'],
       ['tool.rib', 'rib', 'Rib: a thin wall from an open sketch line, filled up to the part'],
+      ['tool.moveFace', 'moveFace', 'Move face: push, pull or move faces, also on imported models'],
+    ] },
+    { group: [
+      ['tool.thread', 'thread', 'Thread: cut a real thread into a rod or hole'],
+      ['tool.wrap', 'wrap', 'Wrap: raise or engrave a sketch on a curved face'],
     ] },
     ['tool.deleteFace', 'deleteFace', 'Delete face: remove faces and heal the gap, or leave the part open as a surface'],
     '|',
@@ -38,7 +48,12 @@ export const TOOLSETS = {
     ['tool.transform', 'transform', 'Transform: move, rotate or copy parts'],
     '|',
     ['tool.linearPattern', 'pattern', 'Linear pattern'],
-    ['tool.circularPattern', 'circularPattern', 'Circular pattern'],
+    { group: [
+      ['tool.circularPattern', 'circularPattern', 'Circular pattern'],
+      ['tool.curvePattern', 'curvePattern', 'Curve pattern: copies along a curve'],
+      ['tool.sketchPattern', 'sketchPattern', 'Sketch pattern: a copy on every point of a sketch'],
+      ['tool.fillPattern', 'fillPattern', 'Fill pattern: fill a region or face with copies'],
+    ] },
     ['tool.mirror', 'mirror', 'Mirror'],
     '|',
     ['tool.plane', 'plane', 'Plane'],

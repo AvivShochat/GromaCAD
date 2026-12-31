@@ -50,9 +50,11 @@ doc = { format: 'groma/1', name, activeTab, versions: [...],
 | customFeatures (Groma Script) | customFeatures.js | featlang.py (a small sandboxed language, not Python) |
 
 Part Design feature types (one `f_<type>` method each in engine/regen.py, and a `FEATURES.<type>` dialog in
-ui/js/dialogs.js): sketch, extrude, revolve, sweep, loft, helix, thicken, offsetSurface, fillSurface, knit,
+ui/js/dialogs.js; 3D curves, patterns, moveFace, thread and wrap are in engine/advanced.py, a mixin of Studio with
+its surface maths in engine/skin.py, and ui/js/advanced.js): sketch, extrude, revolve, sweep, loft, helix, thicken, offsetSurface, fillSurface, knit,
 trimSurface, deleteFace, fillet, chamfer, hole, draft, rib (these three and the extrude end options: engine/parttools.py,
-ui/js/partTools.js; hole sizes: ui/data/hole_sizes.json), shell, plane, mirror, linearPattern, circularPattern, transform,
+ui/js/partTools.js; hole sizes: ui/data/hole_sizes.json), shell, plane, mirror, linearPattern, circularPattern,
+curvePattern, sketchPattern, fillPattern, curvePoints, projectCurve, intersectCurve, moveFace, thread, wrap, transform,
 boolean, split, derived, import, custom, plus variable and configuration (resolved before the rebuild). Plugins add
 more: standard (Libraries), sheetBase, sheetFlange, sheetBend, flatPattern (Sheet metal, plugins/sheetmetal). The fields of each are easiest to read from its
 `defaults()` in dialogs.js.

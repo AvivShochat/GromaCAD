@@ -1,5 +1,5 @@
 // Left panel: Feature list (with rollback bar) + Parts list, or Instances for assemblies.
-import { activeTab, app, commit, displayResult, partName, regenStudio, rollbackIndex, tabById } from './state.js';
+import { CURVE_FEATURES, activeTab, app, commit, displayResult, partName, regenStudio, rollbackIndex, tabById } from './state.js';
 import { activeDialog, editFeature } from './dialogs.js';
 import { featureIcon, icons } from './icons.js';
 import { contextMenu, el, ico, prompt, toast } from './util.js';
@@ -100,7 +100,7 @@ function renderStudio(st, p) {
         el('span', { class: 'name' }, f.name, f.type === 'variable' ? el('span', { class: 'varval' }, ` = ${f.expr}${(() => { const v = variablesBefore(st.features, i + 1)[f.varName]; return v === undefined || String(+v) === String(f.expr).trim() ? '' : ` (${+(+v).toFixed(4)}${isQ(v) ? ' ' + v.units() : ''})`; })()}`) : null),
         f.suppressedWhen ? el('span', { class: 'cfg-when', title: `Suppressed when ${f.suppressedWhen}` }, 'ƒ') : null,
         (app.featureTimes?.[f.id] ?? 0) >= 0.3 && i < rb ? el('span', { class: 'ftime' + (app.featureTimes[f.id] >= 2 ? ' slow' : ''), title: 'Time this feature takes to rebuild' }, `${app.featureTimes[f.id] < 10 ? app.featureTimes[f.id].toFixed(1) : Math.round(app.featureTimes[f.id])} s`) : null,
-        f.type === 'sketch' || f.type === 'plane' || f.type === 'helix' ? eye(f.visible === false, () => commit(() => { tabById(st.id).features[i].visible = f.visible === false; }, { regen: false })) : null);
+        f.type === 'sketch' || f.type === 'plane' || CURVE_FEATURES.has(f.type) ? eye(f.visible === false, () => commit(() => { tabById(st.id).features[i].visible = f.visible === false; }, { regen: false })) : null);
       row.dataset.index = i;
       row.addEventListener('click', (e) => selectRow(e, { kind: 'feature', id: f.id, key: 'F|' + f.id, label: f.name }));
       row.addEventListener('dblclick', () => editFeature(st, i));
@@ -146,6 +146,7 @@ function selectRow(e, item) {
     if (['plane', 'part'].includes(item.kind) && d.acceptRef(item)) return;
     if (item.kind === 'feature') {
       const f = d.studio.features.find((x) => x.id === item.id);
+      if (f && d.studio.features.indexOf(f) < d.index && d.acceptRef(item)) return;
       if (f?.type === 'plane' && d.acceptRef({ kind: 'plane', datum: f.id, key: 'p|' + f.id, label: f.name })) return;
     }
   }

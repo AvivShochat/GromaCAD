@@ -5,7 +5,7 @@
 // It reuses the desktop window's document model and rebuild code (state.js), viewport (viewport.js) and assembly
 // solver (assembly.js). Nothing here commits or saves: show/hide and the section are this phone's own view.
 import * as THREE from 'three';
-import { app, applyAsmConfig, engineFeatures, partName, regenStudio, rollbackIndex, tabById } from './state.js';
+import { CURVE_FEATURES, app, applyAsmConfig, engineFeatures, partName, regenStudio, rollbackIndex, tabById } from './state.js';
 import { api } from './util.js';
 import { vp } from './viewport.js';
 import { flatInstances, solveAssembly, studioPoseMats } from './assembly.js';
@@ -196,8 +196,8 @@ function draw() {
 
 function drawStudio(t) {
   const res = app.results[t.id];
-  const sketches = t.features.filter((f) => f.type === 'sketch' || f.type === 'helix').map((f) => ({ id: f.id, name: f.name,
-    entities: f.type === 'helix' ? [] : f.sketch ? toEngineEntities(f.sketch) : f.entities || [], visible: featShown(t, f) }));
+  const sketches = t.features.filter((f) => f.type === 'sketch' || CURVE_FEATURES.has(f.type)).map((f) => ({ id: f.id, name: f.name,
+    entities: CURVE_FEATURES.has(f.type) ? [] : f.sketch ? toEngineEntities(f.sketch) : f.entities || [], visible: featShown(t, f) }));
   const datumNames = {};
   for (const f of t.features) if (f.type === 'plane') datumNames[f.id] = { name: f.name, hidden: !featShown(t, f) };
   const hidden = {};
@@ -374,7 +374,7 @@ function renderTree() {
     h += '<div class="m-group">Features</div>';
     if (!t.features.length) h += '<div class="m-empty">No features yet.</div>';
     t.features.forEach((f, i) => {
-      const canHide = f.type === 'sketch' || f.type === 'plane' || f.type === 'helix';
+      const canHide = f.type === 'sketch' || f.type === 'plane' || CURVE_FEATURES.has(f.type);
       const on = canHide ? featShown(t, f) : true;
       const err = errs[f.id] || f.__exprError;
       h += `<div class="m-row${err ? ' err' : ''}${i >= rb ? ' rolled' : ''}${f.suppressed ? ' off' : ''}">${ico(f.type === 'standard' ? 'library' : f.type)}

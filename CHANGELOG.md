@@ -1,6 +1,21 @@
 # Changelog
 
 ## Unreleased (develop)
+- **Advanced shapes.**
+  - **3D curves**: Curve through points (picked or typed), Project curve (onto faces, or from two sketches) and
+    Intersection curve. Sweep along them, guide a loft or place copies on them.
+  - **Loft** takes guide curves, and can leave an end square to the profile or tangent to a part. **Sweep** has twist
+    and a scale at the end.
+  - **Patterns and Mirror repeat features** (holes, cuts, bosses), not only whole parts. Linear pattern has a second
+    direction, and there are new Curve, Sketch and Fill patterns. Click a dot in the 3D view to skip a copy.
+  - **Move face** pushes, slides or turns faces of any part, imported models too; it also moves and resizes holes.
+  - **Thread** cuts a real metric thread (M1.6 to M64 or your own pitch) into a rod or hole, with clearance for printing.
+  - **Wrap** raises or engraves a sketch on a cylinder, cone or any other face.
+  - A dialog field that takes points accepts the corners of parts.
+  - AI agents: curve_through_points, project_curve, intersection_curve, curve_pattern, sketch_pattern, fill_pattern,
+    move_face, thread, wrap; linear_pattern, circular_pattern and mirror take `features`; sweep and loft have the new options.
+  - Engine: engine/advanced.py and engine/skin.py; dialogs: ui/js/advanced.js. Tests: tests/advanced_shapes_engine.py
+    (real kernel), tests/advanced_shapes_smoke.py (browser), tests/advanced_shapes_agent.py (agent tools, running engine).
 - **Hole.** Simple, counterbore and countersink holes for a metric screw (M2 to M20, close / normal / loose fit),
   tapped (drilled for the thread; the thread is not modelled) or any custom size. Pick sketch points, circles or round
   edges; one Hole can make many. Through all, blind (drill tip or flat bottom) or up to next. Shift+H.

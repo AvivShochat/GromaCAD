@@ -209,6 +209,9 @@ function afterChange(regen) {
 // Sketches are stored as constraint models; the engine wants plain curves.
 // A sketch whose dimensions are formulas over variables (k.expr) is solved again with the variables'
 // current values (a configuration change moves it); a formula that fails or can't be solved shows on the sketch.
+// features that make a curve in space (drawn and picked like sketch curves)
+export const CURVE_FEATURES = new Set(['helix', 'curvePoints', 'projectCurve', 'intersectCurve']);
+
 export function engineFeatures(features) {
   return features.map((f, i) => {
     if (f.type !== 'sketch' || !f.sketch) return f;
