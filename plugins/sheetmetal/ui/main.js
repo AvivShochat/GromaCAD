@@ -1,9 +1,6 @@
 // Sheet metal plugin, window side: the Base flange, Edge flange, Fold and Flat pattern dialogs and toolbar group,
 // and the part menu's flat pattern entries (preview, print 1:1, export DXF / SVG).
-import { displayResult, engineFeatures, partName } from '/js/state.js';
-import { el, modal, toast } from '/js/util.js';
-import { icons as ICONS } from '/js/icons.js';
-import { exportPart } from '/js/actions.js';
+import { displayResult, el, engineFeatures, exportPart, icons as ICONS, modal, partName, toast } from '/js/plugin-sdk.js';
 
 const planarFace = (r) => r.kind !== 'face' || r.planar !== false;
 
