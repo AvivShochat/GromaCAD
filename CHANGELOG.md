@@ -1,6 +1,14 @@
 # Changelog
 
 ## Unreleased (develop)
+- **Patterns of parts in an assembly.** Right-click a part (or select it and use the toolbar) for a linear or circular
+  pattern: pick an edge or face for the direction, or X, Y, Z. The copies are held to the first part and move with it.
+  - The pattern is one row in the Mates list: double-click to change the count or spacing. A deleted copy stays out;
+    Bring back deleted copies undoes that. Deleting the first part leaves the copies where they are.
+  - Agents: pattern_instance makes, changes and removes them; get_assembly lists `patterns`.
+- **Duplicate** in a part's right-click menu puts a free copy next to it.
+- **Exploded view** in the assembly toolbar pulls the parts apart along the mates that hold them, with a slider. Only the
+  picture changes. (ui/js/asmpattern.js, tests/pattern_smoke.py)
 - **Tangent mate.** Two faces stay in touch and roll or slide on each other: a roller or ball on a flat face, a pin in
   a slot, a follower on a cam. It is with the other mates in the assembly toolbar; pick a face of each part.
   - Touching pairs: flat, round (outside or inside of a hole), ball, cone on flat, a sharp straight edge, and any
