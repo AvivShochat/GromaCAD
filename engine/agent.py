@@ -127,7 +127,7 @@ class SketchBuilder:
         cons = bool(e.get("construction"))
         fn = getattr(self, "s_" + str(t), None)
         if fn is None:
-            raise AgentError("Unknown sketch entity type %r. Use rect, circle, line, polyline, arc, polygon, slot, ellipse, spline, "
+            raise AgentError("Unknown sketch entity type %r. Use rect, circle, line, polyline, arc, polygon, slot, ellipse, spline, point, "
                              "text, fillet, chamfer, airfoil, parametric or function." % t)
         fn(e, cons)
 
@@ -314,6 +314,17 @@ class SketchBuilder:
         self.locate(A)
         for p in (B, a1, a2, b1, b2):
             self.located[p] = True
+
+    def s_point(self, e, cons):
+        x, y = float(e.get("x", 0)), float(e.get("y", 0))
+        pid = self.pt(x, y)
+        if pid == "O":      # a point of its own, held on the origin
+            pid = uid("p")
+            self.points[pid] = {"x": 0.0, "y": 0.0}
+            self.con(type="coincident", p="O", q=pid)
+            self.located[pid] = True
+        self.points[pid]["standalone"] = True
+        self.locate(pid)
 
     def s_ellipse(self, e, cons):
         cx, cy = float(e.get("cx", 0)), float(e.get("cy", 0))
@@ -1296,7 +1307,7 @@ SKETCH_ENTITY_DOC = (
     "{type:'circle', cx, cy, r} (or d); {type:'line', x1, y1, x2, y2}; "
     "{type:'polyline', points:[[x,y],...], closed:true}; {type:'arc', cx, cy, r, start, end} (degrees, counter-clockwise); "
     "{type:'polygon', cx, cy, r, sides, rotation}; {type:'slot', x1, y1, x2, y2, width}; "
-    "{type:'ellipse', cx, cy, rx, ry, angle}; {type:'spline', points:[[x,y],...], closed}; "
+    "{type:'ellipse', cx, cy, rx, ry, angle}; {type:'spline', points:[[x,y],...], closed}; {type:'point', x, y} (e.g. a hole position); "
     "{type:'text', text, x, y (start of the baseline), height (of a capital letter), font:'Heebo|Regular' (also 'Heebo|Bold', "
     "'Allerta Stencil|Regular' or any TrueType font of the computer as 'Family|Style'), angle, align:'left'|'center'}: the whole text is one region. "
     "Corner cuts, listed after the shape they change: {type:'fillet', at:[x,y] or [[x,y],...], r} rounds corners of straight lines, "

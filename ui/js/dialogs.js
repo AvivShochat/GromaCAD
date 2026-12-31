@@ -21,6 +21,7 @@ export function refFromHit(hit, studio) {
     case 'plane': return { kind: 'plane', name: d.name, datum: d.datum, key: d.key, label: d.label };
     case 'skline': return { kind: 'skline', sketch: d.sketch, entity: d.entity, a: d.a, b: d.b, key: d.key, label: d.label || 'Sketch line' };
     case 'skcurve': return { kind: 'skcurve', sketch: d.sketch, entity: d.entity, key: d.key, label: d.label || 'Sketch curve' };
+    case 'skpoint': return { kind: 'skpoint', sketch: d.sketch, entity: d.entity, p: d.p, key: d.key, label: d.label || 'Sketch point' };
     default: return null;
   }
 }
@@ -600,7 +601,7 @@ FEATURES.plane = {
   build(d) {
     d.select('Plane type', 'planeType', [['offset', 'Offset'], ['planePoint', 'Plane point'], ['midPlane', 'Mid plane'],
       ['lineAngle', 'Line angle'], ['pointNormal', 'Point normal'], ['threePoint', 'Three point']]);
-    const PT = ['edge', 'face', 'plane', 'skline', 'skcurve'];
+    const PT = ['skpoint', 'edge', 'face', 'plane', 'skline', 'skcurve'];
     switch (d.f.planeType) {
       case 'planePoint':
         d.selField('Plane or face', 'ref', ['plane', 'face'], { single: true, filter: planarFace, placeholder: 'Plane to copy…' });

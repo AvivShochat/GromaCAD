@@ -21,6 +21,8 @@
     drag. A line snapped onto a spline or ellipse no longer gets a constraint the solver cannot follow.
   - Agents: `text`, `fillet` and `chamfer` in create_sketch / update_sketch.
   - Tests: tests/sketch_corners.test.mjs, sketch_agent.test.mjs, sketch_text_engine.py and sketch_corners_smoke.py, all in CI.
+- **Sketch points can be picked in the 3D view**, for hole positions and as the point of a plane. Points drawn with
+  the sketch Point tool reach the engine as `{type: 'point'}` entities, and agents can draw them (`{type:'point', x, y}`).
 - **Much faster rebuilds of parts with many features.** Every Add, Remove or Union on the same part used to take
   about twice as long as the one before it, because FreeCAD kept a hidden history name on each face and edge that
   doubled in length every time. Groma never uses those names, so the engine now drops them. A plate with 20 pegs and

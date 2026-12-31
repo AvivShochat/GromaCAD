@@ -10,7 +10,7 @@
 
 The height is that of a capital letter. Change it like any dimension: double-click it.
 
-The dashed box around the text is there to place it. Drag it, dimension it to an edge, or put a point in the middle of its lower line (**Midpoint**) to centre the text on something. Turn the text by deleting the **Horizontal** rule on the lower line and giving that line an angle.
+The dashed box around the text is there to place it. Drag it, dimension it to an edge, or put a point in the middle of its lower line (**Midpoint**) to centre the text on something. To turn the text, delete the **Horizontal** rule on the lower line, then dimension the angle between that line and another one.
 
 To change a text later, open the sketch and double-click a letter.
 
