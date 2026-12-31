@@ -93,6 +93,7 @@ export const TOOLSETS = {
       ['asm.ball', 'ballMate', 'Ball mate: turns any way about a point'],
       ['asm.parallel', 'parallelMate', 'Parallel mate: axes stay parallel'],
       ['asm.screw', 'screwMate', 'Screw mate: turning moves it along the axis'],
+      ['asm.tangent', 'tangentMate', 'Tangent mate: two faces stay in touch (rollers, cams, balls)'],
     ] },
     { group: [
       ['asm.gear', 'gearRelation', 'Gear relation: one mate turns another at a ratio'],

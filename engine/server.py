@@ -262,6 +262,13 @@ class Host:
         with ENGINE_LOCK:
             return fn(to_engine(features), index, budget)
 
+    def face_outline(self, features, rollback, part, index, c=None):
+        fn = getattr(engine, "face_outline", None)
+        if fn is None:
+            return None
+        with ENGINE_LOCK:
+            return fn(to_engine(features), rollback, part, index, c)
+
     def check_studio(self, features, rollback, part_names, feature_names, overlap=True):
         return check_studio(to_engine(features), rollback, part_names, feature_names, overlap)
 
@@ -2246,6 +2253,11 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/measure":
                 req = self.read_json()
                 return self.send_json(Host().measure_refs(req.get("items", [])))
+            if u.path == "/api/outline":
+                # the smooth outline a tangent mate rolls along: {features, rollback, part, index, c} -> {outline} (null: none)
+                req = self.read_json()
+                return self.send_json({"outline": Host().face_outline(req.get("features", []), req.get("rollback"), req.get("part"),
+                                                                      int(req.get("index", -1)), req.get("c"))})
             if u.path == "/api/edge/max":
                 # largest fillet radius / chamfer distance that builds: {features, index, budget?}
                 req = self.read_json()
