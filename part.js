@@ -134,16 +134,18 @@
     let mode = 'model', step = 0, grow = 0, apart = 0, loadN = 0, yaw = -.5, pitch = .36, dist = 1, look = [0, 0, 83], loadV = 0;
     let aim = yaw, aimPitch = pitch, spin = 0;                // spin: how fast the groma is turning, radians a second
     const hang = plumb(); hang.rest(yaw);
-    let touched = false, playing = !still, hold = 0, last = 0, queued = false, seen = true;
+    let touched = false, turned = 0, playing = !still, hold = 0, last = 0, queued = false, seen = true;
     const goal = { apart: 1, load: 600 };
     if (still) { step = 5; grow = 1; }
 
     const list = $('steps');
     steps.forEach((m, i) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = m.name; b.setAttribute('aria-label', m.name);
       b.addEventListener('click', () => { playing = false; pick(i); }); list.append(b); });
-    const mark = () => [...list.children].forEach((b, i) => { b.classList.toggle('on', i <= step); if (i === step) b.setAttribute('aria-current', 'step'); else b.removeAttribute('aria-current'); });
+    const mark = () => { [...list.children].forEach((b, i) => { b.classList.toggle('on', i <= step); if (i === step) b.setAttribute('aria-current', 'step'); else b.removeAttribute('aria-current'); });
+      $('stepName').textContent = `${step + 1} of ${steps.length}: ${steps[step].name}`; $('prev').disabled = step === 0; $('next').disabled = step === steps.length - 1; };
     const pick = (i) => { step = i; grow = still ? 1 : 0; mark(); wake(); };
     mark();
+    for (const [id, d] of [['prev', -1], ['next', 1]]) $(id).addEventListener('click', () => { playing = false; pick(step + d); });
 
     const modes = ['model', 'assemble', 'test'];
     const setMode = (m, focus) => {
@@ -181,12 +183,21 @@
     const drop = () => { drag = null; };
     canvas.addEventListener('pointerup', drop); canvas.addEventListener('pointercancel', drop);
 
+    canvas.addEventListener('keydown', (e) => {
+      const d = { ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key];
+      if (!d || e.ctrlKey || e.metaKey || e.altKey) return;
+      e.preventDefault();
+      if (!touched) { touched = true; aim = yaw; aimPitch = pitch; }
+      if (still) aim += d[0] * .2; else spin += d[0] * .5;
+      aimPitch = Math.min(1.35, Math.max(.05, aimPitch + d[1] * .12)); wake();
+    });
+
     // ---- drawing
     const mul = (a, b) => { const o = new Float32Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) o[c * 4 + r] += a[k * 4 + r] * b[c * 4 + k]; return o; };
     const low = () => canvas.clientHeight < 520;     // on a phone the load panel covers more of the view
     const camera = (w, h) => {
       const cp = Math.cos(pitch), f = 1 / Math.tan(.2), wide = w / h;
-      const far = (775 + (mode === 'assemble' ? 270 * apart : mode === 'test' && low() ? 160 : 0)) * Math.max(1, .74 / wide) * dist;
+      const far = (775 + (mode === 'assemble' ? 270 * apart : mode === 'test' && low() ? 160 : mode === 'model' && canvas.clientHeight < 640 ? 100 : 0)) * Math.max(1, .74 / wide) * dist;
       const e = [look[0] + far * cp * Math.sin(-yaw), look[1] - far * cp * Math.cos(yaw), look[2] + far * Math.sin(pitch)];
       const z = [e[0] - look[0], e[1] - look[1], e[2] - look[2]].map((v) => v / far);
       const xl = Math.hypot(z[1], z[0]), x = [-z[1] / xl, z[0] / xl, 0], y = [z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]];
@@ -242,13 +253,13 @@
       look = look.map((v, i) => ease(v, to[i], .05));
       if (still) { yaw = aim; pitch = aimPitch; }
       else {
-        const idle = !touched && mode === 'model' ? .10 : 0;       // a slow turn until someone takes over
+        const idle = !touched && mode === 'model' && turned < 5.9 ? .2 : 0;       // one slow turn, unless someone takes over
         pitch = drag || touched ? ease(pitch, aimPitch, .0005) : pitch;
         // The groma has weight: it is pulled along by the pointer, and coasts to a stop when let go.
         const n = Math.max(1, Math.round(dt * 480)), h = dt / n;
         for (let i = 0; i < n; i++) {
           spin += drag ? ((aim - yaw) * 700 - spin * 53) * h : (idle - spin) * 1.8 * h;
-          spin = Math.max(-4.5, Math.min(4.5, spin)); yaw += spin * h; hang.step(h, yaw);
+          spin = Math.max(-4.5, Math.min(4.5, spin)); yaw += spin * h; if (!touched) turned += spin * h; hang.step(h, yaw);
         }
         if (Math.abs(spin) > .003 || drag && Math.abs(aim - yaw) > .0005 || !hang.quiet(yaw)) busy = true; else spin = 0;
       }
