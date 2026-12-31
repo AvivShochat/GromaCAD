@@ -11,91 +11,141 @@
 <meta property="og:url" content="https://avivshochat.github.io/GromaCAD/">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="groma.png">
+<link rel="preload" href="inter-tight-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin>
 <style>
 @font-face { font-family: "Inter Tight"; font-weight: 600; font-display: swap; src: url(inter-tight-latin-600-normal.woff2) format("woff2"); }
-:root { color-scheme: light; --ink: #131a24; --dim: #566173; --line: #d5dbe4; --blue: #1f5fcf; --deep: #0f3f99; --ground: #ffffff; --panel: #f1f4f9; }
+@font-face { font-family: Inter; font-weight: 100 900; font-display: swap; src: url(inter-latin-wght-normal.woff2) format("woff2"); }
+:root { color-scheme: light; --ink: #0d1420; --dim: #566074; --line: #dfe4ec; --blue: #1f5fe0; --deep: #1549b8; --soft: #f3f5f9; --night: #0d1420; --head: "Inter Tight", system-ui, "Segoe UI", sans-serif; }
 * { box-sizing: border-box; min-width: 0; }
-html { scroll-behavior: smooth; }
-body { margin: 0; background: var(--ground); color: var(--ink); font: 16px/1.55 system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; overflow-x: clip; }
-h1, h2, h3, .big { font-family: "Inter Tight", system-ui, "Segoe UI", sans-serif; font-weight: 600; line-height: 1.08; letter-spacing: -.015em; margin: 0; text-wrap: balance; }
-h1 { font-size: clamp(34px, 5.2vw, 56px); }
-h2 { font-size: clamp(26px, 3.2vw, 36px); }
-h3 { font-size: 19px; line-height: 1.25; }
+html { scroll-behavior: smooth; scroll-padding-top: 76px; }
+body { margin: 0; background: #fff; color: var(--ink); font: 16px/1.55 Inter, system-ui, "Segoe UI", Roboto, sans-serif; overflow-x: clip; -webkit-font-smoothing: antialiased; }
+h1, h2, h3 { font-family: var(--head); font-weight: 600; letter-spacing: -.025em; line-height: 1.04; margin: 0; text-wrap: balance; }
+h1 { font-size: clamp(40px, 5.3vw, 74px); }
+h2 { font-size: clamp(32px, 4.2vw, 56px); }
+h3 { font-size: 22px; line-height: 1.2; letter-spacing: -.015em; }
 p { margin: 0; }
 a { color: var(--blue); }
-.band { padding: clamp(36px, 5vw, 72px) max(5vw, 16px); }
-.in { max-width: 1160px; margin: 0 auto; }
-:focus-visible { outline: 3px solid #ffb020; outline-offset: 2px; }
+button, input { font: inherit; }
+.wrap { max-width: 1360px; margin: 0 auto; padding-inline: max(4vw, 16px); }
+:focus-visible { outline: 3px solid #f0a63c; outline-offset: 2px; }
 
-.hero { background: linear-gradient(#1f5fcf, #0f3f99); color: #fff; padding-top: 18px; padding-bottom: 0; }
-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: clamp(32px, 5vw, 60px); }
-.brand { display: flex; align-items: center; gap: 10px; font: 600 20px "Inter Tight", system-ui, sans-serif; color: #fff; text-decoration: none; }
-header nav { display: flex; gap: 6px; }
-header nav a { color: #fff; text-decoration: none; padding: 10px 12px; border-radius: 6px; }
-header nav a:hover { background: rgba(255, 255, 255, .14); }
-.pitch { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: clamp(28px, 5vw, 64px); align-items: start; }
-.pitch .lead { font-size: 18px; margin-top: 18px; color: #dfe9ff; max-width: 34em; }
-.pitch .facts { margin: 22px 0 0; padding: 0; list-style: none; color: #dfe9ff; }
-.facts li { padding-left: 26px; position: relative; margin-top: 8px; }
-.facts li::before { content: ""; position: absolute; left: 3px; top: 7px; width: 12px; height: 6px; border: solid #fff; border-width: 0 0 2px 2px; transform: rotate(-45deg); }
+.bar { position: sticky; top: 0; z-index: 10; background: rgba(255, 255, 255, .86); backdrop-filter: blur(14px); }
+.bar .wrap { display: flex; align-items: center; justify-content: space-between; height: 64px; }
+.brand { display: flex; align-items: center; gap: 10px; font: 600 20px var(--head); letter-spacing: -.01em; color: var(--ink); text-decoration: none; }
+.brand svg { stroke: var(--blue); }
+.bar nav { display: flex; align-items: center; gap: 4px; }
+.bar nav a { color: var(--ink); text-decoration: none; padding: 10px 14px; border-radius: 99px; font-weight: 500; font-size: 15px; }
+.bar nav a:hover { background: var(--soft); }
+.bar nav a.go { background: var(--ink); color: #fff; }
+.bar nav a.go:hover { background: #27324a; }
 
-.get { background: #fff; color: var(--ink); border-radius: 12px; padding: 20px; box-shadow: 0 18px 50px rgba(4, 20, 60, .35); }
-.tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); background: var(--panel); border-radius: 8px; padding: 4px; margin-bottom: 18px; }
-.tabs button { font: 600 15px system-ui, "Segoe UI", sans-serif; min-height: 44px; border: 0; border-radius: 6px; background: none; color: var(--dim); cursor: pointer; }
-.tabs button[aria-selected=true] { background: #fff; color: var(--ink); box-shadow: 0 1px 4px rgba(20, 40, 80, .2); }
-.dl { display: flex; flex-direction: column; justify-content: center; min-height: 68px; padding: 10px 20px; border-radius: 8px; background: var(--blue); color: #fff; text-decoration: none; text-align: center; }
+.hero { background: linear-gradient(#fff, #e9eef6 70%, #dfe6f0); }
+.hero { overflow: hidden; }
+.hero .wrap { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 24px 40px; align-items: center; padding-block: clamp(20px, 3vw, 44px) clamp(28px, 4vw, 56px); }
+.lead { font-size: clamp(17px, 1.4vw, 20px); color: var(--dim); margin: 20px 0 28px; max-width: 30em; }
+
+.get { background: #fff; border-radius: 20px; padding: 18px; box-shadow: 0 1px 2px rgba(13, 20, 32, .08), 0 20px 48px -12px rgba(20, 45, 95, .22); max-width: 540px; }
+.seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; background: var(--soft); border-radius: 12px; padding: 4px; }
+.seg button { min-height: 44px; border: 0; border-radius: 9px; background: none; color: var(--dim); font-weight: 600; font-size: 15px; cursor: pointer; }
+.seg button:hover { color: var(--ink); }
+.seg button[aria-selected=true] { background: #fff; color: var(--ink); box-shadow: 0 1px 4px rgba(20, 40, 80, .18); }
+.get .seg { margin-bottom: 14px; }
+.dl { display: flex; align-items: center; justify-content: center; gap: 14px; min-height: 68px; padding: 10px 20px; border-radius: 14px; background: var(--blue); color: #fff; text-decoration: none; transition: background .15s; }
 .dl:hover { background: var(--deep); }
-.dl .big { font-size: 21px; }
-.dl small { font-size: 13.5px; color: #dfe9ff; }
-.cmd { display: flex; align-items: stretch; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
-.cmd code { flex: 1; padding: 12px 14px; font: 13.5px/1.5 ui-monospace, Consolas, Menlo, monospace; overflow-wrap: anywhere; background: var(--panel); user-select: all; }
-.cmd button { flex: none; min-width: 92px; border: 0; background: var(--blue); color: #fff; font: 600 16px system-ui, "Segoe UI", sans-serif; cursor: pointer; }
+.dl b { display: block; font: 600 21px/1.2 var(--head); letter-spacing: -.01em; }
+.dl small { font-size: 13.5px; color: #dbe6ff; }
+.cmd { display: flex; align-items: stretch; border-radius: 14px; overflow: hidden; background: var(--night); color: #e6ecf6; }
+.cmd code { flex: 1; padding: 13px 16px; font: 13px/1.5 ui-monospace, Consolas, Menlo, monospace; overflow-wrap: anywhere; user-select: all; }
+.cmd button { flex: none; min-width: 96px; border: 0; background: var(--blue); color: #fff; font-weight: 600; cursor: pointer; }
 .cmd button:hover { background: var(--deep); }
-ol { margin: 16px 0 0; padding-left: 22px; }
-ol li { margin-top: 7px; padding-left: 4px; }
-ol li::marker { font-weight: 600; color: var(--blue); }
-.small { margin-top: 14px; font-size: 14px; color: var(--dim); }
-.phone { background: #fff4d9; border-radius: 8px; padding: 10px 14px; margin-bottom: 14px; }
-kbd { font: 600 13px system-ui, sans-serif; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 1px 6px; background: #fff; white-space: nowrap; }
+ol { margin: 14px 4px 0; padding: 0; list-style: none; counter-reset: s; font-size: 15px; }
+ol li { counter-increment: s; position: relative; padding-left: 34px; margin-top: 9px; }
+ol li::before { content: counter(s); position: absolute; left: 0; top: 0; width: 23px; height: 23px; border-radius: 50%; background: #e4ecfd; color: var(--deep); font: 600 13px/23px Inter, sans-serif; text-align: center; }
+.small { margin: 12px 4px 0; font-size: 13.5px; color: var(--dim); }
+.phone { background: #fdf0da; border-radius: 12px; padding: 10px 14px; margin-bottom: 12px; font-size: 15px; }
+kbd { font: 600 13px Inter, sans-serif; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 5px; padding: 1px 6px; white-space: nowrap; }
 
-.shot { margin-top: clamp(32px, 5vw, 60px); overflow: hidden; border-radius: 10px 10px 0 0; box-shadow: 0 -4px 50px rgba(4, 20, 60, .4); }
-.shot img { display: block; width: 100%; height: auto; }
+.stage { position: relative; height: clamp(440px, 74vh, 760px); margin-right: calc(-1 * max(4vw, 16px)); }
+.stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: pan-y; cursor: grab; -webkit-mask: linear-gradient(90deg, transparent, #000 14%, #000 94%, transparent); mask: linear-gradient(90deg, transparent, #000 14%, #000 94%, transparent); }
+.stage canvas:active { cursor: grabbing; }
+.stage .seg { position: absolute; left: 50%; top: 6px; transform: translateX(-50%); width: min(400px, 92%); background: rgba(255, 255, 255, .6); backdrop-filter: blur(10px); }
+.stage .seg button[aria-selected=true] { background: var(--ink); color: #fff; }
+.panel { position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%); width: min(620px, 94%); background: rgba(255, 255, 255, .82); backdrop-filter: blur(12px); border-radius: 16px; padding: 12px 16px; box-shadow: 0 10px 30px -10px rgba(20, 45, 95, .25); }
+.steps { display: flex; gap: 6px; }
+.steps button { flex: 1 1 0; border: 0; background: none; padding: 8px 2px 4px; font-size: 13.5px; font-weight: 500; line-height: 1.25; color: var(--dim); cursor: pointer; position: relative; min-height: 44px; }
+.steps button::before { content: ""; position: absolute; inset: 0 0 auto; height: 4px; border-radius: 4px; background: #cfd8e6; transition: background .3s; }
+.steps button.on::before { background: var(--blue); }
+.steps button[aria-current] { color: var(--ink); font-weight: 600; }
+.row { display: flex; align-items: center; gap: 16px; font-size: 15px; }
+.row label { font-weight: 600; white-space: nowrap; }
+.row output { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 68px; text-align: right; }
+input[type=range] { flex: 1; height: 32px; margin: 0; accent-color: var(--blue); cursor: pointer; }
+.nums { display: flex; flex-wrap: wrap; gap: 4px 22px; margin-top: 4px; font-size: 14px; color: var(--dim); }
+.nums b { color: var(--ink); font-variant-numeric: tabular-nums; }
+.ramp { flex-basis: 100%; display: flex; align-items: center; gap: 10px; font-size: 13px; }
+.ramp i { flex: 1; height: 7px; border-radius: 7px; background: linear-gradient(90deg, #1f4fd8, #18a8e0, #2fc36b, #e8d62a, #f08a24, #dd2c1e); }
 
-.can { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px 40px; margin-top: 28px; }
-.can p { color: var(--dim); margin-top: 6px; }
-.note { background: var(--panel); }
-.note .in { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 20px 56px; }
-.note p + p { margin-top: 12px; }
-footer { background: var(--ink); color: #c5cedb; }
-footer .in { display: flex; flex-wrap: wrap; gap: 8px 24px; font-size: 14px; }
-footer a { color: #fff; }
-footer p { flex-basis: 100%; }
+.more { padding-block: clamp(64px, 9vw, 130px); }
+.more .top { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 20px 48px; align-items: end; margin-bottom: clamp(28px, 4vw, 56px); }
+.more .top p { color: var(--dim); font-size: 18px; }
+.grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 16px; }
+.card { border-radius: 24px; background: var(--soft); overflow: hidden; display: flex; flex-direction: column; }
+.card > div { padding: 28px 28px 24px; }
+.card p { color: var(--dim); margin-top: 8px; max-width: 34em; }
+.card img { display: block; width: 100%; flex: 1; object-fit: cover; mix-blend-mode: multiply; }
+.w7 { grid-column: span 7; } .w5 { grid-column: span 5; } .w4 { grid-column: span 4; }
+.w4 { min-height: 270px; justify-content: space-between; }
+.huge { font: 600 clamp(48px, 5vw, 76px)/1 var(--head); letter-spacing: -.04em; padding-bottom: 0 !important; }
+.blue { background: var(--blue); color: #fff; } .blue p { color: #dbe6ff; }
+.dark { background: var(--night); color: #fff; } .dark p { color: #aeb9cb; }
+.card p.say { color: #e6ecf6; align-self: flex-start; margin: 28px 28px 0; padding: 12px 16px !important; border-radius: 16px 16px 16px 4px; background: #26324a; font-size: 15px; }
+
+.own { background: var(--night); color: #fff; padding-block: clamp(64px, 8vw, 116px); }
+.own .wrap { display: grid; grid-template-columns: minmax(0, 6fr) minmax(0, 6fr); gap: 32px 64px; }
+.own dl { margin: 0; }
+.own dt { font: 600 21px/1.25 var(--head); }
+.own dd { margin: 6px 0 26px; color: #aeb9cb; }
+.own a { color: #9fc0ff; }
+.big-go { display: inline-block; margin-top: 30px; background: #fff; color: var(--ink); text-decoration: none; font: 600 19px var(--head); padding: 17px 28px; border-radius: 99px; }
+.big-go:hover { background: #dbe6ff; }
+.own a.big-go { color: var(--ink); }
+footer { background: var(--night); color: #95a1b5; font-size: 14px; padding-bottom: 40px; }
+footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 26px; }
+footer .wrap::before { content: ""; flex-basis: 100%; border-top: 1px solid #28334a; margin-bottom: 18px; }
+footer a { color: #e2e8f2; }
+footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
 [hidden] { display: none !important; }
-@media (max-width: 860px) { .pitch, .note .in { grid-template-columns: minmax(0, 1fr); } .can { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 520px) { .can { grid-template-columns: minmax(0, 1fr); } .get { padding: 14px; } .cmd { flex-direction: column; } .cmd button { min-height: 48px; } header nav a { padding: 10px 8px; } }
-@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+@media (max-width: 1000px) {
+  .hero .wrap, .more .top, .own .wrap { grid-template-columns: minmax(0, 1fr); }
+  .stage { height: clamp(420px, 92vw, 640px); margin-inline: calc(-1 * max(4vw, 16px)); }
+  .get { max-width: none; }
+  .w7, .w5 { grid-column: span 12; } .w4 { grid-column: span 6; } .w4:last-child { grid-column: span 12; }
+}
+@media (max-width: 560px) {
+  .w4 { grid-column: span 12; min-height: 0; }
+  .get { padding: 12px; }
+  .cmd { flex-direction: column; } .cmd button { min-height: 50px; }
+  .bar nav a:not(.go):first-child { display: none; }
+  .steps button { font-size: 0; } .steps button[aria-current] { font-size: 13.5px; flex-grow: 3; }
+  .panel { padding: 10px 12px; }
+}
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } * { transition: none !important; } }
 </style>
 </head>
 <body>
-<div class="band hero"><div class="in">
-  <header>
-    <a class="brand" href="./"><svg width="28" height="28" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 11l6 3 6-3M2 8l6 3 6-3M8 2l6 3-6 3-6-3z" fill="none" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/></svg>GromaCAD</a>
-    <nav><a href="#what">What it does</a><a href="https://github.com/AvivShochat/GromaCAD">GitHub</a></nav>
-  </header>
-  <div class="pitch">
-    <div>
-      <h1>Design real parts, for free</h1>
-      <p class="lead">Sketch, model, assemble and test parts in one app that runs on your own computer.</p>
-      <ul class="facts">
-        <li>Free and open source</li>
-        <li>No account, and your files stay on your computer</li>
-        <li>Everything it needs to model comes with it</li>
-      </ul>
-    </div>
+<div class="bar"><div class="wrap">
+  <a class="brand" href="./"><svg width="28" height="28" viewBox="0 0 16 16" fill="none" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M2 11l6 3 6-3M2 8l6 3 6-3M8 2l6 3-6 3-6-3z"/></svg>GromaCAD</a>
+  <nav><a href="#what">Features</a><a href="https://github.com/AvivShochat/GromaCAD">GitHub</a><a class="go" href="#get">Download</a></nav>
+</div></div>
 
-    <section class="get" aria-label="Download">
+<main>
+<div class="hero"><div class="wrap">
+  <div>
+    <h1>Design real parts, for free</h1>
+    <p class="lead">GromaCAD is an open-source CAD app. Sketch, model, assemble and test parts on your own computer, with no account.</p>
+    <section class="get" id="get" aria-label="Download">
       <p class="phone" id="phone" hidden>GromaCAD installs on a computer. Open this page there to download it.</p>
-      <div class="tabs" role="tablist" aria-label="Your computer">
+      <div class="seg" role="tablist" aria-label="Your computer">
         <button role="tab" id="t-windows" aria-controls="p-windows" aria-selected="true">Windows</button>
         <button role="tab" id="t-macos" aria-controls="p-macos" aria-selected="false">macOS</button>
         <button role="tab" id="t-linux" aria-controls="p-linux" aria-selected="false">Linux</button>
@@ -103,7 +153,8 @@ footer p { flex-basis: 100%; }
 
       <div role="tabpanel" id="p-windows" aria-labelledby="t-windows">
         <a class="dl" id="win" href="https://github.com/AvivShochat/GromaCAD/releases/download/v0.29-dev.2/GromaCAD-Setup-v0.29-dev.2.exe">
-          <span class="big">Download for Windows</span><small id="winInfo">v0.29-dev.2, preview build</small></a>
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5l5 5 5-5M4 20h16"/></svg>
+          <span><b>Download for Windows</b><small id="winInfo">v0.29-dev.2, preview build</small></span></a>
         <ol>
           <li>Open the file you downloaded.</li>
           <li>If Windows says it protected your PC, click <b>More info</b>, then <b>Run anyway</b>. GromaCAD isn't code-signed yet.</li>
@@ -133,38 +184,62 @@ footer p { flex-basis: 100%; }
       </div>
     </section>
   </div>
-  <div class="shot"><img src="app.webp" width="2040" height="1140" alt="GromaCAD with a bearing housing open: the list of features on the left and the 3D part on the right"></div>
+
+  <div class="stage" id="stage">
+    <canvas id="gl" role="img" aria-label="A bearing housing modelled in GromaCAD, in 3D. Drag to turn it."></canvas>
+    <div class="seg" role="tablist" aria-label="What to show">
+      <button role="tab" id="m-model" aria-controls="v-model" aria-selected="true">Model</button>
+      <button role="tab" id="m-assemble" aria-controls="v-assemble" aria-selected="false">Assemble</button>
+      <button role="tab" id="m-test" aria-controls="v-test" aria-selected="false">Test</button>
+    </div>
+    <div class="panel" role="tabpanel" id="v-model" aria-labelledby="m-model"><div class="steps" id="steps"></div></div>
+    <div class="panel" role="tabpanel" id="v-assemble" aria-labelledby="m-assemble" hidden>
+      <div class="row"><label for="explode">Pull apart</label><input type="range" id="explode" min="0" max="100" value="100"></div>
+    </div>
+    <div class="panel" role="tabpanel" id="v-test" aria-labelledby="m-test" hidden>
+      <div class="row"><label for="load">Side load</label><input type="range" id="load" min="0" max="8000" step="100" value="6000"><output id="loadOut" for="load"></output></div>
+      <div class="nums"><span>Highest stress <b id="stress"></b></span><span>Safety factor <b id="fos"></b></span>
+        <span class="ramp">0 <i></i> 32 MPa</span></div>
+    </div>
+  </div>
 </div></div>
 
-<main>
-<section class="band" id="what"><div class="in">
-  <h2>What you can do with it</h2>
-  <div class="can">
-    <div><h3>Model parts</h3><p>Draw a sketch, give it dimensions, and turn it into a solid. Change any number later and the part follows.</p></div>
-    <div><h3>Put them together</h3><p>Mate parts in an assembly, move them through their range and see where they collide.</p></div>
-    <div><h3>Test strength and airflow</h3><p>Run stress simulations out of the box. For airflow, GromaCAD offers to set up OpenFOAM when you first need it.</p></div>
-    <div><h3>Use standard parts</h3><p>Add screws, nuts, washers and more from the library, in the size you need.</p></div>
-    <div><h3>Make things</h3><p>Export STEP and STL files, or flat patterns for sheet metal and foam board.</p></div>
-    <div><h3>Work with an AI agent</h3><p>Connect Claude, Cursor and others. What they build are normal features you can edit.</p></div>
+<section class="more" id="what"><div class="wrap">
+  <div class="top">
+    <h2>From first sketch to finished part</h2>
+    <p>The part above is real. It was modelled, assembled and stress-tested in GromaCAD, and the colours come from its own simulation.</p>
+  </div>
+  <div class="grid">
+    <div class="card w7"><div><h3>Sketches that hold their dimensions</h3><p>Change a number and the whole part follows, however many steps came after it.</p></div>
+      <img src="sketch.webp" width="1400" height="820" loading="lazy" alt="A sketch of the base plate in GromaCAD with every dimension shown"></div>
+    <div class="card w5"><div><h3>Sheet metal and foam board</h3><p>Fold up flanges, then export the flat pattern to cut it out.</p></div>
+      <img src="sheet.webp" width="1100" height="792" loading="lazy" alt="A folded sheet metal tray in GromaCAD"></div>
+    <div class="card w4 blue"><div class="huge">M2 to M12</div><div><h3>Screws are already drawn</h3><p>Pick screws, nuts, washers and inserts from the library, in the size you need.</p></div></div>
+    <div class="card w4"><div class="huge">STEP, STL</div><div><h3>Ready to print or machine</h3><p>Export any part, or open it straight in your 3D-printing slicer.</p></div></div>
+    <div class="card w4 dark"><p class="say">Add four 9 mm mounting holes to the base</p><div><h3>Work with an AI agent</h3><p>Connect Claude, Cursor and others. What they build are normal features you can edit.</p></div></div>
   </div>
 </div></section>
 
-<section class="band note"><div class="in">
-  <h2>GromaCAD is experimental</h2>
+<section class="own"><div class="wrap">
   <div>
-    <p>Expect bugs and changes between versions. Keep backups of designs you care about, and don't rely on the simulation results for anything safety-critical.</p>
-    <p>When a new version is out, GromaCAD offers it and updates only if you say yes. If something breaks, <a href="https://github.com/AvivShochat/GromaCAD/issues">report it on GitHub</a>.</p>
-    <p>Looking for an older version or an offline package? <a href="https://github.com/AvivShochat/GromaCAD/releases">See all downloads</a>.</p>
+    <h2>Yours to keep, and still early</h2>
+    <a class="big-go" href="#get">Download GromaCAD</a>
   </div>
+  <dl>
+    <dt>Your files stay on your computer</dt><dd>GromaCAD runs locally and saves as you work. Nothing is uploaded.</dd>
+    <dt>Open source</dt><dd>The code is <a href="https://github.com/AvivShochat/GromaCAD">on GitHub</a> under the GPL. The designs you make are yours.</dd>
+    <dt>Experimental</dt><dd>Expect bugs and changes between versions. Keep backups, and don't rely on simulation results for anything safety-critical. If something breaks, <a href="https://github.com/AvivShochat/GromaCAD/issues">report it</a>.</dd>
+    <dt>Updates ask first</dt><dd>When a new version is out, GromaCAD offers it. For older versions and offline packages, <a href="https://github.com/AvivShochat/GromaCAD/releases">see all downloads</a>.</dd>
+  </dl>
 </div></section>
 </main>
 
-<footer class="band"><div class="in">
+<footer><div class="wrap">
   <a href="https://github.com/AvivShochat/GromaCAD">Source code</a>
   <a href="https://github.com/AvivShochat/GromaCAD/blob/master/CHANGELOG.md">What's new</a>
   <a href="https://github.com/AvivShochat/GromaCAD/blob/master/LICENSE-TERMS.md">License (GPL-3.0 or later)</a>
   <a href="https://github.com/AvivShochat/GromaCAD/blob/master/THIRD_PARTY_NOTICES.md">Third-party notices</a>
-  <p>GromaCAD uses FreeCAD's geometry engine. It is an independent project, not affiliated with or endorsed by FreeCAD or any CAD vendor. This offering is not approved or endorsed by OpenCFD Limited, producer and distributor of the OpenFOAM software via www.openfoam.com, and owner of the OPENFOAM® and OpenCFD® trade marks.</p>
+  <p>The part on this page: aluminium 6061 with the base held, solved in GromaCAD at 4,000 N and scaled to the load you pick; its bending is drawn 500 times larger. GromaCAD uses FreeCAD's geometry engine. It is an independent project, not affiliated with or endorsed by FreeCAD or any CAD vendor. This offering is not approved or endorsed by OpenCFD Limited, producer and distributor of the OpenFOAM software via www.openfoam.com, and owner of the OPENFOAM® and OpenCFD® trade marks.</p>
 </div></footer>
 
 <script>
@@ -217,5 +292,6 @@ footer p { flex-basis: 100%; }
   }).catch(() => {});
 }
 </script>
+<script src="part.js" defer></script>
 </body>
 </html>
