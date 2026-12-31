@@ -1,6 +1,26 @@
 # Changelog
 
 ## Unreleased (develop)
+- **Sketch fillet and chamfer.** Click a corner (Shift+F / Shift+C), or the two lines or arcs that make it, and type
+  the size. The next corners get the same size and follow the first one's dimension. Select a whole shape first and
+  the tool does all its corners. Chamfers can have equal distances, two distances, or a distance and an angle. Sizes
+  you gave the shape stay corner to corner, so a 100 mm plate stays 100 mm when its corners are rounded. Lines that
+  cross or stop short of each other are cut or extended to the corner. (ui/js/sketchcorners.js)
+- **Sketch text** (Shift+T). Letters to extrude, engrave or cut through, with a live preview while you type. The whole
+  text is one area to pick, and its holes (O, A, 8) are real holes. Its box can be dimensioned and constrained like
+  any rectangle; the height is that of a capital letter. Uses the TrueType fonts of the computer plus three that come
+  with GromaCAD: Heebo regular and bold (Latin and Hebrew) and a stencil font for cutting letters out of sheet.
+  Hebrew runs right to left. The outlines are stored in the document, so it looks the same without the font.
+  (engine/textoutline.py, ui/js/sketchtext.js)
+- **Better sketching.** Type an exact size while drawing a line, circle or rectangle ("60, 40" and Enter). A dimension
+  of something already fixed is added as a reference, in brackets, instead of being refused; right-click a dimension to
+  switch it. The sketch dialog says whether the sketch is fully defined and how much is still free. New: circle through
+  3 points, aligned rectangle, polygons with their sides on the circle, tangent between two arcs or circles, two lines
+  in line with each other (Coincident), Concentric with a point.
+  - Trimming or extending a dimensioned line no longer keeps its old length, which made the sketch jump at the next
+    drag. A line snapped onto a spline or ellipse no longer gets a constraint the solver cannot follow.
+  - Agents: `text`, `fillet` and `chamfer` in create_sketch / update_sketch.
+  - Tests: tests/sketch_corners.test.mjs, sketch_agent.test.mjs, sketch_text_engine.py and sketch_corners_smoke.py, all in CI.
 - **Linux and Mac: technical drawings work in the installed app.** Their bundled FreeCAD was trimmed before drawings
   existed and had no TechDraw, so every view failed (Windows was fixed in v0.29-dev.2). The Linux package is now built
   and checked by .github/workflows/linux-build.yml like the other two: a drawing is made and exported on the trimmed

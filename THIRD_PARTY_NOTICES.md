@@ -18,8 +18,10 @@ and exchanges files with them; it does not link to them.
 | [OpenFOAM](https://www.openfoam.com) (OpenCFD release) | v2606 | GPL-3.0-or-later | Separate programs for fluid simulation. Installed from openfoam.com, not shipped inside GromaCAD unless a release says so | `licenses/GPL-3.0.txt` |
 | [SciPy](https://scipy.org) | as bundled in the runtime | BSD-3-Clause | Generative design and motion checks in the engine (comes with the runtime, next to NumPy) | `licenses/BSD-3-Clause-SciPy.txt` |
 | [three.js](https://threejs.org) | r187 | MIT | 3D viewport in the browser UI (`ui/vendor/three`) | `licenses/MIT-three.js.txt` |
+| Heebo Regular and Bold | v28 (Google Fonts) | SIL OFL 1.1 | Fonts for sketch text (`engine/fonts`). Overlapping strokes were merged into single outlines | `licenses/OFL-1.1-Heebo.txt` |
+| Allerta Stencil | v24 (Google Fonts) | SIL OFL 1.1 | Stencil font for sketch text (`engine/fonts`), unchanged | `licenses/OFL-1.1-AllertaStencil.txt` |
 
-Fonts: GromaCAD uses the fonts already installed on your computer and bundles none.
+Fonts: the two families above are only for sketch text; everything else uses the fonts already installed on your computer.
 Icons, logo and help guides are original work made for GromaCAD.
 Fastener sizes in the Library come from published ISO dimension values (facts); no ISO text or drawings are reproduced.
 

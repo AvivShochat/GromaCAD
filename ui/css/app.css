@@ -170,6 +170,11 @@ input, select { font: inherit; color: var(--text); }
 .selbox .item:hover .x { opacity: 1; }
 .selbox .item .x svg { width: 14px; height: 14px; }
 .selbox-label { font-size: 11.5px; color: var(--text); margin-bottom: 3px; }
+.sk-panel { display: flex; flex-direction: column; gap: 8px; }
+.sk-panel:empty { display: none; }
+.sk-status { font-size: 11.5px; color: #1f62d6; }
+.sk-status.done { color: var(--ok); }
+.dim-label.driven { background: rgba(255, 255, 255, .8); border-style: dashed; color: var(--text-dim); }
 .check { display: flex; align-items: center; gap: 6px; cursor: pointer; }
 .check input { margin: 0; }
 .fd-note { color: var(--text-dim); font-size: 11px; }

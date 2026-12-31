@@ -13,6 +13,8 @@ Every part starts as a flat **sketch** that you turn into 3D.
 - **Center point circle** (**C**): click the centre, then the edge.
 - **Line** (**L**): click point after point; **Esc** ends the line.
 
+While you draw a line, circle or rectangle you can **type its size** and press **Enter** (for a rectangle `60, 40`).
+
 Groma adds simple rules (horizontal, vertical, touching) as you draw.
 
 ## 3. Set the sizes
@@ -21,7 +23,17 @@ Groma adds simple rules (horizontal, vertical, touching) as you draw.
 2. Type the size in mm and press **Enter**.
 3. To set the distance between two things: **D**, click the first, **Shift+click** the second.
 
-Double-click a dimension later to change it.
+Double-click a dimension later to change it. A size in brackets is a reference: the rest of the sketch already fixes it.
+
+The sketch dialog says **Fully defined** (and the curves turn black) when nothing can move by accident.
+
+## Round or cut the corners
+
+1. Press **Shift+F** (Fillet) or **Shift+C** (Chamfer).
+2. Click a corner, type the size and press **Enter**.
+3. Click more corners. They follow the first one's size.
+
+To do every corner at once, select the shape first and then the tool. See [Text and corners in sketches](#sketch-text-corners).
 
 ## Cutting and joining curves
 

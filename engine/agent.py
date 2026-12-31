@@ -108,7 +108,7 @@ class SketchBuilder:
         self.located[pid] = True
 
     # -- shapes
-    EXPR_KEYS = {"type", "naca", "fx", "fy", "f", "name", "as"}
+    EXPR_KEYS = {"type", "naca", "fx", "fy", "f", "name", "as", "text", "font", "align"}
 
     def numbers(self, v, key=None):
         """Entity values may be numbers or expressions ("=2*r", "r/2", "sind(30)*L") over variables."""
@@ -130,7 +130,7 @@ class SketchBuilder:
         fn = getattr(self, "s_" + str(t), None)
         if fn is None:
             raise AgentError("Unknown sketch entity type %r. Use rect, circle, line, polyline, arc, polygon, slot, ellipse, spline, point, "
-                             "airfoil, parametric or function." % t)
+                             "text, fillet, chamfer, airfoil, parametric or function." % t)
         fn(e, cons)
 
     def s_rect(self, e, cons):
@@ -358,6 +358,127 @@ class SketchBuilder:
         self.curve(type="spline", pts=ids, closed=bool(e.get("closed")) and len(ids) >= 3, construction=cons)
         for p in ids:
             self.locate(p)
+
+    def s_text(self, e, cons):
+        """{type:'text', text, x, y, height, font, angle, align:'left'|'center'}: x, y on the baseline"""
+        import textoutline
+        from usererror import UserError
+        try:
+            o = textoutline.outline(e.get("text"), e.get("font"))
+        except UserError as err:
+            raise AgentError(str(err))
+        if o.get("missing"):
+            raise AgentError("No font %r on this computer. Use one of: %s" % (e.get("font"), ", ".join(f["id"] for f in textoutline.fonts()[:40])))
+        x, y, h, ang = float(e.get("x", 0)), float(e.get("y", 0)), float(e.get("height", 10)), math.radians(float(e.get("angle", 0)))
+        if h <= 0:
+            raise AgentError("text needs a positive height")
+        w, co, si = h * o["w"] / o["h"], math.cos(ang), math.sin(ang)
+        ctr = None
+        if e.get("align") == "center":
+            ctr = self.pt(x, y)
+            x, y = x - w / 2 * co, y - w / 2 * si
+        ids = [self.pt(x, y), self.pt(x + w * co, y + w * si), self.pt(x + w * co - h * si, y + w * si + h * co), self.pt(x - h * si, y + h * co)]
+        cv = self.curve(type="text", pts=ids, text=" ".join(str(e["text"]).split("\n")), font=o["font"], outline=o, construction=cons)
+        box = [self.curve(type="line", p1=ids[i], p2=ids[(i + 1) % 4], construction=True, box=cv["id"]) for i in range(4)]
+        if abs(si) < 1e-9:
+            self.con(type="horizontal", l=box[0]["id"])
+        elif abs(co) < 1e-9:
+            self.con(type="vertical", l=box[0]["id"])
+        else:
+            axis = self.curve(type="line", p1=ids[0], p2=self.pt(x + max(w / 4, 1), y), construction=True)
+            self.con(type="horizontal", l=axis["id"])
+            self.dim((x + w / 4, y), type="length", l=axis["id"], value=max(w / 4, 1))
+            self.located[axis["p2"]] = True
+            a = math.degrees(math.atan2(abs(si), abs(co)))
+            self.dim((x + w / 3 * co, y + w / 6 * si), type="angle", l1=axis["id"], l2=box[0]["id"], value=a)
+        self.dim((x - h * 0.6 * co - h / 2 * si, y - h * 0.6 * si + h / 2 * co), type="length", l=box[3]["id"], value=h)
+        if ctr:
+            self.con(type="midpoint", pt=ctr, l=box[0]["id"])
+            self.locate(ctr)
+        else:
+            self.locate(ids[0])
+        for p in ids:
+            self.located[p] = True
+
+    # -- corners: the Python side of ui/js/sketchcorners.js, for two straight lines
+    def corners(self, e, cut):
+        at = e.get("at")
+        if not at:
+            raise AgentError("%s needs at: [x, y] of a corner, or a list of them" % e["type"])
+        for x, y in (at if isinstance(at[0], list) else [at]):
+            pid = min(self.points, key=lambda i: math.hypot(self.points[i]["x"] - x, self.points[i]["y"] - y))
+            X = (self.points[pid]["x"], self.points[pid]["y"])
+            ends = [(c, k) for c in self.curves if c["type"] == "line" and not c.get("construction") for k in ("p1", "p2") if c[k] == pid]
+            if math.hypot(X[0] - x, X[1] - y) > 1e-3 or len(ends) != 2:
+                raise AgentError("There is no corner of two straight lines at [%g, %g] (add %s after the shape it changes)" % (x, y, e["type"]))
+            far = [self.points[c["p2" if k == "p1" else "p1"]] for c, k in ends]
+            L = [math.hypot(f["x"] - X[0], f["y"] - X[1]) for f in far]
+            u = [((f["x"] - X[0]) / l, (f["y"] - X[1]) / l) for f, l in zip(far, L)]
+            turn = abs(u[0][0] * u[1][1] - u[0][1] * u[1][0])
+            if turn < 1e-4:
+                raise AgentError("The two lines at [%g, %g] run straight into each other" % (x, y))
+            half = math.atan2(turn, u[0][0] * u[1][0] + u[0][1] * u[1][1]) / 2
+            d = cut(half)
+            if min(d) <= 0 or d[0] >= L[0] - 1e-9 or d[1] >= L[1] - 1e-9:
+                raise AgentError("That %s is too big for the corner at [%g, %g]" % (e["type"], x, y))
+            # sizes written on the lines stay sizes between their corner points
+            for c, _ in ends:
+                for k in self.cons:
+                    if k["type"] == "length" and k.get("l") == c["id"]:
+                        del k["l"]
+                        k.update(type="distance", p=c["p1"], q=c["p2"])
+                    elif k["type"] == "midpoint" and k.get("l") == c["id"]:
+                        del k["l"]
+                        k.update(p1=c["p1"], p2=c["p2"])
+                    elif k["type"] == "equal" and c["id"] in (k["c1"], k["c2"]):
+                        a, b = (next(q for q in self.curves if q["id"] == i) for i in (k.pop("c1"), k.pop("c2")))
+                        k.update(type="equalDistance", p=a["p1"], q=a["p2"], p1=b["p1"], p2=b["p2"])
+            T = []
+            for (c, k), uu, dd in zip(ends, u, d):
+                T.append(uid("p"))
+                self.points[T[-1]] = {"x": X[0] + uu[0] * dd, "y": X[1] + uu[1] * dd}
+                self.located[T[-1]] = True
+                c[k] = T[-1]
+            if pid != "O":
+                self.points[pid]["sharp"] = True
+            for c, _ in ends:
+                self.con(type="onLine", pt=pid, l=c["id"], quiet=True)
+            yield pid, X, ends, u, half, T
+
+    def s_fillet(self, e, cons):
+        r, first = float(e["r"]), None
+        for pid, X, ends, u, half, T in self.corners(e, lambda h: (r / math.tan(h),) * 2):
+            m = (u[0][0] + u[1][0], u[0][1] + u[1][1])
+            k = r / math.sin(half) / math.hypot(*m)
+            C = (X[0] + m[0] * k, X[1] + m[1] * k)
+            c = uid("p")
+            self.points[c] = {"x": C[0], "y": C[1]}
+            self.located[c] = True
+            a, b = self.points[T[0]], self.points[T[1]]
+            ccw = (a["x"] - C[0]) * (b["y"] - C[1]) - (a["y"] - C[1]) * (b["x"] - C[0]) > 0
+            arc = self.curve(type="arc", c=c, s=T[0] if ccw else T[1], e=T[1] if ccw else T[0])
+            for ln, _ in ends:
+                self.con(type="tangent", l=ln["id"], c=arc["id"])
+            if first:
+                self.con(type="equal", c1=first, c2=arc["id"])
+            else:
+                first = arc["id"]
+                self.dim((X[0] - m[0] * k * 0.35, X[1] - m[1] * k * 0.35), type="radius", c=arc["id"], value=r)
+
+    def s_chamfer(self, e, cons):
+        d1 = float(e.get("d1", e.get("d", 0)))
+        d2 = float(e.get("d2", d1))
+        first = None
+        for pid, X, ends, u, half, T in self.corners(e, lambda h: (d1, d2)):
+            ln = self.curve(type="line", p1=T[0], p2=T[1], corner=pid)
+            for i, d in enumerate((d1, d2)):
+                if first:
+                    self.con(type="equalDistance", p=first[0], q=first[1][i], p1=pid, p2=T[i])
+                elif i and d1 == d2:
+                    self.con(type="equalDistance", p=pid, q=T[0], p1=pid, p2=T[1])
+                else:
+                    self.dim((X[0] + u[i][0] * d / 2 - u[1 - i][0] * 4, X[1] + u[i][1] * d / 2 - u[1 - i][1] * 4), type="distance", p=pid, q=T[i], value=d)
+            first = first or (pid, T)
 
     # -- generated curves (math): a spline through computed points, held by a Fix constraint (delete it to edit freely)
     def fitted(self, pts, cons, closed, source, as_polyline=False):
@@ -1188,7 +1309,11 @@ SKETCH_ENTITY_DOC = (
     "{type:'circle', cx, cy, r} (or d); {type:'line', x1, y1, x2, y2}; "
     "{type:'polyline', points:[[x,y],...], closed:true}; {type:'arc', cx, cy, r, start, end} (degrees, counter-clockwise); "
     "{type:'polygon', cx, cy, r, sides, rotation}; {type:'slot', x1, y1, x2, y2, width}; "
-    "{type:'ellipse', cx, cy, rx, ry, angle}; {type:'spline', points:[[x,y],...], closed}; {type:'point', x, y} (e.g. a hole position). "
+    "{type:'ellipse', cx, cy, rx, ry, angle}; {type:'spline', points:[[x,y],...], closed}; {type:'point', x, y} (e.g. a hole position); "
+    "{type:'text', text, x, y (start of the baseline), height (of a capital letter), font:'Heebo|Regular' (also 'Heebo|Bold', "
+    "'Allerta Stencil|Regular' or any TrueType font of the computer as 'Family|Style'), angle, align:'left'|'center'}: the whole text is one region. "
+    "Corner cuts, listed after the shape they change: {type:'fillet', at:[x,y] or [[x,y],...], r} rounds corners of straight lines, "
+    "{type:'chamfer', at, d} (or d1, d2) cuts them off; other sizes stay corner to corner. "
     "Math curves: {type:'airfoil', naca:'2412' (4-digit) or coords:[[x,y],...] (any .dat order), chord, x, y (pivot position), "
     "angle (deg, CCW), pivot (fraction of chord, default 0.25), mirror (leading edge toward +x; default it points to -x)}; "
     "{type:'parametric', fx:'expr of t', fy:'expr of t', t0, t1, samples, closed}; {type:'function', f:'expr of x', x0, x1, samples}. "
