@@ -1,0 +1,8 @@
+.org-brushes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+.org-brushes button { height: 28px; padding: 0 2px; border: 1px solid var(--border); border-radius: 3px; background: var(--bg); cursor: pointer; }
+.org-brushes button:hover { background: var(--bg-hover); }
+.org-brushes button.on { background: var(--accent-soft); color: var(--accent-dark); border-color: var(--accent-dark); font-weight: 600; }
+.org-row { display: flex; gap: 12px; align-items: center; }
+.org-row .btn { flex: 1; }
+.org-row .btn:disabled { color: var(--text-faint); cursor: default; }
+.fdialog input[type="range"] { width: 100%; }

@@ -68,6 +68,7 @@ OFFICIAL_CATALOG = {      # plugin id -> {"name": ..., "features": [...], "tabs"
                              "get_generative_part", "export_generative_part"]},
     "sheetmetal": {"name": "Sheet metal", "features": ["sheetBase", "sheetFlange", "sheetBend", "flatPattern"], "tabs": [],
                    "tools": ["sheet_metal_base", "edge_flange", "fold", "flat_pattern", "export_flat_pattern"]},
+    "organic": {"name": "Organic shapes", "features": ["organic"], "tabs": []},
 }
 
 # ------------------------------------------------------------------ semantic versions and ranges

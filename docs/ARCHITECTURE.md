@@ -86,6 +86,20 @@ opens and gives its `activate(groma)` toolbar buttons, feature dialogs, tab kind
 whose plugin is missing keeps its data and says which plugin it needs; later features in that Part Design are not
 rebuilt until it is back. Bundled plugins so far: `libraries` (Library tabs and standard parts).
 
+## Organic shapes (plugins/organic, experimental)
+
+A flat face sculpted with brushes. Two engines, one shape: ui/clay.js is the sculpting engine in the window, a grid of
+points moved by brushes; engine/builder.py takes the same grid as the control points of one bicubic B-spline surface,
+trims it to the face's outline and swaps it into the exact solid. So there is no triangle mesh to join, later features
+work on it, and STEP keeps a smooth surface. What makes the swap safe is the lock: a control point only shapes the 4 x 4
+cells around it, so with every point that shapes a cell under the outline held still, the outline stays exactly flat
+(engine/grid.py). The grid is stored as displacements over the face's bounding rectangle; a resized face stretches it, and
+where a changed outline runs over sculpted cells the sculpt is eased back to flat. A sculpt that crosses itself or the rest
+of the part is refused by the kernel's self-intersection check.
+
+While the dialog is open the feature has `live: true`: the engine only checks the sculpt and returns the grid's place on
+the face (`patterns[<feature id>]` of the rebuild), and the window draws the face itself, so strokes never wait.
+
 ## Engine API (engine/server.py)
 
 Main endpoints:

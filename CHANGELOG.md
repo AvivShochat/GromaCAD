@@ -1,5 +1,12 @@
 # Changelog
 
+## feature/organic-modeling (experiment, not in develop)
+- **Edit organically** (the new Organic shapes plugin): pick a flat face and sculpt it like clay with Grab, Clay, Inflate,
+  Smooth, Flatten, Crease and Erase, with mirroring, pen pressure and undo per stroke. The face's outline stays in place, so
+  the rest of the part stays exact, holes and fillets work after it, and a resized part stretches the sculpt. STL is
+  watertight and STEP keeps a smooth surface. Tests: tests/organic_clay.test.mjs, tests/organic_engine.py (real kernel),
+  tests/organic_smoke.py (browser).
+
 ## v0.31 — 2026-12-31 (stable)
 Everything in 0.30 Preview, v0.29-dev.2 and v0.29-dev.1 below, now on master, plus:
 - **Updating from v0.28 keeps the plugins.** The updater in v0.28 and v0.29-dev doesn't know the plugins folder and left it out,

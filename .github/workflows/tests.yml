@@ -37,6 +37,8 @@ jobs:
         run: node tests/sketch_corners.test.mjs
       - name: Sketches made by AI agents
         run: node tests/sketch_agent.test.mjs
+      - name: Sculpting engine (Edit organically)
+        run: node tests/organic_clay.test.mjs
       - name: Measure panel math
         run: node tests/measure.test.mjs
       - name: Mate solver, closed loops and contacts (JavaScript)
@@ -125,6 +127,8 @@ jobs:
         run: python tests/phone_drawing_smoke.py shots
       - name: UI - sheet metal (the Sheet metal plugin)
         run: python tests/sheetmetal_smoke.py shots
+      - name: UI - Edit organically (the Organic shapes plugin)
+        run: python tests/organic_smoke.py shots
       - name: UI - Generative Part (the Generative plugin)
         run: python tests/generative_smoke.py shots
       - name: UI - start card of a new install (own mock engine on port 8781)
@@ -194,6 +198,8 @@ jobs:
         run: $PY tests/sketch_text_engine.py
       - name: Sheet metal and foam board
         run: $PY tests/sheetmetal_engine.py
+      - name: Sculpted faces (Edit organically)
+        run: $PY tests/organic_engine.py
       - name: Surfaces, Helix and Thicken
         run: $PY tests/surface_features_engine.py
       - name: 3D curves, guided lofts, twisted sweeps, patterns, move face, threads and wrap

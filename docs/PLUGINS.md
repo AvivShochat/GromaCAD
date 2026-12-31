@@ -4,8 +4,8 @@ GromaCAD is moving to a small core (documents, Part Designs, sketches, assemblie
 feature delivered as a plugin, so that most updates are plugin updates. This page is the contract between the core
 and a plugin: what a plugin folder holds, what the engine and the window give it, and how versions work.
 
-Status: the plugin host is in place (plugin API **1.1.0**). Bundled plugins: `libraries`, `drawings`, `sheetmetal`
-and `generative`. For now plugins are how GromaCAD's own code is organised. Only plugins bundled with the app (its `plugins/` folder)
+Status: the plugin host is in place (plugin API **1.1.0**). Bundled plugins: `libraries`, `drawings`, `sheetmetal`,
+`generative` and, on its own branch while it is an experiment, `organic`. For now plugins are how GromaCAD's own code is organised. Only plugins bundled with the app (its `plugins/` folder)
 run. Plugins in the user's plugin folder are listed but do not run yet: running a plugin that did not come from the
 official source will need the user's OK, after a warning, and that prompt is still to come.
 
