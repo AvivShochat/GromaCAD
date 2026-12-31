@@ -1,8 +1,8 @@
 # GromaCAD's website
 
 https://avivshochat.github.io/GromaCAD/ : one page that offers the right download for the visitor's computer. The
-Windows button looks up the newest release when the page opens (an approved release with a Setup .exe first, a develop
-build only while there is none), so a new release needs no change here. The links written in the page are the fallback.
+main download is the newest stable release (built from `master`); below it is the newest develop preview (tag
+`...-dev.<n>`). The page looks both up when it opens, so a new release needs no change here. The links written in the page are the fallback.
 
 GitHub Pages serves the `gh-pages` branch, which holds a copy of this folder. To publish a change after it is merged:
 
