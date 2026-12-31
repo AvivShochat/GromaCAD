@@ -12,6 +12,8 @@
   - CI: windows-setup.yml installs, opens and uninstalls a freshly built Setup on Windows whenever it changes.
   - README: installing is one step per system; the details moved below it.
   - A website with one download button that fits your computer: https://avivshochat.github.io/GromaCAD/ (site/).
+- **Sketch points can be picked in the 3D view**, for hole positions and as the point of a plane. Points drawn with
+  the sketch Point tool reach the engine as `{type: 'point'}` entities, and agents can draw them (`{type:'point', x, y}`).
 - **Much faster rebuilds of parts with many features.** Every Add, Remove or Union on the same part used to take
   about twice as long as the one before it, because FreeCAD kept a hidden history name on each face and edge that
   doubled in length every time. Groma never uses those names, so the engine now drops them. A plate with 20 pegs and
