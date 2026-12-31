@@ -136,6 +136,7 @@ Everything in 0.30 Preview, v0.29-dev.2 and v0.29-dev.1 below, now on master, pl
     Its plumb lines are simulated pendulums, and the staff springs when the load changes.
     An Airflow view shows a real OpenFOAM result, with smoke lines at any height.
     The groma follows the finger or pointer when turned, and its weights sway in the wind.
+    In Stress test you can grab the cross and pull it any way; the bend and the colours follow.
 - **Tangent mate.** Two faces stay in touch and roll or slide on each other: a roller or ball on a flat face, a pin in
   a slot, a follower on a cam. It is with the other mates in the assembly toolbar; pick a face of each part.
   - Touching pairs: flat, round (outside or inside of a hole), ball, cone on flat, a sharp straight edge, and any
