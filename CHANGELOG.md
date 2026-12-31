@@ -14,6 +14,8 @@
     motion_blocked.
   - The solver is ui/js/matesolver.js with a Python twin, engine/matesolver.py; tests/mates_cases.json runs through
     both and compares the poses. Tests: tests/mates.test.mjs, mates_test.py and mechanism_smoke.py, all in CI.
+- **Sketch points can be picked in the 3D view**, for hole positions and as the point of a plane. Points drawn with
+  the sketch Point tool reach the engine as `{type: 'point'}` entities, and agents can draw them (`{type:'point', x, y}`).
 - **Much faster rebuilds of parts with many features.** Every Add, Remove or Union on the same part used to take
   about twice as long as the one before it, because FreeCAD kept a hidden history name on each face and edge that
   doubled in length every time. Groma never uses those names, so the engine now drops them. A plate with 20 pegs and
