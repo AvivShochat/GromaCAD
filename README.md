@@ -15,3 +15,6 @@ pulled with 400 N along x, y and z on one mesh made by a Simulation tab (movemen
 the stresses combine); the page mixes the three for any pull, which the linear simulation allows. `flow.bin` holds smoke lines traced
 through the 3D flow of an OpenFOAM result (10 m/s, ground on, no plumb lines). Browsers without WebGL 2 get `app.webp` instead. `sketch.webp`,
 `sheet.webp`, `stress.webp`, `app.webp` and `share.png` are pictures of sample parts. On a phone the groma comes first and the downloads are folded. The fonts are Inter and Inter Tight (OFL, licences here).
+
+GitHub lets browsers keep `index.html` for ten minutes, so the page checks for a newer copy when it opens. It compares the
+`?v=` number of `part.js`: raise it with every change to the page, and the `?v=` of a data file when that file changes.

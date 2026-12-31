@@ -93,6 +93,7 @@ kbd { font: 600 13px Inter, sans-serif; border: 1px solid var(--line); border-bo
 .stage .seg button[aria-selected=true] { background: var(--ink); color: #fff; }
 .hint { position: absolute; left: 0; right: 0; top: 66px; text-align: center; font-size: 14px; color: var(--dim); pointer-events: none; }
 .pull { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+#haloRing { stroke: var(--ink); stroke-width: 2; stroke-dasharray: 1 5; }
 #cord { stroke: var(--ink); stroke-width: 2.5; stroke-dasharray: 1 6; }
 .grip { fill: #fff; stroke: var(--ink); stroke-width: 2; transition: r .15s; } #ring path { stroke: var(--ink); stroke-width: 1.6; }
 .hint { transition: opacity .2s; } .held ~ .hint { opacity: 0; }
@@ -273,7 +274,8 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
   <div class="stage" id="stage">
     <canvas id="gl" tabindex="0" role="application" aria-roledescription="3D model" aria-label="A groma, a Roman surveying tool with a cross and five plumb lines, modelled in GromaCAD. Drag it or use the arrow keys to turn it."></canvas>
     <svg class="pull" id="pull" hidden aria-hidden="true"><path id="cord"/><g id="ring"><circle class="wave" r="13"/><circle class="grip" r="13"/><path d="M0-7.5V7.5M-7.5 0H7.5M-2.5-5L0-7.5 2.5-5M-2.5 5L0 7.5 2.5 5M-5-2.5L-7.5 0-5 2.5M5-2.5L7.5 0 5 2.5"/></g></svg>
-    <p class="hint" id="hint">A groma, the Roman surveying tool. Drag to turn it.</p>
+    <svg class="pull" id="halo" hidden aria-hidden="true"><circle id="haloRing" r="19"/></svg>
+    <p class="hint" id="hint">A groma. Drag to turn it, or pick up a weight.</p>
     <div class="seg" role="tablist" aria-label="What to show">
       <button role="tab" id="m-model" aria-controls="v-model" aria-selected="true">Model</button>
       <button role="tab" id="m-assemble" aria-controls="v-assemble" aria-selected="false">Assemble</button>
@@ -336,7 +338,7 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
   <a href="https://github.com/AvivShochat/GromaCAD/blob/master/CHANGELOG.md">What's new</a>
   <a href="https://github.com/AvivShochat/GromaCAD/blob/master/LICENSE-TERMS.md">License (GPL-3.0 or later)</a>
   <a href="https://github.com/AvivShochat/GromaCAD/blob/master/THIRD_PARTY_NOTICES.md">Third-party notices</a>
-  <p>The groma on this page: aluminium 6061 with the foot held, solved in GromaCAD as one solid piece without the plumb lines, pulled with 400 N in three directions and combined for the force you choose; its bending is drawn 5 times larger. The airflow was solved with OpenFOAM in GromaCAD at 10 m/s, without the plumb lines and with the weights hanging still, and plays about 80 times slower than real. The way the weights sway in it is a separate estimate: the push of that wind on small aluminium weights, with gusts added. GromaCAD uses FreeCAD's geometry engine. It is an independent project, not affiliated with or endorsed by FreeCAD or any CAD vendor. This offering is not approved or endorsed by OpenCFD Limited, producer and distributor of the OpenFOAM software via www.openfoam.com, and owner of the OPENFOAM® and OpenCFD® trade marks.</p>
+  <p>The groma on this page: aluminium 6061 with the foot held, solved in GromaCAD as one solid piece without the plumb lines, pulled with 400 N in three directions and combined for the force you choose; its bending is drawn 5 times larger. The airflow was solved with OpenFOAM in GromaCAD at 10 m/s, without the plumb lines and with the weights hanging still, and plays about 80 times slower than real. The way the weights sway in it is a separate estimate: small aluminium weights pushed four times harder than that wind really would, as at 20 m/s, with gusts added. GromaCAD uses FreeCAD's geometry engine. It is an independent project, not affiliated with or endorsed by FreeCAD or any CAD vendor. This offering is not approved or endorsed by OpenCFD Limited, producer and distributor of the OpenFOAM software via www.openfoam.com, and owner of the OPENFOAM® and OpenCFD® trade marks.</p>
 </div></footer>
 
 <script>
@@ -428,6 +430,19 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
   }).catch(() => {});
 }
 </script>
-<script src="part.js?v=7" defer></script>
+<script>
+// GitHub lets a browser keep this page for ten minutes. If a newer one is out, switch to it, unless someone is already using this one.
+{
+  let used = false; for (const t of ['pointerdown', 'keydown']) addEventListener(t, () => { used = true; }, { once: true, capture: true });
+  addEventListener('DOMContentLoaded', () => {
+    const mine = +new URL(document.querySelector('script[src^="part.js"]').src).searchParams.get('v');
+    fetch(location.pathname, { cache: 'no-cache' }).then((r) => (r.ok ? r.text() : '')).then((t) => {
+      const v = +(t.match(/src="part\.js\?v=(\d+)/) || [])[1] || 0, key = 'groma-page';
+      if (v > mine && !used && sessionStorage.getItem(key) !== String(v)) { sessionStorage.setItem(key, v); location.reload(); }
+    }).catch(() => {});
+  });
+}
+</script>
+<script src="part.js?v=8" defer></script>
 </body>
 </html>
