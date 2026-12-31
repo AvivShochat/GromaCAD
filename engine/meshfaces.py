@@ -1177,7 +1177,7 @@ def curve_for(X, ss, closed, tol):
 class Body:
     """The found regions of one piece, ready to be written."""
 
-    def __init__(self, net, find, room, drop=()):
+    def __init__(self, net, find, room, drop=(), leave=()):
         self.net = net
         reg = find.region.copy()
         for r in drop:
@@ -1188,6 +1188,8 @@ class Body:
         a, b = np.concatenate((find.la, find.lb)), np.concatenate((find.lb, find.la))
         near = np.bincount(a[keep[b]], minlength=find.nf) > 0
         keep &= near
+        left = np.fromiter(leave, int, len(leave))
+        keep[left[reg[left] < 0]] = True
         loose = reg < 0
         nr = len(find.surfs)
         reg[loose] = nr + np.arange(int(loose.sum()))
@@ -1201,6 +1203,7 @@ class Body:
         self.ncorner = np.bincount(corners // len(net.P), minlength=k)
         facet = np.full(k, -1)
         facet[reg] = np.arange(len(reg))
+        self.facet = facet                 # region -> its facet, for a flat one
         area = np.bincount(self.reg, net.area, k)
         self.surfs, spans = [], []
         rows = Rows(k, corners // len(net.P), corners % len(net.P))
@@ -1816,9 +1819,9 @@ def convert_piece(P, T, shell_of, tol, eps, most=None, tick=None):
     find = Finder(net, t, tight, eps, tick, auto=not tol)
     t = find.tol
     closed = bool((net.twin >= 0).all())
-    drop = set()
+    drop, leave = set(), set()
     for turn in range(9):
-        body = Body(net, find, 3 * tight, drop)
+        body = Body(net, find, 3 * tight, drop, leave)
         try:
             if most and int(body.keep[body.reg].sum()) > most:
                 raise TooMany("too many triangles left")
@@ -1831,10 +1834,12 @@ def convert_piece(P, T, shell_of, tol, eps, most=None, tick=None):
         except TooMany:
             raise
         except MeshProblem as e:
-            n = len(drop)
+            n = len(drop) + len(leave)
             if isinstance(e, Bad) and turn < 7:      # leave out the round faces the kernel did not accept
-                drop |= bad_regions(e, find, turn > 1)
-            if len(drop) == n:
+                rounds, flats = bad_regions(e, find, turn > 1)
+                drop |= rounds
+                leave |= flats
+            if len(drop) + len(leave) == n:
                 if turn == 8 or len(drop) >= len(find.surfs) and turn:
                     raise
                 drop = set(range(len(find.surfs)))
@@ -1851,23 +1856,27 @@ def convert_piece(P, T, shell_of, tol, eps, most=None, tick=None):
 
 def bad_regions(e, find, all_beside=False):
     """The round surfaces (numbers in find.surfs) to do without: those of the invalid faces, and beside an invalid flat
-    face the one that fits its corners worst."""
+    face the one that fits its corners worst. Also the facets of flat faces at fault with no round face beside them: those
+    stay triangles."""
     b = e.body
     net = b.net
     tri = np.arange(3 * len(net.T)) // 3
     ok = net.twin >= 0
     ra, rb = b.reg[tri[ok]], b.reg[tri[net.twin[ok]]]
     lost = {int(f) for f in np.nonzero(~b.keep)[0]}
-    out = set()
+    out, flats = set(), set()
     err = {}
     for i in lost:
         q = net.P[b.rows[i]]
         err[i] = float(np.abs(b.surfs[i].dist(q)).max())
     is_round = lambda i: b.source[i] < len(find.surfs) and not b.keep[i]
     for i in e.beside:
-        out |= {int(b.source[j]) for j in ([i] if is_round(i) else np.unique(rb[ra == i]).tolist()) if is_round(j)}
+        hit = {int(b.source[j]) for j in ([i] if is_round(i) else np.unique(rb[ra == i]).tolist()) if is_round(j)}
+        out |= hit
+        if not hit and not b.keep[i]:
+            flats.add(int(b.facet[i]))
     if e.shape is None:
-        return out
+        return out, flats
     for f in e.shape.Faces:
         if f.isValid() or not f.Vertexes:
             continue
@@ -1888,4 +1897,6 @@ def bad_regions(e, find, all_beside=False):
             if side:
                 side.sort(key=lambda j: -err[j])
                 out |= {int(b.source[j]) for j in side[:len(side) if all_beside else max(1, len(side) // 4)]}
-    return out
+            elif not any(is_round(int(j)) for j in np.unique(rb[ra == i])):
+                flats.add(int(b.facet[i]))
+    return out, flats
