@@ -1,5 +1,5 @@
 // The 3D part on the page, in plain WebGL 2. Everything it draws was made in GromaCAD: part.bin has the parts of
-// a groma (the Roman surveying tool the app is named after), stress.bin the simulation result of its frame (surface, displacement, stress).
+// a groma (the Roman surveying tool the app is named after), flow.bin smoke lines through its OpenFOAM result, stress.bin the simulation result of its frame (surface, displacement, stress).
 {
   const $ = (id) => document.getElementById(id);
   const canvas = $('gl'), stage = $('stage');
@@ -45,6 +45,22 @@
       sh = max(sh, .42 * smoothstep(12., 1., length(W.xy - at - hang[i].xy * (i == 4 ? 121. : 137.))) * dots);
     }
     o = vec4(vec3(.30, .42, .62) * a * (1. - sh) + vec3(.05, .09, .18) * sh, a * (1. - sh) + sh); }`;
+
+  // smoke lines in the wind: one ribbon per piece of line, always facing the viewer, with puffs that travel at the air's own speed
+  const WS = `#version 300 es
+  layout(location=0) in vec3 a; layout(location=1) in float ta; layout(location=2) in vec4 da; layout(location=3) in vec3 b; layout(location=4) in float tb; layout(location=5) in vec4 db;
+  uniform mat4 vp; uniform vec2 px; uniform float height; out float T, V, P, A, E;
+  void main(){ float k = float(gl_VertexID >> 1), side = float(gl_VertexID & 1) * 2. - 1.;
+    vec4 p = vp * vec4(a / 50., 1.), q = vp * vec4(b / 50., 1.); vec2 d = (q.xy / q.w - p.xy / p.w) / px; d = length(d) > 0. ? normalize(d) : vec2(1., 0.);
+    vec4 o = mix(p, q, k); o.xy += (vec2(-d.y, d.x) * side + d * (k * 2. - 1.) * .4) * 1.5 * px * o.w;
+    T = mix(ta, tb, k) / 600.; V = mix(da.x, db.x, k) / 12.; P = da.y / 255.; E = side;
+    A = exp(-pow((8. + 12. * da.z - height) / 9., 2.)); gl_Position = da.w > .5 || A < .02 ? vec4(2., 2., 2., 1.) : o; }`;
+  const AS = `#version 300 es
+  precision highp float; in float T, V, P, A, E; out vec4 o; uniform float now, puffs;
+  vec3 ramp(float v){ vec3 slow = vec3(.27,.10,.62), mid = vec3(.15,.28,.90), free = vec3(.24,.64,.95), fast = vec3(.98,.60,.12), top = vec3(.86,.14,.10);
+    return v < 6. ? mix(slow, mid, v / 6.) : v < 10. ? mix(mid, free, (v - 6.) / 4.) : v < 12. ? mix(free, fast, (v - 10.) / 2.) : mix(fast, top, min((v - 12.) / 3., 1.)); }
+  void main(){ float f = fract((now - T) / 16. + P), puff = mix(1., .22 + .78 * smoothstep(1., .55, f) * smoothstep(0., .04, f), puffs);
+    float a = A * puff * smoothstep(1., .5, abs(E)) * smoothstep(0., 3., T); o = vec4(ramp(V) * a, a); }`;
 
   const program = (vs, fs) => {
     const p = gl.createProgram();
@@ -130,12 +146,28 @@
       wake();
     };
 
+    let wind = null;
+    const loadWind = async () => {
+      if (wind) return;
+      wind = {};
+      try {
+        const [m, b, o] = await load('flow.bin?v=1'), prog = program(WS, AS), a = gl.createVertexArray(); gl.bindVertexArray(a);
+        gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Uint8Array(b, o, m.n * 12), gl.STATIC_DRAW);
+        for (const [loc, size, type, at] of [[0, 3, S, 0], [1, 1, gl.UNSIGNED_SHORT, 6], [2, 4, gl.UNSIGNED_BYTE, 8], [3, 3, S, 12], [4, 1, gl.UNSIGNED_SHORT, 18], [5, 4, gl.UNSIGNED_BYTE, 20]]) {
+          gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, type, false, 12, at); gl.vertexAttribDivisor(loc, 1);
+        }
+        wind = { ...prog, a, count: m.n - 1 };
+      } catch { wind = null; }
+      wake();
+    };
+
     // ---- state
     let mode = 'model', step = 0, grow = 0, apart = 0, loadN = 0, yaw = -.5, pitch = .36, dist = 1, look = [0, 0, 83], loadV = 0;
     let aim = yaw, aimPitch = pitch, spin = 0;                // spin: how fast the groma is turning, radians a second
     const hang = plumb(); hang.rest(yaw);
     let touched = false, turned = 0, playing = !still, hold = 0, last = 0, queued = false, seen = true;
-    const goal = { apart: 1, load: 600 };
+    const goal = { apart: 1, load: 600, height: 168 };
+    let height = 8, air = 0, blowing = !still, glide = null;   // smoke height (mm), flow time (ms), and a heading to turn to
     if (still) { step = 5; grow = 1; }
 
     const list = $('steps');
@@ -147,21 +179,30 @@
     mark();
     for (const [id, d] of [['prev', -1], ['next', 1]]) $(id).addEventListener('click', () => { playing = false; pick(step + d); });
 
-    const modes = ['model', 'assemble', 'test'];
+    const modes = ['model', 'assemble', 'test', 'air'];
     const setMode = (m, focus) => {
-      mode = m; playing = false;
+      mode = m; playing = false; glide = null;
       for (const x of modes) { const on = x === m; $('m-' + x).setAttribute('aria-selected', on); $('m-' + x).tabIndex = on ? 0 : -1; $('v-' + x).hidden = !on; }
       if (focus) $('m-' + m).focus();
       if (m === 'model') pick(5), grow = 1;
       if (m === 'assemble') { apart = still ? goal.apart : 0; }
       if (m === 'test') { apart = 0; loadV = 0; loadN = still ? goal.load : 0; loadStress(); }
+      if (m === 'air') {         // turn so that the wind blows across the view
+        height = still ? goal.height : 8; loadWind();
+        const to = -.42 + Math.round((yaw + .42) / (2 * Math.PI)) * 2 * Math.PI; if (still) aim = to; else glide = to;
+      }
       wake();
     };
     modes.forEach((m, i) => {
       $('m-' + m).addEventListener('click', () => setMode(m));
-      $('m-' + m).addEventListener('keydown', (e) => { const d = { ArrowRight: 1, ArrowLeft: 2 }[e.key]; if (d) setMode(modes[(i + d) % 3], true); });
+      $('m-' + m).addEventListener('keydown', (e) => { const d = { ArrowRight: 1, ArrowLeft: 3 }[e.key]; if (d) setMode(modes[(i + d) % 4], true); });
     });
     $('explode').addEventListener('input', (e) => { goal.apart = e.target.value / 100; wake(); });
+    const smoke = () => { goal.height = +$('smoke').value; $('smokeOut').textContent = goal.height + ' mm'; };
+    $('smoke').addEventListener('input', () => { smoke(); wake(); }); smoke();
+    $('blow').hidden = still;        // reduced motion: nothing moves, so nothing to pause
+    const blow = () => { $('blow').textContent = blowing ? 'Pause' : 'Play'; };
+    $('blow').addEventListener('click', () => { blowing = !blowing; blow(); wake(); }); blow();
     // a linear simulation: stress and bending are proportional to the load (solved once, at 400 N)
     const say = () => {
       const N = +$('load').value;
@@ -174,7 +215,7 @@
 
     // ---- turning the part
     let drag = null;
-    canvas.addEventListener('pointerdown', (e) => { drag = [e.clientX, e.clientY]; touched = true; aim = yaw; aimPitch = pitch; canvas.setPointerCapture(e.pointerId); });
+    canvas.addEventListener('pointerdown', (e) => { drag = [e.clientX, e.clientY]; touched = true; glide = null; aim = yaw; aimPitch = pitch; canvas.setPointerCapture(e.pointerId); });
     canvas.addEventListener('pointermove', (e) => {
       if (!drag) return;
       const dx = e.clientX - drag[0], dy = e.clientY - drag[1]; drag = [e.clientX, e.clientY];
@@ -188,6 +229,7 @@
       if (!d || e.ctrlKey || e.metaKey || e.altKey) return;
       e.preventDefault();
       if (!touched) { touched = true; aim = yaw; aimPitch = pitch; }
+      glide = null;
       if (still) aim += d[0] * .2; else spin += d[0] * .5;
       aimPitch = Math.min(1.35, Math.max(.05, aimPitch + d[1] * .12)); wake();
     });
@@ -197,7 +239,7 @@
     const low = () => canvas.clientHeight < 520;     // on a phone the load panel covers more of the view
     const camera = (w, h) => {
       const cp = Math.cos(pitch), f = 1 / Math.tan(.2), wide = w / h;
-      const far = (775 + (mode === 'assemble' ? 270 * apart : mode === 'test' && low() ? 160 : mode === 'model' && canvas.clientHeight < 640 ? 100 : 0)) * Math.max(1, .74 / wide) * dist;
+      const far = (775 + (mode === 'assemble' ? 270 * apart : mode === 'test' && low() ? 160 : mode === 'air' ? (low() ? 190 : 90) : mode === 'model' && canvas.clientHeight < 640 ? 100 : 0)) * Math.max(1, .74 / wide) * dist;
       const e = [look[0] + far * cp * Math.sin(-yaw), look[1] - far * cp * Math.cos(yaw), look[2] + far * Math.sin(pitch)];
       const z = [e[0] - look[0], e[1] - look[1], e[2] - look[2]].map((v) => v / far);
       const xl = Math.hypot(z[1], z[0]), x = [-z[1] / xl, z[0] / xl, 0], y = [z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]];
@@ -221,9 +263,9 @@
       gl.enable(gl.DEPTH_TEST); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1, 1);
       const u = main.u;
       gl.useProgram(main.p); gl.uniformMatrix4fv(u.vp, false, vp); gl.uniform3fv(u.eye, eye); gl.uniform3fv(u.hang, dirs); gl.uniform1f(u.alpha, 1);
-      const put = (m, k, lift = 0) => {
+      const put = (m, k, lift = 0, pale) => {
         const [col, up] = PARTS[m.name], hangs = m.name === 'Lines' || m.name === 'Bobs';
-        gl.uniform3f(u.off, 0, 0, up * lift); gl.uniform1f(u.hung, hangs ? 1 : 0); gl.uniform1f(u.grow, k); gl.uniform1f(u.bend, 0); gl.uniform1f(u.heat, -1); gl.uniform1f(u.line, 0); gl.uniform3fv(u.col, col);
+        gl.uniform3f(u.off, 0, 0, up * lift); gl.uniform1f(u.hung, hangs ? 1 : 0); gl.uniform1f(u.grow, k); gl.uniform1f(u.bend, 0); gl.uniform1f(u.heat, -1); gl.uniform1f(u.line, 0); gl.uniform3fv(u.col, pale && m.name !== 'Lines' ? [.84, .87, .91] : col);
         gl.bindVertexArray(m.face); gl.drawElements(gl.TRIANGLES, m.count, gl.UNSIGNED_SHORT, 0);
         gl.uniform1f(u.line, 1); gl.uniform3f(u.col, .03, .08, .2); gl.uniform1f(u.alpha, .75);
         gl.bindVertexArray(m.edge); gl.drawArrays(gl.LINES, 0, m.lines); gl.uniform1f(u.alpha, 1);
@@ -232,6 +274,13 @@
         gl.uniform3f(u.off, 0, 0, 0); gl.uniform1f(u.hung, 0); gl.uniform1f(u.grow, 1); gl.uniform1f(u.line, 0);
         gl.uniform1f(u.bend, 3 * loadN / 400); gl.uniform1f(u.heat, loadN / 400 / 243.65);
         gl.bindVertexArray(stress.face); gl.drawElements(gl.TRIANGLES, stress.count, gl.UNSIGNED_SHORT, 0);
+      } else if (mode === 'air') {
+        gl.uniform3fv(u.hang, [0, 1, 2, 3, 4].flatMap(() => [0, 0, -1])); steps.forEach((m) => put(m, 1, 0, true));       // pale, so that the air has the colour
+        if (wind?.count) {
+          gl.useProgram(wind.p); gl.uniformMatrix4fv(wind.u.vp, false, vp); gl.uniform2f(wind.u.px, 2 * dpr / w, 2 * dpr / h); gl.uniform1f(wind.u.height, height);
+          gl.uniform1f(wind.u.now, air); gl.uniform1f(wind.u.puffs, still ? 0 : 1);
+          gl.depthMask(false); gl.bindVertexArray(wind.a); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, wind.count); gl.depthMask(true);
+        }
       } else if (mode === 'model') steps.slice(0, step + 1).forEach((m, i) => put(m, i < step ? 1 : 1 - (1 - grow) ** 3));
       else steps.forEach((m) => { if (mode === 'assemble' || m.name !== 'Lines' && m.name !== 'Bobs') put(m, 1, apart); });
     };
@@ -249,7 +298,12 @@
         else for (let i = 0; i < 4; i++) { loadV += ((goal.load - loadN) * 260 - loadV * 7.5) * dt / 4; loadN += loadV * dt / 4; }
         if (Math.abs(loadN - goal.load) < 1 && Math.abs(loadV) < 8) loadN = goal.load, loadV = 0; else busy = true;
       }
-      const to = [0, 0, mode === 'assemble' ? 88 + 42 * apart : mode === 'test' ? (low() ? 58 : 76) : 83];
+      if (mode === 'air' && wind?.count) {           // 12 ms of wind for every second on screen
+        height = still ? goal.height : height + (goal.height - height) * (1 - Math.exp(-dt * 2.6));
+        if (Math.abs(height - goal.height) > .1) busy = true;
+        if (blowing) { air += dt * 12; busy = true; }
+      }
+      const to = [0, 0, mode === 'assemble' ? 88 + 42 * apart : mode === 'test' ? (low() ? 58 : 76) : mode === 'air' ? (low() ? 84 : 78) : 83];
       look = look.map((v, i) => ease(v, to[i], .05));
       if (still) { yaw = aim; pitch = aimPitch; }
       else {
@@ -258,9 +312,10 @@
         // The groma has weight: it is pulled along by the pointer, and coasts to a stop when let go.
         const n = Math.max(1, Math.round(dt * 480)), h = dt / n;
         for (let i = 0; i < n; i++) {
-          spin += drag ? ((aim - yaw) * 700 - spin * 53) * h : (idle - spin) * 1.8 * h;
+          spin += drag ? ((aim - yaw) * 700 - spin * 53) * h : glide !== null ? ((glide - yaw) * 16 - spin * 8) * h : (idle - spin) * 1.8 * h;
           spin = Math.max(-4.5, Math.min(4.5, spin)); yaw += spin * h; if (!touched) turned += spin * h; hang.step(h, yaw);
         }
+        if (glide !== null) { busy = true; if (Math.abs(glide - yaw) < .002 && Math.abs(spin) < .01) glide = null; }
         if (Math.abs(spin) > .003 || drag && Math.abs(aim - yaw) > .0005 || !hang.quiet(yaw)) busy = true; else spin = 0;
       }
       draw();
