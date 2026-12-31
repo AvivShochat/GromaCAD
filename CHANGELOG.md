@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased (develop)
+- **Selecting a plane no longer breaks the Measure panel.** Picking Top, Front, Right or a plane of your own raised an error,
+  so the panel stayed as it was. With a face or point picked too, it shows the distance to the plane again.
 - **The open tab is ready first.** Opening a document builds the tab you see right away; the other tabs are built after it,
   a few at a time, by helper processes that give way to the window and the engine. A small note at the top says how many
   are left. Open a tab that isn't built yet and it goes first; an assembly gets its own parts first. In a test document
