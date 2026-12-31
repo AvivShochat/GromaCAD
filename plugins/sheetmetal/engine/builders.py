@@ -2,7 +2,7 @@
 (regen.Studio); its `sheets` dict holds each sheet part's model (sheetmetal.py). Imported only by the FreeCAD engine."""
 import math
 
-from regen import FeatureError, V, is_planar, plane_frame_from_face, vec
+from groma_sdk import FeatureError, V, is_planar, plane_frame_from_face, vec
 
 from . import sheetmetal
 

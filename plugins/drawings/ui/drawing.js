@@ -4,8 +4,8 @@
 //
 // Views keep their geometry in their own 2D coordinates (model mm, x right, y up on the paper); dimensions, balloons,
 // section lines and detail circles are stored in those coordinates, so they move with their view and follow the model.
-import { activeTab, app, commit, tabById } from '/js/state.js';
-import { contextMenu, el, ico, modal, toast, uid } from '/js/util.js';
+import { activeTab, app, commit, tabById } from '/js/plugin-sdk.js';
+import { contextMenu, el, ico, modal, toast, uid } from '/js/plugin-sdk.js';
 
 const dw = { res: {}, seq: {}, key: {}, view: {}, sel: null, tool: null, hooks: {} };
 const SVGNS = 'http://www.w3.org/2000/svg';

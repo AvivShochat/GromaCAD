@@ -336,7 +336,7 @@ class Viewport {
         side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
       const m = new THREE.Mesh(geo, mat);
       const f = p.faces[fi] || {};
-      m.userData = { kind: 'face', ...ident, faceIndex: fi, c: f.c, n: f.n, planar: f.planar, axis: f.axis, axisPt: f.axisPt, area: f.area, surf: f.surf, r: f.r, center: f.center, cone: f.angle,
+      m.userData = { kind: 'face', ...ident, faceIndex: fi, c: f.c, n: f.n, planar: f.planar, axis: f.axis, axisPt: f.axisPt, area: f.area, surf: f.surf, r: f.r, center: f.center, cone: f.angle, inner: f.inner,
         key: `f|${ident.inst || ident.part}|${fi}`, baseColor: fc.getHex() };
       g.add(m);
     }
@@ -429,7 +429,7 @@ class Viewport {
       clippingPlanes: this.clipList() }));
     const f = B.p.faces[fi] || {};
     const ident = { part: g.userData.part, ...(g.userData.inst ? { inst: g.userData.inst, studio: g.userData.studio } : {}) };
-    m.userData = { kind: 'face', ...ident, faceIndex: fi, c: f.c, n: f.n, planar: f.planar, axis: f.axis, axisPt: f.axisPt, area: f.area, surf: f.surf, r: f.r, center: f.center, cone: f.angle,
+    m.userData = { kind: 'face', ...ident, faceIndex: fi, c: f.c, n: f.n, planar: f.planar, axis: f.axis, axisPt: f.axisPt, area: f.area, surf: f.surf, r: f.r, center: f.center, cone: f.angle, inner: f.inner,
       key, baseColor: hex, proxy: true };
     m.visible = false;
     g.add(m);

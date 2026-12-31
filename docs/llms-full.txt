@@ -648,10 +648,10 @@ Move/rotate an instance (absolute placement), or fix/unfree it. Mated instances 
 - `name`: (string)
 
 ### add_mate
-Mate two instances: the connectors' Z axes are made to face each other (flip = same direction). fastened = rigid; revolute = turns about the connector axis (value = angle, deg); slider = slides along it (value = mm); cylindrical = turns and slides on the axis; pin_slot = slides along the first connector's X axis and turns about Z; planar = slides in the connector plane (X, Y) and turns about Z; ball = turns any way about the connector point; parallel = axes stay parallel, moves in X, Y, Z and turns about Z; screw = turning moves it along the axis by `lead` mm per turn. value / min / max are for the first free motion (revolute, screw, cylindrical, ball: rz; slider: tz; pin_slot, planar, parallel: tx); the others go in values {dof: value} and limits {dof: [min, max]} (dof keys tx, ty, tz in mm, rx, ry, rz in deg). Tie two mates together with add_mate_relation (gears, rack and pinion).
+Mate two instances: the connectors' Z axes are made to face each other (flip = same direction). fastened = rigid; revolute = turns about the connector axis (value = angle, deg); slider = slides along it (value = mm); cylindrical = turns and slides on the axis; pin_slot = slides along the first connector's X axis and turns about Z; planar = slides in the connector plane (X, Y) and turns about Z; ball = turns any way about the connector point; parallel = axes stay parallel, moves in X, Y, Z and turns about Z; screw = turning moves it along the axis by `lead` mm per turn; tangent = two faces stay in touch and roll or slide on each other (roller or ball on a flat face, pin in a slot, follower on a cam): give a flat, round, ball or cone face or a straight edge of each; a round or curved side face counts with its whole smooth outline (a cam), unless the connector has outline: false; flip = the other side. It places nothing by itself: give the parts their guides (slider, revolute...) first. value / min / max are for the first free motion (revolute, screw, cylindrical, ball: rz; slider: tz; pin_slot, planar, parallel: tx); the others go in values {dof: value} and limits {dof: [min, max]} (dof keys tx, ty, tz in mm, rx, ry, rz in deg). Tie two mates together with add_mate_relation (gears, rack and pinion).
 
 - `assembly`: (string) Assembly tab name or id. Default: the active one, else the first.
-- `type`*: (string, one of "fastened" | "revolute" | "slider" | "cylindrical" | "pin_slot" | "planar" | "ball" | "parallel" | "screw")
+- `type`*: (string, one of "fastened" | "revolute" | "slider" | "cylindrical" | "pin_slot" | "planar" | "ball" | "parallel" | "screw" | "tangent")
 - `first`*: (object) {'instance': name, 'face': face selector} or {'instance': name, 'edge': edge selector} (circular edge = its centre and axis). Selectors as in get_part_geometry. On a whole instance (add_instance whole) also give 'part': the part of it to mate.
 - `second`*: (object) {'instance': name, 'face': face selector} or {'instance': name, 'edge': edge selector} (circular edge = its centre and axis). Selectors as in get_part_geometry. On a whole instance (add_instance whole) also give 'part': the part of it to mate.
 - `value`: (number)
@@ -1370,6 +1370,11 @@ is reported there.
   the slot, rz), planar (tx, ty, rz: faces stay on each other), ball (rz, ry, rx about the connector point),
   parallel (tx, ty, tz, rz: axes stay parallel), screw (rz; moves lead mm along the axis per turn).
   value / min / max set the first motion listed; values {dof: v} and limits {dof: [min, max]} any of them.
+- add_mate type "tangent" keeps two faces in touch: {instance, face} on both sides (flat, round, ball, cone) or a straight
+  edge. A curved or round side face counts with its whole smooth outline, so picking any face of a cam or slot is
+  enough ("outline": false in the connector: only that face). flip = the other side. A tangent mate places nothing by
+  itself: first give each part its guide (cam: revolute, follower: slider), then add it, then set the cam's angle.
+- Mates stay on their face or edge when a part changes size; connectors given as {origin, z} do not.
 - Mates may form closed loops (four-bar linkage, crank slider, scissor lift). Add the mates in order around the loop;
   the last one closes it (closes_loop in get_assembly) and the other joints turn to fit. Leave flip out on that one
   and the way that fits is used. Pins of one loop must be parallel, and the parts must meet along the pin
