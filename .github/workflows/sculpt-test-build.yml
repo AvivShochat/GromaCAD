@@ -1,0 +1,93 @@
+# A Windows test copy of the sculpting experiment (feature/organic-modeling), to try next to an installed GromaCAD.
+# Not a release: nothing is published, the zip is this run's artifact. Runs when this file or its script changes.
+name: sculpt-test-build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/organic-modeling]
+    paths: [.github/workflows/sculpt-test-build.yml, .github/scripts/test_copy.py]
+
+permissions:
+  contents: read
+
+env:
+  RUNTIME_RELEASE: "v0.31"
+  NAME: "GromaCAD Sculpt Test"
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Make the test copy
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $t = $env:RUNNER_TEMP; $dest = "$t\out\$env:NAME"
+          python .github/scripts/test_copy.py $dest $env:NAME
+          if ($LASTEXITCODE) { throw 'copy failed' }
+          gh release download $env:RUNTIME_RELEASE -R $env:GITHUB_REPOSITORY -p 'GromaCAD-runtime-fc-*.zip' -D "$t\rt"
+          $rt = Get-ChildItem "$t\rt" | Select-Object -First 1
+          7z x -y "-o$t\rtx" $rt.FullName | Out-Null
+          $py = Get-ChildItem "$t\rtx" -Recurse -Filter python.exe | Where-Object { $_.Directory.Name -eq 'bin' } | Select-Object -First 1
+          Move-Item $py.Directory.Parent.FullName "$dest\freecad"
+          Get-ChildItem $dest | Format-Table Name
+          "DEST=$dest" >> $env:GITHUB_ENV
+
+      - name: Sculpting checks with its FreeCAD
+        run: |
+          $env:PYTHONPATH = "$env:DEST\freecad\bin;$env:DEST\freecad\lib"; $env:PYTHONIOENCODING = 'utf-8'; $env:PYTHONDONTWRITEBYTECODE = '1'
+          & "$env:DEST\freecad\bin\python.exe" tests/organic_engine.py
+          exit $LASTEXITCODE
+
+      - name: Open it the way a person does, and sculpt in the window
+        run: |
+          $ErrorActionPreference = 'Stop'; $script:bad = 0
+          function Check($name, $ok) { if (-not $ok) { $script:bad++ }; "{0,-5} {1}" -f $(if ($ok) { 'ok' } else { 'FAIL' }), $name }
+          pip install --quiet playwright
+          Start-Process wscript.exe -ArgumentList "`"$env:DEST\$env:NAME.vbs`""
+          $st = $null; $clock = [Diagnostics.Stopwatch]::StartNew()
+          while (-not $st -and $clock.Elapsed.TotalSeconds -lt 95) { try { $st = Invoke-RestMethod http://127.0.0.1:8799/api/status -TimeoutSec 2 } catch { Start-Sleep -Milliseconds 300 } }
+          Check ("the launcher starts the FreeCAD engine ({0:n1} s)" -f $clock.Elapsed.TotalSeconds) ($st.engine -eq 'freecad')
+          Start-Sleep 5
+          Check 'its window opened with its own profile' (Test-Path "$env:DEST\data\window\Default")
+          Get-Process chrome, msedge -ErrorAction SilentlyContinue | Stop-Process -Force
+          $env:GROMA_URL = 'http://127.0.0.1:8799/'; $env:PYTHONIOENCODING = 'utf-8'
+          $env:CHROME = "$env:ProgramFiles\Google\Chrome\Application\chrome.exe"
+          python tests/organic_smoke.py "$env:RUNNER_TEMP\shots"
+          Check 'sculpting in the window' ($LASTEXITCODE -eq 0)
+          Check 'designs are saved in its own folder' ((Get-ChildItem "$env:DEST\documents" -Filter 'Organic smoke*').Count -ge 1)
+          foreach ($p in "$env:APPDATA\GromaCAD", "$env:LOCALAPPDATA\GromaCAD", "$env:LOCALAPPDATA\Groma",
+                   ([Environment]::GetFolderPath('Desktop') + '\Groma.lnk'), 'HKCU:\Software\Classes\GromaCAD.Project') { Check "nothing at $p" (-not (Test-Path $p)) }
+          $up = Invoke-RestMethod -Method Post -ContentType application/json -Body '{}' http://127.0.0.1:8799/api/plugin-updates/check -SkipHttpErrorCheck
+          "updates: $($up | ConvertTo-Json -Compress -Depth 3)"
+          # leave it as new
+          Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object { $_.CommandLine -like '*server.py*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+          Start-Sleep 2
+          foreach ($d in 'documents', 'data\Roaming', 'data\Local', 'data\window', 'logs', 'exports') { if (Test-Path "$env:DEST\$d") { Get-ChildItem "$env:DEST\$d" -Force | Remove-Item -Recurse -Force } }
+          Remove-Item "$env:DEST\engine.log" -ErrorAction SilentlyContinue
+          Get-ChildItem $env:DEST -Recurse -Directory -Filter __pycache__ | Where-Object { $_.FullName -notlike '*\freecad\*' } | Remove-Item -Recurse -Force
+          foreach ($d in 'documents', 'data\Roaming', 'data\Local') { Set-Content "$env:DEST\$d\.keep" '' }
+          Get-ChildItem $env:DEST | Format-Table Name
+          exit $script:bad
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sculpt-test-shots
+          path: ${{ runner.temp }}/shots
+          retention-days: 7
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GromaCAD-Sculpt-Test-windows
+          path: ${{ runner.temp }}/out
+          include-hidden-files: true
+          retention-days: 60
