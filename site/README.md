@@ -6,6 +6,10 @@ build only while there is none), so a new release needs no change here. The link
 
 GitHub Pages serves the `gh-pages` branch, which holds a copy of this folder. To publish a change after it is merged:
 
-    git push origin "$(git subtree split --prefix site develop)":refs/heads/gh-pages
+    git fetch origin gh-pages:refs/remotes/origin/gh-pages
+    git push origin "$(git commit-tree develop:site -p origin/gh-pages -m 'Publish the website')":refs/heads/gh-pages
 
-`app.webp` and `share.png` are screenshots of a sample part. The font is Inter Tight (inter-tight-LICENSE.txt).
+The 3D part (`part.js`, plain WebGL 2, no libraries) shows real GromaCAD output: `part.bin` holds the housing's mesh after
+each feature and the other assembly parts, `stress.bin` a CalculiX result from a Simulation tab (4,000 N; the page scales
+it to the slider, since the simulation is linear). Browsers without WebGL 2 get `app.webp` instead. `sketch.webp`,
+`sheet.webp`, `app.webp` and `share.png` are pictures of sample parts. The fonts are Inter and Inter Tight (OFL, licences here).
