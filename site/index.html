@@ -7,7 +7,7 @@
 <meta name="description" content="Download GromaCAD, a free and open-source parametric CAD app with built-in stress and airflow simulation. No account, runs on your computer.">
 <meta property="og:title" content="GromaCAD">
 <meta property="og:description" content="A free, open-source parametric CAD app with stress and airflow simulation built in.">
-<meta property="og:image" content="https://avivshochat.github.io/GromaCAD/share.png">
+<meta property="og:image" content="https://avivshochat.github.io/GromaCAD/share.png?v=2">
 <meta property="og:url" content="https://avivshochat.github.io/GromaCAD/">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="groma.png">
@@ -27,7 +27,9 @@ p { margin: 0; }
 a { color: var(--blue); }
 button, input { font: inherit; }
 .wrap { max-width: 1360px; margin: 0 auto; padding-inline: max(4vw, 16px); }
-:focus-visible { outline: 3px solid #f0a63c; outline-offset: 2px; }
+:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+.own :focus-visible, footer :focus-visible { outline-color: #fff; }
+.cmd :focus-visible, .cmd:focus-visible { outline-color: #fff; outline-offset: -5px; }
 
 .bar { position: sticky; top: 0; z-index: 10; background: rgba(255, 255, 255, .86); backdrop-filter: blur(14px); }
 .bar .wrap { display: flex; align-items: center; justify-content: space-between; height: 64px; }
@@ -40,8 +42,8 @@ button, input { font: inherit; }
 .bar nav a.go:hover { background: #27324a; }
 
 .hero { background: linear-gradient(#fff, #e9eef6 70%, #dfe6f0); }
-.hero { overflow: hidden; }
-.hero .wrap { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 24px 40px; align-items: center; padding-block: clamp(20px, 3vw, 44px) clamp(28px, 4vw, 56px); }
+.hero { overflow: clip; }
+.hero .wrap { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 24px 40px; align-items: start; padding-block: clamp(20px, 3vw, 44px) clamp(28px, 4vw, 56px); }
 .lead { font-size: clamp(17px, 1.4vw, 20px); color: var(--dim); margin: 20px 0 28px; max-width: 30em; }
 
 .get { background: #fff; border-radius: 20px; padding: 18px; box-shadow: 0 1px 2px rgba(13, 20, 32, .08), 0 20px 48px -12px rgba(20, 45, 95, .22); max-width: 540px; }
@@ -53,16 +55,22 @@ button, input { font: inherit; }
 .dl { display: flex; align-items: center; justify-content: center; gap: 14px; min-height: 68px; padding: 10px 20px; border-radius: 14px; background: var(--blue); color: #fff; text-decoration: none; transition: background .15s; }
 .dl:hover { background: var(--deep); }
 .dl b { display: block; font: 600 21px/1.2 var(--head); letter-spacing: -.01em; }
-.dl small { font-size: 13.5px; color: #dbe6ff; }
+.dl small { font-size: 13.5px; color: #fff; }
+button.dl { width: 100%; border: 0; cursor: pointer; text-align: left; }
 .cmd { display: flex; align-items: stretch; border-radius: 14px; overflow: hidden; background: var(--night); color: #e6ecf6; }
-.cmd code { flex: 1; padding: 13px 16px; font: 13px/1.5 ui-monospace, Consolas, Menlo, monospace; overflow-wrap: anywhere; user-select: all; }
+.cmd code { flex: 1; padding: 13px 16px; font: 13px/1.5 ui-monospace, Consolas, Menlo, monospace; white-space: nowrap; overflow-x: auto; scrollbar-width: thin; scrollbar-color: #4a5a78 transparent; user-select: all; }
+.dl + .cmd { margin-top: 8px; }
+.dl + .cmd code { font-size: 12px; padding: 10px 14px; }
 .cmd button { flex: none; min-width: 96px; border: 0; background: var(--blue); color: #fff; font-weight: 600; cursor: pointer; }
 .cmd button:hover { background: var(--deep); }
 ol { margin: 14px 4px 0; padding: 0; list-style: none; counter-reset: s; font-size: 15px; }
 ol li { counter-increment: s; position: relative; padding-left: 34px; margin-top: 9px; }
 ol li::before { content: counter(s); position: absolute; left: 0; top: 0; width: 23px; height: 23px; border-radius: 50%; background: #e4ecfd; color: var(--deep); font: 600 13px/23px Inter, sans-serif; text-align: center; }
 .small { margin: 12px 4px 0; font-size: 13.5px; color: var(--dim); }
-.ver { margin: 0 4px 8px; font-size: 15px; font-weight: 600; }
+.ver { margin: 2px 4px 10px; font: 600 19px/1.3 var(--head); letter-spacing: -.01em; }
+.early { margin: 12px 4px 0; font-size: 14px; color: var(--dim); }
+.early b { color: var(--ink); }
+.early a, .small a { color: inherit; }
 .next { margin-top: 18px; padding: 16px; border-radius: 14px; background: var(--soft); font-size: 14px; }
 .next h2 { font: 600 17px/1.3 var(--head); letter-spacing: -.01em; }
 .next h2 span { font-weight: 500; color: var(--dim); }
@@ -73,20 +81,28 @@ ol li::before { content: counter(s); position: absolute; left: 0; top: 0; width:
 .next .cmd button:hover { background: #435578; }
 .alt { display: flex; align-items: center; justify-content: center; min-height: 48px; border-radius: 12px; background: #fff; border: 1.5px solid var(--blue); color: var(--blue); font-weight: 600; font-size: 15.5px; text-decoration: none; }
 .alt:hover { background: #e4ecfd; }
-.phone { background: #fdf0da; border-radius: 12px; padding: 10px 14px; margin-bottom: 12px; font-size: 15px; }
+.phone h2 { font: 600 20px/1.25 var(--head); letter-spacing: -.01em; margin: 4px 4px 14px; }
+.phone .alt { width: 100%; margin-top: 8px; border-color: transparent; background: var(--soft); color: var(--ink); cursor: pointer; }
+.phone:not([hidden]) + #downloads { margin-top: 18px; }
 kbd { font: 600 13px Inter, sans-serif; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 5px; padding: 1px 6px; white-space: nowrap; }
 
-.stage { position: relative; height: clamp(440px, 74vh, 760px); margin-right: calc(-1 * max(4vw, 16px)); }
+.stage { position: sticky; top: 80px; height: clamp(440px, calc(100svh - 130px), 760px); margin-right: calc(-1 * max(4vw, 16px)); }
 .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: pan-y; cursor: grab; -webkit-mask: linear-gradient(90deg, transparent, #000 14%, #000 94%, transparent); mask: linear-gradient(90deg, transparent, #000 14%, #000 94%, transparent); }
 .stage canvas:active { cursor: grabbing; }
 .stage .seg { position: absolute; left: 50%; top: 6px; transform: translateX(-50%); width: min(400px, 92%); background: rgba(255, 255, 255, .6); backdrop-filter: blur(10px); }
 .stage .seg button[aria-selected=true] { background: var(--ink); color: #fff; }
+.hint { position: absolute; left: 0; right: 0; top: 66px; text-align: center; font-size: 14px; color: var(--dim); pointer-events: none; }
+.stage canvas:focus-visible { outline: 0; }
+.stage:has(canvas:focus-visible) { outline: 3px solid var(--ink); outline-offset: -6px; border-radius: 16px; }
 .panel { position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%); width: min(620px, 94%); background: rgba(255, 255, 255, .82); backdrop-filter: blur(12px); border-radius: 16px; padding: 12px 16px; box-shadow: 0 10px 30px -10px rgba(20, 45, 95, .25); }
 .steps { display: flex; gap: 6px; }
 .steps button { flex: 1 1 0; border: 0; background: none; padding: 8px 2px 4px; font-size: 13.5px; font-weight: 500; line-height: 1.25; color: var(--dim); cursor: pointer; position: relative; min-height: 44px; }
 .steps button::before { content: ""; position: absolute; inset: 0 0 auto; height: 4px; border-radius: 4px; background: #cfd8e6; transition: background .3s; }
 .steps button.on::before { background: var(--blue); }
 .steps button[aria-current] { color: var(--ink); font-weight: 600; }
+.stepnav { display: none; align-items: center; justify-content: space-between; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.stepnav button { width: 44px; height: 44px; display: grid; place-items: center; border: 0; border-radius: 10px; background: #e4ecfd; color: var(--deep); cursor: pointer; }
+.stepnav button:disabled { opacity: .4; cursor: default; }
 .row { display: flex; align-items: center; gap: 16px; font-size: 15px; }
 .row label { font-weight: 600; white-space: nowrap; }
 .row output { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 68px; text-align: right; }
@@ -97,6 +113,9 @@ input[type=range] { flex: 1; height: 32px; margin: 0; accent-color: var(--blue);
 .ramp i { flex: 1; height: 7px; border-radius: 7px; background: linear-gradient(90deg, #1f4fd8, #18a8e0, #2fc36b, #e8d62a, #f08a24, #dd2c1e); }
 
 .more { padding-block: clamp(64px, 9vw, 130px); }
+.shot { margin: 0 0 clamp(56px, 8vw, 112px); }
+.shot img { display: block; width: 100%; height: auto; border-radius: 16px; border: 1px solid var(--line); box-shadow: 0 30px 70px -24px rgba(20, 45, 95, .35); }
+.shot figcaption { margin-top: 16px; color: var(--dim); font-size: 15px; text-align: center; }
 .more .top { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 20px 48px; align-items: end; margin-bottom: clamp(28px, 4vw, 56px); }
 .more .top p { color: var(--dim); font-size: 18px; }
 .grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 16px; }
@@ -104,10 +123,13 @@ input[type=range] { flex: 1; height: 32px; margin: 0; accent-color: var(--blue);
 .card > div { padding: 28px 28px 24px; }
 .card p { color: var(--dim); margin-top: 8px; max-width: 34em; }
 .card img { display: block; width: 100%; flex: 1; object-fit: cover; mix-blend-mode: multiply; }
+.sim { grid-column: span 12; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); align-items: center; }
+.sim .ramp { margin-top: 22px; max-width: 340px; color: var(--dim); }
+.card.sim img { height: 380px; mix-blend-mode: normal; }
 .w7 { grid-column: span 7; } .w5 { grid-column: span 5; } .w4 { grid-column: span 4; }
 .w4 { min-height: 270px; justify-content: space-between; }
 .huge { font: 600 clamp(48px, 5vw, 76px)/1 var(--head); letter-spacing: -.04em; padding-bottom: 0 !important; }
-.blue { background: var(--blue); color: #fff; } .blue p { color: #dbe6ff; }
+.blue { background: var(--blue); color: #fff; } .blue p { color: #fff; }
 .dark { background: var(--night); color: #fff; } .dark p { color: #aeb9cb; }
 .card p.say { color: #e6ecf6; align-self: flex-start; margin: 28px 28px 0; padding: 12px 16px !important; border-radius: 16px 16px 16px 4px; background: #26324a; font-size: 15px; }
 
@@ -128,7 +150,7 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
 [hidden] { display: none !important; }
 @media (max-width: 1000px) {
   .hero .wrap, .more .top, .own .wrap { grid-template-columns: minmax(0, 1fr); }
-  .stage { height: clamp(420px, 92vw, 640px); margin-inline: calc(-1 * max(4vw, 16px)); }
+  .stage { position: relative; top: 0; height: clamp(420px, 92vw, 640px); margin-inline: calc(-1 * max(4vw, 16px)); }
   .get { max-width: none; }
   .w7, .w5 { grid-column: span 12; } .w4 { grid-column: span 6; } .w4:last-child { grid-column: span 12; }
 }
@@ -136,9 +158,12 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
   .w4 { grid-column: span 12; min-height: 0; }
   .get { padding: 12px; }
   .cmd { flex-direction: column; } .cmd button { min-height: 50px; }
+  .sim { display: flex; } .card.sim img { height: 300px; }
+  .shot img { aspect-ratio: 13 / 10; object-fit: cover; object-position: left; }
   .bar nav a:not(.go):first-child { display: none; }
-  .steps button { font-size: 0; } .steps button[aria-current] { font-size: 13.5px; flex-grow: 3; }
-  .panel { padding: 10px 12px; }
+  .steps { display: none; } .stepnav { display: flex; }
+  .hint { top: 62px; font-size: 13px; }
+  .panel { padding: 8px 10px; }
 }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } * { transition: none !important; } }
 </style>
@@ -155,7 +180,12 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
     <h1>Design real parts, for free</h1>
     <p class="lead">GromaCAD is an open-source CAD app. Sketch, model, assemble and test parts on your own computer, with no account.</p>
     <section class="get" id="get" aria-label="Download">
-      <p class="phone" id="phone" hidden>GromaCAD installs on a computer. Open this page there to download it.</p>
+      <div class="phone" id="phone" hidden>
+        <h2>GromaCAD runs on Windows, macOS and Linux computers</h2>
+        <button class="dl" type="button" id="send"><span><b>Send this page to my computer</b></span></button>
+        <button class="alt" type="button" id="showDl" aria-expanded="false" aria-controls="downloads">Show downloads</button>
+      </div>
+      <div id="downloads">
       <div class="seg" role="tablist" aria-label="Your computer">
         <button role="tab" id="t-windows" aria-controls="p-windows" aria-selected="true">Windows</button>
         <button role="tab" id="t-macos" aria-controls="p-macos" aria-selected="false">macOS</button>
@@ -166,6 +196,7 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
         <a class="dl" id="win" href="https://github.com/AvivShochat/GromaCAD/releases/download/v0.28/GromaCAD-v0.28-windows-x64.zip">
           <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5l5 5 5-5M4 20h16"/></svg>
           <span><b>Download for Windows</b><small id="winInfo">Stable version 0.28, 121 MB</small></span></a>
+        <p class="early"><b>Early software.</b> Expect bugs and <a href="#early">keep backups</a>.</p>
         <ol id="zipSteps">
           <li>Right-click the file you downloaded, choose <b>Extract All</b>, and open the <b>GromaCAD</b> folder in it.</li>
           <li>Double-click <b>Install GromaCAD</b>.</li>
@@ -186,49 +217,58 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
       </div>
 
       <div role="tabpanel" id="p-macos" aria-labelledby="t-macos" hidden>
-        <p class="ver">Stable version <span class="stableTag">0.28</span></p>
-        <div class="cmd"><code>curl -fsSL https://raw.githubusercontent.com/AvivShochat/GromaCAD/master/scripts/packaging/install.sh | sh</code><button type="button">Copy</button></div>
+        <h2 class="ver">Install on macOS</h2>
+        <button class="dl" type="button" data-copy="cmd-macos"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 9h11v11H9zM5 15H4V4h11v1"/></svg>
+          <span><b>Copy install command</b><small>Stable version <span class="stableTag">0.28</span></small></span></button>
+        <div class="cmd"><code id="cmd-macos" tabindex="0" aria-label="Install command">curl -fsSL https://raw.githubusercontent.com/AvivShochat/GromaCAD/master/scripts/packaging/install.sh | sh</code></div>
+        <p class="early"><b>Early software.</b> Expect bugs and <a href="#early">keep backups</a>.</p>
         <ol>
-          <li>Copy the line above.</li>
+          <li>Click <b>Copy install command</b>.</li>
           <li>Press <kbd>⌘ Space</kbd>, type <b>Terminal</b> and press <kbd>Return</kbd>.</li>
-          <li>Paste the line and press <kbd>Return</kbd>. It downloads GromaCAD, installs it and opens it.</li>
+          <li>Paste it and press <kbd>Return</kbd>. GromaCAD downloads and opens.</li>
         </ol>
-        <p class="small">macOS 11 or newer, Apple silicon or Intel. Later, open GromaCAD from Spotlight. <span class="gap">Technical drawings don't work in 0.28.</span></p>
+        <p class="small">macOS 11 or newer, Apple silicon or Intel. The command runs our install script, which installs GromaCAD for your user only. <a href="https://github.com/AvivShochat/GromaCAD/blob/master/scripts/packaging/install.sh">Read the script</a>. Later, open GromaCAD from Spotlight. <span class="gap">Technical drawings don't work in 0.28.</span></p>
         <div class="next">
           <h2>Preview <span class="devTag" data-os="macos">0.29 (dev.1)</span></h2>
           <p>The newest features first, but less tested. It replaces the version you have and keeps your designs.</p>
-          <div class="cmd"><code>curl -fsSL https://raw.githubusercontent.com/AvivShochat/GromaCAD/develop/scripts/packaging/install.sh | GROMA_DEVELOP=1 sh</code><button type="button">Copy</button></div>
-          <p>Paste it in a terminal like the line above. Or download <a data-pkg="macos-arm64" href="https://github.com/AvivShochat/GromaCAD/releases/download/v0.29-dev.1/GromaCAD-v0.29-dev.1-macos-arm64.tar.gz">Apple silicon</a> or <a data-pkg="macos-x64" href="https://github.com/AvivShochat/GromaCAD/releases/download/v0.29-dev.1/GromaCAD-v0.29-dev.1-macos-x64.tar.gz">Intel</a>, unpack it and run <b>sh install.sh</b> in its folder.</p>
+          <div class="cmd"><code tabindex="0" aria-label="Preview install command">curl -fsSL https://raw.githubusercontent.com/AvivShochat/GromaCAD/develop/scripts/packaging/install.sh | GROMA_DEVELOP=1 sh</code><button type="button">Copy</button></div>
+          <p>Paste it in a terminal like the command above. Or download <a data-pkg="macos-arm64" href="https://github.com/AvivShochat/GromaCAD/releases/download/v0.29-dev.1/GromaCAD-v0.29-dev.1-macos-arm64.tar.gz">Apple silicon</a> or <a data-pkg="macos-x64" href="https://github.com/AvivShochat/GromaCAD/releases/download/v0.29-dev.1/GromaCAD-v0.29-dev.1-macos-x64.tar.gz">Intel</a>, unpack it and run <b>sh install.sh</b> in its folder.</p>
         </div>
       </div>
 
       <div role="tabpanel" id="p-linux" aria-labelledby="t-linux" hidden>
-        <p class="ver">Stable version <span class="stableTag">0.28</span></p>
-        <div class="cmd"><code>curl -fsSL https://raw.githubusercontent.com/AvivShochat/GromaCAD/master/scripts/packaging/install.sh | sh</code><button type="button">Copy</button></div>
+        <h2 class="ver">Install on Linux</h2>
+        <button class="dl" type="button" data-copy="cmd-linux"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 9h11v11H9zM5 15H4V4h11v1"/></svg>
+          <span><b>Copy install command</b><small>Stable version <span class="stableTag">0.28</span></small></span></button>
+        <div class="cmd"><code id="cmd-linux" tabindex="0" aria-label="Install command">curl -fsSL https://raw.githubusercontent.com/AvivShochat/GromaCAD/master/scripts/packaging/install.sh | sh</code></div>
+        <p class="early"><b>Early software.</b> Expect bugs and <a href="#early">keep backups</a>.</p>
         <ol>
-          <li>Copy the line above and paste it in a terminal.</li>
-          <li>Press <kbd>Enter</kbd>. It downloads GromaCAD, installs it and opens it.</li>
+          <li>Click <b>Copy install command</b> and paste it in a terminal.</li>
+          <li>Press <kbd>Enter</kbd>. GromaCAD downloads and opens.</li>
           <li>Later, open GromaCAD from your app menu.</li>
         </ol>
-        <p class="small">64-bit Intel or AMD. Installs for your user only, without sudo. <span class="gap">Technical drawings don't work in 0.28.</span></p>
+        <p class="small">64-bit Intel or AMD. The command runs our install script, which installs GromaCAD for your user only, without sudo. <a href="https://github.com/AvivShochat/GromaCAD/blob/master/scripts/packaging/install.sh">Read the script</a>. <span class="gap">Technical drawings don't work in 0.28.</span></p>
         <div class="next">
           <h2>Preview <span class="devTag" data-os="linux">0.29 (dev.1)</span></h2>
           <p>The newest features first, but less tested. It replaces the version you have and keeps your designs.</p>
-          <div class="cmd"><code>curl -fsSL https://raw.githubusercontent.com/AvivShochat/GromaCAD/develop/scripts/packaging/install.sh | GROMA_DEVELOP=1 sh</code><button type="button">Copy</button></div>
-          <p>Paste it in a terminal like the line above. Or download <a data-pkg="linux-x64" href="https://github.com/AvivShochat/GromaCAD/releases/download/v0.29-dev.1/GromaCAD-v0.29-dev.1-linux-x64.tar.gz">the package</a>, unpack it and run <b>sh install.sh</b> in its folder.</p>
+          <div class="cmd"><code tabindex="0" aria-label="Preview install command">curl -fsSL https://raw.githubusercontent.com/AvivShochat/GromaCAD/develop/scripts/packaging/install.sh | GROMA_DEVELOP=1 sh</code><button type="button">Copy</button></div>
+          <p>Paste it in a terminal like the command above. Or download <a data-pkg="linux-x64" href="https://github.com/AvivShochat/GromaCAD/releases/download/v0.29-dev.1/GromaCAD-v0.29-dev.1-linux-x64.tar.gz">the package</a>, unpack it and run <b>sh install.sh</b> in its folder.</p>
         </div>
+      </div>
       </div>
     </section>
   </div>
 
   <div class="stage" id="stage">
-    <canvas id="gl" role="img" aria-label="A groma, a Roman surveying tool with a cross and five plumb lines, modelled in GromaCAD, in 3D. Drag to turn it."></canvas>
+    <canvas id="gl" tabindex="0" role="application" aria-roledescription="3D model" aria-label="A groma, a Roman surveying tool with a cross and five plumb lines, modelled in GromaCAD. Drag it or use the arrow keys to turn it."></canvas>
+    <p class="hint">A groma, the Roman surveying tool. Drag to turn it.</p>
     <div class="seg" role="tablist" aria-label="What to show">
       <button role="tab" id="m-model" aria-controls="v-model" aria-selected="true">Model</button>
       <button role="tab" id="m-assemble" aria-controls="v-assemble" aria-selected="false">Assemble</button>
-      <button role="tab" id="m-test" aria-controls="v-test" aria-selected="false">Test</button>
+      <button role="tab" id="m-test" aria-controls="v-test" aria-selected="false">Stress test</button>
     </div>
-    <div class="panel" role="tabpanel" id="v-model" aria-labelledby="m-model"><div class="steps" id="steps"></div></div>
+    <div class="panel" role="tabpanel" id="v-model" aria-labelledby="m-model"><div class="steps" id="steps"></div>
+      <div class="stepnav"><button type="button" id="prev" aria-label="Previous step"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><span id="stepName"></span><button type="button" id="next" aria-label="Next step"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button></div></div>
     <div class="panel" role="tabpanel" id="v-assemble" aria-labelledby="m-assemble" hidden>
       <div class="row"><label for="explode">Pull apart</label><input type="range" id="explode" min="0" max="100" value="100"></div>
     </div>
@@ -241,15 +281,18 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
 </div></div>
 
 <section class="more" id="what"><div class="wrap">
+  <figure class="shot"><img src="app.webp?v=3" width="2040" height="1140" loading="lazy" alt="The GromaCAD window: a toolbar on top, the list of features and parts on the left, and the groma in the 3D view"><figcaption>The same groma, open in GromaCAD.</figcaption></figure>
   <div class="top">
     <h2>From first sketch to finished part</h2>
-    <p>The model above is a groma, the Roman surveying tool GromaCAD is named after. It was modelled, assembled and stress-tested in the app, and the colours come from its own simulation.</p>
+    <p>GromaCAD is named after the groma. The one above was modelled, assembled and stress-tested in the app.</p>
   </div>
   <div class="grid">
     <div class="card w7"><div><h3>Sketches that hold their dimensions</h3><p>Change a number and the whole part follows, however many steps came after it.</p></div>
       <img src="sketch.webp" width="1400" height="820" loading="lazy" alt="A sketch of the base plate in GromaCAD with every dimension shown"></div>
     <div class="card w5"><div><h3>Sheet metal and foam board</h3><p>Fold up flanges, then export the flat pattern to cut it out.</p></div>
       <img src="sheet.webp" width="1100" height="792" loading="lazy" alt="A folded sheet metal tray in GromaCAD"></div>
+    <div class="card sim"><div><h3>See where a part will bend</h3><p>Set a material, a support and a force, and GromaCAD shows the stress on the part itself. It can simulate air and water flow too, using OpenFOAM, which is also free.</p><span class="ramp">Low stress <i></i> High stress</span></div>
+      <img src="stress.webp" width="1240" height="640" loading="lazy" alt="The groma's frame bending under a load, coloured by stress: blue where it is low, yellow along the staff where it is high"></div>
     <div class="card w4 blue"><div class="huge">M2 to M12</div><div><h3>Screws are already drawn</h3><p>Pick screws, nuts, washers and inserts from the library, in the size you need.</p></div></div>
     <div class="card w4"><div class="huge">STEP, STL</div><div><h3>Ready to print or machine</h3><p>Export any part, or open it straight in your 3D-printing slicer.</p></div></div>
     <div class="card w4 dark"><p class="say">Add four 9 mm mounting holes to the base</p><div><h3>Work with an AI agent</h3><p>Connect Claude, Cursor and others. What they build are normal features you can edit.</p></div></div>
@@ -264,7 +307,7 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
   <dl>
     <dt>Your files stay on your computer</dt><dd>GromaCAD runs locally and saves as you work. Nothing is uploaded.</dd>
     <dt>Open source</dt><dd>The code is <a href="https://github.com/AvivShochat/GromaCAD">on GitHub</a> under the GPL. The designs you make are yours.</dd>
-    <dt>Experimental</dt><dd>Expect bugs and changes between versions. Keep backups, and don't rely on simulation results for anything safety-critical. If something breaks, <a href="https://github.com/AvivShochat/GromaCAD/issues">report it</a>.</dd>
+    <dt id="early">Experimental</dt><dd>Expect bugs and changes between versions. Keep backups, and don't rely on simulation results for anything safety-critical. If something breaks, <a href="https://github.com/AvivShochat/GromaCAD/issues">report it</a>.</dd>
     <dt>Updates ask first</dt><dd>When a new version is out, GromaCAD offers it. For older versions and offline packages, <a href="https://github.com/AvivShochat/GromaCAD/releases">see all downloads</a>.</dd>
   </dl>
 </div></section>
@@ -303,12 +346,30 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
   $('phone').hidden = !(/Android|iPhone|iPad|iPod/.test(ua) || touchMac);
   show(/Windows/.test(ua) ? 'windows' : /Macintosh|iPhone|iPad/.test(ua) ? 'macos' : /Linux|X11|CrOS/.test(ua) && !/Android/.test(ua) ? 'linux' : 'windows');
 
-  for (const b of document.querySelectorAll('.cmd button')) {
+  // On a phone the groma comes first, then a way to open this page on a computer; the downloads are folded.
+  if (!$('phone').hidden) {
+    $('stage').after($('get'));
+    $('downloads').hidden = true;
+    $('showDl').addEventListener('click', () => {
+      const open = $('downloads').hidden;
+      $('downloads').hidden = !open; $('showDl').setAttribute('aria-expanded', open); $('showDl').textContent = open ? 'Hide downloads' : 'Show downloads';
+    });
+    $('send').addEventListener('click', async () => {
+      const label = $('send').querySelector('b'), url = location.href.split('#')[0];
+      try {
+        if (navigator.share) { await navigator.share({ title: 'GromaCAD', url }); return; }
+        await navigator.clipboard.writeText(url); label.textContent = 'Link copied';
+      } catch (e) { if (e.name === 'AbortError') return; label.textContent = "Couldn't share. Copy the address instead"; }
+      setTimeout(() => { label.textContent = 'Send this page to my computer'; }, 3500);
+    });
+  }
+
+  for (const b of document.querySelectorAll('.cmd button, [data-copy]')) {
+    const code = b.dataset.copy ? $(b.dataset.copy) : b.previousElementSibling, label = b.querySelector('b') || b, text = label.textContent;
     b.addEventListener('click', async () => {
-      const code = b.previousElementSibling;
-      try { await navigator.clipboard.writeText(code.textContent); b.textContent = 'Copied'; }
-      catch { getSelection().selectAllChildren(code); b.textContent = 'Press Ctrl+C'; }
-      setTimeout(() => { b.textContent = 'Copy'; }, 2500);
+      try { await navigator.clipboard.writeText(code.textContent); label.textContent = 'Copied'; }
+      catch { getSelection().selectAllChildren(code); label.textContent = /Mac/.test(ua) ? 'Press ⌘C' : 'Press Ctrl+C'; }
+      setTimeout(() => { label.textContent = text; }, 2500);
     });
   }
 
@@ -350,6 +411,6 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
   }).catch(() => {});
 }
 </script>
-<script src="part.js?v=3" defer></script>
+<script src="part.js?v=4" defer></script>
 </body>
 </html>
