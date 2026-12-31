@@ -1916,7 +1916,9 @@ def t_bool(host, a):
 
 
 @tool("import_model", "Import a 3D model into a Part Design as parts: STEP/STP, IGES/IGS, BREP (exact CAD) or STL, OBJ, 3MF, "
-      "PLY (meshes; each closed piece becomes a solid made of its triangles, simplified above max_triangles). Give the file as "
+      "PLY (meshes: the flat and round faces in them are found again, so a hole or a side can be sketched on, moved or filleted; "
+      "free-form areas stay triangles, simplified above max_triangles). The note in the answer says how much was found and how "
+      "closely it fits. Give the file as "
       "path (a file on this computer), url (downloaded), or data_base64 + filename. units: what one unit in the file means "
       "(mm default; STL from many sites is mm, some are inches). placement: 'file' (keep the file's coordinates), 'center' "
       "(centre on the origin) or 'floor' (centred, standing on the Top plane). position [x,y,z] mm and rotation [rx,ry,rz] deg "
@@ -1925,6 +1927,9 @@ def t_bool(host, a):
       {"path": {"type": "string"}, "url": {"type": "string"}, "data_base64": {"type": "string"}, "filename": {"type": "string"},
        "units": {"type": "string", "enum": ["mm", "cm", "m", "in", "ft"]}, "placement": {"type": "string", "enum": ["file", "center", "floor"]},
        "position": {"type": "array", "items": {"type": "number"}}, "rotation": {"type": "array", "items": {"type": "number"}},
+       "faces": {"type": "string", "enum": ["find", "triangles"], "description": "Meshes: find real faces (default) or keep the triangles"},
+       "tolerance": {"type": "number", "description": "Meshes: how far, in mm, a point of the mesh may be from its face. 0 (default) = automatic; "
+                                                    "raise it (0.05 to 0.3) for scans and rough meshes"},
        "max_triangles": {"type": "integer"}, "part_name": {"type": "string"}, "name": {"type": "string"},
        "bodies": {"type": "string", "enum": ["auto", "one", "separate"],
                   "description": "One part, or a part per body in the file. auto (default): separate up to 12 bodies, otherwise one part "
@@ -1955,7 +1960,8 @@ def t_import(host, a):
     f = {"id": uid("F"), "type": "import", "name": a.get("name") or next_name(s.studio, "Import"), "file": stored["file"],
          "label": stored["name"], "units": a.get("units") or "mm", "placement": a.get("placement") or "file",
          "position": a.get("position") or [0, 0, 0], "rotation": a.get("rotation") or [0, 0, 0],
-         "maxTriangles": int(a.get("max_triangles") or 60000), "partName": a.get("part_name"), "bodies": a.get("bodies") or "auto"}
+         "maxTriangles": int(a.get("max_triangles") or 60000), "meshFaces": a.get("faces") or "find",
+         "meshTolerance": float(a.get("tolerance") or 0), "showMatch": False, "partName": a.get("part_name"), "bodies": a.get("bodies") or "auto"}
     out = s.add_feature(f)
     note = (s.result().get("notes") or {}).get(f["id"])
     if note and isinstance(out, dict):

@@ -382,6 +382,7 @@ export class FeatureDialog {
     if (err) this.errBox.textContent = err;
     this.lastResult = res;
     if (this.spec.manipulators) vp.setManips(this.spec.manipulators(this, res) || []);
+    this.spec.onResult?.(this, res);
     app.emit('preview', this);
   }
 
@@ -1201,7 +1202,8 @@ export async function uploadModel(file) {
 
 FEATURES.import = {
   label: 'Import', icon: icons.importModel,
-  defaults: () => ({ file: null, label: '', units: 'mm', placement: 'floor', bodies: 'auto', position: [0, 0, 0], rotation: [0, 0, 0], maxTriangles: 60000 }),
+  defaults: () => ({ file: null, label: '', units: 'mm', placement: 'floor', bodies: 'auto', position: [0, 0, 0], rotation: [0, 0, 0],
+    maxTriangles: 60000, meshFaces: 'find', meshTolerance: 0, showMatch: false }),
   build(d) {
     const status = el('div', { class: 'fd-note' }, d.f.file ? d.f.label : 'STEP, IGES, BREP, STL, OBJ, 3MF or PLY');
     const pick = el('input', { type: 'file', accept: IMPORT_ACCEPT, style: { display: 'none' } });
@@ -1237,9 +1239,36 @@ FEATURES.import = {
     vec('Move X Y Z', 'position', 'mm');
     vec('Rotate X Y Z', 'rotation', 'deg');
     if (/\.(stl|obj|3mf|ply|off|amf)$/i.test(d.f.file || d.f.label || '.stl')) {
+      if (!d.f.meshFaces) d.f.meshFaces = 'triangles';      // imports made before faces could be found
+      d.body.append(el('div', { class: 'fd-note' }, 'Mesh'));
+      d.seg('meshFaces', [['find', 'Find faces'], ['triangles', 'Keep triangles']]);
+      if (d.f.meshFaces === 'find') {
+        d.checkbox('Color what was found', 'showMatch');
+        d.number('Tolerance (0 = automatic)', 'meshTolerance');
+        d.meshNote = el('div', { class: 'fd-note mesh-note' }, d.f.file ? 'Looking for flat and round faces…' : 'Flat faces, holes, cylinders, cones and fillets become real faces you can sketch on, move and fillet.');
+        d.body.append(d.meshNote);
+        if (d.lastResult) this.onResult(d, d.lastResult);
+      } else {
+        d.meshNote = null;
+        d.note('The part is made of the file’s triangles. Find faces makes it much easier to edit.');
+      }
       d.number('Max triangles', 'maxTriangles', { unit: '', min: 100 });
-      d.note('Meshes become solid parts made of triangles. Fillets and shells work best on STEP files.');
     }
+  },
+  onChange(d, key) {
+    if (!['file', 'meshFaces', 'meshTolerance', 'maxTriangles', 'units'].includes(key)) return;
+    d.lastResult = null;       // what the note says is about the old settings
+    if (d.meshNote && d.f.file) d.meshNote.textContent = 'Looking for flat and round faces…';
+  },
+  // how well the found faces cover the mesh, from the engine
+  onResult(d, res) {
+    if (!d.meshNote || !d.f.file) return;
+    const note = res.notes?.[d.f.id];
+    d.meshNote.textContent = '';
+    if (!note) return;
+    d.meshNote.append(...note.split('; ').map((t) => el('div', {}, t)));
+    if (d.f.showMatch) d.meshNote.append(el('div', {}, 'Blue: flat. Green: round. Orange: still triangles.'));
+    else if (/triangles stay/.test(note)) d.meshNote.append(el('div', {}, 'A larger tolerance finds more on scans and rough meshes.'));
   },
 };
 

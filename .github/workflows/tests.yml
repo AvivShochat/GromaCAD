@@ -198,6 +198,8 @@ jobs:
         run: $PY tests/surface_features_engine.py
       - name: 3D curves, guided lofts, twisted sweeps, patterns, move face, threads and wrap
         run: $PY tests/advanced_shapes_engine.py
+      - name: Imported meshes get real faces
+        run: $PY tests/mesh_faces_engine.py
       - name: Extrude end options, Hole, Draft, Rib and variable fillets
         run: $PY tests/part_tools_engine.py
       - name: Outlines for tangent mates (cams, slots)

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased (develop)
+- **Imported meshes can be edited.** Importing an STL, OBJ, 3MF or PLY now finds the flat and round faces in it (cylinders,
+  holes, countersinks, balls, fillets), so you can sketch on them, extrude, move or fillet them like on any part. The dialog
+  says how many were found and how closely they fit, and "Color what was found" shows it on the part. Free-form areas stay
+  triangles. "Tolerance" helps with scans and rough meshes. Imports made before keep their triangles: edit one and choose
+  "Find faces" to switch it over.
+  - Dense meshes come in much faster, and a mesh whose parts touch along an edge or that is hollow inside becomes proper solids.
+  - AI agents: import_model has `faces` and `tolerance`. Engine: engine/meshfaces.py. Tests: tests/mesh_faces_engine.py.
+
 ## v0.31 — 2026-12-31 (stable)
 Everything in 0.30 Preview, v0.29-dev.2 and v0.29-dev.1 below, now on master, plus:
 - **Updating from v0.28 keeps the plugins.** The updater in v0.28 and v0.29-dev doesn't know the plugins folder and left it out,

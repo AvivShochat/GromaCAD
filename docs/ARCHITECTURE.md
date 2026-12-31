@@ -86,6 +86,18 @@ opens and gives its `activate(groma)` toolbar buttons, feature dialogs, tab kind
 whose plugin is missing keeps its data and says which plugin it needs; later features in that Part Design are not
 rebuilt until it is back. Bundled plugins so far: `libraries` (Library tabs and standard parts).
 
+## Imported meshes (engine/meshfaces.py)
+
+An Import feature with `meshFaces: "find"` (the default for new imports; older ones have no such field and keep their
+triangles) looks for the surfaces a mesh was made from. `Finder` joins triangles that share a plane into facets, then finds
+the cylinders, cones, spheres and tori that facets lie on: a seed of two or three facets gives a surface, it grows over the
+neighbours whose corners fit, and is refitted. The first pass asks for the precision of the file, two later ones are looser.
+`Body` moves the corners onto the surfaces that meet there and works out each border as a line, circle or spline. The found
+faces go to the kernel as STEP text, so they share their edges; when it calls some invalid, the round faces at fault go back
+to triangles and it tries again. Triangles that belong to no surface are added to the result as BREP text on the same edges
+(`with_triangles`), which takes seconds where sewing took minutes. `convert(P, T, tol, most)` is the entry point: points and
+triangles in, `(shape, kind of each face, report)` per piece out. Results are kept in `documents/_built/faces`.
+
 ## Engine API (engine/server.py)
 
 Main endpoints:
