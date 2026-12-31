@@ -25,7 +25,7 @@ export function showWelcome(docCount, { run, openProject }) {
       choice('Show me how', 'Watch a first part being made, step by step', () => startDemo('first-part'), true),
       choice('Start a sketch', 'Then pick a plane to draw on', () => run('tool.sketch')),
       choice('Open a project', 'A .groma file you already have', () => openProject(true))),
-    el('div', { class: 'wc-note' }, 'Your work saves by itself. Guides and shortcuts are under ? at the top right.'));
+    el('div', { class: 'wc-note' }, 'Your work saves by itself. Guides and shortcuts are under ? at the top right. Made by Aviv Shochat.'));
   document.getElementById('viewport').append(card);
   app.on('doc', () => { if (card && (app.docName !== name || !untouched())) hideWelcome(); });
   app.on('tab', hideWelcome);

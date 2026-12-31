@@ -207,6 +207,16 @@ input, select { font: inherit; color: var(--text); }
 .skey { position: fixed; z-index: 50; display: grid; grid-template-columns: repeat(4, 36px); gap: 2px; padding: 4px; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; box-shadow: var(--shadow); }
 .skey .tool { width: 36px; }
 
+/* opening screen (index.html): main.js closes it when the document is open. Should that never happen, it goes away by itself. */
+#splash { position: fixed; inset: 0; z-index: 1000; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; background: linear-gradient(var(--vp-top), var(--vp-bottom)); pointer-events: none; animation: splash-out .3s 8s forwards; }
+#splash.done { animation: splash-out .3s forwards; }
+#splash .logo { width: 72px; height: 72px; margin: 0 0 8px; background-size: 72px; }
+#splash b { font-size: 30px; font-weight: 600; }
+#splash span { font-size: 15px; color: var(--text-dim); }
+.reopened #splash { display: none; }
+@keyframes splash-out { to { opacity: 0; visibility: hidden; } }
+@media (prefers-reduced-motion: reduce) { #splash, #splash.done { animation-duration: 1ms; } }
+
 /* start card on a new install (ui/js/welcome.js) */
 #welcome { position: absolute; left: 50%; bottom: 20px; transform: translateX(-50%); width: min(620px, calc(100% - 24px)); padding: 12px 14px; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; box-shadow: var(--shadow); z-index: 5; }
 .wc-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; font-size: 14px; }
