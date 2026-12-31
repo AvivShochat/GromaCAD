@@ -222,7 +222,7 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
   </div>
 
   <div class="stage" id="stage">
-    <canvas id="gl" role="img" aria-label="A bearing housing modelled in GromaCAD, in 3D. Drag to turn it."></canvas>
+    <canvas id="gl" role="img" aria-label="A groma, a Roman surveying tool with a cross and five plumb lines, modelled in GromaCAD, in 3D. Drag to turn it."></canvas>
     <div class="seg" role="tablist" aria-label="What to show">
       <button role="tab" id="m-model" aria-controls="v-model" aria-selected="true">Model</button>
       <button role="tab" id="m-assemble" aria-controls="v-assemble" aria-selected="false">Assemble</button>
@@ -233,9 +233,9 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
       <div class="row"><label for="explode">Pull apart</label><input type="range" id="explode" min="0" max="100" value="100"></div>
     </div>
     <div class="panel" role="tabpanel" id="v-test" aria-labelledby="m-test" hidden>
-      <div class="row"><label for="load">Side load</label><input type="range" id="load" min="0" max="8000" step="100" value="6000"><output id="loadOut" for="load"></output></div>
+      <div class="row"><label for="load">Weight on the cross</label><input type="range" id="load" min="0" max="800" step="10" value="600"><output id="loadOut" for="load"></output></div>
       <div class="nums"><span>Highest stress <b id="stress"></b></span><span>Safety factor <b id="fos"></b></span>
-        <span class="ramp">0 <i></i> 32 MPa</span></div>
+        <span class="ramp">0 <i></i> 244 MPa</span></div>
     </div>
   </div>
 </div></div>
@@ -243,7 +243,7 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
 <section class="more" id="what"><div class="wrap">
   <div class="top">
     <h2>From first sketch to finished part</h2>
-    <p>The part above is real. It was modelled, assembled and stress-tested in GromaCAD, and the colours come from its own simulation.</p>
+    <p>The model above is a groma, the Roman surveying tool GromaCAD is named after. It was modelled, assembled and stress-tested in the app, and the colours come from its own simulation.</p>
   </div>
   <div class="grid">
     <div class="card w7"><div><h3>Sketches that hold their dimensions</h3><p>Change a number and the whole part follows, however many steps came after it.</p></div>
@@ -275,7 +275,7 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
   <a href="https://github.com/AvivShochat/GromaCAD/blob/master/CHANGELOG.md">What's new</a>
   <a href="https://github.com/AvivShochat/GromaCAD/blob/master/LICENSE-TERMS.md">License (GPL-3.0 or later)</a>
   <a href="https://github.com/AvivShochat/GromaCAD/blob/master/THIRD_PARTY_NOTICES.md">Third-party notices</a>
-  <p>The part on this page: aluminium 6061 with the base held, solved in GromaCAD at 4,000 N and scaled to the load you pick; its bending is drawn 500 times larger. GromaCAD uses FreeCAD's geometry engine. It is an independent project, not affiliated with or endorsed by FreeCAD or any CAD vendor. This offering is not approved or endorsed by OpenCFD Limited, producer and distributor of the OpenFOAM software via www.openfoam.com, and owner of the OPENFOAM® and OpenCFD® trade marks.</p>
+  <p>The groma on this page: aluminium 6061 with the foot held, solved in GromaCAD as one solid piece without the plumb lines, at 400 N, and scaled to the weight you pick; its bending is drawn 3 times larger. GromaCAD uses FreeCAD's geometry engine. It is an independent project, not affiliated with or endorsed by FreeCAD or any CAD vendor. This offering is not approved or endorsed by OpenCFD Limited, producer and distributor of the OpenFOAM software via www.openfoam.com, and owner of the OPENFOAM® and OpenCFD® trade marks.</p>
 </div></footer>
 
 <script>
@@ -347,6 +347,6 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
   }).catch(() => {});
 }
 </script>
-<script src="part.js" defer></script>
+<script src="part.js?v=2" defer></script>
 </body>
 </html>
