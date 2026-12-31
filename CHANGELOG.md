@@ -1,6 +1,19 @@
 # Changelog
 
 ## Unreleased (develop)
+- **Closed-loop mechanisms.** Mates may now form loops: four-bar linkages, crank sliders, scissor lifts, clamps. The
+  last mate closes the loop and every joint in it moves together, in the window and in the engine alike.
+  - Drag any part and the point you grabbed follows the mouse; all joints on the way give. This is also how parts on
+    single revolute, slider and screw mates, and parts fastened to a moving part, drag now.
+  - Type a value in a mate, animate it, or run Check design: the rest of the loop follows in small steps, so it never
+    jumps to its other way of closing. Where a mechanism can go no further it stops and says so.
+  - A new mate that closes a loop turns its connector round by itself when only the other way fits.
+  - Mates that cannot all hold are red in the Mates list, with how far they are off, and the mate dialog says it
+    while you edit. The other mates stay in place.
+  - Agents: get_assembly marks closes_loop, edit_assembly notes when a value is out of reach, check_design adds
+    motion_blocked.
+  - The solver is ui/js/matesolver.js with a Python twin, engine/matesolver.py; tests/mates_cases.json runs through
+    both and compares the poses. Tests: tests/mates.test.mjs, mates_test.py and mechanism_smoke.py, all in CI.
 - **Much faster rebuilds of parts with many features.** Every Add, Remove or Union on the same part used to take
   about twice as long as the one before it, because FreeCAD kept a hidden history name on each face and edge that
   doubled in length every time. Groma never uses those names, so the engine now drops them. A plate with 20 pegs and

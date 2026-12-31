@@ -87,7 +87,7 @@ let asmHandlers = null;
 function refreshAssembly(as) {
   const missing = [...new Set(as.instances.map((i) => i.studio))].filter((sid) => !app.results[sid] && tabById(sid));
   missing.forEach((sid) => regenStudio(tabById(sid)));
-  const { mats } = solveAssembly(as, app.asmPreviewMate);
+  const { mats } = solveAssembly(app.asmPreview?.id === as.id ? app.asmPreview : as);
   app.asmMats = mats;
   vp.setAssembly(flatInstances(as), (inst) => {
     const st = tabById(inst.studio);
