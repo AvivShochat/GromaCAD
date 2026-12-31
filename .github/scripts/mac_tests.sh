@@ -13,7 +13,9 @@ T="$OUTD/tests.txt"; : > "$T"
 # it also writes every TRACE_EVERY seconds.
 [ "$TRACE" = 1 ] && export TRACE_EVERY="${TRACE_EVERY:-5}"
 PYPATH=${PYPATH:-$FC/lib}   # Windows: "$FC/bin;$FC/lib"
-export FREECAD_DIR="$FC" GROMA_ROOT="$PWD" GROMA_PORT="$PORT" GROMA_URL="http://127.0.0.1:$PORT/"
+# In Git Bash $PWD is /d/a/..., which Windows Python can't open (no plugins, no docs): give it D:/a/... instead
+ROOT=$PWD; command -v cygpath > /dev/null && ROOT=$(cygpath -m "$PWD")
+export FREECAD_DIR="$FC" GROMA_ROOT="$ROOT" GROMA_PORT="$PORT" GROMA_URL="http://127.0.0.1:$PORT/"
 if [ "$TRACE" = 1 ]; then
   "$PY" scripts/trace_runtime.py "$OUTD/trace-engine.json" > "$OUTD/engine.log" 2>&1 &
 else
