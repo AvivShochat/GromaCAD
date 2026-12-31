@@ -316,6 +316,9 @@ def sketch_to_entities(sk):
             while a1 <= a0:
                 a1 += 2 * math.pi
             out.append(dict(base, type="arc", c=C, r=r, a0=a0, a1=a1))
+    for pid, p in pts.items():      # points drawn on their own (hole positions, pattern points)
+        if p.get("standalone"):
+            out.append({"id": pid, "type": "point", "p": [p.get("x", 0.0), p.get("y", 0.0)]})
     return out
 
 
@@ -1337,6 +1340,7 @@ class Studio:
             "frame": frame,
             "regions": [(r, face_center(r), r.Area) for r in regions],
             "curves": curves,
+            "points": {e["id"]: to_world(frame, e["p"]) for e in f.get("entities", []) if e["type"] == "point"},
         }
 
     def f_extrude(self, f):
@@ -1827,6 +1831,11 @@ class Studio:
         k = ref.get("kind")
         if k == "vertex":
             return vec(ref["p"])
+        if k == "skpoint":
+            p = ((self.sketches.get(ref.get("sketch")) or {}).get("points") or {}).get(ref.get("entity"))
+            if p is None:
+                raise FeatureError("Missing reference: sketch point")
+            return V(p)
         if k in ("plane", "datum"):
             return self.resolve_frame(ref)[0]
         if k == "face":

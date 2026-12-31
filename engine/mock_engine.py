@@ -36,6 +36,9 @@ def sketch_to_entities(sk):
             while a1 <= a0:
                 a1 += 2 * math.pi
             out.append(dict(base, type="arc", c=C, r=math.hypot(S[0] - C[0], S[1] - C[1]), a0=a0, a1=a1))
+    for pid, p in pts.items():      # points drawn on their own (hole positions, pattern points)
+        if p.get("standalone"):
+            out.append({"id": pid, "type": "point", "p": [p.get("x", 0.0), p.get("y", 0.0)]})
     return out
 
 
