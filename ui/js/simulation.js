@@ -826,7 +826,7 @@ async function cancelRun(t) {
   if (j) await api(`/api/sim/cancel?id=${j.id}`, {}).catch(() => {});
 }
 
-// ------------------------------------------------------------ OpenFOAM setup (one click, in WSL)
+// ------------------------------------------------------------ OpenFOAM setup (one click: WSL, apt or the Mac app)
 // The fluid settings show this card while OpenFOAM is missing: it says what setup will do, runs it as a
 // background job on the engine and follows its progress. The card updates in place while it runs.
 const foam = { status: null, loading: false, job: null, timer: 0, el: null };
@@ -860,7 +860,7 @@ async function pollFoamSetup() {
     if (/unknown job/.test(e.message)) { foam.job = null; foam.status = null; app.emit('simjob'); return; }
   }
   if (foam.job.state === 'done' && foam.job.result?.ok && !foam.job.result.simulated) {
-    toast(`OpenFOAM ${foam.job.result.version || ''} is ready`);
+    toast(`${foamName(foam.job.result.version)} is ready`);
     await loadSimCatalog();
     foam.status = null;
     app.emit('simjob');
@@ -868,6 +868,9 @@ async function pollFoamSetup() {
   fillFoamCard();
   if (foam.job?.state === 'running') foam.timer = setTimeout(pollFoamSetup, 1000);
 }
+
+// 'OpenFOAM-v2612', 'openfoam2606' (the folder it is in) -> 'OpenFOAM v2612'
+const foamName = (v) => `OpenFOAM ${/\d{4}/.test(v || '') ? 'v' + v.match(/\d{4}/)[0] : v || ''}`.trim();
 
 function openfoamCard(fallback) {
   foam.el = el('div', { class: 'sim-warn foam-setup' });
@@ -896,7 +899,7 @@ function fillFoamCard() {
   } else if (res?.restart) {
     kids.push(el('b', {}, 'Restart Windows to finish'), el('div', {}, res.message), setupBtn('Set up OpenFOAM'));
   } else if (res?.ok) {
-    kids.push(el('b', {}, res.simulated ? 'Setup test finished (nothing was installed)' : `OpenFOAM ${res.version || ''} is ready`),
+    kids.push(el('b', {}, res.simulated ? 'Setup test finished (nothing was installed)' : `${foamName(res.version)} is ready`),
       el('div', {}, res.distro ? `Installed in WSL (${res.distro}). Run the simulation again for real results.`
         : 'Run the simulation again for real results.'));
   } else {
@@ -908,6 +911,9 @@ function fillFoamCard() {
     else if (plan === 'manual') kids.push(el('div', {}, st.platform === 'nt'
       ? 'Install OpenFOAM from openfoam.com with your package manager, then restart Groma.'
       : 'Install OpenFOAM from openfoam.com for your system (or its Docker image), then restart Groma.'));
+    else if (plan === 'unsupported') kids.push(el('div', {}, st.why));
+    else if (plan === 'macapp') kids.push(el('div', {}, `Setup downloads the free OpenFOAM app (${st.download_mb} MB, 1.2 GB once installed) into your Applications folder. It needs no password. While a simulation runs, an OpenFOAM disk shows up in the Finder.`),
+      setupBtn(j ? 'Try again' : 'Set up OpenFOAM'));
     else if (plan === 'apt') kids.push(el('div', {}, `Setup adds the openfoam.com package source to ${st.os || 'this Linux'} and installs OpenFOAM: about 400 MB to download, 5 to 15 minutes. It asks for your password.`),
       setupBtn(j ? 'Try again' : 'Set up OpenFOAM'));
     else {

@@ -32,3 +32,9 @@ Everything below is under **More settings → Expert** in a Flow simulation. Beg
 Groma uses the Windows OpenFOAM build if it works, otherwise OpenFOAM in WSL (Windows Subsystem for Linux). Smart App Control can block parts of the Windows build; Groma notices and switches to WSL by itself.
 
 No OpenFOAM yet? The Flow settings show **Set up OpenFOAM**. One click installs it in WSL from openfoam.com (about 400 MB, 5 to 15 minutes). On a PC without WSL it installs WSL with Ubuntu first: Windows asks for permission, and the first time it may ask you to restart Windows and press the button again.
+
+## On a Mac
+
+The Flow settings show **Set up OpenFOAM** when it's missing. One click downloads the free [OpenFOAM app](https://github.com/gerlero/openfoam-app) (about 270 MB) into the Applications folder in your home folder, without a password. It needs macOS 14 or later on a Mac with an Apple chip, or macOS 13 or later on an Intel Mac. An OpenFOAM app you installed yourself or with Homebrew works too.
+
+While a simulation runs, an OpenFOAM disk shows up in the Finder. You can eject it afterwards. To remove OpenFOAM, eject the disk and move the app to the Trash.
