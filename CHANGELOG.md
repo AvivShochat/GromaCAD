@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased (develop)
+- **The download page offers both versions**: the stable one first, the develop preview below it, for each system.
+  `install.sh` with `GROMA_DEVELOP=1` installs the newest develop build on Linux and macOS.
 - **Fixes.**
   - Flat faces that the kernel stores as free-form surfaces, such as the sides of a loft between two squares, count as
     flat: sketch on them, extrude them, or mirror and split with them.
