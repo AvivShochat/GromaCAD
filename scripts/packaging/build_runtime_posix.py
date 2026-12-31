@@ -122,7 +122,9 @@ def build(fc, out):
         shutil.rmtree(out)
     c = Copier(fc, out)
     py = "bin/python"
-    pyver = next(d for d in os.listdir(os.path.join(fc, "lib")) if re.match(r"python3\.\d+$", d))
+    # the real folder: FreeCAD also has a lib/python3.1 link to it, and the folder order differs between computers
+    pyver = next(d for d in os.listdir(os.path.join(fc, "lib")) if re.match(r"python3\.\d+$", d)
+                 and not os.path.islink(os.path.join(fc, "lib", d)))
     rels = [l.strip() for l in open(LIST, encoding="utf-8") if l.strip()]
     missing = []
     extra = ["lib/%s/site-packages/%s" % (pyver, p) for p in EXTRA_PACKAGES]

@@ -10,7 +10,7 @@
 <link rel="icon" href="groma.png">
 </head>
 <body>
-<!-- Phone viewer (view only): document list, then one document's Part Designs and Assemblies.
+<!-- Phone viewer (view only): document list, then one document's Part Designs, Assemblies and drawings.
      Same engine and the same document model as the desktop window (js/state.js); nothing here saves. -->
 <div id="m-app">
   <section id="m-docs" class="m-screen">
@@ -33,6 +33,7 @@
     <section id="viewport">
       <canvas id="gl"></canvas>
       <div id="labels"></div>
+      <div id="m-paper" hidden></div>
       <div id="m-chip" hidden></div>
       <div id="m-errors" hidden></div>
     </section>

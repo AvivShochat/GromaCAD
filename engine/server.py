@@ -1991,6 +1991,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(update_status())
             if u.path == "/api/ui/poll":
                 return self.ui_poll(q)
+            if u.path == "/api/fonts":         # fonts for sketch text
+                import textoutline
+                return self.send_json({"fonts": textoutline.fonts()})
             if u.path == "/api/sim/catalog":
                 c = sim.catalog()
                 c["tools"] = sim_tools()
@@ -2243,6 +2246,13 @@ class Handler(BaseHTTPRequestHandler):
                 if meshes is not None:
                     out["overlaps"] = meshes
                 return self.send_json(out)
+            if u.path == "/api/text":          # outline of a sketch text: {text, font} -> {w, h, c, font}
+                import textoutline
+                req = self.read_json()
+                try:
+                    return self.send_json(textoutline.outline(req.get("text"), req.get("font")))
+                except UserError as e:             # half-typed text, a letter the font lacks: shown beside the field
+                    return self.send_json({"error": str(e)})
             if u.path == "/api/standards":     # older name of /api/p/libraries/catalog
                 svc = plugins.service("standards")
                 return self.send_json({"catalog": svc.catalog() if svc else []})

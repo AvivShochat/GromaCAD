@@ -79,6 +79,10 @@ of regions).
 | slot | x1, y1, x2, y2 (arc centres), width | straight slot, tangent arcs, radius + centre distance dimensions |
 | ellipse | cx, cy, rx, ry, angle | major/minor dimensions |
 | spline | points [[x,y],...], closed | interpolating spline through the points |
+| point | x, y | a point of its own, located from the origin (e.g. a hole position) |
+| text | text, x, y (start of the baseline), height (of a capital letter), font ("Heebo\|Regular", "Heebo\|Bold", "Allerta Stencil\|Regular" or an installed "Family\|Style"), angle, align ("left" or "center" on x, y) | one region for the whole text, with a construction box, height dimension; Hebrew supported |
+| fillet | at [x,y] or [[x,y],...] (corners of straight lines made earlier in the list), r | rounded corners sharing one radius dimension; other sizes stay corner to corner |
+| chamfer | at, d (or d1, d2) | corners cut off, dimensioned from the corner |
 | airfoil | naca "2412" (4-digit) or coords [[x,y],...] (any chord, Selig or Lednicer order), chord, x, y (pivot position), angle (deg, CCW), pivot (fraction of chord, default 0.25), mirror | closed airfoil section: spline + trailing-edge line, held by a Fix constraint |
 | parametric | fx, fy (expressions of t), t0, t1, samples, closed, as ("spline" or "polyline") | curve x = fx(t), y = fy(t) |
 | function | f (expression of x), x0, x1, samples | curve y = f(x) |

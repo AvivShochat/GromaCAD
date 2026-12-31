@@ -10,6 +10,7 @@ import os
 
 import mathx
 import plugins
+import textoutline
 
 DOC_DIR = None
 
@@ -29,6 +30,10 @@ def sketch_to_entities(sk):
             out.append(dict(base, type="ellipse", c=P(c["c"]), a=P(c["a"]), r=c["r"]))
         elif t == "spline":
             out.append(dict(base, type="spline", pts=[P(i) for i in c["pts"]], closed=bool(c.get("closed"))))
+        elif t == "text":
+            e = textoutline.entity(c, P)
+            if e:
+                out.append(dict(base, **e))
         elif t == "arc":
             C, S, E = P(c["c"]), P(c["s"]), P(c["e"])
             a0 = math.atan2(S[1] - C[1], S[0] - C[0])
@@ -301,6 +306,21 @@ def regenerate(features, rollback=None, detail="fine"):
                     for k in range(1, len(pts) - 1):
                         idx.extend((0, k, k + 1))
                     regs.append({"c": r4(c), "a": round(area, 4), "verts": verts, "idx": idx, "_loop": pts})
+            for e in ents:                   # sketch text: one region for the whole text (letters drawn without their holes)
+                if e["type"] != "text":
+                    continue
+                loops = [[to_world(fr, p) for p in c] for c in textoutline.polylines(e)]
+                verts, idx, area = [], [], 0
+                for c2, loop in zip(textoutline.polylines(e), loops):
+                    k0 = len(verts) // 3
+                    for p in loop:
+                        verts.extend(r4(p))
+                    for k in range(1, len(loop) - 1):
+                        idx.extend((k0, k0 + k, k0 + k + 1))
+                    area += abs(poly_area(c2))
+                every = [p for loop in loops for p in loop]
+                regs.append({"c": r4(mul(tuple(map(sum, zip(*every))), 1.0 / len(every))), "a": round(area, 4), "verts": verts, "idx": idx,
+                             "_loop": max(loops, key=len)})
             sketches[f["id"]] = {"id": f["id"], "frame": {"o": r4(fr[0]), "x": r4(fr[1]), "y": r4(fr[2]),
                                                           "n": r4(fr[3])}, "regions": regs}
         elif t == "extrude":
