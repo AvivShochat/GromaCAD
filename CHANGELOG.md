@@ -9,6 +9,7 @@
     It goes away once you start something. (ui/js/welcome.js, tests/welcome_smoke.py)
   - The first start may take up to 90 seconds before GromaCAD says the engine didn't start (it was 20, which a slow
     disk or a virus scan could exceed right after installing).
+  - CI: windows-setup.yml installs, opens and uninstalls a freshly built Setup on Windows whenever it changes.
   - README: installing is one step per system; the details moved below it.
   - A website with one download button that fits your computer: https://avivshochat.github.io/GromaCAD/ (site/).
 - **Much faster rebuilds of parts with many features.** Every Add, Remove or Union on the same part used to take

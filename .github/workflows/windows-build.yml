@@ -140,9 +140,6 @@ jobs:
             "/DRuntimeUrl=$url" "/DOutDir=$(cygpath -w "$T/pkg")" scripts/packaging/GromaCAD.iss
           ls -l "$T"/pkg/GromaCAD-Setup-*.exe | tee -a "$OUT/sizes.txt"
           echo "SETUP=$T/pkg/GromaCAD-Setup-$BUILD.exe" >> "$GITHUB_ENV"
-          # a second one that downloads the engine from this machine, to test Setup's own download (not released)
-          "$iscc" /Q /Fsetup-download-test "/DBuild=$BUILD" "/DAppDir=$(cygpath -w "$T/appdir")" "/DRuntimeId=$RTID" \
-            "/DRuntimeSha256=$sha" "/DRuntimeUrl=http://127.0.0.1:8123/$RTZIP" "/DOutDir=$(cygpath -w "$T")" scripts/packaging/GromaCAD.iss
 
       - name: Install with Setup, check the installed copy, uninstall
         shell: pwsh
@@ -194,29 +191,6 @@ jobs:
           if (-not $ok) { throw "installed engine did not start" }
           if ($fails -ne 0) { throw "engine checks on the installed copy failed: $fails" }
           if ($u.ExitCode -ne 0 -or $after.Values -contains $false) { throw "uninstall check failed" }
-
-      - name: Setup downloads the engine itself when nothing is chosen
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $dest = Join-Path $env:LOCALAPPDATA 'GromaCAD'
-          function Setup($log) {
-            (Start-Process -FilePath "$env:T\setup-download-test.exe" -Wait -PassThru -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES',
-              '/NORESTART', "/LOG=$env:OUT\$log")).ExitCode
-          }
-          # no server yet: Setup must fail and leave no half install
-          $bad = Setup 'setup-nodownload.log'
-          $web = Start-Process python -ArgumentList '-m', 'http.server', '8123', '--bind', '127.0.0.1', '--directory', "$env:T\pkg" -PassThru -WindowStyle Hidden
-          Start-Sleep -Seconds 2
-          $good = Setup 'setup-download.log'
-          Stop-Process -Id $web.Id -Force
-          $checks = [ordered]@{
-            'no network fails'   = ($bad -ne 0)
-            'download installs'  = ($good -eq 0)
-            'downloaded engine'  = (Test-Path "$dest\freecad\runtime-id.txt") -and ((Get-Content "$dest\freecad\runtime-id.txt" -Raw).Trim() -eq $env:RTID)
-          }
-          $checks.GetEnumerator() | ForEach-Object { "{0,-17} {1}" -f $_.Key, $_.Value } | Tee-Object -Append "$env:OUT\install.txt"
-          if ($checks.Values -contains $false) { throw "Setup's engine download check failed" }
 
       - name: Summary
         if: always()
