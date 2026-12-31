@@ -1,5 +1,5 @@
 // Groma — app bootstrap and wiring.
-import { CURVE_FEATURES, activeTab, app, commit, displayResult, loadDoc, newDoc, pullExternal, partName, redo, regenAll, regenStudio, warmActive,
+import { CURVE_FEATURES, activeTab, app, commit, displayResult, loadDoc, newDoc, pullExternal, partName, redo, buildOpenTab, neededIds, regenAll, regenStudio, warmActive,
   scheduleSave, setDoc, setLink, setMigrator, studios, tabById, undo } from './state.js';
 import './partTools.js';
 import { activeDialog, editFeature, FeatureDialog, refFromHit, startFeature, uploadModel } from './dialogs.js';
@@ -1102,7 +1102,7 @@ async function boot() {
   setCoreHooks({ renderPanel, refreshToolbar, refreshViewport, refreshAll });
 
   app.on('doc', () => { followConnectors(); refreshAll(); });
-  app.on('tab', () => { firstFit = true; warmActive(); refreshAll(); if (activeTab().type === 'assembly') setTimeout(() => vp.fit(false), 60); });
+  app.on('tab', () => { firstFit = true; buildOpenTab(); warmActive(); refreshAll(); if (activeTab().type === 'assembly') setTimeout(() => vp.fit(false), 60); });
   app.on('selection', () => { renderPanel(); vp.applyHighlight(); updateSelCount(); });
   // rebuild indicator: shows after a short moment so quick rebuilds don't flicker
   let busyN = 0, busyT0 = 0, busyTimer = null;
@@ -1118,20 +1118,28 @@ async function boot() {
     else if (--busyN <= 0) { busyN = 0; clearInterval(busyTimer); }
     paintBusy();
   });
+  const backChip = document.getElementById('backChip');
+  app.on('background', (n) => { backChip.hidden = !n; backChip.textContent = `Preparing ${n} other tab${n === 1 ? '' : 's'}`; });
   // while a big assembly opens, its Part Designs arrive one after another: redraw a few times a second, not for each
-  let asmTimer = 0, asmDrawn = 0;
+  // (and those built in the background for other tabs change nothing on screen)
+  let asmTimer = 0, asmDrawn = 0, shownArrived = false;
   const asmSoon = () => {
     if (asmTimer) return;
     asmTimer = setTimeout(() => {
       asmTimer = 0;
       followConnectors();          // parts were rebuilt: mates stay on their faces and edges
-      if (activeTab().type === 'assembly') { refreshViewport(); renderPanel(); scheduleMeasure(); }
+      if (shownArrived) { refreshViewport(); renderPanel(); scheduleMeasure(); }
+      shownArrived = false;
       asmDrawn = performance.now();
     }, performance.now() - asmDrawn > 600 ? 20 : 300);
   };
   app.on('results', (id) => {
     const t = activeTab();
-    if (t.type === 'assembly' && id !== t.id) { asmSoon(); return; }
+    if (id !== t.id && tabById(id)?.features && t.studio !== id) {
+      if (neededIds().has(id) || TAB_KINDS[t.type]?.refreshOn?.includes('results')) shownArrived = true;
+      asmSoon();
+      return;
+    }
     if (tabById(id)?.type !== 'assembly') followConnectors();
     if (id === t.id || t.type === 'assembly' || TAB_KINDS[t.type]?.refreshOn?.includes('results') || (t.type === 'simulation' && t.studio === id)) { refreshViewport(); renderPanel(); scheduleMeasure(); }
   });
@@ -1167,6 +1175,7 @@ async function boot() {
   try {
     const st = await api('/api/status');
     app.engine = st.engine; app.engineVersion = st.version;
+    if (st.build) app.slots = st.build;
     if (st.crashed) engineCrashed(st.boot);
   } catch { app.engine = 'down'; }
   setEnginePill();

@@ -112,7 +112,7 @@ Main endpoints:
 
 The HTTP server is threaded, but all geometry work runs under one lock (`ENGINE_LOCK`), because OpenCASCADE is
 not thread-safe. When a document opens with several Part Designs that were never built,
-helper processes build them side by side (engine/buildpool.py, build_worker.py). Document saves carry a revision number, so a window never overwrites a newer agent edit.
+helper processes build them side by side (engine/buildpool.py, build_worker.py). The open tab is built first, by the engine itself, so it can be edited at once; tabs nobody looks at follow one or a few at a time in helpers at low priority (ui/js/state.js "what is built when"). Document saves carry a revision number, so a window never overwrites a newer agent edit.
 Server mode (engine/remote.py) lets other computers use the engine with an access code (docs/REMOTE.md).
 Operating-system differences live in engine/hostos.py, self-update in engine/updater.py, logs in engine/logs.py.
 

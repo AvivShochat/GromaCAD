@@ -1,6 +1,12 @@
 # Changelog
 
 ## Unreleased (develop)
+- **The open tab is ready first.** Opening a document builds the tab you see right away; the other tabs are built after it,
+  a few at a time, by helper processes that give way to the window and the engine. A small note at the top says how many
+  are left. Open a tab that isn't built yet and it goes first; an assembly gets its own parts first. In a test document
+  with 60 Part Designs the open one can be edited after about 1.5 s, on two cores too (it was 5 s, and 16 s on two cores).
+  - Insert parts lists designs that are still being built and fills in as they arrive.
+  - (ui/js/state.js "what is built when", engine/buildpool.py slots, tests/open_tab_smoke.py)
 - **An opening screen.** GromaCAD shows its name and "Made by Aviv Shochat" while a window opens; the start card and About say it too.
 - **Imported meshes can be edited.** Importing an STL, OBJ, 3MF or PLY now finds the flat and round faces in it (cylinders,
   holes, countersinks, balls, fillets), so you can sketch on them, extrude, move or fillet them like on any part. The dialog
