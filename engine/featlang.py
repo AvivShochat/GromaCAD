@@ -1749,10 +1749,8 @@ def _face_center(face):
 
 
 def _is_planar(face):
-    try:
-        return face.Surface.TypeId == "Part::GeomPlane" or bool(face.isPlanar())
-    except Exception:
-        return False
+    from regen import is_planar      # not at the top: regen needs FreeCAD, the language itself doesn't
+    return is_planar(face)
 
 
 def _face_frame(face):

@@ -76,9 +76,14 @@ def face_center(face):
         return face.valueAt(u, v)
 
 
+ROUND_SURFACES = ("Part::GeomCylinder", "Part::GeomCone", "Part::GeomSphere", "Part::GeomToroid")
+
+
 def is_planar(face):
+    """Is the face flat? Also when it isn't stored as a plane, like the sides of a loft between two squares (B-splines)."""
     try:
-        return face.Surface.TypeId == "Part::GeomPlane" or face.isPlanar()
+        t = face.Surface.TypeId
+        return t == "Part::GeomPlane" or (t not in ROUND_SURFACES and face.findPlane(1e-5) is not None)
     except Exception:
         return False
 

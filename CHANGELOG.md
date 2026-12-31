@@ -1,6 +1,13 @@
 # Changelog
 
 ## Unreleased (develop)
+- **Fixes.**
+  - Flat faces that the kernel stores as free-form surfaces, such as the sides of a loft between two squares, count as
+    flat: sketch on them, extrude them, or mirror and split with them.
+  - Closing or reloading the window while the engine is answering no longer opens an error report in the next window.
+  - Adding Groma to an AI app on Linux or macOS keeps that app's settings file as private as it was, and keeps a link a link.
+  - The Windows build's tests find the bundled plugins again. Tests: tests/closed_window_test.py, tests/codex_setup_test.py,
+    tests/advanced_shapes_engine.py.
 - **Advanced shapes.**
   - **3D curves**: Curve through points (picked or typed), Project curve (onto faces, or from two sketches) and
     Intersection curve. Sweep along them, guide a loft or place copies on them.

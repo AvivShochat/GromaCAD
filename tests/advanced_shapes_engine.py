@@ -246,6 +246,39 @@ def faces():
 
 
 @group
+def flat_loft_sides():
+    """The sides of a loft between squares are flat, but the kernel stores them as B-splines."""
+    fr = [sk("S1", "Top", rect("r", -10, -10, 10, 10)), off("P1", 10), sk("S2", D("P1"), rect("r", -8, -8, 8, 8)),
+          {"id": "E1", "type": "loft", "profiles": [R("S1", [0, 0, 0]), R("S2", [0, 0, 10])], "op": "new"}]
+    L = math.hypot(2, 10)
+    n = [10 / L, 0, 2 / L]
+    side = F("E1.0", [9.02, 0, 4.9], n)
+    r = regen.regenerate(fr)
+    faces = r["parts"][0]["faces"]
+    check("all six faces are flat", len(faces) == 6 and all(f["planar"] for f in faces), [f["planar"] for f in faces])
+    area, v0 = 18 * L, 10 / 3 * (400 + 256 + 320)
+    near("extrude a side", vol(build(*fr, ext("E2", "S1", [0, 0, 0], 5, regions=[side])), "E2.0"), area * 5)
+    st = build(*fr, sk("S3", side, circ("c", 0, 0, 2)))
+    o, x, y, z = st.sketches["S3"]["frame"] if "S3" in st.sketches else (V(), V(), V(), V())
+    check("sketch on a side", not st.errors and (z - V(*n)).Length < 1e-6 and abs((V(10, 0, 0) - o).dot(z)) < 1e-6, (st.errors, o, z))
+    c = o + x * 0
+    st = build(*fr, sk("S3", side, circ("c", 0, 0, 2)), ext("E2", "S3", [c.x, c.y, c.z], 3, "add"))
+    check("boss on a side", not st.errors and vol(st) > v0 + 1, (st.errors, vol(st)))
+    st = build(*fr, {"id": "M1", "type": "mirror", "parts": P("E1.0"), "plane": side, "op": "new"})
+    check("mirror about a side", not st.errors and len(st.part_order) == 2 and abs(st.parts[st.part_order[1]].Volume - v0) < 1e-3, st.errors)
+    near("push a side", vol(build(*fr, {"id": "M1", "type": "moveFace", "moveType": "offset", "faces": [side], "distance": 0.001})), v0 + area * 0.001, 1e-6)
+    # a dome with a flat outline and a face bent by 0.01 mm are not flat
+    for h in (8, 0.04, 0):
+        s = Part.BSplineSurface()
+        s.buildFromPolesMultsKnots([[V(i * 10, j * 10, h if i == j == 1 else 0) for j in range(3)] for i in range(3)], [3, 3], [3, 3], [0, 1], [0, 1], False, False, 2, 2)
+        check("free-form face raised by %g" % (h / 4), regen.is_planar(s.toShape().Faces[0]) == (h == 0))
+    import featlang
+    check("the same in Groma Script", all(featlang._is_planar(f) for f in build(*fr).parts["E1.0"].Faces))
+    st = build(sk("S1", "Top", circ("c", 0, 0, 10)), off("P1", 10), sk("S2", D("P1"), circ("c", 0, 0, 8)), dict(fr[3]))
+    check("a round loft's side is not flat", sorted(regen.is_planar(f) for f in st.parts["E1.0"].Faces)[0] is False)
+
+
+@group
 def threads():
     t = {"id": "T1", "type": "thread", "size": "auto"}
     rod = [sk("S1", "Top", circ("c", 0, 0, 4)), ext("E1", "S1", [0, 0, 0], 15)]

@@ -153,12 +153,24 @@ def add(file, entry):
     result = merge(text, entry)
     if "\r\n" in text:
         result = result.replace("\n", "\r\n")
-    real = os.path.realpath(file)        # often a link into a dotfiles folder
-    if os.path.exists(real) and not os.path.exists(file + ".groma-backup"):
-        shutil.copy(real, file + ".groma-backup")
+    write_settings(file, result)
+
+
+def write_settings(file, text):
+    """Replace another app's settings file in one step; the first time, the file as it was is kept as <file>.groma-backup.
+    These files can hold keys, so the new file and the backup stay as private as the file was, from their first byte."""
+    real = os.path.realpath(file)        # often a link into a dotfiles folder: the link stays
+    old = os.path.exists(real)
+
+    def write(path, data):
+        with open(path, "wb") as fh:
+            if old:
+                shutil.copymode(real, path)
+            fh.write(data)
+    if old and not os.path.exists(file + ".groma-backup"):
+        with open(real, "rb") as fh:
+            before = fh.read()
+        write(file + ".groma-backup", before)
     tmp = real + ".groma-tmp"
-    with open(tmp, "w", encoding="utf-8", newline="") as fh:
-        if os.path.exists(real):
-            shutil.copymode(real, tmp)       # the file can hold keys: it stays as private as it was
-        fh.write(result)
+    write(tmp, text.encode("utf-8"))
     os.replace(tmp, real)
