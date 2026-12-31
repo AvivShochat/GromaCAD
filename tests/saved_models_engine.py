@@ -1,7 +1,7 @@
-"""Saved models (engine/savedmodels.py): a Part Design built once is answered from disk by a new engine, exactly the
+"""Saved models (engine/savedmodels.py) and build helpers (engine/buildpool.py): a Part Design built once is answered from disk by a new engine, exactly the
 same, and anything that could change the result misses. Starts its own engine on port 8781 with its own documents
 folder; run with FreeCAD's Python like chamfer_smoke.py. Exits 1 on a failed check."""
-import json, os, shutil, subprocess, sys, tempfile, time, urllib.request
+import concurrent.futures, json, os, shutil, subprocess, sys, tempfile, time, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -93,9 +93,26 @@ try:
     wait_entries(4)
     stop(eng)
     eng = None
-    # a damaged folder, and the limit
+    # several Part Designs at once, in helper processes
+    eng = start(GROMA_SAVED_MODELS="0", GROMA_BUILD_WORKERS="2")
+    many = [model(3 + k) for k in range(6)] + [model(5, 50)]
+    with concurrent.futures.ThreadPoolExecutor(6) as ex:
+        side = list(ex.map(lambda f: regen(f, missing=7), many))
+    check("helpers build in full detail", all(r.get("saved") and r["detail"] == "fine" for r in side))
+    check("exactly what the engine builds", all(plain(r) == plain(regen(f)) for r, f in zip(side, many)))
+    check("errors come back too", list(side[-1]["errors"]) == ["F"], side[-1]["errors"])
+    stop(eng)
+    eng = start(GROMA_SAVED_MODELS="0", GROMA_BUILD_WORKERS="2", GROMA_BUILD_WORKER_BREAK="1")
+    r = regen(model(), missing=7)
+    check("a helper that dies: the engine builds it itself", r["parts"] and not r.get("saved"))
+    stop(eng)
+    eng = None
+    # the limit
     sys.path.insert(0, os.path.join(REPO, "engine"))
-    import savedmodels
+    import buildpool, savedmodels
+    os.environ.pop("GROMA_BUILD_WORKERS", None)
+    n = [buildpool.how_many(c, m) for c, m in ((2, 8000), (4, 1800), (4, 2400), (4, 8000), (16, 16000))]
+    check("fewer helpers on weaker computers", n == [0, 0, 2, 3, 6], n)
     savedmodels.DIR = BUILT
     n = entries()
     savedmodels.prune()

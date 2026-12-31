@@ -96,7 +96,8 @@ Main endpoints:
 - Plugins: `GET /api/plugins`, `/api/p/<plugin id>/<path>` (a plugin's routes), `/plugins/<id>/ui|icons|guides/...` (its files)
 
 The HTTP server is threaded, but all geometry work runs under one lock (`ENGINE_LOCK`), because OpenCASCADE is
-not thread-safe. Document saves carry a revision number, so a window never overwrites a newer agent edit.
+not thread-safe. When a document opens with several Part Designs that were never built,
+helper processes build them side by side (engine/buildpool.py, build_worker.py). Document saves carry a revision number, so a window never overwrites a newer agent edit.
 Server mode (engine/remote.py) lets other computers use the engine with an access code (docs/REMOTE.md).
 Operating-system differences live in engine/hostos.py, self-update in engine/updater.py, logs in engine/logs.py.
 

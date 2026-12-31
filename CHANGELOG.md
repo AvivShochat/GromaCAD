@@ -1,6 +1,11 @@
 # Changelog
 
 ## Unreleased (develop)
+- **The first open is faster too.** Part Designs that were never built are now built side by side on several processor
+  cores, straight in full detail (engine/buildpool.py). The helpers stop 45 s after the last one is done. One core
+  stays free for the window, and a computer with two cores or little free memory gets fewer helpers or none.
+  GROMA_BUILD_WORKERS sets the number (0: off).
+- **Preparing the 3D view takes about 25% less time**, with the same triangles and shading (engine/regen.py, numpy).
 - **The overlap check only runs when you ask for it.** It used to run by itself after every edit an AI agent made (Part
   Designs up to 25 parts, assemblies up to 20). Now it runs from Check design, from Check collisions in Animate, or
   when an agent is asked for it (check_design with `overlaps: true`; its answer says `overlaps_tested`).

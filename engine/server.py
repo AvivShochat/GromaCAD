@@ -108,6 +108,7 @@ else:
     ENGINE_NAME = "freecad"
     ENGINE_VERSION = ".".join(FreeCAD.Version()[:3])
 
+import buildpool  # noqa: E402   several Part Designs built at once when a document opens
 import savedmodels  # noqa: E402   built models kept on disk, so opening a document doesn't rebuild them
 import plugins  # noqa: E402   plugin host (engine/plugins.py, docs/PLUGINS.md)
 plugins.ENGINE_LOCK = ENGINE_LOCK
@@ -2246,9 +2247,23 @@ class Handler(BaseHTTPRequestHandler):
                 if hit is not None:
                     self._note = " [saved]"
                     return self.send_gzip_json(hit)
+                stale = lambda: key is not None and seq is not None and REGEN_LATEST.get(key, -1) > seq
+                if not MOCK and not preview and int(req.get("missing") or 0) >= 3 and buildpool.available():
+                    # the window opens a document and misses several Part Designs: build them side by side
+                    try:
+                        got = buildpool.build(feats, req.get("rollback"), stale)
+                    except Exception as e:
+                        logs.warn("build worker failed (%s): building in the engine instead", e)
+                    else:
+                        if got is None:
+                            return self.send_json({"stale": True, "parts": [], "sketches": [], "planes": [], "errors": {}, "engine": ENGINE_NAME})
+                        self._note = " [worker]"
+                        if not got[1]:
+                            savedmodels.store_bytes(skey, got[0])
+                        return self.send_gzip_json(got[0])
                 with ENGINE_LOCK:
                     # a newer rebuild of the same Part Design arrived while this one waited: skip the work
-                    if key is not None and seq is not None and REGEN_LATEST.get(key, -1) > seq:
+                    if stale():
                         return self.send_json({"stale": True, "parts": [], "sketches": [], "planes": [], "errors": {}, "engine": ENGINE_NAME})
                     res = engine.regenerate(feats, req.get("rollback"), req.get("detail") or "fine")
                 res["engine"] = ENGINE_NAME
@@ -2600,6 +2615,7 @@ except Exception:                           # never stop the engine over this: t
     logs.warn("plugin updates not applied:\n%s", traceback.format_exc())
 plugins.load_all(ROOT)
 if not MOCK:
+    buildpool.setup(ROOT, DOC_DIR)
     savedmodels.setup(DOC_DIR, ENGINE_VERSION, [os.path.dirname(os.path.abspath(__file__))]
                       + sorted(p.path for p in plugins.PLUGINS.values() if p.loaded), logs.warn)
 
@@ -2671,6 +2687,7 @@ def main():
     except KeyboardInterrupt:
         pass
     flush_links(all_now=True)       # linked project files get the last save before the engine stops
+    buildpool.stop()
     logs.stopped(why)
     srv.shutdown()
     srv.server_close()

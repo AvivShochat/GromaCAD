@@ -92,6 +92,16 @@ def store(k, res):
         pass
 
 
+def store_bytes(k, data):
+    """Keep an answer that is already gzipped (from a build worker)."""
+    if not k:
+        return
+    try:
+        _QUEUE.put_nowait((k, data))
+    except queue.Full:
+        pass
+
+
 def _writer():
     since_prune = 10 ** 9      # tidy up once at the start
     while True:
@@ -106,7 +116,7 @@ def _writer():
         tmp = "%s.%d.tmp" % (p, os.getpid())
         try:
             if not os.path.exists(p):
-                data = gzip.compress(json.dumps(res, separators=(",", ":")).encode(), 1)
+                data = res if isinstance(res, bytes) else gzip.compress(json.dumps(res, separators=(",", ":")).encode(), 1)
                 os.makedirs(os.path.dirname(p), exist_ok=True)
                 with open(tmp, "wb") as fh:
                     fh.write(data)

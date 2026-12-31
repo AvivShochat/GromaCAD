@@ -23,10 +23,7 @@ try:
 except Exception:   # pragma: no cover
     _MeshPart = None
 
-try:
-    import numpy as _np
-except Exception:   # pragma: no cover
-    _np = None
+import numpy as _np      # part of every FreeCAD; the display meshes are prepared with it
 
 V = App.Vector
 
@@ -2685,10 +2682,39 @@ def tessellate_triangles(shape):
             "bbox": [bb.XMin, bb.YMin, bb.ZMin, bb.XMax, bb.YMax, bb.ZMax]}
 
 
-def _exact_normals(face, pts, tol):
-    """The surface normal at each mesh point (None where there is none, like the tip of a revolved nose),
-    read at the mesher's own (u, v) nodes and matched to the points by position."""
-    out = [None] * len(pts)
+def _cylinder_normals(face, srf, P, n0, tol):
+    """Outward normals at points of a cylindrical face (holes, pins and most fillets), straight from its axis; None
+    when the points don't fit the cylinder (a placement FreeCAD hasn't applied to the surface)."""
+    c, a = srf.Center, srf.Axis
+    c, a = _np.array((c.x, c.y, c.z)), _np.array((a.x, a.y, a.z))
+
+    def radial(Q):
+        d = Q - c
+        d = d - _np.outer(d @ a, a)
+        L = _np.linalg.norm(d, axis=1)
+        return d / _np.maximum(L, 1e-30)[:, None], L
+
+    N, L = radial(P)
+    if _np.abs(L - srf.Radius).max() > max(tol * 0.02, 1e-6):
+        return None
+    m = face.valueAt(*face_mid(face))
+    side = float(radial(_np.array([(m.x, m.y, m.z)]))[0][0] @ (n0.x, n0.y, n0.z))
+    return N if side > 0.99 else -N if side < -0.99 else None
+
+
+def _exact_normals(face, P, tol, n0):
+    """The surface normal at each mesh point (zero where there is none, like the tip of a revolved nose),
+    read at the mesher's own (u, v) nodes and matched to the points by position. P: n x 3 array."""
+    out = _np.zeros_like(P)
+    srf = None
+    try:
+        srf = face.Surface
+        if srf.TypeId == "Part::GeomCylinder":
+            N = _cylinder_normals(face, srf, P, n0, tol)
+            if N is not None:
+                return N
+    except Exception:
+        pass
     try:
         uv = face.getUVNodes()
     except Exception:
@@ -2699,7 +2725,7 @@ def _exact_normals(face, pts, tol):
     slow = lambda u, v: (face.valueAt(u, v), face.normalAt(u, v))
     ev = slow
     try:
-        srf, pl = face.Surface, face.Placement
+        pl = face.Placement
         rot, sgn = pl.Rotation, (-1.0 if face.Orientation == "Reversed" else 1.0)
         fast = lambda u, v: (pl.multVec(srf.value(u, v)), rot.multVec(srf.normal(u, v)) * sgn)
         checks = 0
@@ -2723,12 +2749,11 @@ def _exact_normals(face, pts, tol):
         except Exception:
             continue
         if nn.Length > 0.5:
-            exact[(round(p.x / q), round(p.y / q), round(p.z / q))] = nn
+            exact[(round(p.x / q), round(p.y / q), round(p.z / q))] = (nn.x, nn.y, nn.z)
     if not exact:
         return out
     near = [(dx, dy, dz) for dx in (0, -1, 1) for dy in (0, -1, 1) for dz in (0, -1, 1)]
-    for i, p in enumerate(pts):
-        kx, ky, kz = round(p.x / q), round(p.y / q), round(p.z / q)
+    for i, (kx, ky, kz) in enumerate(_np.rint(P / q).astype(_np.int64).tolist()):
         for dx, dy, dz in near:
             nn = exact.get((kx + dx, ky + dy, kz + dz))
             if nn is not None:
@@ -2737,8 +2762,8 @@ def _exact_normals(face, pts, tol):
     return out
 
 
-def _orient_and_normals(face, pts, tris, tol, n0, planar):
-    """Wind the face's triangles outward and give every mesh point a shading normal.
+def _orient_and_normals(face, P, T, tol, n0, planar):
+    """Wind the face's triangles outward and give every mesh point a shading normal -> (n x 3 normals, triangles).
 
     The viewer used to average the triangle normals around each point. That goes wrong on long thin
     triangles, which the mesher makes on gently curved faces like a fuselage: neighbouring points got
@@ -2749,64 +2774,35 @@ def _orient_and_normals(face, pts, tris, tol, n0, planar):
     Winding is decided against those exact normals, triangle by triangle in a vote. (Comparing the first
     triangle with the normal at the middle of the face flipped revolved faces, where the two can sit on
     opposite sides of the axis.)"""
-    n = len(pts)
+    n0 = _np.array((n0.x, n0.y, n0.z))
     if planar:
-        a, b, c = pts[tris[0][0]], pts[tris[0][1]], pts[tris[0][2]]
-        if (b - a).cross(c - a).dot(n0) < 0:
-            tris = [(t[0], t[2], t[1]) for t in tris]
-        return [(round(n0.x, 3), round(n0.y, 3), round(n0.z, 3))] * n, tris
-    ex = _exact_normals(face, pts, tol)
-    if _np is not None:
-        P = _np.array([(p.x, p.y, p.z) for p in pts])
-        T = _np.array(tris, dtype=_np.int64)
-        W = _np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]])
-        acc = _np.zeros_like(P)   # area-weighted triangle normals summed at each point, as the mesher wound them
-        for k in range(3):
-            _np.add.at(acc, T[:, k], W)
-        have = _np.array([e is not None for e in ex])
-        E = _np.array([(e.x, e.y, e.z) if e is not None else (0.0, 0.0, 0.0) for e in ex])
-        # the vote: how far the triangles agree with the surface normals, over the whole face
-        vote = float((acc * E).sum()) if have.any() else 0.0
-        if vote == 0.0:
-            vote = float(W[0].dot((n0.x, n0.y, n0.z)))
-        if vote < 0:
-            tris = [(t[0], t[2], t[1]) for t in tris]
-            acc = -acc
-        L = _np.linalg.norm(acc, axis=1)
-        avg = _np.where(L[:, None] > 1e-30, acc / _np.maximum(L, 1e-30)[:, None], (n0.x, n0.y, n0.z))
-        # an exact normal that points against the triangles around it is a bad match: average instead
-        use = have & ((acc * E).sum(1) >= 0)
-        return _np.where(use[:, None], E, avg).round(3).tolist(), tris
-    acc = [[0.0, 0.0, 0.0] for _ in range(n)]
-    for t in tris:
-        a, b, c = pts[t[0]], pts[t[1]], pts[t[2]]
-        w = (b - a).cross(c - a)
-        for i in t:
-            s = acc[i]
-            s[0] += w.x; s[1] += w.y; s[2] += w.z
-    vote = sum(s[0] * e.x + s[1] * e.y + s[2] * e.z for s, e in zip(acc, ex) if e is not None)
+        a, b, c = P[T[0]]
+        if _np.cross(b - a, c - a) @ n0 < 0:
+            T = T[:, (0, 2, 1)]
+        return _np.tile(n0.round(3), (len(P), 1)), T
+    E = _exact_normals(face, P, tol, V(*n0))
+    W = _np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]])
+    # area-weighted triangle normals summed at each point, as the mesher wound them
+    acc = _np.stack([_np.bincount(T.ravel(), _np.repeat(W[:, k], 3), len(P)) for k in range(3)], 1)
+    have = E.any(1)
+    # the vote: how far the triangles agree with the surface normals, over the whole face
+    vote = float((acc * E).sum()) if have.any() else 0.0
     if vote == 0.0:
-        a, b, c = pts[tris[0][0]], pts[tris[0][1]], pts[tris[0][2]]
-        vote = (b - a).cross(c - a).dot(n0)
+        vote = float(W[0] @ n0)
     if vote < 0:
-        tris = [(t[0], t[2], t[1]) for t in tris]
-        acc = [[-s[0], -s[1], -s[2]] for s in acc]
-    out = []
-    for i in range(n):
-        s, e = acc[i], ex[i]
-        if e is not None and s[0] * e.x + s[1] * e.y + s[2] * e.z >= 0:
-            out.append((round(e.x, 3), round(e.y, 3), round(e.z, 3)))
-            continue
-        L = (s[0] * s[0] + s[1] * s[1] + s[2] * s[2]) ** 0.5
-        q = (s[0] / L, s[1] / L, s[2] / L) if L > 1e-30 else (n0.x, n0.y, n0.z)
-        out.append((round(q[0], 3), round(q[1], 3), round(q[2], 3)))
-    return out, tris
+        T = T[:, (0, 2, 1)]
+        acc = -acc
+    L = _np.linalg.norm(acc, axis=1)
+    avg = _np.where(L[:, None] > 1e-30, acc / _np.maximum(L, 1e-30)[:, None], n0)
+    # an exact normal that points against the triangles around it is a bad match: average instead
+    use = have & ((acc * E).sum(1) >= 0)
+    return _np.where(use[:, None], E, avg).round(3), T
 
 
 HOLLOW_PULL_MAX = 0.4   # mm: the most a mesh point is moved by _pull_back_hollows
 
 
-def _pull_back_hollows(pts, tris, nrm, limit):
+def _pull_back_hollows(P, T, N, limit):
     """Keep a hollow (concave) curved face from being drawn in front of where it really is.
 
     Flat triangles cut the corners of a curved face. On an outward bulge that puts the drawn surface just
@@ -2817,11 +2813,8 @@ def _pull_back_hollows(pts, tris, nrm, limit):
     most `limit`. Returns how far each point should move; points on the face's border move too (a sleeve
     0.15 mm inside a fuselage crossed it right at the wall's end), and tessellate_part moves the matching
     points of the neighbouring faces by the same amount so the faces still meet."""
-    if _np is None or len(pts) < 4:
+    if len(P) < 4:
         return None
-    P = _np.array([(p.x, p.y, p.z) for p in pts])
-    N = _np.array(nrm, dtype=float)
-    T = _np.array(tris, dtype=_np.int64)
     off = _np.zeros(len(P))
     for a, b in ((0, 1), (1, 2), (2, 0)):
         i, j = T[:, a], T[:, b]
@@ -2837,14 +2830,11 @@ def _pull_back_hollows(pts, tris, nrm, limit):
 MESH_MIN_ANGLE = 0.1    # radians: the finest angle limit tessellate_part re-meshes a face with
 
 
-def _chord_sag(pts, tris, nrm):
+def _chord_sag(P, T, N):
     """How far the worst triangle edge of a curved face cuts across the real surface (bulge or hollow),
     estimated from the surface normals at its ends: sag = chord x angle / 8 for an arc."""
-    if _np is None or len(pts) < 3:
+    if len(P) < 3:
         return 0.0
-    P = _np.array([(p.x, p.y, p.z) for p in pts])
-    N = _np.array(nrm, dtype=float)
-    T = _np.array(tris, dtype=_np.int64)
     worst = 0.0
     for a, b in ((0, 1), (1, 2), (2, 0)):
         i, j = T[:, a], T[:, b]
@@ -2853,28 +2843,19 @@ def _chord_sag(pts, tris, nrm):
     return worst
 
 
-def _move_points(faces_pts, moves):
+def _move_points(P, moves):
     """Apply the _pull_back_hollows moves. A point shared by several faces (a face border) gets the largest
-    move any of them asks for, also in faces that asked for none (the flat end of a tube), so no crack opens."""
-    if not any(m is not None for m in moves):
-        return faces_pts
-    key = lambda p: (round(p.x, 3), round(p.y, 3), round(p.z, 3))
-    best = {}
-    for pts, mv in zip(faces_pts, moves):
-        if mv is None:
-            continue
-        for p, d in zip(pts, mv):
-            k = key(p)
-            if k not in best or d.dot(d) > best[k].dot(best[k]):
-                best[k] = d
-    out = []
-    for pts in faces_pts:
-        q = []
-        for p in pts:
-            d = best.get(key(p))
-            q.append(p if d is None else V(p.x + float(d[0]), p.y + float(d[1]), p.z + float(d[2])))
-        out.append(q)
-    return out
+    move any of them asks for, also in faces that asked for none (the flat end of a tube), so no crack opens.
+    P: the points of all faces; moves: their moves, zero where none was asked for."""
+    if not moves.any():
+        return P
+    at = _np.ascontiguousarray(_np.rint(P * 1000).astype(_np.int64)).view(_np.dtype((_np.void, 24))).ravel()
+    _, which = _np.unique(at, return_inverse=True)
+    which = which.ravel()
+    order = _np.argsort((moves * moves).sum(1), kind="stable")
+    best = _np.zeros((which.max() + 1, 3))
+    best[which[order]] = moves[order]        # the last one written stays: the largest
+    return P + best[which]
 
 
 def tessellate_part(shape, level="fine"):
@@ -2885,7 +2866,7 @@ def tessellate_part(shape, level="fine"):
     diag = max(shape.BoundBox.DiagonalLength, 1.0)
     k, ang = MESH_LEVELS.get(level, MESH_LEVELS["fine"])
     tol = max(0.01, diag * 0.0015) * k
-    verts, norms, idx, groups, faces = [], [], [], [], []
+    groups, faces = [], []
     meshed = []        # per face: index, face, normal, planar, points, point normals, triangles, hollow moves
     for fi, face in enumerate(shape.Faces):
         n = face_normal(face)
@@ -2899,7 +2880,6 @@ def tessellate_part(shape, level="fine"):
                 try:
                     m = _MeshPart.meshFromShape(Shape=face, LinearDeflection=tol, AngularDeflection=a, Relative=False)
                     pts, tris = m.Topology
-                    pts = [V(p[0], p[1], p[2]) for p in pts]
                 except Exception:
                     pts = tris = None
             if not tris:
@@ -2909,28 +2889,31 @@ def tessellate_part(shape, level="fine"):
                     pts = tris = None
             if not tris:
                 break
-            nrm, tris = _orient_and_normals(face, pts, tris, tol, n, planar)
+            pts = _np.array([(p.x, p.y, p.z) for p in pts])
+            nrm, tris = _orient_and_normals(face, pts, _np.array(tris, dtype=_np.int64), tol, n, planar)
             # the mesher does not always keep to LinearDeflection: on a fuselage skin (a revolved B-spline) its
             # triangles left the real surface by 1.5 mm at a 0.38 mm tolerance, so a servo tray and a sleeve
             # fitted 0.15-0.3 mm inside showed through. Re-mesh such a face with a finer angle limit.
             if planar or a <= MESH_MIN_ANGLE or _chord_sag(pts, tris, nrm) <= 1.5 * tol:
                 break
             a = max(a / 2.0, MESH_MIN_ANGLE)
-        if not tris:
+        if tris is None or not len(tris):
             continue
         mv = None if planar else _pull_back_hollows(pts, tris, nrm, min(tol, HOLLOW_PULL_MAX))
         meshed.append((fi, face, n, planar, pts, nrm, tris, mv))
-    moved = _move_points([m[4] for m in meshed], [m[7] for m in meshed])
-    for (fi, face, n, planar, _, nrm, tris, _), pts in zip(meshed, moved):
-        base = len(verts) // 3
-        for p in pts:
-            verts.extend((round(p.x, 4), round(p.y, 4), round(p.z, 4)))
-        for q in nrm:
-            norms.extend(q)
-        start = len(idx) // 3
-        for t in tris:
-            idx.extend((base + t[0], base + t[1], base + t[2]))
+    if meshed:
+        verts = _np.concatenate([m[4] for m in meshed])
+        verts = _move_points(verts, _np.concatenate([_np.zeros_like(m[4]) if m[7] is None else m[7] for m in meshed]))
+        first = _np.cumsum([0] + [len(m[4]) for m in meshed])      # where each face's points start
+        verts = verts.round(4).ravel().tolist()
+        norms = _np.concatenate([m[5] for m in meshed]).ravel().tolist()
+        idx = _np.concatenate([m[6] + k for m, k in zip(meshed, first)]).ravel().tolist()
+    else:
+        verts, norms, idx = [], [], []
+    start = 0
+    for (fi, face, n, planar, _, _, tris, _) in meshed:
         groups.append([start, len(tris), fi])
+        start += len(tris)
         frec = {"c": arr(face_center(face)), "n": arr(n, 5), "planar": planar, "area": round(face.Area, 4)}
         try:      # round faces carry their axis (a mate connector on a cylinder or cone sits on it)
             srf = face.Surface

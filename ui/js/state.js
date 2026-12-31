@@ -269,6 +269,8 @@ async function runRegen(st, body, sig, preview) {
   if (!preview) requested[st.id] = sig;
   body.key = `${app.clientId}|${st.id}${preview ? ':p' : ''}`;
   body.seq = my;
+  // how many Part Designs of this document have no result yet: when it is several, the engine builds them side by side
+  if (!preview && !app.results[st.id]) body.missing = [...studios(), ...libItems()].filter((s) => !app.results[s.id]).length;
   const apply = (res) => {
     if (res.timings) Object.assign(app.featureTimes ||= {}, Object.fromEntries(Object.entries(res.timings).filter(([, v]) => v > 0)));
     if (preview) { app.preview = { studioId: st.id, result: res }; }
