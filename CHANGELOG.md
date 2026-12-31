@@ -63,6 +63,7 @@
   in line with each other (Coincident), Concentric with a point.
   - Trimming or extending a dimensioned line no longer keeps its old length, which made the sketch jump at the next
     drag. A line snapped onto a spline or ellipse no longer gets a constraint the solver cannot follow.
+  - A size typed the moment a dimension is placed is no longer lost on a slow computer.
   - Agents: `text`, `fillet` and `chamfer` in create_sketch / update_sketch.
   - Tests: tests/sketch_corners.test.mjs, sketch_agent.test.mjs, sketch_text_engine.py and sketch_corners_smoke.py, all in CI.
 - **Linux and Mac: technical drawings work in the installed app.** Their bundled FreeCAD was trimmed before drawings
