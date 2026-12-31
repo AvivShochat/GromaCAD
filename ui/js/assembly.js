@@ -6,7 +6,8 @@ import { el, ico, parseLength, toast, uid } from './util.js';
 import { fieldValue, variablesBefore } from './mathx.js';
 import { icons } from './icons.js';
 import { placementMatrix, vp } from './viewport.js';
-import { HOLDS, solveMechanism } from './matesolver.js';
+import { connectorFromHit, fetchOutline, plainTouch, shapeStamp, touchFromHit } from './connectors.js';
+import { canTouch, HOLDS, solveMechanism } from './matesolver.js';
 
 // A mate places the second connector on the first one (Z axes facing each other unless flipped), then lets it move
 // by its free motions (dofs). Each dof: [key, 'a' (angle, deg) | 'd' (distance, mm), label]. Keys name the motion in
@@ -29,6 +30,9 @@ export const MATE_TYPES = {
     tip: 'The connector axes stay parallel: moves freely and turns about the axis. Drag moves it in the view; Shift+drag turns it.' },
   screw: { label: 'Screw', icon: 'screwMate', dofs: [['rz', 'a', 'Angle']], lead: true,
     tip: 'Turning moves it along the axis by the lead per turn (negative lead: left-hand thread).' },
+  // contact: it only keeps two faces touching. The other mates (or nothing) say where the part may go.
+  tangent: { label: 'Tangent', icon: 'tangentMate', dofs: [], contact: true,
+    tip: 'The faces stay in touch: a roller or ball on a flat face, a pin in a slot, a follower on a cam. Drag either part: they roll and slide on each other. The faces count as endless.' },
 };
 export const mateDofs = (m) => MATE_TYPES[m?.type]?.dofs || [];
 export const canMoveMate = (m) => mateDofs(m).length > 0;
@@ -412,18 +416,8 @@ export function poseDrivers(as, vals) {
   return sol;
 }
 
-// Mate connector inferred from a face or edge hit, in the part's own coordinates
-export function connectorFromHit(hit) {
-  const d = hit?.data;
-  if (!d || !d.inst) return null;
-  if (d.kind === 'edge' && d.curve === 'circle') return { inst: d.inst, o: d.center, z: d.axis, label: 'Circular edge' };
-  if (d.kind === 'edge' && d.curve === 'line' && d.a && d.b) {
-    const a = V(d.a), b = V(d.b);
-    return { inst: d.inst, o: a.clone().add(b).multiplyScalar(0.5).toArray(), z: b.sub(a).normalize().toArray(), label: 'Edge midpoint' };
-  }
-  if (d.kind === 'face' && d.c && d.n) return { inst: d.inst, o: d.c, z: d.n, label: d.planar ? 'Face center' : 'Face' };
-  return null;
-}
+// what a click on this hit gives a mate: a connector, or for a tangent mate the face or edge that touches
+export const pickConnector = (m, hit) => (MATE_TYPES[m?.type]?.contact ? touchFromHit(hit) : connectorFromHit(hit));
 
 // ------------------------------------------------------------ connector display
 export function drawConnectors(list, mats) {
@@ -484,6 +478,7 @@ export class MateDialog {
     const b = this.body;
     b.innerHTML = '';
     this.inputs = [];
+    const contact = !!MATE_TYPES[this.m.type].contact;
     b.append(el('div', { class: 'seg wrap mate-types' }, Object.entries(MATE_TYPES).map(([k, t]) =>
       el('button', { class: this.m.type === k ? 'on' : '', title: t.tip, onclick: () => { this.setType(k); } }, el('span', { class: 'ico', html: icons[t.icon] }), t.label))));
     for (const key of ['a', 'b']) {
@@ -491,13 +486,15 @@ export class MateDialog {
       const box = el('div', { class: 'selbox' + (this.field === key ? ' active' : '') },
         c ? el('div', { class: 'item' }, `${c.label} of ${instLabel(this.as, c.inst)}`,
           el('span', { class: 'x', html: icons.xs, onclick: (e) => { e.stopPropagation(); this.m[key] = null; this.field = key; this.render(); this.preview(); } }))
-          : el('div', { class: 'ph' }, 'Select a face or edge…'));
+          : el('div', { class: 'ph' }, contact ? 'Select a flat, round or cam face…' : 'Select a face or edge…'));
       box.addEventListener('mousedown', () => { this.field = key; this.render(); });
-      b.append(el('div', {}, el('div', { class: 'selbox-label' }, key === 'a' ? 'First mate connector' : 'Second mate connector'), box));
+      b.append(el('div', {}, el('div', { class: 'selbox-label' }, contact ? (key === 'a' ? 'First face' : 'Second face') : key === 'a' ? 'First mate connector' : 'Second mate connector'), box));
+      if (contact && c?.outline && c.plain) b.append(el('div', { class: 'field' }, el('label', { class: 'check', title: 'Keep going from this face onto the ones it runs into smoothly, all the way round a cam or a slot' },
+        el('input', { type: 'checkbox', checked: c.surf?.t === 'prof', onchange: (e) => { this.useOutline(key, e.target.checked); } }), 'Follow the smooth outline (cam, slot)')));
     }
     const row = el('div', { class: 'field' },
-      el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: !!this.m.flip, onchange: (e) => { this.m.flip = e.target.checked; this.flipped = true; this.preview(); } }), 'Flip primary axis'),
-      el('button', { class: 'btn', style: { marginLeft: 'auto' }, title: 'Rotate 90°', onclick: () => { this.m.rot = ((this.m.rot || 0) + 1) % 4; this.preview(); } }, '↻ 90°'));
+      el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: !!this.m.flip, onchange: (e) => { this.m.flip = e.target.checked; this.flipped = true; this.preview(); } }), contact ? 'Other side' : 'Flip primary axis'),
+      contact ? null : el('button', { class: 'btn', style: { marginLeft: 'auto' }, title: 'Rotate 90°', onclick: () => { this.m.rot = ((this.m.rot || 0) + 1) % 4; this.preview(); } }, '↻ 90°'));
     b.append(row);
     const spec = MATE_TYPES[this.m.type];
     if (spec.lead) {
@@ -547,6 +544,7 @@ export class MateDialog {
   setType(k) {
     // keep values that carry over (same motion key), drop the rest
     const old = this.m, keep = {};
+    if (!!MATE_TYPES[k].contact !== !!MATE_TYPES[old.type].contact) { old.a = old.b = null; old.flip = false; this.field = 'a'; }    // faces and connectors are different picks
     for (const [dk] of mateDofs(old)) keep[dk] = dofGet(old, dk);
     this.m.type = k;
     this.typed.clear();
@@ -565,10 +563,12 @@ export class MateDialog {
   }
 
   acceptPick(hit) {
-    const c = connectorFromHit(hit);
+    const c = pickConnector(this.m, hit);
+    if (!c && this.field && hit && MATE_TYPES[this.m.type].contact) { toast('Pick a flat, round or curved side face, or a straight edge'); return true; }
     if (!c || !this.field) return false;
     const other = this.m[this.field === 'a' ? 'b' : 'a'];
     if (other && nodeOf(other.inst) === nodeOf(c.inst)) { toast('Pick a connector on a different instance'); return true; }
+    if (MATE_TYPES[this.m.type].contact) { this.pickTouch(c, other); return true; }
     this.m[this.field] = c;
     this.fresh = true;
     this.field = !this.m.a ? 'a' : !this.m.b ? 'b' : null;
@@ -577,9 +577,44 @@ export class MateDialog {
     return true;
   }
 
+  // a face for a tangent mate: a curved side face touches with its whole smooth outline, which the engine works out
+  async pickTouch(c, other) {
+    const key = this.field, plain = c.surf && { o: c.o, z: c.z, surf: c.surf };
+    const set = () => {
+      this.m[key] = c;
+      this.fresh = true;
+      this.field = !this.m.a ? 'a' : !this.m.b ? 'b' : null;
+      this.render();
+      this.preview();
+    };
+    const o = c.ref.k === 'face' && ['plane', 'cylinder', 'free'].includes(c.ref.t) ? await fetchOutline(this.as, c) : null;
+    if (current !== this) return;
+    if (o && (!plain || o.faces.length > 1)) {
+      c.outline = { o: o.o, z: o.z, surf: o.surf };       // kept while the dialog is open
+      c.plain = plain;
+      if (!plain || (c.ref.t === 'cylinder' && other?.surf?.t !== 'prof')) { Object.assign(c, c.outline, { stamp: shapeStamp(this.as, c) }); if (!plain) c.label = 'Outline'; }
+    } else if (!plain) { toast('That face is not the side of an extrusion, so nothing can roll along it. Pick a flat, round or ball face', 4500); return; }
+    if (other?.surf && !canTouch(c.surf, other.surf)) {
+      if (other.surf.t === 'prof' && other.plain && canTouch(c.surf, other.plain.surf)) Object.assign(other, other.plain);
+      else { toast(c.surf.t === 'prof' && other.surf.t === 'prof' ? 'Two curved outlines cannot touch each other: one side has to be flat, round or a ball' : 'A cone can only touch a flat face', 4500); return; }
+    }
+    set();
+  }
+
+  useOutline(key, on) {
+    const c = this.m[key];
+    if (on) Object.assign(c, c.outline, { stamp: shapeStamp(this.as, c) }); else { Object.assign(c, c.plain); delete c.stamp; }
+    const o = this.m[key === 'a' ? 'b' : 'a'];
+    if (on && o?.surf?.t === 'prof' && o.plain) { Object.assign(o, o.plain); delete o.stamp; }
+    this.fresh = true;
+    this.render();
+    this.preview();
+  }
+
   // the assembly with this mate in it, solved: { as, sol, blocked }
   build(as) {
     const m = JSON.parse(JSON.stringify(this.m));
+    for (const c of [m.a, m.b]) { delete c.outline; delete c.plain; }
     const out = { ...as, mates: JSON.parse(JSON.stringify(as.mates || [])), instances: as.instances.map((i) => ({ ...i })) };
     const i = out.mates.findIndex((x) => x.id === m.id), old = i >= 0 ? JSON.parse(JSON.stringify(out.mates[i])) : null;
     if (i >= 0) out.mates[i] = m; else out.mates.push(m);
@@ -641,7 +676,23 @@ export class MateDialog {
 
 export function startMate(as, type, edit) {
   if (as.instances.length < 2) { toast('Insert at least two instances first'); return; }
-  if (edit) { new MateDialog(as, JSON.parse(JSON.stringify(edit)), false).open(); return; }
+  if (edit) {
+    const dlg = new MateDialog(as, JSON.parse(JSON.stringify(edit)), false);
+    dlg.open();
+    // a tangent mate's outline choice again (the outline itself is not kept twice in the document)
+    if (MATE_TYPES[edit.type].contact) for (const key of ['a', 'b']) {
+      const c = dlg.m[key];
+      if (c?.ref?.k !== 'face') continue;
+      const plain = plainTouch(as, c);
+      fetchOutline(as, c).then((o) => {
+        if (current !== dlg || dlg.m[key] !== c || !o || (plain && o.faces.length < 2)) return;
+        c.outline = { o: o.o, z: o.z, surf: o.surf };
+        c.plain = plain;
+        dlg.render();
+      });
+    }
+    return;
+  }
   const n = (as.mates || []).filter((m) => m.type === type).length + 1;
   new MateDialog(as, { id: uid('M'), type, name: `${MATE_TYPES[type].label} ${n}`, a: null, b: null, value: 0, ...(MATE_TYPES[type].lead ? { lead: 1 } : {}) }, true).open();
 }
@@ -747,15 +798,20 @@ export function startRelation(as, type, edit) {
 const DIRECT_DRAG = ['cylindrical', 'pinSlot', 'planar', 'ball', 'parallel'];
 export function assemblyHandlers(onPick) {
   let drag = null;
+  const pickAt = (e) => {
+    const hit = vp.pick(e.clientX, e.clientY, ['face', 'edge']), m = current?.m;
+    // only straight edges can touch: a click on a curved one means the face next to it
+    return MATE_TYPES[m?.type]?.contact && hit?.data.kind === 'edge' && !touchFromHit(hit) ? vp.pick(e.clientX, e.clientY, ['face']) : hit;
+  };
   return {
     down(e) {
-      const hit = vp.pick(e.clientX, e.clientY, ['face', 'edge']);
+      const hit = pickAt(e);
       drag = { x0: e.clientX, y0: e.clientY, hit, moved: false };
     },
     move(e) {
       const as = activeTab();
       if (!drag) {
-        const hit = vp.pick(e.clientX, e.clientY, ['face', 'edge']);
+        const hit = pickAt(e);
         vp.setHover(hit ? hit.obj : null);
         vp.canvas.style.cursor = hit ? 'pointer' : 'default';
         app.emit('asm:hover', hit);

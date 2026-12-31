@@ -2935,6 +2935,14 @@ def tessellate_part(shape, level="fine"):
                     frec.update(surf="cone", angle=round(math.degrees(srf.SemiAngle), 4))
             elif srf.TypeId == "Part::GeomSphere":
                 frec.update(surf="sphere", center=arr(srf.Center), r=round(srf.Radius, 5))
+            if frec.get("surf") in ("cylinder", "sphere"):        # inside of a hole or socket: its normal points to the axis
+                u, v = face_mid(face)
+                q = face.Surface.value(u, v)
+                d = q.sub(srf.Center)
+                if srf.TypeId == "Part::GeomCylinder":
+                    d = d.sub(V(srf.Axis).multiply(d.dot(srf.Axis)))
+                if n.dot(d) < 0:
+                    frec["inner"] = True
         except Exception:
             pass
         faces.append(frec)
@@ -3077,6 +3085,19 @@ def flat_pattern(features, part_id, fmt="json", name="Flat pattern"):
     if m is None:
         return None
     return sm.flat(m, fmt, name)
+
+
+def face_outline(features, rollback, part_id, index, c=None):
+    """the smooth outline through a side face, for a tangent mate (outline.py); None when it has none"""
+    import outline
+    if rollback is not None:
+        features = features[:rollback]
+    sh = Studio(features).run().parts.get(part_id)
+    if sh is None or not 0 <= index < len(sh.Faces):
+        return None
+    if c is not None and (face_center(sh.Faces[index]) - V(*c)).Length > 1e-3:        # the index names another face now
+        index = min(range(len(sh.Faces)), key=lambda i: (face_center(sh.Faces[i]) - V(*c)).Length)
+    return outline.face_outline(sh, index)
 
 
 def build_part_shape(features, part_id):

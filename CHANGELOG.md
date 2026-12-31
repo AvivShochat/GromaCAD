@@ -1,6 +1,18 @@
 # Changelog
 
 ## Unreleased (develop)
+- **Tangent mate.** Two faces stay in touch and roll or slide on each other: a roller or ball on a flat face, a pin in
+  a slot, a follower on a cam. It is with the other mates in the assembly toolbar; pick a face of each part.
+  - Touching pairs: flat, round (outside or inside of a hole), ball, cone on flat, a sharp straight edge, and any
+    extruded side face. **Follow the smooth outline** carries on from the picked face onto the ones it runs into
+    smoothly, all the way round a cam or a slot. **Other side** switches between outside and inside.
+  - Tangent mates work with dragging, typed values, Animate, Check design and AI agents (add_mate type "tangent").
+  - Engine: engine/outline.py cuts and samples the outline (POST /api/outline). Tests: tests/outline_engine.py and
+    tests/tangent_engine.py, both in CI.
+- **Mates follow their part.** When a part changes size, its mates stay on the same face or edge: a part fastened on top
+  of a plate goes up when the plate gets thicker, and mates on a hole follow the hole. They used to stay at the old
+  spot. A mate picks up on this the first time the assembly is shown with the part unchanged.
+- A mate on a round face now sits on the axis of the cylinder or hole. It used to point out of the side of it.
 - **Closed-loop mechanisms.** Mates may now form loops: four-bar linkages, crank sliders, scissor lifts, clamps. The
   last mate closes the loop and every joint in it moves together, in the window and in the engine alike.
   - Drag any part and the point you grabbed follows the mouse; all joints on the way give. This is also how parts on

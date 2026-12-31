@@ -19,7 +19,7 @@
 - Measurements of the selection in Part Designs and assemblies: length, radius / diameter, area, volume,
   min / max distance with ΔX ΔY ΔZ (exact from the engine), parallel / axis / center distance, angle.
 - Assemblies: insert linked instances, fix, transform, mate connectors inferred from faces and
-  edges, fastened / revolute / slider / cylindrical / pin slot / planar / ball / parallel / screw mates,
+  edges, fastened / revolute / slider / cylindrical / pin slot / planar / ball / parallel / screw / tangent mates, closed loops,
   gear and rack-and-pinion relations, drag parts along their free motion.
   Studio edits flow into assemblies.
 - Export STEP / STL per part.
@@ -51,7 +51,7 @@ Part Design gaps, roughly cheapest first:
 3. Hole feature (simple, counterbore, countersink, tapped, standard sizes); draft; rib.
 4. Variable-radius fillet; 3D curves; loft guide curves, sweep twist and scale; more pattern types.
 5. Fillet radius drag handle.
-6. Mates: tangent (the solver supports contacts; the mate itself is being added).
+6. Mates: outline on outline contact (two cams, gear teeth); contact that respects the ends of a face.
 
 ## FreeCAD fork
 Not needed yet: everything so far is plain FreeCAD Python API. The fork starts when the
