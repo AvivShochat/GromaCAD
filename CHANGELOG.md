@@ -20,6 +20,16 @@
 - **Big assemblies no longer get stuck opening.** Each Part Design that arrived made the window ask again for all the
   missing ones, which restarted the rebuilds already waiting: after 95 s, 4 of 60 were there. Each is now asked for
   once, parts used many times share their drawing data, and only what changed is redrawn.
+- **Linux and Mac: technical drawings work in the installed app.** Their bundled FreeCAD was trimmed before drawings
+  existed and had no TechDraw, so every view failed (Windows was fixed in v0.29-dev.2). The Linux package is now built
+  and checked by .github/workflows/linux-build.yml like the other two: a drawing is made and exported on the trimmed
+  copy and on the installed one.
+- **Drawings on the phone.** The phone viewer lists a document's drawings next to its Part Designs and assemblies and
+  shows the sheet: one finger moves it, a pinch zooms, a double tap fits. View only. A plugin can add its own kind of
+  sheet there with a `ui/phone.js` (docs/PLUGINS.md). Test: tests/phone_drawing_smoke.py.
+- **Measure: hover ΔX, ΔY or ΔZ to see what it measures.** The model shows the way between the two points along the axes,
+  with the hovered part thick, in its axis colour and labelled. Also for a point's or a circle centre's X, Y, Z (from
+  the origin), a part's size and the span of several picks.
 - **Simpler setup.** Getting from the download to a first part takes fewer steps.
   - Windows Setup has two pages before it installs (folder, options) instead of four; updating shows only the options.
     The licence and summary pages are gone, and it asks about FreeCAD only when the computer already has one to use.

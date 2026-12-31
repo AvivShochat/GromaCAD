@@ -147,7 +147,27 @@ with sync_playwright() as p:
           and m.get("Min distance ΔY") == "50.000 mm" and m.get("Min distance") == "%.3f mm" % (80 ** 2 + 50 ** 2) ** 0.5, m)
     check("the min distance line is drawn", pg.evaluate("groma.vp.measureGroup.children.length") >= 1)
     pg.screenshot(path=os.path.join(OUT, "measure_vertices.png"))
+
+    # hovering an X / Y / Z row shows what it measures: a labelled leg along that axis
+    TAG = "() => [...document.querySelectorAll('.measure-tag')].map((t) => [t.textContent, Math.round(parseFloat(t.style.left)), Math.round(parseFloat(t.style.top))])"
+    HOVER = lambda label: (pg.locator("#measure .mrow").filter(has=pg.locator("span", has_text=label)).first.hover(), pg.wait_for_timeout(250))
+    HOVER("ΔX")
+    tag = pg.evaluate(TAG)
+    want = pg.evaluate("() => { const V = groma.vp.target.constructor, p = groma.vp.project(new V(0, 25, 10)), q = groma.vp.project(new V(0, -25, 10)); return [p, q].map((v) => [Math.round(v.x), Math.round(v.y)]); }")
+    check("hovering ΔX labels its leg, halfway along X", len(tag) == 1 and tag[0][0] == "ΔX 80.000" and tag[0][1:] in want, (tag, want))
+    pg.screenshot(path=os.path.join(OUT, "measure_hover_dx.png"))
+    HOVER("ΔY")
+    check("hovering ΔY moves on to its leg", [t[0] for t in pg.evaluate(TAG)] == ["ΔY 50.000"], pg.evaluate(TAG))
+    HOVER("ΔZ")
+    check("a zero ΔZ still says 0", [t[0] for t in pg.evaluate(TAG)] == ["ΔZ 0.000"], pg.evaluate(TAG))
+    pg.mouse.move(700, 300); pg.wait_for_timeout(250)
+    check("leaving the panel takes the legs away", pg.evaluate(TAG) == [], pg.evaluate(TAG))
     clear()
+    click({"point": [40, 25, 10]})
+    HOVER("Z")
+    check("one vertex: hovering Z shows its height", [t[0] for t in pg.evaluate(TAG)] == ["Z 10.000"], pg.evaluate(TAG))
+    clear()
+    check("clearing the selection clears the legs", pg.evaluate(TAG) == [])
 
     # ---------------------------------------------------------------- assembly
     asm = pg.evaluate("groma.app.doc.tabs.find((t) => t.type === 'assembly')?.name")
