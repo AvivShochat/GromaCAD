@@ -88,6 +88,7 @@ def load_freecad():
 
 
 import agent  # noqa: E402
+import codexconfig  # noqa: E402   Groma in ~/.codex/config.toml
 import hostos  # noqa: E402
 from usererror import BadInput, UserError  # noqa: E402   problems the user fixes: plain notices
 import report  # noqa: E402   error reports for GitHub issues (scrubbed logs)
@@ -1371,6 +1372,7 @@ def ai_client_targets():
     return [
         ("claude", "Claude Desktop", claude, "mcpServers", "plain"),
         ("claude-code", "Claude Code", [os.path.join(home, ".claude.json")], "mcpServers", "typed"),
+        ("codex", "ChatGPT desktop app and Codex", [codexconfig.path()], "mcp_servers", "toml"),
         ("cursor", "Cursor", [os.path.join(home, ".cursor", "mcp.json")], "mcpServers", "plain"),
         ("windsurf", "Windsurf", [os.path.join(home, ".codeium", "windsurf", "mcp_config.json")], "mcpServers", "plain"),
         ("vscode", "VS Code (Copilot)", [vscode], "servers", "typed"),
@@ -1394,6 +1396,11 @@ def ai_clients(install=None):
         status = {"id": cid, "name": name, "installed": bool(present), "added": False, "files": present, "error": None}
         for f in present:
             try:
+                if style == "toml":
+                    if install == cid:
+                        codexconfig.add(f, codex_entry(setup))
+                    status["added"] = status["added"] or codexconfig.added(f)
+                    continue
                 data = {}
                 if os.path.exists(f) and os.path.getsize(f) > 0:
                     with open(f, "r", encoding="utf-8") as fh:
@@ -1417,6 +1424,16 @@ def ai_clients(install=None):
     return out
 
 
+def codex_entry(setup):
+    """Codex starts servers with only a few of the user's environment variables, so what the bridge needs goes in the entry."""
+    env = {}
+    if os.environ.get("FREECAD_DIR"):
+        env["FREECAD_DIR"] = os.environ["FREECAD_DIR"]
+    if PORT != 8765:
+        env["GROMA_PORT"] = str(PORT)
+    return dict({"command": setup["python"], "args": [setup["bridge"]]}, **({"env": env} if env else {}))
+
+
 def agent_setup():
     """Copy-paste configs for popular AI tools, with this machine's paths filled in."""
     py = sys.executable
@@ -1434,13 +1451,15 @@ def agent_setup():
              "text": j({"mcpServers": {"groma": stdio}})},
             {"name": "Claude Code", "where": "Run in a terminal",
              "text": "claude mcp add groma --scope user -- %s %s" % (q(py), q(bridge))},
+            {"name": "ChatGPT desktop app and Codex", "where": "Add to ~/.codex/config.toml (the desktop app, Codex CLI and IDE extension share it), then restart the app",
+             "text": codexconfig.table(dict(codex_entry({"python": py, "bridge": bridge}), **codexconfig.TIMEOUTS))},
             {"name": "Cursor", "where": "Settings > MCP > Add new MCP server (or ~/.cursor/mcp.json)",
              "text": j({"mcpServers": {"groma": stdio}})},
             {"name": "Gemini CLI", "where": "~/.gemini/settings.json",
              "text": j({"mcpServers": {"groma": stdio}})},
             {"name": "Any MCP client (HTTP)", "where": "Streamable HTTP endpoint (Groma must be running)",
              "text": url},
-            {"name": "Grok, ChatGPT or any agent with a terminal", "where": "Paste this into the chat",
+            {"name": "Grok or any agent with a terminal", "where": "Paste this into the chat",
              "text": "You can control my CAD app Groma. It runs on this computer at http://127.0.0.1:%d . "
                      "Read http://127.0.0.1:%d/llms-full.txt first (curl it), then call tools with "
                      "curl -s http://127.0.0.1:%d/api/agent/call -H \"Content-Type: application/json\" "

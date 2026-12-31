@@ -178,6 +178,7 @@ input, select { font: inherit; color: var(--text); }
 .check { display: flex; align-items: center; gap: 6px; cursor: pointer; }
 .check input { margin: 0; }
 .fd-note { color: var(--text-dim); font-size: 11px; }
+.fd-note.mate-warn { color: var(--error); }
 
 /* ---------- tab bar */
 #tabbar { min-width: 0; overflow: hidden; display: flex; align-items: stretch; border-top: 1px solid var(--border); background: var(--bg-chrome); padding-left: 4px; }
@@ -203,6 +204,17 @@ input, select { font: inherit; color: var(--text); }
 /* S-key shortcut toolbar */
 .skey { position: fixed; z-index: 50; display: grid; grid-template-columns: repeat(4, 36px); gap: 2px; padding: 4px; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; box-shadow: var(--shadow); }
 .skey .tool { width: 36px; }
+
+/* start card on a new install (ui/js/welcome.js) */
+#welcome { position: absolute; left: 50%; bottom: 20px; transform: translateX(-50%); width: min(620px, calc(100% - 24px)); padding: 12px 14px; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; box-shadow: var(--shadow); z-index: 5; }
+.wc-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; font-size: 14px; }
+.wc-items { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; }
+.wc-item { display: flex; flex-direction: column; gap: 3px; padding: 10px 12px; text-align: left; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; cursor: pointer; }
+.wc-item b { font-size: 13px; }
+.wc-item span, .wc-note { color: var(--text-dim); }
+.wc-item:hover { background: var(--bg-hover); }
+.wc-item.primary { border-color: var(--accent); background: var(--accent-soft); }
+.wc-note { margin-top: 8px; }
 
 /* modal */
 .modal-back { position: fixed; inset: 0; background: rgba(20, 30, 40, .25); z-index: 60; display: flex; align-items: center; justify-content: center; }

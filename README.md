@@ -10,49 +10,44 @@ A free, local, parametric CAD app for Windows, Linux and macOS, with FreeCAD's g
 
 ## Install
 
-GromaCAD comes with its own trimmed copy of FreeCAD, so there is nothing else to install. It installs for your
-user only (no admin rights). When a newer release is out, a button in the top bar offers it; nothing is updated
-until you click it and confirm.
+**[Go to the download page](https://avivshochat.github.io/GromaCAD/)**: it picks the right download for your computer.
+Or do it from here:
 
-There are two kinds of release on the [Releases](https://github.com/AvivShochat/GromaCAD/releases) page:
+| Your computer | Do this |
+|---------------|---------|
+| **Windows** | Download `GromaCAD-Setup-<version>.exe` from the [Releases](https://github.com/AvivShochat/GromaCAD/releases) page, run it and click through. |
+| **Linux, macOS** | Paste this in a terminal: `curl -fsSL https://raw.githubusercontent.com/AvivShochat/GromaCAD/master/scripts/packaging/install.sh \| sh` |
 
-| Release | Built from | Tag | How to install |
-|---------|-----------|-----|----------------|
-| **Release** | `master` (approved) | `v0.28`, `v0.28.1`, ... | Windows: its Setup .exe; Linux, macOS: the one-line installer below or its package |
-| **Develop build** | `develop` (finished features waiting for approval, less tested) | `v0.29-dev.1`, `v0.29-dev.2`, ... | Windows: its Setup .exe; Linux, macOS: its package (the one-line installers never pick it) |
+That's all: GromaCAD opens when it is done and offers to show you how to make a first part. It brings its own
+trimmed copy of FreeCAD, needs no admin rights and no account, and saves your designs by itself. The airflow solver
+(OpenFOAM) is optional: GromaCAD offers to set it up the first time you run a flow simulation.
 
-**Windows:** open the release (or develop build) on the Releases page, download `GromaCAD-Setup-<version>.exe` and
-run it. Setup asks whether to download the FreeCAD engine it needs (about 140 MB) or use a FreeCAD 1.1 that is
-already installed, whether to add a desktop shortcut and open `.groma` files with GromaCAD, and offers to start
-GromaCAD when it is done. Uninstall it from Windows Settings > Apps; your designs in its `documents` folder stay.
-Windows may warn that Setup comes from an unknown publisher (it isn't code-signed): click **More info** >
-**Run anyway**. Releases from before Setup existed (v0.28 and older) have a `-windows-x64.zip` package instead:
-unzip it and run `Install GromaCAD.cmd`.
+- **Windows says "Windows protected your PC"?** Setup isn't code-signed yet. Click **More info** > **Run anyway**.
+- **No Setup .exe on the release** (v0.28 and older)? Download its `-windows-x64.zip`, unzip it and run
+  `Install GromaCAD.cmd`.
+- **Updates:** a button in the top bar offers a newer release. Nothing is updated until you click it and confirm.
+- **Uninstall:** on Windows, Settings > Apps. Your designs stay in the `documents` folder.
 
-**Linux and macOS:** to install the newest release, run in a terminal:
+### More about installing
 
-```sh
-curl -fsSL https://raw.githubusercontent.com/AvivShochat/GromaCAD/master/scripts/packaging/install.sh | sh
-```
+**Develop builds.** Versions like `v0.29-dev.2` on the Releases page are built from `develop`: finished features
+waiting for approval, less tested than a release (`v0.28`, built from `master`). Updates and the one-line installer
+never pick them. On Windows run the build's Setup .exe. On Linux and macOS download its package
+(`GromaCAD-<version>-linux-x64.tar.gz`, `-macos-arm64.tar.gz` or `-macos-x64.tar.gz`), unpack it and run
+`sh install.sh`; the same works for installing a release without the one-liner. A develop build `v0.29-dev.1` is
+offered `v0.29` when it comes out, not the older `v0.28`. To move to a newer develop build, install it the same way.
 
-or download the package for your computer from the release (`GromaCAD-<version>-linux-x64.tar.gz`,
-`-macos-arm64.tar.gz` or `-macos-x64.tar.gz`; this is how to install a develop build), unpack it and run
-`sh install.sh`.
-
-On Windows the same one-line install of the newest release also works, in PowerShell:
+**Setup's options on Windows.** Install folder, desktop shortcut and opening `.groma` files with GromaCAD. If the
+computer already has FreeCAD 1.1, Setup also asks whether to use that instead of downloading its own copy (about
+140 MB). The newest release can also be installed from PowerShell:
 
 ```powershell
 iex (irm https://raw.githubusercontent.com/AvivShochat/GromaCAD/master/scripts/packaging/install.ps1)
 ```
 
-Updates only ever offer releases, never develop builds, and only one newer than what you have: a develop build
-`v0.29-dev.1` is offered `v0.29` when it comes out, not the older `v0.28`. To move to a newer develop build,
-install it the same way; your designs stay.
-
-Where it goes: `%LOCALAPPDATA%\GromaCAD` on Windows (Desktop and Start menu shortcuts),
-`~/.local/share/gromacad` on Linux (app menu entry and a `gromacad` command),
-`~/Library/Application Support/GromaCAD` on macOS (`~/Applications/GromaCAD.app`). Your designs are saved
-automatically in its `documents` folder, and installing again or updating never replaces them.
+**Where it goes.** `%LOCALAPPDATA%\GromaCAD` on Windows, `~/.local/share/gromacad` on Linux (app menu entry and a
+`gromacad` command), `~/Library/Application Support/GromaCAD` on macOS (`~/Applications/GromaCAD.app`). Your designs
+are in its `documents` folder; installing again or updating never replaces them.
 
 ### Run the newest master or develop from source
 
@@ -112,6 +107,8 @@ These run with plain Python 3 and Node, no FreeCAD needed:
 node tests/solver.test.mjs          # sketch constraint solver
 node tests/sketch_corners.test.mjs  # sketch fillets, chamfers, text box
 node tests/sketch_agent.test.mjs    # sketches made by AI agents (needs python3 too)
+node tests/mates.test.mjs           # closed loops of mates and contacts
+python tests/mates_test.py          # the same cases in the engine's twin
 node tests/measure.test.mjs         # Measure panel math
 node tests/units_test.mjs           # units and expressions (UI)
 python tests/units_test.py          # the same cases in the engine
@@ -120,11 +117,14 @@ python tests/openfoam_linux_test.py
 python tests/custom_features_smoke.py   # Groma Script language (its geometry part needs FreeCAD's Python)
 python tests/plugins_test.py        # plugin host: manifests, versions, loading, missing plugins
 python tests/plugin_updates_test.py # official plugin updates: signatures, install, rollback, a core update that breaks a plugin
+python tests/codex_setup_test.py    # adding Groma to Codex's config.toml
 ```
 
 With `python engine/server.py --mock` running: `tests/math_smoke.py`, `tests/agent_smoke.py`, `tests/sim_smoke.py`,
 and the Playwright UI tests (`tests/ui_smoke.py` first, then `asm_smoke.py`, `features_smoke.py`, `derived_smoke.py`,
 `sketch_tools_smoke.py`, `sketch_trim_smoke.py`, `sketch_visibility_smoke.py`, `sketch_points_smoke.py`, `sketch_corners_smoke.py`, `measure_smoke.py`; set `CHROME` to your Chrome if it isn't `/usr/bin/google-chrome`).
+`sketch_tools_smoke.py`, `sketch_trim_smoke.py`, `sketch_visibility_smoke.py`, `sketch_points_smoke.py`, `measure_smoke.py`; set `CHROME` to your Chrome if it isn't `/usr/bin/google-chrome`).
+`welcome_smoke.py` checks the start card of a new install on its own mock engine (port 8781).
 `plugins_ui_smoke.py` starts its own mock engine with the test plugins (port 8779), `plugin_updates_ui_smoke.py`
 one with a signed local plugin feed (port 8780). `library_smoke.py` drives the Library tab
 (builds the parts with the FreeCAD engine); `library_missing_smoke.py` needs an engine started without the Libraries plugin
@@ -158,11 +158,11 @@ Found a bug? In the app, the engine menu > **Report a problem** fills in a GitHu
 
 ## AI agents
 
-Claude, Cursor, Gemini, Grok and other AI tools can build and edit models in Groma through MCP or
+Claude, ChatGPT and Codex, Cursor, Gemini, Grok and other AI tools can build and edit models in Groma through MCP or
 plain HTTP; what they make is ordinary, editable, fully dimensioned features. They can do what you
 can (assemblies, versions, simulations and their results) and have math tools on top: a calculator,
 equation curves, airfoils and a maximum-efficiency propeller designer. In Groma open the
-document menu > "Connect an AI agent", or see [docs/AGENT_API.md](docs/AGENT_API.md).
+document menu > "Connect an AI agent" and click **Add** next to your AI app, or see [docs/AGENT_API.md](docs/AGENT_API.md).
 
 ## License
 
