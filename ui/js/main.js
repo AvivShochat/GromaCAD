@@ -1,6 +1,7 @@
 // Groma — app bootstrap and wiring.
 import { activeTab, app, commit, displayResult, loadDoc, newDoc, pullExternal, partName, redo, regenAll, regenStudio,
   scheduleSave, setDoc, setLink, setMigrator, studios, tabById, undo } from './state.js';
+import './partTools.js';
 import { activeDialog, editFeature, FeatureDialog, refFromHit, startFeature, uploadModel } from './dialogs.js';
 import { deleteFeatures, instanceMenu, partMenu, renderPanel } from './featurePanel.js';
 import { enterSketch, exitSketch, frameFromRef, migrateSketch, setDatumLookup, sketch, sketchState, sketchTool, toEngineEntities } from './sketch.js';

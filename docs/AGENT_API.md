@@ -57,7 +57,7 @@ local requests needs the access code) and rejects MCP requests from web pages on
 ## Tools
 
 Modelling: list_documents, create_document, get_document, get_part_geometry, get_feature,
-create_sketch, update_sketch, extrude, revolve, fillet, chamfer, max_edge_size, shell, transform, import_model, create_plane (6 types),
+create_sketch, update_sketch, extrude, revolve, hole, draft, rib, fillet, chamfer, max_edge_size, shell, transform, import_model, create_plane (6 types),
 linear_pattern, circular_pattern, mirror, boolean, split, sweep, loft, helix, thicken, offset_surface,
 fill_surface, knit, delete_face, trim_surface (extrude/revolve/sweep/loft also take body "surface"),
 sheet_metal_base, edge_flange, fold, flat_pattern, export_flat_pattern (sheet metal and foam board), update_feature,

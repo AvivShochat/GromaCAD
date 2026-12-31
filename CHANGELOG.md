@@ -1,6 +1,16 @@
 # Changelog
 
 ## Unreleased (develop)
+- **Hole.** Simple, counterbore and countersink holes for a metric screw (M2 to M20, close / normal / loose fit),
+  tapped (drilled for the thread; the thread is not modelled) or any custom size. Pick sketch points, circles or round
+  edges; one Hole can make many. Through all, blind (drill tip or flat bottom) or up to next. Shift+H.
+- **Extrude end options.** Up to next, up to face (flat or round, with a "stop short by" distance), a second direction with
+  its own end type, a start offset, and draft (walls that lean in or out).
+- **Draft** leans side faces about a neutral plane, round corners and hole walls included. **Rib** fills a thin wall from
+  an open sketch line up to the part's walls, in the sketch plane (a gusset) or square to it (stiffeners in a tray).
+- **Variable-radius fillet**: a start and an end radius along each edge, with a drag arrow at both ends.
+- Agent tools for all of it: `hole`, `draft`, `rib`, `extrude` (up_to_next, up_to_face, second, start_offset,
+  draft_angle) and `fillet` (end_radius). Tests: tests/part_tools_engine.py and tests/part_tools_smoke.py, both in CI.
 - **Sketch points can be picked in the 3D view**, for hole positions and as the point of a plane. Points drawn with
   the sketch Point tool reach the engine as `{type: 'point'}` entities, and agents can draw them (`{type:'point', x, y}`).
 - **Much faster rebuilds of parts with many features.** Every Add, Remove or Union on the same part used to take

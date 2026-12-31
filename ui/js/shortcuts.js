@@ -13,7 +13,7 @@ export const KEYMAP = {
   },
   partStudio: {
     'shift+s': 'tool.sketch', 'shift+e': 'tool.extrude', 'shift+w': 'tool.revolve',
-    'shift+f': 'tool.fillet', 'shift+c': 'tool.chamfer',
+    'shift+f': 'tool.fillet', 'shift+c': 'tool.chamfer', 'shift+h': 'tool.hole',
     'delete': 'delete', 'backspace': 'delete',
     'y': 'toggle.planes',
   },
@@ -44,7 +44,7 @@ export const SHORTCUT_HELP = [
   ['Views', [['Zoom to fit', 'F'], ['Normal to sketch / face', 'N'], ['Front / Back / Left / Right', 'Shift+1..4'],
     ['Top / Bottom / Isometric', 'Shift+5..7'], ['Rotate 15°', 'Arrow keys']]],
   ['Part Design', [['Sketch', 'Shift+S'], ['Extrude', 'Shift+E'], ['Revolve', 'Shift+W'], ['Fillet', 'Shift+F'],
-    ['Chamfer', 'Shift+C'], ['Shortcut toolbar', 'S'], ['Show / hide planes', 'Y'], ['Delete', 'Delete']]],
+    ['Chamfer', 'Shift+C'], ['Hole', 'Shift+H'], ['Shortcut toolbar', 'S'], ['Show / hide planes', 'Y'], ['Delete', 'Delete']]],
   ['Sketch', [['Point', 'P'], ['Line', 'L'], ['Corner rectangle', 'R'], ['Center rectangle', 'Shift+R'], ['Circle', 'C'],
     ['Arc (3-point)', 'A'], ['Dimension', 'D'], ['Construction', 'Q'], ['Use (project part edges)', 'U'], ['Coincident', 'I'], ['Horizontal / Vertical', 'H / V'], ['Drag a point without snapping', 'Hold Shift'],
     ['Equal', 'E'], ['Tangent arc', 'T'], ['Offset', 'O'], ['Polygon sides', '3–9 while drawing'], ['Dimension a line / circle', 'D, then click it once'],

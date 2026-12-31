@@ -32,6 +32,8 @@ export const icons = {
   chamfer: wrap(`<path d="M5 20V10l6-6h8" /><path d="M5 10l6-6" stroke="${A}" stroke-width="2.4"/><path d="M5 20h14V4" stroke-dasharray="2 2"/>`),
   shell: wrap(`<path d="M4 8l8-4 8 4v9l-8 4-8-4z" /><path d="M7 9.5l5-2.5 5 2.5v6l-5 2.5-5-2.5z" stroke="${A}" fill="${F}"/>`),
   hole: wrap(`<path d="M4 9l8-4 8 4-8 4z" fill="${F}"/><ellipse cx="12" cy="9" rx="3" ry="1.5" stroke="${A}"/><path d="M9 9v9M15 9v9" stroke="${A}" stroke-dasharray="2 2"/><path d="M4 9v7l8 4 8-4V9"/>`),
+  draft: wrap(`<path d="M8 5h8l4 14H4z" fill="${F}"/><path d="M4 19V5M20 19V5" stroke-dasharray="2 2"/><path d="M8 5L4 19M16 5l4 14" stroke="${A}" stroke-width="2"/>`),
+  rib: wrap(`<path d="M4 4h4v12h12v4H4z"/><path d="M8 6l10 10H8z" fill="${F}" stroke="${A}"/>`),
   boolean: wrap(`<circle cx="9" cy="12" r="6" fill="${F}"/><circle cx="15" cy="12" r="6" stroke="${A}"/>`),
   split: wrap(`<path d="M4 8l8-4 8 4v8l-8 4-8-4z"/><path d="M2 13l20-3" stroke="${A}"/>`),
   transform: wrap(`<path d="M12 3v18M3 12h18" /><path d="M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3" stroke="${A}"/>`),
@@ -155,7 +157,7 @@ export const pluginFeatureIcons = {};
 
 export const featureIcon = (type) => ({
   sketch: icons.sketch, extrude: icons.extrude, revolve: icons.revolve, fillet: icons.fillet,
-  chamfer: icons.chamfer, plane: icons.plane, origin: icons.origin, shell: icons.shell, mirror: icons.mirror,
+  chamfer: icons.chamfer, hole: icons.hole, draft: icons.draft, rib: icons.rib, plane: icons.plane, origin: icons.origin, shell: icons.shell, mirror: icons.mirror,
   linearPattern: icons.pattern, circularPattern: icons.circularPattern, boolean: icons.boolean,
   sweep: icons.sweep, loft: icons.loft, helix: icons.helix, thicken: icons.thicken, offsetSurface: icons.offsetSurface,
   fillSurface: icons.fillSurface, knit: icons.knit, deleteFace: icons.deleteFace, trimSurface: icons.trimSurface, split: icons.split, derived: icons.derived, variable: icons.variable, import: icons.importModel, standard: icons.library, transform: icons.transform,

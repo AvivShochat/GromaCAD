@@ -121,6 +121,17 @@ Hole into an existing part: create_sketch plane {"part": "Part 1", "face": "top"
 extrude that sketch with operation "remove" and a depth or end "through_all". From a face sketch,
 "remove" cuts into the part automatically and "add" (the default there) builds outward.
 
+Screw holes: create_sketch on the face with {type:'point', x, y} entities, then hole with sketch,
+size "M5" (clearance; tapped: true drills for the thread) and style simple / counterbore / countersink.
+Standard sizes set the counterbore or countersink too. depth makes it blind, otherwise it goes through.
+
+Extrude ends: end "up_to_next" stops at the next part surface that covers the profile, "up_to_face" at
+up_to (a plane or {part, face}, flat or round) with end_offset; second {end, depth, ...} extrudes the
+other way as well; start_offset; draft_angle leans the walls.
+
+Moulded parts: draft leans side faces about a neutral plane (before other fillets); rib fills a thin
+wall from a sketch line up to the part's walls; fillet with end_radius changes along the edge.
+
 Boss on top: sketch on the top face, extrude depth 10 (operation defaults to "add").
 
 Revolved part (shaft, knob, bottle): create_sketch on "Front" with a closed polyline profile on

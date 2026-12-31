@@ -1284,9 +1284,41 @@ def _surface_inputs(s, sk, a):
     return curve_refs(sk, a["curves"]) if a.get("curves") is not None else s.region_refs(sk, a.get("regions", "all"))
 
 
+ENDS = {"blind": "blind", "symmetric": "symmetric", "up_to_next": "upToNext", "up_to_face": "upToFace", "through_all": "throughAll"}
+UP_TO = {"description": "With end 'up_to_face': 'Top' | 'Front' | 'Right' | a plane feature name | {'part': ..., 'face': face selector} (flat or round)."}
+
+
+def _end_ref(s, spec):
+    if spec is None:
+        raise AgentError("end 'up_to_face' needs up_to: a plane or {'part':..., 'face':...}")
+    if isinstance(spec, dict) and "face" in spec:
+        fr = s.face_refs(spec.get("part"), spec["face"])
+        if len(fr) != 1:
+            raise AgentError("up_to must match exactly one face")
+        return fr[0]
+    return s.plane_ref(spec)[1]
+
+
+def _extrude_end(s, a, k, default="blind"):
+    """The end-type fields of an extrude from {end, depth, up_to, end_offset}; k = '' or '2' (the second direction)."""
+    end = a.get("end") or default
+    if end not in ENDS or (k and end == "symmetric"):
+        raise AgentError("end must be one of %s" % ", ".join(e for e in ENDS if not (k and e == "symmetric")))
+    if end in ("blind", "symmetric") and not a.get("depth"):
+        raise AgentError("depth is required when end is %r" % end)
+    out = {"endType" + k: ENDS[end], "depth" + k: float(a.get("depth") or 25)}
+    if end == "up_to_face":
+        out.update({"endRef" + k: _end_ref(s, a.get("up_to")), "endOffset" + k: float(a.get("end_offset") or 0)})
+    return out
+
+
 @tool("extrude", "Extrude sketch regions into a solid (or add/cut/intersect).",
       {"sketch": {"type": "string", "description": "Sketch name or id"}, "regions": REGIONS,
-       "depth": {"type": "number", "description": "mm"}, "end": {"type": "string", "enum": ["blind", "symmetric", "through_all"]},
+       "depth": {"type": "number", "description": "mm"}, "end": {"type": "string", "enum": list(ENDS)},
+       "up_to": UP_TO, "end_offset": {"type": "number", "description": "With end 'up_to_face': stop this many mm short of the face (negative: past it)."},
+       "second": {"type": "object", "description": "Also extrude the other way: {end: 'blind'|'up_to_next'|'up_to_face'|'through_all', depth, up_to, end_offset}."},
+       "start_offset": {"type": "number", "description": "Start this far from the sketch, mm along the extrude direction."},
+       "draft_angle": {"type": "number", "description": "Lean the walls by this many degrees: positive narrows away from the sketch, negative widens."},
        "reverse": {"type": "boolean", "description": "Extrude against the sketch normal. Default false, except remove/intersect from a face sketch, which default to cutting into the part."}, "operation": OP,
        "body": BODY, "curves": CURVES, "name": {"type": "string"}},
       ["sketch"])
@@ -1295,20 +1327,24 @@ def t_extrude(host, a):
     sk = s.find_feature(a["sketch"])
     surf = a.get("body") == "surface"
     regs = _surface_inputs(s, sk, a) if surf else s.region_refs(sk, a.get("regions", "all"))
-    end = {"through_all": "throughAll", "symmetric": "symmetric"}.get(a.get("end", "blind"), "blind")
     on_face = isinstance(sk.get("plane"), dict) and sk["plane"].get("kind") == "face"
     op = a.get("operation") or ("add" if on_face else "new")
     # on a face the normal points out of the part: cuts go into it unless told otherwise
     reverse = a["reverse"] if "reverse" in a else (on_face and op in ("remove", "intersect"))
-    if end != "throughAll" and not a.get("depth"):
-        raise AgentError("depth is required unless end is 'through_all'")
     f = {"id": uid("F"), "type": "extrude", "name": a.get("name") or next_name(s.studio, "Extrude"), "op": op,
-         "endType": end, "depth": float(a.get("depth") or 25), "flip": bool(reverse), "regions": regs,
-         "mergeAll": True, "targets": []}
+         "flip": bool(reverse), "regions": regs, "mergeAll": True, "targets": [], **_extrude_end(s, a, "")}
     if surf:
-        if end == "throughAll":
-            raise AgentError("A surface extrude needs a depth")
+        if f["endType"] not in ("blind", "symmetric") or a.get("second") or a.get("draft_angle") or a.get("start_offset"):
+            raise AgentError("A surface extrude takes a depth with end 'blind' or 'symmetric' only")
         f["body"] = "surface"
+    if a.get("second"):
+        if f["endType"] == "symmetric":
+            raise AgentError("second does not go with end 'symmetric'")
+        f.update(second=True, **_extrude_end(s, a["second"], "2"))
+    if a.get("start_offset"):
+        f.update(offsetStart=True, startOffset=float(a["start_offset"]))
+    if a.get("draft_angle"):
+        f.update(draft=True, draftAngle=abs(float(a["draft_angle"])), draftFlip=float(a["draft_angle"]) < 0)
     return s.add_feature(f)
 
 
@@ -1380,11 +1416,100 @@ def _add_edge_feature(host, s, f, key, value):
     return s.add_feature(f)
 
 
-@tool("fillet", "Round edges of a part.", {"part": PART, "edges": EDGES, "radius": SIZE_OR_MAX, "name": {"type": "string"}}, ["edges", "radius"])
+@tool("hole", "Drill holes into the parts: simple, counterbore or countersink, for a metric screw to pass through, tapped (drilled for the "
+      "thread, which is not modelled) or a custom diameter. Positions are the points or circles of a sketch, usually on the part's face "
+      "(create_sketch with {type:'point', x, y} entities). Holes go into the material from the sketch.",
+      {"sketch": {"type": "string", "description": "Sketch with the positions"},
+       "points": {"description": "'all' (default: every point of the sketch, or its circles when it has no points) or a list of point / circle ids"},
+       "style": {"type": "string", "enum": ["simple", "counterbore", "countersink"]},
+       "size": {"type": "string", "description": "M2, M2.5, M3, M4, M5, M6, M8, M10, M12, M16 or M20. Leave out for a custom diameter."},
+       "tapped": {"type": "boolean", "description": "With size: the tapping drill instead of a clearance hole"},
+       "fit": {"type": "string", "enum": ["close", "normal", "loose"]}, "diameter": {"type": "number", "description": "Custom diameter, mm"},
+       "end": {"type": "string", "enum": ["through_all", "blind", "up_to_next"], "description": "Default through_all, or blind when depth is given"},
+       "depth": {"type": "number"}, "flat_bottom": {"type": "boolean"}, "tip_angle": {"type": "number", "description": "Drill tip, default 118"},
+       "cb_diameter": {"type": "number"}, "cb_depth": {"type": "number"}, "cs_diameter": {"type": "number"}, "cs_angle": {"type": "number"},
+       "parts": {"description": "Only these parts (default: every part the holes meet)"}, "reverse": {"type": "boolean"}, "name": {"type": "string"}}, ["sketch"])
+def t_hole(host, a):
+    s = Session(host, a)
+    sk = s.find_feature(a["sketch"])
+    if sk.get("type") != "sketch":
+        raise AgentError("%s is not a sketch" % sk.get("name"))
+    data = sk.get("sketch") or {}
+    pts = {k: ("skpoint", p) for k, p in data.get("points", {}).items() if p.get("standalone")}
+    rounds = {c["id"]: ("skcurve", c) for c in data.get("curves", []) if c["type"] in ("circle", "arc")}
+    want = a.get("points", "all")
+    if want in (None, "all"):
+        ids = list(pts) or [k for k, (_, c) in rounds.items() if not c.get("construction")]
+    else:
+        ids = want if isinstance(want, list) else [want]
+    known = {**pts, **rounds}
+    if not ids or any(i not in known for i in ids):
+        raise AgentError("The sketch needs points or circles for the holes (points: %s; circles: %s)" % (list(pts), list(rounds)))
+    locs = [{"kind": known[i][0], "sketch": sk["id"], "entity": i, "key": "l|%s|%s" % (sk["id"], i),
+             "label": ("Point" if known[i][0] == "skpoint" else "Circle") + " of " + sk["name"],
+             **({"p": [known[i][1]["x"], known[i][1]["y"]]} if known[i][0] == "skpoint" else {})} for i in ids]
+    if a.get("size") and a.get("diameter"):
+        raise AgentError("Give size or diameter, not both")
+    if not a.get("size") and not a.get("diameter"):
+        raise AgentError("Give a size (M5) or a diameter")
+    end = a.get("end") or ("blind" if a.get("depth") else "through_all")
+    if end not in ("through_all", "blind", "up_to_next"):
+        raise AgentError("end must be through_all, blind or up_to_next")
+    if end == "blind" and not a.get("depth"):
+        raise AgentError("A blind hole needs a depth")
+    f = {"id": uid("F"), "type": "hole", "name": a.get("name") or next_name(s.studio, "Hole"), "style": a.get("style") or "simple",
+         "sizing": "custom" if a.get("diameter") else "tapped" if a.get("tapped") else "clearance", "size": a.get("size") or "M5",
+         "fit": a.get("fit") or "normal", "diameter": float(a.get("diameter") or 5), "locations": locs, "endType": ENDS[end],
+         "depth": float(a.get("depth") or 10), "flatBottom": bool(a.get("flat_bottom")), "tipAngle": float(a.get("tip_angle") or 118),
+         "flip": bool(a.get("reverse")), "startAtSketch": False, "mergeAll": True, "targets": []}
+    head = {"counterbore": (("cb_diameter", "cbDiameter"), ("cb_depth", "cbDepth")), "countersink": (("cs_diameter", "csDiameter"), ("cs_angle", "csAngle"))}
+    keys = head.get(f["style"], ())
+    if any(a.get(k) for k, _ in keys):
+        if f["sizing"] != "custom" and not all(a.get(k) for k, _ in keys if k != "cs_angle"):
+            raise AgentError("Give %s together, or neither for the standard size" % " and ".join(k for k, _ in keys))
+        f["customHead"] = True
+        f.update({key: float(a[k]) for k, key in keys if a.get(k)})
+    if a.get("parts") not in (None, "all"):
+        f.update(mergeAll=False, targets=[r["part"] for r in s.parts_refs(a["parts"])])
+    return s.add_feature(f)
+
+
+@tool("draft", "Lean side faces of a part by an angle (so it comes out of a mould). The faces turn about the neutral plane, where the part keeps "
+      "its size, and lean in along that plane's normal; reverse leans them the other way. Faces joined by round corners lean together. "
+      "Draft before adding other fillets.",
+      {"part": PART, "faces": FACES, "neutral": PLANE, "angle": {"type": "number", "description": "Degrees"}, "reverse": {"type": "boolean"},
+       "name": {"type": "string"}}, ["faces", "neutral", "angle"])
+def t_draft(host, a):
+    s = Session(host, a)
+    f = {"id": uid("F"), "type": "draft", "name": a.get("name") or next_name(s.studio, "Draft"), "neutral": s.plane_ref(a["neutral"])[1],
+         "faces": s.face_refs(a.get("part"), a["faces"]), "angle": float(a["angle"]), "flip": bool(a.get("reverse"))}
+    return s.add_feature(f)
+
+
+@tool("rib", "A thin wall from an open sketch line or curve that runs on until it meets the part and fills the space up to the part's walls. "
+      "direction 'sketch' (default): it grows in the sketch plane, e.g. a gusset in a corner, from a sketch on a plane through the corner. "
+      "'normal': it grows square to the sketch, e.g. stiffeners across a tray, from a sketch above its floor.",
+      {"sketch": {"type": "string"}, "curves": {"description": "'all' (default) or a list of curve ids"}, "thickness": {"type": "number"},
+       "direction": {"type": "string", "enum": ["sketch", "normal"]}, "reverse": {"type": "boolean"}, "name": {"type": "string"}}, ["sketch", "thickness"])
+def t_rib(host, a):
+    s = Session(host, a)
+    f = {"id": uid("F"), "type": "rib", "name": a.get("name") or next_name(s.studio, "Rib"), "profile": curve_refs(s.find_feature(a["sketch"]), a.get("curves", "all")),
+         "thickness": float(a["thickness"]), "direction": a.get("direction") or "sketch", "flip": bool(a.get("reverse"))}
+    return s.add_feature(f)
+
+
+@tool("fillet", "Round edges of a part. end_radius makes the radius change evenly along each edge, from radius at its left, front or lower end "
+      "(the end with the smaller X, Y or Z) to end_radius at the other; reverse swaps the ends.",
+      {"part": PART, "edges": EDGES, "radius": SIZE_OR_MAX, "end_radius": {"type": "number"}, "reverse": {"type": "boolean"}, "name": {"type": "string"}},
+      ["edges", "radius"])
 def t_fillet(host, a):
     s = Session(host, a)
     f = {"id": uid("F"), "type": "fillet", "name": a.get("name") or next_name(s.studio, "Fillet"), "edges": s.edge_refs(a.get("part"), a["edges"]),
          "tangentPropagation": True}
+    if a.get("end_radius"):
+        if isinstance(a["radius"], str):
+            raise AgentError("A variable fillet needs a number for radius")
+        f.update(variable=True, radius2=float(a["end_radius"]), flip=bool(a.get("reverse")))
     return _add_edge_feature(host, s, f, "radius", a["radius"])
 
 

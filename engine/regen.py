@@ -2985,6 +2985,8 @@ def max_edge_size(features, index, budget=20.0):
     f = st.features[index]
     if f.get("type") not in ("fillet", "chamfer"):
         return {"error": "Only fillets and chamfers have a largest size"}
+    if f.get("variable"):
+        return {"error": "A variable-radius fillet has no single largest size"}
     try:
         return st.max_edge_size(f, float(budget))
     except FeatureError as e:

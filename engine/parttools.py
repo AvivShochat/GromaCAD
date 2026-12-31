@@ -629,7 +629,7 @@ def hole_tool(st, f):
         if not runs:
             missed += 1
             continue
-        entry = runs[0][0] if f.get("startFrom") != "sketch" and runs[0][0] > 1e-6 else 0.0
+        entry = runs[0][0] if not f.get("startAtSketch") and runs[0][0] > 1e-6 else 0.0
         q = p + d * entry
         if end == "blind":
             tools.append(_drill(f, dim, q, d, entry, depth, tip))
