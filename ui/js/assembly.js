@@ -445,6 +445,8 @@ export function drawConnectors(list, mats) {
 // ------------------------------------------------------------ mate dialog
 let current = null;
 export const activeMateDialog = () => current;
+export function setAsmDialog(d) { if (d && current && current !== d) current.cancel(); current = d; }      // dialogs kept in other files (asmpattern.js)
+export { connectorFromHit };
 
 export class MateDialog {
   constructor(as, mate, isNew) {

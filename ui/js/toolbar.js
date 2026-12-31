@@ -105,7 +105,12 @@ export const TOOLSETS = {
     ] },
     '|',
     ['asm.transform', 'transform', 'Transform', 'T'],
+    { group: [
+      ['asm.pattern', 'pattern', 'Linear pattern: repeat the selected part in a row'],
+      ['asm.patternCircular', 'circularPattern', 'Circular pattern: repeat the selected part round an axis'],
+    ] },
     ['asm.animate', 'animate', 'Animate: play the joints and mates through their ranges'],
+    ['asm.explode', 'explode', 'Exploded view: pull the parts apart to see inside'],
     ['check.design', 'inspect', 'Check design: interfering parts and mate problems'],
   ],
   // library: added by the Libraries plugin (plugins/libraries)

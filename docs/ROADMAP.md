@@ -20,7 +20,7 @@
   min / max distance with ΔX ΔY ΔZ (exact from the engine), parallel / axis / center distance, angle.
 - Assemblies: insert linked instances, fix, transform, mate connectors inferred from faces and
   edges, fastened / revolute / slider / cylindrical / pin slot / planar / ball / parallel / screw / tangent mates, closed loops,
-  gear and rack-and-pinion relations, drag parts along their free motion.
+  gear and rack-and-pinion relations, drag parts along their free motion, linear / circular part patterns, exploded view.
   Studio edits flow into assemblies.
 - Export STEP / STL per part.
 - AI agent API (v0.8): MCP + HTTP tools, fully dimensioned sketches, live sync, LLM docs.

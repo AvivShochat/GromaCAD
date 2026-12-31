@@ -442,6 +442,8 @@ is reported there.
   and the way that fits is used. Pins of one loop must be parallel, and the parts must meet along the pin
   too: if a revolute cannot hold ("off by ... mm" in flags), use cylindrical or ball for one of them. Set one mate's value
   (edit_assembly) and the whole loop follows; a note says when the loop cannot reach it.
+- pattern_instance {instance, type "linear"|"circular", axis, count, step} repeats a part; the copies follow it. Give
+  pattern (its name) to change count, step or axis, or with delete: true to remove the copies.
 - add_mate_relation {type "gear"|"rack", driver, driven, ratio, reverse} ties two mates: gear = driven turns
   ratio times per driver turn (reverse for meshing gears); rack = one pinion turn slides the rack ratio mm
   (pi x pitch diameter). Nothing jumps when it is added; get_assembly lists relations and marks driven motions.

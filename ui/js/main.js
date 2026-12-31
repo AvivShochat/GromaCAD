@@ -22,6 +22,7 @@ import { engineCrashed, engineErrors } from './report.js';
 import { exitSection, sectionDialog, sectionFromSpec, sectionOf, startSection, syncSection } from './section.js';
 import { adoptSimJobs, setSimView, loadSimCatalog, newSimTab, refreshSimViewport, simAction, simHover } from './simulation.js';
 import { followConnectors } from './connectors.js';
+import { removeInstances, startExplode, startPattern } from './asmpattern.js';
 import { activeMateDialog, assemblyHandlers, bakePlacements, drawConnectors, pickConnector, flatInstances, nodeOf, solveAssembly, startMate, startRelation, studioPoseMats } from './assembly.js';
 import { activeJointDialog, animating, startAnimate, startJoint } from './motion.js';
 import { CORE_TAB_TYPES, MENU_ITEMS, PLUGIN_ACTIONS, TAB_KINDS, loadPlugins, setCoreHooks } from './plugins.js';
@@ -89,9 +90,10 @@ let asmHandlers = null;
 function refreshAssembly(as) {
   const missing = [...new Set(as.instances.map((i) => i.studio))].filter((sid) => !app.results[sid] && tabById(sid));
   missing.forEach((sid) => regenStudio(tabById(sid), { unchanged: true }));
-  const { mats } = solveAssembly(app.asmPreview?.id === as.id ? app.asmPreview : as);
+  const src = app.asmPreview?.id === as.id ? app.asmPreview : as;
+  const { mats } = solveAssembly(src);
   app.asmMats = mats;
-  vp.setAssembly(flatInstances(as), (inst) => {
+  vp.setAssembly(flatInstances(src), (inst) => {
     const st = tabById(inst.studio);
     const p = app.results[inst.studio]?.parts?.find((x) => x.id === inst.part);
     return p ? { data: p, color: st?.partColors?.[inst.part] } : null;
@@ -580,8 +582,8 @@ function run(action, e) {
         if (ids.length || mids.length) commit(() => {
           const a = tabById(t.id);
           bakePlacements(a);
-          a.instances = a.instances.filter((i) => !ids.includes(i.id));
-          a.mates = (a.mates || []).filter((mt) => !mids.includes(mt.id) && !ids.includes(nodeOf(mt.a?.inst)) && !ids.includes(nodeOf(mt.b?.inst)));
+          removeInstances(a, ids);
+          a.mates = (a.mates || []).filter((mt) => !mids.includes(mt.id));
         }, { regen: false });
       } else {
         const ids = app.selection.filter((s) => s.kind === 'feature').map((s) => s.id);
@@ -591,6 +593,10 @@ function run(action, e) {
       return true;
     }
     case 'asm.insert': if (t.type !== 'assembly') return false; startInsert(t); return true;
+    case 'asm.pattern': case 'asm.patternCircular':
+      if (t.type !== 'assembly') return false;
+      startPattern(t, app.selection.find((x) => x.kind === 'instance')?.inst, null, action === 'asm.pattern' ? 'linear' : 'circular'); return true;
+    case 'asm.explode': if (t.type !== 'assembly') return false; startExplode(t); return true;
     case 'asm.animate': if (t.type !== 'assembly') return false; startAnimate(t); return true;
     case 'asm.fastened': case 'asm.revolute': case 'asm.slider': case 'asm.cylindrical': case 'asm.pinSlot':
     case 'asm.planar': case 'asm.ball': case 'asm.parallel': case 'asm.screw': case 'asm.tangent':

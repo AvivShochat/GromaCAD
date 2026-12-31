@@ -3439,6 +3439,11 @@ def t_getasm(host, a):
               **_mate_motion_summary(asm, m)}
              for m in asm.get("mates", [])]
     out = {"assembly": asm["name"], "instances": insts, "mates": mates}
+    if asm.get("patterns"):       # the fastened mates of a pattern's copies are its own business
+        own = {m["id"] for m in asm["mates"] if m.get("pattern")}
+        out["mates"] = [m for m in mates if m["id"] not in own]
+        nm = {i["id"]: i["name"] for i in asm["instances"]}
+        out["patterns"] = [{"name": p["name"], "type": p["type"], "of": nm.get(p["seed"]), "count": p["count"], "step": p["step"]} for p in asm["patterns"]]
     if asm.get("relations"):
         mn = {m["id"]: m.get("name") or m["id"] for m in asm.get("mates", [])}
         out["relations"] = [{"id": r["id"], "name": r.get("name"), "type": r["type"], "driver": mn.get((r.get("a") or {}).get("mate"), "(deleted)"),
@@ -3586,6 +3591,97 @@ def add_whole_instance(host, s, asm, a):
     s.save()
     return {"assembly": asm["name"], "instance": inst["name"], "id": inst["id"], "joints": [joint_summary(j, st, inst) for j in live_joints(st)],
             "note": "Mate it through one of its parts: connector {'instance': name, 'part': part name, 'face'|'edge': selector}"}
+
+
+def apply_pattern(asm, p, doc):
+    """make the instances and mates of an assembly match a pattern; twin of applyPattern in ui/js/asmpattern.js"""
+    seed = next(i for i in asm["instances"] if i["id"] == p["seed"])
+    S = solve_assembly(asm, doc)[p["seed"]]
+    old = {i["nth"]: i for i in asm["instances"] if i.get("pattern") == p["id"]}
+    want = [n for n in range(1, p["count"]) if n not in (p.get("skip") or [])]
+    gone = {i["id"] for n, i in old.items() if n not in want}
+    node = lambda c: str((c or {}).get("inst") or "").split("/")[0]
+    asm["instances"] = [i for i in asm["instances"] if i["id"] not in gone]
+    asm["mates"] = [m for m in asm.get("mates") or [] if m.get("pattern") != p["id"] and node(m.get("a")) not in gone and node(m.get("b")) not in gone]
+    base, used, q = re.sub(r" <\d+>$", "", seed["name"]), {i["name"] for i in asm["instances"]}, 2
+    names = []
+    for n in want:
+        M = joint_matrix({"type": "slider" if p["type"] == "linear" else "revolute", "axis": p["axis"]}, p["step"] * n)
+        c = old.get(n)
+        if not c:
+            while "%s <%d>" % (base, q) in used:
+                q += 1
+            c = dict(copy.deepcopy(seed), id=uid("I"), name="%s <%d>" % (base, q), pattern=p["id"], nth=n)
+            c.pop("fixed", None)
+            used.add(c["name"])
+            asm["instances"].append(c)
+        c["placement"] = matrix_placement(m_mul(S, M))
+        names.append(c["name"])
+        x, z, o = ([M[r][j] for r in range(3)] for j in (0, 2, 3))
+        asm["mates"].append({"id": uid("M"), "type": "fastened", "name": "%s %d" % (p["name"], n + 1), "pattern": p["id"], "value": 0, "flip": True,
+                             "a": {"inst": seed["id"], "o": o, "x": x, "z": z, "label": "Pattern"},
+                             "b": {"inst": c["id"], "o": [0, 0, 0], "x": [1, 0, 0], "z": [0, 0, 1], "label": "Pattern"}})
+    return names
+
+
+@tool("pattern_instance", "Repeat an instance in a row (linear: step mm along the direction) or round an axis (circular: step deg, default a full "
+      "circle). The copies are fastened to it and move with it. axis gives the direction or centre line: a connector ({'instance', 'face'|'edge'}; a hole's "
+      "edge = its axis) or {'z': [dx, dy, dz], 'origin': [x, y, z]} in assembly coordinates. To change or remove one, give pattern (its name) with a new "
+      "count, step or axis, or delete: true, which removes its copies.",
+      {"assembly": ASM, "instance": {"type": "string"}, "type": {"type": "string", "enum": ["linear", "circular"]}, "axis": {"type": "object"},
+       "count": {"type": "integer", "description": "how many in all, the first one included"}, "step": {"type": "number"}, "name": {"type": "string"},
+       "pattern": {"type": "string", "description": "an existing pattern to change"}, "delete": {"type": "boolean"}}, [])
+def t_patinst(host, a):
+    s = Session(host, a)
+    asm = find_asm(s, a.get("assembly"))
+    pats = asm.setdefault("patterns", [])
+    if a.get("pattern"):
+        p = next((x for x in pats if a["pattern"] in (x["name"], x["id"])), None)
+        if not p:
+            raise AgentError("No pattern '%s'. Patterns: %s" % (a["pattern"], ", ".join(x["name"] for x in pats) or "none"))
+        if not any(i["id"] == p["seed"] for i in asm["instances"]):
+            raise AgentError("The part this pattern repeats is gone")
+    else:
+        lack = [k for k in ("instance", "type", "axis", "count") if not a.get(k)]
+        if lack:
+            raise AgentError("pattern_instance needs " + ", ".join(lack))
+        if a["type"] not in ("linear", "circular"):
+            raise AgentError("type is linear or circular")
+        p = {"id": uid("P"), "name": a.get("name") or "%s pattern %d" % (a["type"].capitalize(), len(pats) + 1), "type": a["type"],
+             "seed": find_inst(asm, a["instance"])["id"]}
+        pats.append(p)
+    n = 1 if a.get("delete") else int(a.get("count") or p["count"])
+    if not a.get("delete") and not 2 <= n <= 200:
+        raise AgentError("count must be from 2 to 200")
+    if a.get("axis"):
+        ax, mats = a["axis"], solve_assembly(asm, s.doc)
+        if ax.get("instance"):
+            c = connector_for(host, s, asm, ax)
+            W, p["label"] = m_mul(mats[c["inst"]], connector_matrix(c)), c["label"]
+        elif ax.get("z") and norm(ax["z"]) > 1e-9:
+            W = connector_matrix({"o": [float(v) for v in ax.get("origin") or [0, 0, 0]], "z": [float(v) for v in ax["z"]]})
+            p["label"] = "Direction"
+        else:
+            raise AgentError("axis is {'instance': name, 'edge'|'face': selector} or {'z': [dx, dy, dz], 'origin': [x, y, z]}")
+        L = m_mul(m_inv(mats[p["seed"]]), W)
+        p["axis"] = {"o": [L[r][3] for r in range(3)], "z": [L[r][2] for r in range(3)]}
+    full = p["type"] == "circular" and (p.get("step") is None or abs(p["step"] * p["count"] - 360) < 1e-6)
+    if a.get("step") is not None:
+        p["step"] = float(a["step"])
+    elif full and n > 1:
+        p["step"] = 360.0 / n
+    if not p.get("step"):
+        raise AgentError("step (mm between two copies) is required for a linear pattern and must not be 0")
+    p["count"] = n
+    names = apply_pattern(asm, p, s.doc)
+    if a.get("delete"):
+        asm["patterns"] = [x for x in pats if x is not p]
+    s.save()
+    out = {"assembly": asm["name"], "pattern": p["name"], "copies": names}
+    if a.get("delete"):
+        out["deleted"] = True
+    fl = quick_asm_flags(host, s, asm)
+    return dict(out, flags=fl) if fl else out
 
 
 @tool("transform_instance", "Move/rotate an instance (absolute placement), or fix/unfree it. Mated instances follow their mates instead.",
@@ -3921,6 +4017,19 @@ def t_editasm(host, a):
     elif a.get("instance"):
         i = find_inst(asm, a["instance"])
         if a.get("delete"):
+            pose_ = solve_assembly(asm, s.doc)
+            for x in asm["instances"]:             # nothing that hung on it jumps
+                x["placement"] = matrix_placement(pose_[x["id"]])
+            for p in asm.get("patterns") or []:
+                if p["seed"] == i["id"]:           # its copies stay, free
+                    for x in asm["instances"]:
+                        if x.get("pattern") == p["id"]:
+                            x.pop("pattern", None)
+                            x.pop("nth", None)
+                elif i.get("pattern") == p["id"]:
+                    p["skip"] = sorted(set(p.get("skip") or []) | {i["nth"]})
+            if asm.get("patterns"):
+                asm["patterns"] = [p for p in asm["patterns"] if p["seed"] != i["id"]]
             asm["instances"].remove(i)
             asm["mates"] = [m for m in asm.get("mates", []) if i["id"] not in (node_of(m["a"]["inst"]), node_of(m["b"]["inst"]))]
         else:
