@@ -65,6 +65,11 @@ def box(w=20, d=20, h=20):
     return [sk("S1", "Top", rect("r", 0, 0, w, d)), ext("E1", "S1", [w / 2, d / 2, 0], h)]
 
 
+def mesh_volume(s):
+    P, T = s.tessellate(0.01)
+    return sum(P[a].dot(P[b].cross(P[c])) for a, b, c in T) / 6
+
+
 groups = []
 group = lambda fn: groups.append(fn) or fn
 
@@ -241,7 +246,7 @@ def threads():
     t = {"id": "T1", "type": "thread", "size": "auto"}
     rod = [sk("S1", "Top", circ("c", 0, 0, 4)), ext("E1", "S1", [0, 0, 0], 15)]
     st = build(*rod, dict(t, face=F("E1.0", [0, 0, 7.5])))
-    v = vol(st)
+    v, right = vol(st), st.parts["E1.0"]
     # removed: the groove's cross section times its helix length (the centroid's path)
     P0, h = 1.25, 0.6134 * 1.25
     w0, w1 = .875 * P0, .875 * P0 - 2 * h * math.tan(pi / 6)
@@ -264,8 +269,11 @@ def threads():
     c = build(*nut, dict(t, face=F("E1.0", [0, 0, 4]), size="M8", clearance=0.15)).parts["E1.0"]
     both = min((a.common(c.translated(V(0, 0, z * P0 / 4))).Volume for z in range(4)))
     check("a printed pair fits together", both < 1e-3, both)
-    st = build(*rod, dict(t, face=F("E1.0", [0, 0, 7.5]), leftHanded=True))
-    near("left-handed", vol(st), v, 1e-3)
+    # compared as meshes: the kernel's volume integral over helical faces is only good to about 0.5 % and varies by computer
+    left = build(*rod, dict(t, face=F("E1.0", [0, 0, 7.5]), leftHanded=True)).parts["E1.0"]
+    near("left-handed", mesh_volume(left), mesh_volume(right), 1e-5)
+    edge = lambda s: [s.isInside(V(3.8 * math.cos(a), 3.8 * math.sin(a), 7.8), 1e-6, True) for a in (0.3, 1.3, 2.3, 3.3, 4.3, 5.3)]
+    check("left-handed turns the other way", edge(left) != edge(right), (edge(left), edge(right)))
 
 
 @group
