@@ -1,6 +1,17 @@
 # Changelog
 
 ## Unreleased (develop)
+- **Something to see while parts are built.** An assembly shows a box in place of every part right away, and each real part
+  as soon as it is ready, quickest first. After an update that builds shapes in a new way you see the parts as they were
+  last time, faded, instead of boxes. A Part Design that takes long is shown growing, feature by feature. The note at the
+  top says how far it is ("Building parts: 43 of 60 ready", "Building Fillet 3, 14 of 40"). None of these stand-ins can be
+  picked, mated or measured, and the view now fits everything from the start instead of jumping.
+- **Updating GromaCAD no longer rebuilds your projects**, unless the update changes how shapes are built. (Before, any
+  change in the app did.) The first update to this version still rebuilds once.
+- **Big assemblies are lighter to draw**: with more than 60 parts, each part is drawn as one piece instead of one piece per
+  face and edge.
+  - (ui/js/standins.js, ui/js/viewport.js bigGeometry, engine/savedmodels.py, /api/regen/progress, /api/regen/look,
+    tests/standins_smoke.py)
 - **The open tab is ready first.** Opening a document builds the tab you see right away; the other tabs are built after it,
   a few at a time, by helper processes that give way to the window and the engine. A small note at the top says how many
   are left. Open a tab that isn't built yet and it goes first; an assembly gets its own parts first. In a test document

@@ -139,6 +139,7 @@ def read_doc(name):
 
 REGEN_LOCK = threading.Lock()
 REGEN_LATEST = {}     # window + Part Design -> newest rebuild request number
+PROGRESS = {}          # regen key -> regen.Progress of the rebuild that is running for it
 DOC_LOCK = threading.RLock()   # document files (not the geometry engine: saving never waits for a rebuild)
 
 
@@ -1973,7 +1974,7 @@ class Handler(BaseHTTPRequestHandler):
         return os.path.join(DOC_DIR, name + ".json")
 
     # ---- request log: every API call with its status and time; polls and files only when slow or failing
-    QUIET = ("/api/ui/poll", "/api/status", "/api/ping", "/api/sim/job", "/api/gen/result", "/api/gen/preview",
+    QUIET = ("/api/ui/poll", "/api/regen/progress", "/api/status", "/api/ping", "/api/sim/job", "/api/gen/result", "/api/gen/preview",
              "/api/update/status", "/api/ui/log", "/api/log")
 
     def send_response(self, code, message=None):
@@ -2031,6 +2032,12 @@ class Handler(BaseHTTPRequestHandler):
                                        "remote": remote.ENABLED, "errors": logs.error_count(),
                                        "build": {"front": 3, "back": 1} if MOCK else buildpool.slots(),
                                        "crashed": report.previous_crashed(ROOT)})
+            if u.path == "/api/regen/progress":       # ?key=<window>|<Part Design>&rev=<look the window has>
+                p = PROGRESS.get((q.get("key") or [""])[0])
+                if p is None:
+                    return self.send_json({"n": 0})
+                return self.send_json({"i": p.i, "n": p.n, "feature": p.feature, "rev": p.rev,
+                                       **({"parts": p.parts} if p.rev > int((q.get("rev") or [0])[0]) else {})})
             if u.path == "/api/log":         # recent engine log lines: ?n=200&level=warn|error&contains=text
                 return self.send_json({"file": logs._state.get("path"),
                                        "lines": logs.tail((q.get("n") or [200])[0], (q.get("level") or [None])[0],
@@ -2330,10 +2337,10 @@ class Handler(BaseHTTPRequestHandler):
                     self._note = " [saved]"
                     return self.send_gzip_json(hit)
                 stale = lambda: key is not None and seq is not None and REGEN_LATEST.get(key, -1) > seq
-                back = bool(req.get("background"))
-                if not MOCK and not preview and (back or int(req.get("missing") or 0) >= 3) and buildpool.available(back):
-                    # an assembly was opened and misses several parts: build them side by side. Or a tab nobody looks at:
-                    # built in a helper, so the engine stays free for the open one
+                helper = bool(req.get("helper"))
+                if not MOCK and not preview and (helper or int(req.get("missing") or 0) >= 3) and buildpool.available(helper):
+                    # a part of the open assembly, side by side with others. Or a tab nobody looks at: built in a
+                    # helper, so the engine stays free for the open one
                     try:
                         got = buildpool.build(feats, req.get("rollback"), stale)
                     except Exception as e:
@@ -2349,11 +2356,23 @@ class Handler(BaseHTTPRequestHandler):
                     # a newer rebuild of the same Part Design arrived while this one waited: skip the work
                     if stale():
                         return self.send_json({"stale": True, "parts": [], "sketches": [], "planes": [], "errors": {}, "engine": ENGINE_NAME})
-                    res = engine.regenerate(feats, req.get("rollback"), req.get("detail") or "fine")
+                    step = None
+                    if not MOCK and key is not None and req.get("detail") == "coarse":
+                        step = PROGRESS[key] = engine.Progress(bool(req.get("grow")))
+                    try:
+                        res = engine.regenerate(feats, req.get("rollback"), req.get("detail") or "fine", *([step] if step else []))
+                    finally:
+                        if step:
+                            PROGRESS.pop(key, None)
                 res["engine"] = ENGINE_NAME
                 if res.get("detail") == "fine":
                     savedmodels.store(skey, res)
                 return self.send_json(res)
+            if u.path == "/api/regen/look":
+                # the model an earlier version of GromaCAD built of these features, to show until the new one is ready
+                req = self.read_json()
+                old = None if MOCK else savedmodels.look(savedmodels.key(req.get("features", []), req.get("rollback"), engine.import_files_dir()))
+                return self.send_gzip_json(old) if old is not None else self.send_json({"none": True})
             if u.path == "/api/regen/warm":
                 # the window shows a saved model of this Part Design: build its shapes now, so the first edit is quick
                 req = self.read_json()
@@ -2714,8 +2733,9 @@ except Exception:                           # never stop the engine over this: t
 plugins.load_all(ROOT)
 if not MOCK:
     buildpool.setup(ROOT, DOC_DIR)
-    savedmodels.setup(DOC_DIR, ENGINE_VERSION, [os.path.dirname(os.path.abspath(__file__))]
-                      + sorted(p.path for p in plugins.PLUGINS.values() if p.loaded), logs.warn)
+    savedmodels.setup(DOC_DIR, ENGINE_VERSION, os.path.dirname(os.path.abspath(__file__)),
+                      sorted(p.path for p in plugins.PLUGINS.values() if p.loaded),
+                      lambda t: not plugins.builder_tag(t).startswith("core"), logs.warn)
 
 
 def main():

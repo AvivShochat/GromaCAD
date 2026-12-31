@@ -45,7 +45,7 @@ with sync_playwright() as p:
       // every rebuild takes a while; count how many are under way
       const real = window.fetch; window.__n = 0; window.__max = 0;
       window.fetch = async (u, o) => { if (!String(u).endsWith('/api/regen')) return real(u, o);
-        const q = JSON.parse(o.body); (window.__asked ||= []).push([q.key.split('|')[1], !!q.background]);
+        const q = JSON.parse(o.body); (window.__asked ||= []).push([q.key.split('|')[1], !!q.helper]);
         window.__max = Math.max(window.__max, ++window.__n); await new Promise((r) => setTimeout(r, 250));
         try { return await real(u, o); } finally { window.__n--; } };""" % json.dumps(DOC))
     pg.goto(URL)
@@ -62,10 +62,12 @@ with sync_playwright() as p:
     # another tab: what it shows goes first
     n = pg.evaluate("window.__asked.length")
     pg.locator(".tab", has_text="Assembly").click()
-    pg.wait_for_function("(async () => { const { app } = await import('/js/state.js'); return ['st2', 'st11', 'st12'].every((i) => app.results[i]); })()", timeout=10000)
+    end = time.time() + 10                  # (wait_for_function would take the promise for a yes)
+    while time.time() < end and not pg.evaluate("import('/js/state.js').then(({ app }) => ['st2', 'st11', 'st12'].every((i) => app.results[i]))"):
+        pg.wait_for_timeout(50)
     after = pg.evaluate("window.__asked")[n:]
-    front = [q[0] for q in after if not q[1]]
-    check("an opened assembly's parts go to the front", {"st11", "st12"} <= set(front) and [q[0] for q in after].index("st12") <= 4, after)
+    first = [q[0] for q in after][:4]           # one for the background may have been on its way
+    check("an opened assembly's parts go to the front", {"st11", "st12"} <= set(first), after)
     # Insert parts lists designs that aren't built yet and fills in
     pg.evaluate("import('/js/actions.js').then((m) => import('/js/state.js').then((s) => m.startInsert(s.tabById('asm'))))")
     pg.wait_for_function("!document.querySelector('.ins-tree')?.textContent.includes('Building')", timeout=15000)
