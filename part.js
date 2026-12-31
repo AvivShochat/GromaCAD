@@ -11,8 +11,14 @@
 
   const VS = `#version 300 es
   layout(location=0) in vec3 p; layout(location=1) in vec3 n; layout(location=2) in vec3 f; layout(location=3) in vec3 u; layout(location=4) in float s;
-  uniform mat4 vp; uniform float grow, bend; uniform vec3 off; uniform vec2 swing; out vec3 N, W; out float S;
-  void main(){ vec3 q = mix(f, p, grow) / 100. + off + u * 2e-4 * bend; q.xy += swing * max(0., 179. - p.z / 100.); W = q; N = n; S = s; gl_Position = vp * vec4(q, 1.); }`;
+  uniform mat4 vp; uniform float grow, bend; uniform vec3 off, hang[5]; uniform float hung; out vec3 N, W; out float S;
+  void main(){ vec3 q = mix(f, p, grow) / 100., m = n;
+    if (hung > .5) {        // turn each plumb line and its bob about the point it hangs from
+      vec2 r = p.xy / 100. - vec2(22., 0.); int i = length(r) < 20. ? 4 : (r.x > 0. ? 0 : 1) + (r.y > 0. ? 0 : 2);
+      vec3 at = i == 4 ? vec3(22., 0., 152.) : vec3(vec2(22., 0.) + sign(r) * 45.25, 168.), d = hang[i], w = vec3(d.y, -d.x, 0.), v = q - at;
+      if (v.z < 0.) { q = at + v + cross(w, v) + cross(w, cross(w, v)) / (1. - d.z); m = n + cross(w, n) + cross(w, cross(w, n)) / (1. - d.z); }
+    }
+    q += off + u * 2e-4 * bend; W = q; N = m; S = s; gl_Position = vp * vec4(q, 1.); }`;
   const FS = `#version 300 es
   precision highp float; in vec3 N, W; in float S; out vec4 o; uniform vec3 col, eye; uniform float heat, line, alpha;
   vec3 ramp(float t){ t = clamp(t, 0., 1.) * 5.;
@@ -30,13 +36,14 @@
     o = vec4(c * alpha, alpha); }`;
   // the ground: a soft shadow under the part and a fine grid that fades out
   const GS = `#version 300 es
-  precision highp float; in vec3 N, W; in float S; out vec4 o; uniform float alpha, hung; uniform vec2 swing;
+  precision highp float; in vec3 N, W; in float S; out vec4 o; uniform float alpha, dots; uniform vec3 hang[5];
   void main(){ vec2 g = abs(fract(W.xy / 20. - .5) - .5) / fwidth(W.xy / 20.); float r = length(W.xy);
     float a = (1. - min(min(g.x, g.y), 1.)) * .30 * smoothstep(230., 60., r);
     float sh = .42 * smoothstep(62., 24., length(W.xy - vec2(-20., 3.))) * alpha;
-    vec2 q = W.xy - vec2(22., 0.) - swing * 165.; float d = length(q);               // and one under each bob
-    if (d > 30.) d = length(abs(q) - 45.25);
-    sh = max(sh, .5 * smoothstep(9., 1., d) * hung);
+    for (int i = 0; i < 5; i++) {                                                    // and one under each bob
+      vec2 at = i == 4 ? vec2(22., 0.) : vec2(22., 0.) + 45.25 * vec2(i % 2 == 0 ? 1. : -1., i < 2 ? 1. : -1.);
+      sh = max(sh, .42 * smoothstep(12., 1., length(W.xy - at - hang[i].xy * (i == 4 ? 121. : 137.))) * dots);
+    }
     o = vec4(vec3(.30, .42, .62) * a * (1. - sh) + vec3(.05, .09, .18) * sh, a * (1. - sh) + sh); }`;
 
   const program = (vs, fs) => {
@@ -61,9 +68,48 @@
     return a;
   };
 
+  // ---- five plumb lines as real pendulums. Each bob keeps its own momentum in the room while the point it hangs from
+  // is carried round with the groma, so lag, swinging outwards and the way they drift out of step need no special cases.
+  // Gravity is set so that they swing about once in 1.3 s, like a tool a few times bigger than this 184 mm model.
+  const plumb = () => {
+    const G = 3200, AIR = .28, AXIS = [-22, 0], CLEAR = 15, R2 = 13;                    // CLEAR: staff and bob touch; R2: two bobs touch
+    const bobs = [[1, 1], [-1, 1], [1, -1], [-1, -1], [0, 0]].map(([x, y], i) => ({ x: 22 + 45.25 * x, y: 45.25 * y, z: i === 4 ? 152 : 168, L: i === 4 ? 121 : 137, p: [0, 0, 0], v: [0, 0, 0] }));
+    const turn = (x, y, a) => [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)];
+    const rest = (a) => { for (const b of bobs) { b.p = [...turn(b.x, b.y, a), b.z - b.L]; b.v = [0, 0, 0]; } };
+    // let go of each one slightly off centre, the way a hand would
+    const release = () => bobs.forEach((b, i) => { const w = 1.3 + i * 2.4, k = 26 + 9 * ((i * 3) % 5); b.v[0] += k * Math.cos(w); b.v[1] += k * Math.sin(w); });
+    const step = (h, a) => {
+      for (const b of bobs) {
+        const [x, y] = turn(b.x, b.y, a), old = [...b.p], air = Math.exp(-AIR * h);
+        b.v[2] -= G * h;
+        for (let i = 0; i < 3; i++) { b.v[i] *= air; b.p[i] += b.v[i] * h; }
+        const d = [b.p[0] - x, b.p[1] - y, b.p[2] - b.z], k = b.L / Math.hypot(...d);      // the line keeps its length
+        b.p = [x + d[0] * k, y + d[1] * k, b.z + d[2] * k];
+        for (let i = 0; i < 3; i++) b.v[i] = (b.p[i] - old[i]) / h;
+      }
+      const [sx, sy] = turn(...AXIS, a);
+      const hit = (n, gap, one, two) => {
+        for (let i = 0; i < n.length; i++) { one.p[i] += n[i] * gap * (two ? .5 : 1); if (two) two.p[i] -= n[i] * gap * .5; }
+        const v = n.reduce((t, c, i) => t + c * (one.v[i] - (two ? two.v[i] : 0)), 0);
+        if (v < 0) for (let i = 0; i < n.length; i++) { const j = n[i] * v * 1.4; one.v[i] -= j * (two ? .5 : 1); if (two) two.v[i] += j * .5; }
+      };
+      for (const b of bobs) { const x = b.p[0] - sx, y = b.p[1] - sy, r = Math.hypot(x, y) || 1; if (r < CLEAR) hit([x / r, y / r], CLEAR - r, b); }
+      for (let i = 0; i < 5; i++) for (let j = i + 1; j < 5; j++) {
+        const n = bobs[i].p.map((c, k) => c - bobs[j].p[k]), r = Math.hypot(...n) || 1; if (r < R2) hit(n.map((c) => c / r), R2 - r, bobs[i], bobs[j]);
+      }
+    };
+    // which way each line points, seen from the groma; apart: 1 = taken off the cross, hanging straight
+    const lines = (a, apart) => bobs.flatMap((b) => {
+      const [x, y] = turn(b.x, b.y, a), [u, v] = turn(b.p[0] - x, b.p[1] - y, -a), k = (1 - apart) / b.L, X = u * k, Y = v * k;
+      return [X, Y, -Math.sqrt(Math.max(.04, 1 - X * X - Y * Y))];
+    });
+    const quiet = (a) => bobs.every((b) => { const [x, y] = turn(b.x, b.y, a); return Math.hypot(b.p[0] - x, b.p[1] - y) < .12 && Math.hypot(...b.v) < .6; });
+    return { rest, release, step, lines, quiet };
+  };
+
   const start = async () => {
     const main = program(VS, FS), ground = program(VS, GS);
-    const [meta, buf, at] = await load('part.bin?v=2');
+    const [meta, buf, at] = await load('part.bin?v=3');
     const S = gl.SHORT, B = gl.BYTE;
     const mesh = (m) => ({ name: m.name, count: m.i[1], lines: m.e[1] / 3,
       face: vao(buf, at, [[0, m.p, S, 3], [1, m.n, B, 3, 4, true], [2, m.fp || m.p, S, 3]], m.i),
@@ -85,7 +131,9 @@
     };
 
     // ---- state
-    let mode = 'model', step = 0, grow = 0, apart = 0, loadN = 0, yaw = -.5, pitch = .36, spin = 0, dist = 1, look = [0, 0, 83], sway = [0, 0], push = [0, 0];
+    let mode = 'model', step = 0, grow = 0, apart = 0, loadN = 0, yaw = -.5, pitch = .36, dist = 1, look = [0, 0, 83], loadV = 0;
+    let aim = yaw, aimPitch = pitch, spin = 0;                // spin: how fast the groma is turning, radians a second
+    const hang = plumb(); hang.rest(yaw);
     let touched = false, playing = !still, hold = 0, last = 0, queued = false, seen = true;
     const goal = { apart: 1, load: 600 };
     if (still) { step = 5; grow = 1; }
@@ -104,7 +152,7 @@
       if (focus) $('m-' + m).focus();
       if (m === 'model') pick(5), grow = 1;
       if (m === 'assemble') { apart = still ? goal.apart : 0; }
-      if (m === 'test') { apart = 0; loadN = still ? goal.load : 0; loadStress(); }
+      if (m === 'test') { apart = 0; loadV = 0; loadN = still ? goal.load : 0; loadStress(); }
       wake();
     };
     modes.forEach((m, i) => {
@@ -123,13 +171,12 @@
     say();
 
     // ---- turning the part
-    const kick = (v) => { push[0] += v * Math.cos(yaw); push[1] += v * Math.sin(yaw); };
     let drag = null;
-    canvas.addEventListener('pointerdown', (e) => { drag = [e.clientX, e.clientY]; touched = true; canvas.setPointerCapture(e.pointerId); });
+    canvas.addEventListener('pointerdown', (e) => { drag = [e.clientX, e.clientY]; touched = true; aim = yaw; aimPitch = pitch; canvas.setPointerCapture(e.pointerId); });
     canvas.addEventListener('pointermove', (e) => {
       if (!drag) return;
       const dx = e.clientX - drag[0], dy = e.clientY - drag[1]; drag = [e.clientX, e.clientY];
-      yaw -= dx * .008; spin = -dx * .008; kick(-dx * .006); pitch = Math.min(1.35, Math.max(.05, pitch + dy * .006)); wake();
+      aim -= dx * .008; aimPitch = Math.min(1.35, Math.max(.05, aimPitch + dy * .006)); wake();
     });
     const drop = () => { drag = null; };
     canvas.addEventListener('pointerup', drop); canvas.addEventListener('pointercancel', drop);
@@ -158,20 +205,20 @@
       gl.disable(gl.DEPTH_TEST);
       gl.useProgram(ground.p); gl.uniformMatrix4fv(ground.u.vp, false, vp); gl.uniform1f(ground.u.grow, 1); gl.uniform1f(ground.u.bend, 0);
       gl.uniform3f(ground.u.off, 0, 0, -.2); gl.uniform1f(ground.u.alpha, step === 0 && mode === 'model' ? Math.min(1, grow * 1.4) : 1);
-      gl.uniform2fv(ground.u.swing, sway); gl.uniform1f(ground.u.hung, mode === 'test' ? 0 : mode === 'assemble' ? 1 - .6 * apart : step === 5 ? grow : 0);
+      const dirs = hang.lines(yaw, mode === 'assemble' ? apart : 0); gl.uniform3fv(ground.u.hang, dirs); gl.uniform1f(ground.u.hung, 0); gl.uniform1f(ground.u.dots, mode === 'test' ? 0 : mode === 'assemble' ? 1 - .6 * apart : step === 5 ? grow : 0);
       gl.bindVertexArray(quad); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       gl.enable(gl.DEPTH_TEST); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1, 1);
       const u = main.u;
-      gl.useProgram(main.p); gl.uniformMatrix4fv(u.vp, false, vp); gl.uniform3fv(u.eye, eye); gl.uniform1f(u.alpha, 1);
+      gl.useProgram(main.p); gl.uniformMatrix4fv(u.vp, false, vp); gl.uniform3fv(u.eye, eye); gl.uniform3fv(u.hang, dirs); gl.uniform1f(u.alpha, 1);
       const put = (m, k, lift = 0) => {
         const [col, up] = PARTS[m.name], hangs = m.name === 'Lines' || m.name === 'Bobs';
-        gl.uniform3f(u.off, 0, 0, up * lift); gl.uniform2f(u.swing, ...(hangs ? sway : [0, 0])); gl.uniform1f(u.grow, k); gl.uniform1f(u.bend, 0); gl.uniform1f(u.heat, -1); gl.uniform1f(u.line, 0); gl.uniform3fv(u.col, col);
+        gl.uniform3f(u.off, 0, 0, up * lift); gl.uniform1f(u.hung, hangs ? 1 : 0); gl.uniform1f(u.grow, k); gl.uniform1f(u.bend, 0); gl.uniform1f(u.heat, -1); gl.uniform1f(u.line, 0); gl.uniform3fv(u.col, col);
         gl.bindVertexArray(m.face); gl.drawElements(gl.TRIANGLES, m.count, gl.UNSIGNED_SHORT, 0);
         gl.uniform1f(u.line, 1); gl.uniform3f(u.col, .03, .08, .2); gl.uniform1f(u.alpha, .75);
         gl.bindVertexArray(m.edge); gl.drawArrays(gl.LINES, 0, m.lines); gl.uniform1f(u.alpha, 1);
       };
       if (mode === 'test' && stress?.count) {
-        gl.uniform3f(u.off, 0, 0, 0); gl.uniform2f(u.swing, 0, 0); gl.uniform1f(u.grow, 1); gl.uniform1f(u.line, 0);
+        gl.uniform3f(u.off, 0, 0, 0); gl.uniform1f(u.hung, 0); gl.uniform1f(u.grow, 1); gl.uniform1f(u.line, 0);
         gl.uniform1f(u.bend, 3 * loadN / 400); gl.uniform1f(u.heat, loadN / 400 / 243.65);
         gl.bindVertexArray(stress.face); gl.drawElements(gl.TRIANGLES, stress.count, gl.UNSIGNED_SHORT, 0);
       } else if (mode === 'model') steps.slice(0, step + 1).forEach((m, i) => put(m, i < step ? 1 : 1 - (1 - grow) ** 3));
@@ -183,33 +230,40 @@
       const dt = Math.min(.05, (t - last) / 1000 || .016); last = t;
       let busy = false;
       const ease = (a, b, eps) => { if (Math.abs(b - a) < eps) return b; busy = true; return still ? b : a + (b - a) * (1 - Math.exp(-dt * 6)); };
-      if (mode === 'model' && grow < 1) { grow = Math.min(1, grow + dt / .85); busy = true; hold = 0; if (grow === 1 && step === 5) kick(.28); }
+      if (mode === 'model' && grow < 1) { grow = Math.min(1, grow + dt / .85); busy = true; hold = 0; if (grow === 1 && step === 5) hang.release(); }
       else if (playing) { busy = true; hold += dt; if (hold > .35) { if (step < 5) pick(step + 1); else playing = false; } }
       if (mode === 'assemble') apart = ease(apart, goal.apart, .002);
-      if (mode === 'test' && stress?.count) loadN = ease(loadN, goal.load, 8);
+      if (mode === 'test' && stress?.count) {        // the staff is a spring: it dips past the new load, then settles
+        if (still) loadN = goal.load;
+        else for (let i = 0; i < 4; i++) { loadV += ((goal.load - loadN) * 260 - loadV * 7.5) * dt / 4; loadN += loadV * dt / 4; }
+        if (Math.abs(loadN - goal.load) < 1 && Math.abs(loadV) < 8) loadN = goal.load, loadV = 0; else busy = true;
+      }
       const to = [0, 0, mode === 'assemble' ? 88 + 42 * apart : mode === 'test' ? (low() ? 58 : 76) : 83];
       look = look.map((v, i) => ease(v, to[i], .05));
-      if (!drag) {
-        if (Math.abs(spin) > .0004) { yaw += spin; spin *= Math.exp(-dt * 4); busy = true; }
-        else if (!still && !touched && mode === 'model') { yaw += dt * .10; busy = true; }     // a slow turn until someone takes over
-      }
-      // the plumb lines are pendulums: turning the groma, or hanging the bobs, sets them swinging
-      if (!still) {
-        for (const i of [0, 1]) { push[i] -= (sway[i] * 30 + push[i] * 1.1) * dt; sway[i] = Math.max(-.12, Math.min(.12, sway[i] + push[i] * dt)); }
-        if (Math.hypot(...sway) + Math.hypot(...push) > .002) busy = true; else sway = [0, 0], push = [0, 0];
+      if (still) { yaw = aim; pitch = aimPitch; }
+      else {
+        const idle = !touched && mode === 'model' ? .10 : 0;       // a slow turn until someone takes over
+        pitch = drag || touched ? ease(pitch, aimPitch, .0005) : pitch;
+        // The groma has weight: it is pulled along by the pointer, and coasts to a stop when let go.
+        const n = Math.max(1, Math.round(dt * 480)), h = dt / n;
+        for (let i = 0; i < n; i++) {
+          spin += drag ? ((aim - yaw) * 700 - spin * 53) * h : (idle - spin) * 1.8 * h;
+          spin = Math.max(-4.5, Math.min(4.5, spin)); yaw += spin * h; hang.step(h, yaw);
+        }
+        if (Math.abs(spin) > .003 || drag && Math.abs(aim - yaw) > .0005 || !hang.quiet(yaw)) busy = true; else spin = 0;
       }
       draw();
       if (busy) wake();
     };
     const wake = () => { if (!queued && seen) { queued = true; requestAnimationFrame(tick); } };
     const size = new ResizeObserver(wake); size.observe(canvas);
-    const view = new IntersectionObserver(([e]) => { seen = e.isIntersecting; wake(); }); view.observe(stage);
+    const view = new IntersectionObserver((list) => { seen = list.at(-1).isIntersecting; wake(); }); view.observe(stage);
     wake();
     window.partView = { setMode, pick: (i) => { playing = false; pick(i); grow = 1; } };
   };
 
   const plain = () => {      // no WebGL: a picture instead
-    const i = new Image(); i.src = 'app.webp?v=2'; i.alt = 'GromaCAD with a groma open'; i.style.cssText = 'width:100%;border-radius:14px;position:relative';
+    const i = new Image(); i.src = 'app.webp?v=3'; i.alt = 'GromaCAD with a groma open'; i.style.cssText = 'width:100%;border-radius:14px;position:relative';
     stage.style.height = 'auto'; stage.replaceChildren(i);
   };
   if (gl) start().catch(plain); else plain();
