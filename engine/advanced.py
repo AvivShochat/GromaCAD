@@ -713,6 +713,9 @@ class AdvancedShapes:
         segs = []
         for w in face.Wires:
             q = np.array([flat(p) for p in polyline(w, max(face.BoundBox.DiagonalLength * 2e-4, 1e-3))])
+            # the original's own outline (its hole is already in the face) is not a border
+            if len(face.Wires) > 1 and np.linalg.norm(q - c, axis=1).max() <= reach * 1.001 + 1e-6 and not w.isSame(face.OuterWire):
+                continue
             segs.append(np.concatenate((q, np.roll(q, -1, 0)), axis=1))
         segs = np.concatenate(segs)
         A, B = segs[:, :2], segs[:, 2:]
