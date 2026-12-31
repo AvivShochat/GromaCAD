@@ -81,6 +81,17 @@ const plane = { kind: 'plane', plane: { o: [0, 0, 0], n: [0, 0, 1], infinite: tr
 assert(near(minDistance(rect(100, 100, 110, 110, 4), plane).d, 4), 'face to a datum plane far away sideways: 4');
 assert(maxDistance(plane, vertex([0, 0, 1])) === null, 'no max distance to an infinite plane');
 
+// hovering an X / Y / Z row: the path along the axes, this row's leg is path[axis] -> path[axis + 1]
+const leg = (r) => [r.path[r.axis], r.path[r.axis + 1]].map((p) => p.join()).join(' > ');
+m = measureRows([line([1, 2, 3], [4, 6, 3])]);
+assert(leg(row(m.rows, 'ΔX')) === '1,2,3 > 4,2,3' && leg(row(m.rows, 'ΔY')) === '4,2,3 > 4,6,3', 'line: ΔX and ΔY legs join its ends');
+m = measureRows([vertex([1, 2, 3])]);
+assert(leg(row(m.rows, 'Z')) === '1,2,0 > 1,2,3', 'vertex: coordinates are measured from the origin');
+m = measureRows([vertex([-4, 0, 0])]);
+assert(near(val(m.rows, 'X'), -4), 'vertex: a negative coordinate keeps its sign');
+m = measureRows([vertex([0, 0, 0]), vertex([5, 1, 0]), vertex([2, 8, 9])]);
+assert(near(val(m.rows, 'Span Y'), 8) && leg(row(m.rows, 'Span Y')) === '5,0,0 > 5,8,0', 'span: legs along the bounding box');
+
 // totals
 m = measureRows([line([0, 0, 0], [1, 0, 0]), line([0, 0, 0], [0, 2, 0]), line([0, 0, 0], [0, 0, 3])]);
 assert(near(val(m.rows, 'Total length'), 6), 'three edges: total length 6');

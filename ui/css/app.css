@@ -249,6 +249,8 @@ input, select { font: inherit; color: var(--text); }
 #measure .msub { padding-left: 12px; font-size: 10.5px; line-height: 15px; }
 #measure .msub b { font-weight: 500; }
 #measure span { color: var(--text-dim); }
+#measure .mline:hover { box-shadow: inset 2px 0 0 var(--axis, #e8590c); }
+.measure-tag { position: absolute; transform: translate(-50%, calc(-100% - 6px)); color: #fff; font-size: 11px; line-height: 16px; padding: 0 5px; border-radius: 3px; white-space: nowrap; }
 .tool.has-caret { padding-right: 2px; }
 .tool .caret { display: inline-flex; width: 12px; height: 24px; align-items: flex-end; padding-bottom: 2px; color: var(--text-dim); }
 .tool .caret svg { width: 10px; height: 10px; }

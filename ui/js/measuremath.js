@@ -241,28 +241,31 @@ function lineLineDist(p, d, q, e) {            // infinite lines (parallel ones 
 const angleBetween = (u, v) => Math.acos(Math.min(1, Math.abs(dot(u, v)))) * DEG;   // 0..90
 
 // ------------------------------------------------------------ rows
-// a row: { label, value, unit?, sub?, kind? } — sub rows are the indented ΔX ΔY ΔZ under a distance;
-// kind 'min'|'max'|'center' says which overlay line goes with it (the panel shows it on hover)
-const deltas = (a, b, kind) => {
-  const d = sub(b, a);
-  return [{ label: 'ΔX', value: Math.abs(d[0]), unit: 'mm', sub: true, kind }, { label: 'ΔY', value: Math.abs(d[1]), unit: 'mm', sub: true, kind },
-    { label: 'ΔZ', value: Math.abs(d[2]), unit: 'mm', sub: true, kind }];
+// a row: { label, value, unit?, sub?, kind?, axis?, path? } — sub rows are the indented ΔX ΔY ΔZ under a distance;
+// kind 'min'|'max'|'center' says which overlay line goes with it (the panel shows it on hover). A row that
+// measures along X, Y or Z has the axis (0..2) and the path [a, a+x, a+x+y, b]: its own leg is path[axis] to
+// path[axis + 1], which the panel draws on hover together with the two others.
+const legs = (a, b) => [a, [b[0], a[1], a[2]], [b[0], b[1], a[2]], b];
+const axisRows = (names, a, b, extra = {}) => {
+  const path = legs(a, b);
+  return names.map((label, axis) => ({ label, value: extra.signed ? b[axis] - a[axis] : Math.abs(b[axis] - a[axis]), unit: 'mm', axis, path,
+    ...(extra.kind ? { kind: extra.kind, sub: true } : {}) }));
 };
+const deltas = (a, b, kind) => axisRows(['ΔX', 'ΔY', 'ΔZ'], a, b, { kind });
+const O = [0, 0, 0];         // coordinates are measured from the origin
 
 export function singleRows(e) {
   const rows = [];
   const r = (label, value, u = 'mm', extra = {}) => { if (value != null && Number.isFinite(value)) rows.push({ label, value, unit: u, ...extra }); };
   if (e.kind === 'vertex') {
-    const p = e.point;
-    r('X', p[0]); r('Y', p[1]); r('Z', p[2]);
-    return rows;
+    return axisRows(['X', 'Y', 'Z'], O, e.point, { signed: true });
   }
   if (e.circle) {
     const c = e.circle;
     r('Radius', c.r); r('Diameter', 2 * c.r);
     if (c.arc) { r('Arc length', e.len); r('Arc angle', e.len / c.r * DEG, '°'); }
     else r('Circumference', e.len ?? 2 * Math.PI * c.r);
-    r('Center X', c.center[0]); r('Center Y', c.center[1]); r('Center Z', c.center[2]);
+    rows.push(...axisRows(['Center X', 'Center Y', 'Center Z'], O, c.center, { signed: true }));
     return rows;
   }
   if (e.line) {
@@ -288,7 +291,7 @@ export function singleRows(e) {
     if (e.pts?.length) {
       const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
       for (const p of e.pts) for (let k = 0; k < 3; k++) { mn[k] = Math.min(mn[k], p[k]); mx[k] = Math.max(mx[k], p[k]); }
-      r('Size X', mx[0] - mn[0]); r('Size Y', mx[1] - mn[1]); r('Size Z', mx[2] - mn[2]);
+      rows.push(...axisRows(['Size X', 'Size Y', 'Size Z'], mn, mx));
     }
     return rows;
   }
@@ -363,7 +366,7 @@ export function totalRows(list) {
     const pts = list.map((e) => centerOf(e)).filter(Boolean);
     if (pts.length === list.length) {
       const mn = [0, 1, 2].map((k) => Math.min(...pts.map((p) => p[k]))), mx = [0, 1, 2].map((k) => Math.max(...pts.map((p) => p[k])));
-      rows.push({ label: 'Span X', value: mx[0] - mn[0], unit: 'mm' }, { label: 'Span Y', value: mx[1] - mn[1], unit: 'mm' }, { label: 'Span Z', value: mx[2] - mn[2], unit: 'mm' });
+      rows.push(...axisRows(['Span X', 'Span Y', 'Span Z'], mn, mx));
     }
   }
   return rows;

@@ -105,6 +105,8 @@ jobs:
         run: python tests/library_smoke.py shots
       - name: UI - Drawing tab (the Drawings plugin)
         run: python tests/drawing_smoke.py shots
+      - name: Phone viewer - a drawing's sheet, touch pan and zoom
+        run: python tests/phone_drawing_smoke.py shots
       - name: UI - sheet metal (the Sheet metal plugin)
         run: python tests/sheetmetal_smoke.py shots
       - name: UI - Generative Part (the Generative plugin)
