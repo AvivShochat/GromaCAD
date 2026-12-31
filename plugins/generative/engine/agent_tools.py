@@ -1,7 +1,7 @@
 """Agent tools of the Generative plugin: create_generative_part, set_generative_part, add_generative_load,
 run_generative_part, get_generative_part, export_generative_part. Moved from engine/agent.py unchanged; register() in
 __init__.py hands them to the plugin host."""
-from agent import FACES, PART, PARTS, AgentError, Session, describe_load, next_name, uid
+from groma_sdk import FACES, PART, PARTS, AgentError, Session, describe_load, next_name, uid
 
 TOOLS = []
 

@@ -16,6 +16,7 @@ import math
 import re
 import uuid
 
+import connectors
 import matesolver
 import mathx
 
@@ -2760,6 +2761,7 @@ MATE_DOFS = {
     "ball": [("rz", "a", "Spin"), ("ry", "a", "Tilt Y"), ("rx", "a", "Tilt X")],
     "parallel": [("tx", "d", "X"), ("ty", "d", "Y"), ("tz", "d", "Gap (Z)"), ("rz", "a", "Angle")],
     "screw": [("rz", "a", "Angle")],
+    "tangent": [],
 }
 # the document spells pin slot "pinSlot" (the UI's key); agents use "pin_slot"
 MATE_TYPE_DOC = {"pin_slot": "pinSlot"}
@@ -3192,6 +3194,45 @@ def m_inv_full(M):
 
 
 def find_asm(s, sel):
+    asm = _find_asm(s, sel)
+    follow_connectors(s, asm)
+    return asm
+
+
+def follow_connectors(s, asm):
+    """keep mates on their faces and edges when parts changed size (connectors.py), as the window does after a rebuild"""
+    got = {}
+    insts = {i["id"]: i for i in asm.get("instances", [])}
+
+    def parts(sid):
+        if sid not in got:
+            st = studio_by_id(s.doc, sid)
+            res = None
+            if st is not None and (st.get("rollback") is None or st["rollback"] >= len(st["features"])):
+                try:
+                    res = s.host.regen(st["features"], None)
+                except Exception:
+                    res = None
+            got[sid] = {} if not res or res.get("errors") else {p["id"]: p for p in res.get("parts", [])}
+        return got[sid]
+
+    for m in asm.get("mates", []):
+        for c in (m.get("a"), m.get("b")):
+            inst = insts.get(node_of((c or {}).get("inst")))
+            if inst is None or not (c.get("ref") or c.get("label") in ("Face center", "Circular edge", "Edge midpoint")):
+                continue
+            p = parts(inst["studio"]).get(sub_part(c["inst"]) or inst.get("part"))
+            if p is not None:
+                connectors.follow(m, c, p, lambda i, inst=inst, p=p: _outline(s, inst["studio"], p, i))
+
+
+def _outline(s, sid, part, index):
+    st = studio_by_id(s.doc, sid)
+    fn = getattr(s.host, "face_outline", None)
+    return fn(st["features"], None, part["id"], index, part["faces"][index]["c"]) if fn else None
+
+
+def _find_asm(s, sel):
     asms = [t for t in s.doc["tabs"] if t["type"] == "assembly"]
     if not asms:
         raise AgentError("This document has no Assembly. Call create_tab type 'assembly'.")
@@ -3447,7 +3488,7 @@ def t_xform(host, a):
     return t_getasm(host, {k: a.get(k) for k in ("document", "assembly")})
 
 
-def connector_for(host, s, asm, spec):
+def connector_for(host, s, asm, spec, tangent=False):
     if not isinstance(spec, dict) or not spec.get("instance"):
         raise AgentError("A mate connector is {'instance': name, 'face': selector} or {'instance': name, 'edge': selector}")
     inst = find_inst(asm, spec["instance"])
@@ -3462,8 +3503,33 @@ def connector_for(host, s, asm, spec):
                              % (inst["name"], ", ".join(ps.part_name(p["id"]) for p in ps.result()["parts"])))
         part = ps.find_part(spec["part"])["id"]
         iid = "%s/%s" % (inst["id"], part)
+    if tangent:
+        return dict(touch_from_spec(ps, part, spec), inst=iid)
     ax = axis_from_spec(ps, part, spec, "mate connector")
     return dict(ax, inst=iid)
+
+
+def touch_from_spec(ps, part, spec):
+    """what a tangent mate touches: a face (flat, round, ball, cone; or its smooth outline) or a straight edge"""
+    kind = "face" if spec.get("face") is not None else "edge" if spec.get("edge") is not None else None
+    if kind is None:
+        raise AgentError("A tangent mate needs a face (flat, round, ball, cone or a cam's side) or a straight edge of each instance")
+    p = ps.find_part(part)
+    ref = (ps.face_refs if kind == "face" else ps.edge_refs)(part, spec[kind])[0]
+    i = int(ref["key"].split("|")[-1])
+    e = p["faces" if kind == "face" else "edges"][i]
+    c = connectors.touch_of(kind, e)
+    if c is None:
+        raise AgentError("Use a face or a straight edge for a tangent mate")
+    c["ref"] = connectors.ref_of(kind, e)
+    want = spec.get("outline")
+    if kind == "face" and want is not False and (want or c["surf"] is None or c["ref"]["t"] == "cylinder"):
+        o = _outline(ps, ps.studio["id"], p, i)
+        if o and (c["surf"] is None or len(o["faces"]) > 1):
+            c.update(o=o["o"], z=o["z"], surf=o["surf"], stamp=connectors.stamp(p))
+    if c["surf"] is None:
+        raise AgentError("That face is neither flat, round nor a ball, and not the side of an extrusion, so nothing can roll along it")
+    return c
 
 
 def axis_from_spec(ps, part, spec, what):
@@ -3473,12 +3539,16 @@ def axis_from_spec(ps, part, spec, what):
         F = ps.find_part(part)["faces"][int(f["key"].split("|")[-1])]
         if what == "joint" and F.get("axis") and F.get("axisPt"):
             return {"o": F["axisPt"], "z": F["axis"], "label": "Cylinder axis"}
+        if what == "mate connector":
+            return dict(connectors.frame_of("face", F), ref=connectors.ref_of("face", F))
         return {"o": f["c"], "z": f["n"], "label": "Face center" if f.get("planar") else "Face"}
     if spec.get("edge") is not None:
         p = ps.find_part(part)
         e = ps.edge_refs(part, spec["edge"])[0]
         idx = int(e["key"].split("|")[-1])
         E = p["edges"][idx]
+        if what == "mate connector" and connectors.frame_of("edge", E):
+            return dict(connectors.frame_of("edge", E), ref=connectors.ref_of("edge", E))
         if E.get("kind") == "circle":
             return {"o": E["center"], "z": E["axis"], "label": "Circular edge"}
         if E.get("kind") == "line":
@@ -3516,11 +3586,14 @@ def _set_dofs(m, values=None, limits=None):
       "fastened = rigid; revolute = turns about the connector axis (value = angle, deg); slider = slides along it (value = mm); "
       "cylindrical = turns and slides on the axis; pin_slot = slides along the first connector's X axis and turns about Z; "
       "planar = slides in the connector plane (X, Y) and turns about Z; ball = turns any way about the connector point; "
-      "parallel = axes stay parallel, moves in X, Y, Z and turns about Z; screw = turning moves it along the axis by `lead` mm per turn. "
+      "parallel = axes stay parallel, moves in X, Y, Z and turns about Z; screw = turning moves it along the axis by `lead` mm per turn; "
+      "tangent = two faces stay in touch and roll or slide on each other (roller or ball on a flat face, pin in a slot, follower on a cam): give "
+      "a flat, round, ball or cone face or a straight edge of each; a round or curved side face counts with its whole smooth outline (a cam), "
+      "unless the connector has outline: false; flip = the other side. It places nothing by itself: give the parts their guides (slider, revolute...) first. "
       "value / min / max are for the first free motion (revolute, screw, cylindrical, ball: rz; slider: tz; pin_slot, planar, parallel: tx); "
       "the others go in values {dof: value} and limits {dof: [min, max]} (dof keys tx, ty, tz in mm, rx, ry, rz in deg). "
       "Tie two mates together with add_mate_relation (gears, rack and pinion).",
-      {"assembly": ASM, "type": {"type": "string", "enum": ["fastened", "revolute", "slider", "cylindrical", "pin_slot", "planar", "ball", "parallel", "screw"]},
+      {"assembly": ASM, "type": {"type": "string", "enum": ["fastened", "revolute", "slider", "cylindrical", "pin_slot", "planar", "ball", "parallel", "screw", "tangent"]},
        "first": CONNECTOR, "second": CONNECTOR,
        "value": {"type": "number"}, "flip": {"type": "boolean"}, "quarter_turns": {"type": "integer", "description": "Extra 90-degree turns about the axis (pin_slot: turns the slot direction)"},
        "min": {"type": "number", "description": "lowest value of the first free motion (dragging and Animate stay inside)"}, "max": {"type": "number"},
@@ -3531,8 +3604,11 @@ def _set_dofs(m, values=None, limits=None):
 def t_mate(host, a):
     s = Session(host, a)
     asm = find_asm(s, a.get("assembly"))
-    A = connector_for(host, s, asm, a["first"])
-    B = connector_for(host, s, asm, a["second"])
+    A = connector_for(host, s, asm, a["first"], a["type"] in CONTACT_TYPES)
+    B = connector_for(host, s, asm, a["second"], a["type"] in CONTACT_TYPES)
+    if a["type"] in CONTACT_TYPES and not matesolver.can_touch(A["surf"], B["surf"]):
+        raise AgentError("A cone can only touch a flat face" if "cone" in (A["surf"]["t"], B["surf"]["t"]) else
+                         "Two outlines cannot touch each other: give one side as a flat, round or ball face (outline: false)")
     if node_of(A["inst"]) == node_of(B["inst"]):
         raise AgentError("Pick connectors on two different instances (parts of one whole instance move with its joints instead)")
     typ = MATE_TYPE_DOC.get(a["type"], a["type"])
@@ -3667,6 +3743,8 @@ def t_editasm(host, a):
         ch = dict(a.get("changes") or {})
         if ch.get("type"):
             ch["type"] = MATE_TYPE_DOC.get(ch["type"], ch["type"])
+            if (ch["type"] in CONTACT_TYPES) != (m["type"] in CONTACT_TYPES):
+                raise AgentError("A tangent mate touches faces, other mates sit on connectors: delete it and add_mate the new one")
             if MATE_TYPE_AGENT.get(ch["type"], ch["type"]) not in MATE_DOFS:
                 raise AgentError("Unknown mate type %r" % ch["type"])
             if ch["type"] == "screw" and m.get("lead") is None:

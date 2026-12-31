@@ -4,6 +4,9 @@ Starts its own mock engine (port GROMA_PLUGIN_TEST_PORT, default 8779) in a temp
 need or touch another server. Checks: the hello plugin's UI activates and adds a toolbar button and a feature
 dialog; its feature builds; the Plugins list shows loaded and refused plugins; a document with a feature type and a
 tab type that no plugin provides opens, says what it needs, and keeps their data when the window saves it.
+Third-party plugins (allowed here through GROMA_TRUST_PLUGINS): one made by scripts/new_plugin.py works from button to
+part, with an action, a shortcut, a guide and a background job; one that fails while starting leaves nothing behind;
+a tab that fails while drawing does not take the window down.
 
 Usage: python tests/plugins_ui_smoke.py [screenshot dir]      Exits 1 on a failed check or a page error.
 """
@@ -46,7 +49,39 @@ doc = {"format": "groma/1", "name": DOC, "activeTab": "T1", "versions": [], "tab
     {"id": "T2", "type": "mysteryTab", "name": "Mystery tab", "stuff": {"a": 1, "b": [2, 3]}}]}
 with open(os.path.join(tmp, "documents", DOC + ".json"), "w") as fh:
     json.dump(doc, fh)
-env = dict(os.environ, GROMA_ROOT=tmp, GROMA_PORT=str(PORT), GROMA_BUNDLED_PLUGINS=os.path.join(HERE, "fixtures", "plugins"),
+# third-party plugins: "my-gears" straight from the generator plus a few more window features, "half" fails to start
+sys.path.insert(0, os.path.join(ROOT, "scripts"))
+import new_plugin  # noqa: E402
+user = os.path.join(tmp, "config", "plugins")
+gears = new_plugin.create("my-gears", "My gears", user)
+with open(os.path.join(gears, "engine", "__init__.py"), "a") as fh:
+    fh.write("""
+    @groma.route("work", methods=("POST",))
+    def work(req):
+        def run(job, r):
+            job.step("Counting", 0.5)
+            return {"twice": r["n"] * 2}
+        return groma.start_job(run, req.json(), doc="Plugins smoke", tab="T9").status()
+""")
+ui = os.path.join(gears, "ui", "main.js")
+with open(ui) as fh:
+    src = fh.read()
+with open(ui, "w") as fh:
+    fh.write("import { activeTab } from '/js/plugin-sdk.js';\n" + src.rstrip()[:-1] + """
+  groma.addAction('my-gears.count', async (tab) => {
+    const j = await groma.api('work', { n: 21 });
+    window.__gears = { tab: tab.id, same: tab.id === activeTab().id, result: await groma.job(j.id) };
+  });
+  groma.addShortcuts('partStudio', { 'ctrl+alt+g': 'my-gears.count' }, [['Count', 'Ctrl+Alt+G']]);
+  groma.addTabKind('my-gears.bad', { label: 'Bad tab', icon: 'part', panel() { throw new Error('panel broke'); } });
+}
+""")
+half = new_plugin.create("half", "Half", user)
+with open(os.path.join(half, "ui", "main.js")) as fh:
+    src = fh.read().rstrip()[:-1]
+with open(os.path.join(half, "ui", "main.js"), "w") as fh:
+    fh.write(src + "  groma.addTool('partStudio', ['tool.extrude2', 'extrude', 'x']);\n  groma.registerFeatureDialog('gear', {});\n}\n")
+env = dict(os.environ, GROMA_ROOT=tmp, GROMA_DEV="1", GROMA_TRUST_PLUGINS="my-gears,half", GROMA_PORT=str(PORT), GROMA_BUNDLED_PLUGINS=os.path.join(HERE, "fixtures", "plugins"),
            GROMA_PLUGIN_HOME=os.path.join(tmp, "config"), GROMA_PLUGIN_DIR=os.path.join(tmp, "config", "plugins"))
 srv = subprocess.Popen([sys.executable, os.path.join(tmp, "engine", "server.py"), "--mock"], env=env,
                        stdout=open(os.path.join(OUT, "plugins-mock-engine.log"), "w"), stderr=subprocess.STDOUT)
@@ -106,12 +141,42 @@ try:
         check("unknown tab says it needs a plugin", "needs a plugin" in txt, txt[:200])
         pg.screenshot(path=os.path.join(OUT, "plugins-3-unknown-tab.png"))
 
+        # third-party plugins
+        pg.evaluate("groma.app.switchTab('T1')")
+        pg.wait_for_timeout(500)
+        half_err = next((e for e in errors if "plugin half" in e), "")
+        check("a short feature name is refused in the window too", "must start with" in half_err, half_err or errors)
+        errors[:] = [e for e in errors if "plugin half" not in e]
+        check("a plugin that fails to start leaves nothing behind", pg.locator('[data-tool="tool.half.block"]').count() == 0
+              and pg.locator('[data-tool="tool.extrude2"]').count() == 0)
+        pg.keyboard.press("Control+Alt+g")
+        pg.wait_for_timeout(1500)
+        got = pg.evaluate("window.__gears || null")
+        check("shortcut -> action -> background job -> result", got == {"tab": "T1", "same": True, "result": {"twice": 42}}, got)
+        pg.locator('[data-tool="tool.my-gears.block"]').click()
+        pg.wait_for_timeout(500)
+        pg.locator(".fdialog .fd-btn.ok").click()
+        pg.wait_for_timeout(1000)
+        check("the generated plugin's button adds its feature", "my-gears.block" in pg.evaluate("groma.app.doc.tabs[0].features.map(f => f.type)"))
+        pg.evaluate("import('./js/help.js').then(m => m.openGuide('my-gears.start'))")
+        pg.wait_for_timeout(500)
+        check("its guide opens", "Click Block" in pg.locator("#helpPanel").inner_text(), pg.locator("#helpPanel").inner_text()[:200])
+        pg.screenshot(path=os.path.join(OUT, "plugins-5-third-party.png"))
+        pg.evaluate("import('./js/help.js').then(m => m.closeHelp())")
+        pg.evaluate("""() => { groma.app.doc.tabs.push({ id: 'T3', type: 'my-gears.bad', name: 'Bad' }); groma.app.switchTab('T3'); }""")
+        pg.wait_for_timeout(500)
+        pg.evaluate("groma.app.switchTab('T1')")
+        pg.wait_for_timeout(500)
+        check("a tab that fails to draw leaves the window working", "Mystery 1" in pg.locator("#leftPanel").inner_text())
+        pg.evaluate("() => { groma.app.doc.tabs.pop(); }")
+
         # Plugins list
         pg.locator("#engineStatus").click()
         pg.locator(".ctx .mi").filter(has_text="Plugins…").click()
         pg.wait_for_timeout(300)
         body = pg.locator(".modal").inner_text()
         check("Plugins list shows hello loaded", "Hello (test plugin)" in body and "Loaded" in body, body[:400])
+        check("third-party plugins say so, with what went wrong", "Third party" in body and "panel broke" in body, body[:900])
         check("and the refused ones with why", "needs plugin API ^2.0" in body and "deliberate failure" in body, body[:600])
         pg.screenshot(path=os.path.join(OUT, "plugins-4-list.png"))
         pg.locator(".modal .mfoot button").click()

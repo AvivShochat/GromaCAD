@@ -53,6 +53,8 @@ jobs:
         run: python tests/custom_features_smoke.py
       - name: Plugin host (manifests, versions, loading, missing plugins)
         run: python tests/plugins_test.py
+      - name: Plugin contract (names, SDK, third-party plugins, what bundled plugins may use)
+        run: python tests/plugin_contract_test.py
       - name: Official plugin updates (signed index, install, rollback)
         run: python tests/plugin_updates_test.py
       - name: Add Groma to Codex (config.toml, then a real Codex loads it and calls a tool)
@@ -176,6 +178,8 @@ jobs:
         run: $PY tests/sheetmetal_engine.py
       - name: Surfaces, Helix and Thicken
         run: $PY tests/surface_features_engine.py
+      - name: Outlines for tangent mates (cams, slots)
+        run: $PY tests/outline_engine.py
       - name: Long feature lists stay fast
         run: $PY tests/long_feature_list_engine.py
       - name: Saved models (opening a document without rebuilding)
@@ -195,6 +199,7 @@ jobs:
           pid=$!
           for i in $(seq 60); do curl -fsS http://127.0.0.1:8767/api/status >/dev/null && break; sleep 1; done
           python3 tests/measure_engine.py --port 8767
+          python3 tests/tangent_engine.py --port 8767
           python3 tests/stress_engine.py --port 8767 --docs 2 --mix agent,ui,check --workers 8 --seconds 60 --pid $pid | tee stress.txt
           grep -q "engine alive: True" stress.txt
           kill $pid

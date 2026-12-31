@@ -230,6 +230,7 @@ const inFlight = {};    // studio id -> { sig, promise } of the rebuild that is 
 
 // unchanged: when the Part Design is exactly what was last sent, keep its result instead of rebuilding
 // (an edit in one tab used to rebuild and redraw every tab). Parts derived from other documents are always re-read.
+const built = {};          // Part Design id -> the request its shown result answers
 // The same goes for one that was asked for and hasn't answered yet: a big assembly asks for its missing Part Designs
 // every time one of them arrives, which used to replace (and so restart) the rebuilds that were already waiting.
 export function regenStudio(st, { features, rollback, preview = false, unchanged = false } = {}) {
@@ -276,6 +277,7 @@ async function runRegen(st, body, sig, preview) {
     if (preview) { app.preview = { studioId: st.id, result: res }; }
     else {
       app.results[st.id] = res;
+      built[st.id] = sig;
       // a dialog just committed: swap its preview for the real result without a flicker
       if (app.preview?.studioId === st.id && !app.previewOwner) app.preview = null;
     }
@@ -318,6 +320,13 @@ async function runRegen(st, body, sig, preview) {
     }).catch(() => {});
   }
   return res;
+}
+
+/** is the shown result of a Part Design (or Library size) the document's present state, whole and without errors? */
+export function resultCurrent(id) {
+  const st = tabById(id), res = app.results[id];
+  if (!st || !res || Object.keys(res.errors || {}).length || rollbackIndex(st) < st.features.length) return false;
+  return built[id] === JSON.stringify({ features: engineFeatures(st.features), rollback: rollbackIndex(st) });
 }
 
 export async function regenAll() {
