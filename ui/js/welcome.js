@@ -20,7 +20,7 @@ export function showWelcome(docCount, { run, openProject }) {
     onclick: () => { hideWelcome(); action(); } }, el('b', {}, title), el('span', {}, text));
   card = el('div', { id: 'welcome' },
     el('div', { class: 'wc-head' }, el('b', {}, 'Welcome to GromaCAD'),
-      el('button', { class: 'hp-btn', title: 'Close', onclick: () => { localStorage.setItem(KEY, '1'); hideWelcome(); } }, '×')),
+      el('button', { class: 'icon-btn', title: 'Close', onclick: () => { localStorage.setItem(KEY, '1'); hideWelcome(); } }, '×')),
     el('div', { class: 'wc-items' },
       choice('Show me how', 'Watch a first part being made, step by step', () => startDemo('first-part'), true),
       choice('Start a sketch', 'Then pick a plane to draw on', () => run('tool.sketch')),
