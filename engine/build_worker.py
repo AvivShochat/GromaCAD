@@ -14,6 +14,10 @@ for p in json.loads(os.environ.get("GROMA_SYSPATH", "[]")):
         except OSError:
             pass
 
+import hostos  # noqa: E402
+
+hostos.give_way()        # the window and the engine come first
+
 import FreeCAD  # noqa: E402,F401
 import plugins  # noqa: E402
 import regen  # noqa: E402

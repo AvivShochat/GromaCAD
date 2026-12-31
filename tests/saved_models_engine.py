@@ -101,6 +101,10 @@ try:
     check("helpers build in full detail", all(r.get("saved") and r["detail"] == "fine" for r in side))
     check("exactly what the engine builds", all(plain(r) == plain(regen(f)) for r, f in zip(side, many)))
     check("errors come back too", list(side[-1]["errors"]) == ["F"], side[-1]["errors"])
+    r = regen(model(12), background=True)
+    check("a tab nobody looks at is built in a helper", r.get("saved") and r["parts"])
+    s = json.loads(urllib.request.urlopen("http://127.0.0.1:%d/api/status" % PORT).read())
+    check("the window is told how many to ask for", s["build"]["front"] == 2 and s["build"]["back"] >= 1, s.get("build"))
     stop(eng)
     eng = start(GROMA_SAVED_MODELS="0", GROMA_BUILD_WORKERS="2", GROMA_BUILD_WORKER_BREAK="1")
     r = regen(model(), missing=7)
@@ -111,6 +115,8 @@ try:
     sys.path.insert(0, os.path.join(REPO, "engine"))
     import buildpool, savedmodels
     os.environ.pop("GROMA_BUILD_WORKERS", None)
+    n = [tuple(buildpool.slots(c, m).values()) for c, m in ((2, 8000), (2, 1700), (4, 8000), (16, 16000))]
+    check("two cores: one helper for the background; too little memory: none", n == [(1, 1), (1, 0), (3, 1), (3, 3)], n)
     n = [buildpool.how_many(c, m) for c, m in ((2, 8000), (4, 1800), (4, 2400), (4, 8000), (16, 16000))]
     check("fewer helpers on weaker computers", n == [0, 0, 2, 3, 6], n)
     savedmodels.DIR = BUILT

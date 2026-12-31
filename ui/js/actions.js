@@ -1,5 +1,5 @@
 // Assembly dialogs (Insert, Transform) and part export.
-import { activeTab, app, baseId, commit, configuredId, displayResult, engineFeatures, partName, studios, tabById } from './state.js';
+import { activeTab, app, baseId, commit, configuredId, displayResult, engineFeatures, partName, regenStudio, studios, tabById } from './state.js';
 import { clone, el, ico, modal, parseAngle, parseLength, toast, uid } from './util.js';
 import { icons } from './icons.js';
 import { flatInstances, liveJoints, nodeOf } from './assembly.js';
@@ -92,16 +92,17 @@ export function startInsert(as) {
   const picks = new Set();
   const body = el('div', { class: 'ins-tree' });
   const row = (key, depth, iconName, label, sub) => {
-    const cb = el('input', { type: 'checkbox', onchange: (e) => (e.target.checked ? picks.add(key) : picks.delete(key)) });
+    const cb = el('input', { type: 'checkbox', checked: picks.has(key), onchange: (e) => (e.target.checked ? picks.add(key) : picks.delete(key)) });
     return el('label', { class: 'check ins-row', style: { paddingLeft: depth * 14 + 18 + 'px' } }, cb, ico(iconName), label,
       sub ? el('span', { class: 'lib-sub' }, sub) : null);
   };
+  const waiting = (id) => !app.results[id];
   // one group per Part Design (its parts) or Library tab (its items), at the given depth
   const tabGroup = (t, depth) => {
     if (t.type === 'partStudio') {
       const parts = displayResult(t.id)?.parts || [];
       const kids = parts.length ? parts.map((p) => row(t.id + '|' + p.id, depth, 'part', partName(t, p.id)))
-        : [el('div', { class: 'fd-note', style: { paddingLeft: depth * 14 + 18 + 'px' } }, 'No parts')];
+        : [el('div', { class: 'fd-note', style: { paddingLeft: depth * 14 + 18 + 'px' } }, waiting(t.id) ? 'Building…' : 'No parts')];
       // a Part Design with joints can come in as one instance whose parts keep moving
       if (parts.length > 1 && liveJoints(t).length) kids.unshift(row(t.id + '|*', depth, 'joint', 'Whole Part Design', 'keeps its motion'));
       return insGroup(t.id, 'partStudio', t.name, parts.length, depth, kids);
@@ -118,15 +119,26 @@ export function startInsert(as) {
   const tabs = app.doc.tabs.filter((t) => t.type === 'partStudio' || (t.type === 'library' && (t.items || []).length));
   const folders = app.doc.folders || [];
   const done = new Set();
-  for (const t of tabs) {
-    const f = folders.find((x) => x.id === t.folder);
-    if (!f) { body.append(tabGroup(t, 0)); continue; }
-    if (done.has(f.id)) continue;
-    done.add(f.id);
-    const inF = tabs.filter((x) => x.folder === f.id);
-    body.append(insGroup(f.id, 'folder', f.name, inF.length, 0, inF.map((x) => tabGroup(x, 1))));
-  }
-  body.append(el('div', { class: 'fd-note', style: { marginTop: '6px' } }, 'Instances stay linked: edits in the Part Design update the assembly. Right-click a Library instance → Change parameters… for another size.'));
+  const fill = () => {
+    done.clear();
+    body.replaceChildren();
+    for (const t of tabs) {
+      const f = folders.find((x) => x.id === t.folder);
+      if (!f) { body.append(tabGroup(t, 0)); continue; }
+      if (done.has(f.id)) continue;
+      done.add(f.id);
+      const inF = tabs.filter((x) => x.folder === f.id);
+      body.append(insGroup(f.id, 'folder', f.name, inF.length, 0, inF.map((x) => tabGroup(x, 1))));
+    }
+    body.append(el('div', { class: 'fd-note', style: { marginTop: '6px' } }, 'Instances stay linked: edits in the Part Design update the assembly. Right-click a Library instance → Change parameters… for another size.'));
+  };
+  fill();
+  // the document is still being built: these go first now, and the list fills in as they arrive
+  const missing = tabs.flatMap((t) => (t.type === 'partStudio' ? [t] : t.items)).filter((s) => waiting(s.id));
+  let soon = 0;
+  for (const s of missing) regenStudio(s, { unchanged: true, now: true }).then(() => {
+    soon ||= setTimeout(() => { soon = 0; if (body.isConnected) { const y = body.scrollTop; fill(); body.scrollTop = y; } }, 200);
+  });
   miniDialog('Insert parts', 'insert', body, () => {
     if (!picks.size) return;
     // place new instances to the right of everything already in the assembly

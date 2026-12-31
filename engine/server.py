@@ -2029,6 +2029,7 @@ class Handler(BaseHTTPRequestHandler):
                                        "busy_s": round(time.time() - since, 1) if since else 0,
                                        "simulations": sum(1 for j in list(sim.JOBS.values()) if j.state == "running"),
                                        "remote": remote.ENABLED, "errors": logs.error_count(),
+                                       "build": {"front": 3, "back": 1} if MOCK else buildpool.slots(),
                                        "crashed": report.previous_crashed(ROOT)})
             if u.path == "/api/log":         # recent engine log lines: ?n=200&level=warn|error&contains=text
                 return self.send_json({"file": logs._state.get("path"),
@@ -2329,8 +2330,10 @@ class Handler(BaseHTTPRequestHandler):
                     self._note = " [saved]"
                     return self.send_gzip_json(hit)
                 stale = lambda: key is not None and seq is not None and REGEN_LATEST.get(key, -1) > seq
-                if not MOCK and not preview and int(req.get("missing") or 0) >= 3 and buildpool.available():
-                    # the window opens a document and misses several Part Designs: build them side by side
+                back = bool(req.get("background"))
+                if not MOCK and not preview and (back or int(req.get("missing") or 0) >= 3) and buildpool.available(back):
+                    # an assembly was opened and misses several parts: build them side by side. Or a tab nobody looks at:
+                    # built in a helper, so the engine stays free for the open one
                     try:
                         got = buildpool.build(feats, req.get("rollback"), stale)
                     except Exception as e:
@@ -2355,7 +2358,13 @@ class Handler(BaseHTTPRequestHandler):
                 # the window shows a saved model of this Part Design: build its shapes now, so the first edit is quick
                 req = self.read_json()
                 if not MOCK:
+                    key, seq = req.get("key"), req.get("seq")
+                    if key is not None and seq is not None:
+                        with REGEN_LOCK:
+                            REGEN_LATEST[key] = max(REGEN_LATEST.get(key, -1), seq)
                     with ENGINE_LOCK:
+                        if key is not None and seq is not None and REGEN_LATEST.get(key, -1) > seq:
+                            return self.send_json({"ok": True, "stale": True})      # another tab was opened meanwhile
                         engine.Studio(req.get("features", []), req.get("rollback")).run()
                 return self.send_json({"ok": True})
             if u.path == "/api/measure":
