@@ -9,6 +9,14 @@
   - Dense meshes come in much faster, and a mesh whose parts touch along an edge or that is hollow inside becomes proper solids.
   - AI agents: import_model has `faces` and `tolerance`. Engine: engine/meshfaces.py. Tests: tests/mesh_faces_engine.py.
 
+## v0.32-dev, "0.32 Preview" — 2026-12-31
+- **One-click OpenFOAM on the Mac.** The flow settings now have **Set up OpenFOAM** on macOS too: it downloads the free OpenFOAM
+  app (https://github.com/gerlero/openfoam-app, about 270 MB), checks it, puts it in ~/Applications and starts it once. No
+  Homebrew, Terminal or password. Macs with an Apple chip need macOS 14 or later, Intel Macs macOS 13 or later; older ones say so
+  instead of offering the button. An OpenFOAM app installed by hand or with Homebrew is found by itself.
+  Engine: engine/openfoam_mac.py. Tests: tests/openfoam_mac_test.py (stand-in app) and tests/openfoam_mac_real.py (GitHub's
+  Macs, .github/workflows/mac-openfoam.yml).
+
 ## v0.31 — 2026-12-31 (stable)
 Everything in 0.30 Preview, v0.29-dev.2 and v0.29-dev.1 below, now on master, plus:
 - **Updating from v0.28 keeps the plugins.** The updater in v0.28 and v0.29-dev doesn't know the plugins folder and left it out,

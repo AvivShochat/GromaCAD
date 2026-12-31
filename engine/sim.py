@@ -22,6 +22,7 @@ import traceback
 import uuid
 
 import hostos
+import openfoam_mac
 from usererror import UserError
 
 # --------------------------------------------------------------------------- materials
@@ -1049,7 +1050,8 @@ def find_openfoam():
 
 def _find_openfoam():
     """Where OpenFOAM is: {'kind': 'native', 'root', 'bin', 'version'} for the ESI Windows build,
-    or {'kind': 'wsl', 'bashrc'} for an install inside WSL. None if not found."""
+    {'kind': 'wsl', 'bashrc'} for an install inside WSL, {'kind': 'bash', 'bashrc'} for one on this Linux, or
+    {'kind': 'macapp', 'launcher'} for OpenFOAM.app. None if not found."""
     import glob
     if os.environ.get("GROMA_OPENFOAM_HIDE") == "1":       # tests: behave as if OpenFOAM weren't installed
         return None
@@ -1059,7 +1061,7 @@ def _find_openfoam():
         if bins:
             return {"kind": "native", "root": root, "bin": os.path.dirname(bins[0]), "version": os.path.basename(root)}
     if not hostos.WINDOWS:
-        return find_posix_openfoam()
+        return find_posix_openfoam() or (openfoam_mac.find() if hostos.MAC else None)
     pats = [r"%USERPROFILE%\OpenFOAM\msys64\home\ofuser\OpenFOAM\OpenFOAM-v*",
             r"%ProgramFiles%\ESI-OpenCFD\OpenFOAM\v*\msys64\home\ofuser\OpenFOAM\OpenFOAM-v*",
             r"%ProgramFiles%\ESI-OpenCFD\OpenFOAM\v*", r"%ProgramFiles%\OpenFOAM\v*", r"C:\OpenFOAM\v*", r"%LOCALAPPDATA%\ESI-OpenCFD\OpenFOAM\v*",
@@ -1212,6 +1214,15 @@ def openfoam_status():
         st["wsl"] = info
         ubuntu = [d["name"] for d in info["distros"] if d["default"] or d["name"].lower().startswith("ubuntu")]
         st["plan"] = "openfoam" if ubuntu else "wsl"
+    elif not inst and hostos.MAC:
+        arch, macos = openfoam_mac.machine()
+        build = openfoam_mac.pick(arch, macos)
+        st["plan"] = "macapp" if build else "unsupported"
+        st["os"] = "macOS " + macos
+        if build:
+            st["download_mb"] = round(build["bytes"] / 1e6)
+        else:
+            st["why"] = openfoam_mac.unsupported_message(arch, macos)
     elif not inst:
         st["plan"] = "apt" if posix_setup_command(False) else "manual"
         st["os"] = _os_release().get("PRETTY_NAME")
@@ -1250,7 +1261,9 @@ def openfoam_missing_message():
         return ("OpenFOAM isn't installed. Press Set up OpenFOAM in the simulation panel "
                 "(or install it from openfoam.com), then run again.")
     if hostos.MAC:
-        return "OpenFOAM isn't installed. Install it from openfoam.com for macOS (or its Docker image), then run again."
+        if not openfoam_mac.pick():
+            return openfoam_mac.unsupported_message()
+        return "OpenFOAM isn't installed. Press Set up OpenFOAM in the simulation panel, then run again."
     if posix_setup_command(False):
         return ("OpenFOAM isn't installed. Press Set up OpenFOAM in the simulation panel "
                 "(or install it from openfoam.com), then run again.")
@@ -1341,6 +1354,10 @@ def _setup_openfoam(job):
 
 
 def _setup_openfoam_posix(job):
+    if hostos.MAC:
+        inst = openfoam_mac.install(job)
+        _FOAM_CACHE.update(t=0, v=None)
+        return {"ok": True, "version": inst["version"], "kind": inst["kind"]}
     simulate = os.environ.get("GROMA_OPENFOAM_SETUP_SIMULATE") == "1"      # tests: apt only pretends to install
     cmd = posix_setup_command(simulate)
     if not cmd:
@@ -1435,7 +1452,7 @@ def wsl_path(p):
 
 
 class Foam:
-    """Runs OpenFOAM utilities either natively (Windows build) or through WSL."""
+    """Runs OpenFOAM utilities: the native Windows build, WSL, an install on this Linux, or OpenFOAM.app on a Mac."""
 
     def __init__(self, job, inst, case):
         self.job, self.inst, self.case = job, inst, case
@@ -1474,6 +1491,8 @@ class Foam:
                 if "3236495362" in str(e) or "0xC0E90002" in str(e).upper() or "-1058471934" in str(e):
                     raise FoamBlocked("%s: %s" % (app, e))
                 raise
+        if self.inst["kind"] == "macapp":
+            return openfoam_mac.run(self.job, self.inst, self.case, app, args, on_line)
         if self.inst["kind"] == "bash":            # OpenFOAM installed on this Linux / macOS computer
             return self.job.run_proc(["bash", "-lc", foam_bash_command(self.inst["bashrc"], self.case, app, args)], self.case, on_line)
         # WM_MPLIB=dummy: serial runs need no MPI installed

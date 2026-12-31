@@ -29,9 +29,11 @@ if [ $up != 1 ]; then cat "$OUTD/engine.log"; kill -KILL $ENG 2>/dev/null; exit 
 
 BAD=0
 run() {
-  echo "=== $*" >> "$T"; s=$(date +%s)
+  echo "=== $*" >> "$T"; s=$(date +%s); n=$(wc -l < "$T")
   if "$@" >> "$T" 2>&1; then r=PASS; else r=FAIL; case "$*" in *math_smoke*) ;; *) BAD=$((BAD + 1)) ;; esac; fi
   echo "=== $r ($(( $(date +%s) - s ))s): $*" | tee -a "$T"
+  # what went wrong, in the job's own log too
+  [ $r = PASS ] || tail -n +$((n + 1)) "$T" | grep -A12 "^FAIL\|^Traceback\|Error" | cut -c1-400 | head -40
 }
 kernel() {   # a test that imports FreeCAD itself (no server); traced too when TRACE=1
   if [ "$TRACE" = 1 ]; then

@@ -1,0 +1,46 @@
+# The Set up OpenFOAM button on real Macs: install GromaCAD the way users do, press the button through the engine, and
+# run an airflow simulation (tests/openfoam_mac_real.py). Only when asked for, by pushing a branch:
+#   check/mac-openfoam*           the newest preview with this commit's engine and window put over it
+#   check/mac-openfoam-released*  the newest preview exactly as published
+name: mac-openfoam
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["check/mac-openfoam*"]
+
+permissions:
+  contents: read
+
+jobs:
+  airflow:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]     # Apple chip and Intel get different OpenFOAM builds; GitHub has no macOS 14 machine
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the newest GromaCAD preview
+        env: { GROMA_DEVELOP: "1", GROMA_NO_LAUNCH: "1" }
+        run: |
+          sh scripts/packaging/install.sh
+          DEST="$HOME/Library/Application Support/GromaCAD"
+          echo "DEST=$DEST" >> "$GITHUB_ENV"
+          case "$GITHUB_REF_NAME" in
+            check/mac-openfoam-released*) ;;
+            *) cp -R engine ui "$DEST/" ;;
+          esac
+          sw_vers; uname -m; grep '"build"' "$DEST/version.json"
+      - name: Set up OpenFOAM and run airflow
+        run: |
+          # with the few settings a program started from the Finder has
+          ( cd "$DEST" && nohup env -i HOME="$HOME" USER="$USER" TMPDIR="$TMPDIR" PATH=/usr/bin:/bin:/usr/sbin:/sbin \
+              FREECAD_DIR="$DEST/freecad" GROMA_ROOT="$DEST" GROMA_PORT=8797 \
+              "$DEST/freecad/bin/python" "$DEST/engine/server.py" > "$RUNNER_TEMP/engine.log" 2>&1 & )
+          for i in $(seq 120); do curl -sf http://127.0.0.1:8797/api/status && break; sleep 0.5; done; echo
+          GROMA_URL=http://127.0.0.1:8797/ python3 tests/openfoam_mac_real.py
+      - name: Engine log
+        if: always()
+        run: tail -n 80 "$RUNNER_TEMP/engine.log"
