@@ -51,6 +51,10 @@ jobs:
         run: python tests/plugins_test.py
       - name: Official plugin updates (signed index, install, rollback)
         run: python tests/plugin_updates_test.py
+      - name: Add Groma to Codex (config.toml, then a real Codex loads it and calls a tool)
+        run: |
+          npm install --prefix "$RUNNER_TEMP/codex" @openai/codex@0.180.0
+          CODEX="$RUNNER_TEMP/codex/node_modules/.bin/codex" python tests/codex_setup_test.py
 
   app:
     name: App tests (mock engine + headless Chrome)

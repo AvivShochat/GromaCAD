@@ -4291,5 +4291,40 @@ def call(host, name, args):
     return t["fn"](host, args or {})
 
 
+# What a tool can do, for apps that ask the user before a tool runs (Codex asks before every tool that says nothing).
+# Tools in neither list, and get_* / list_* aside, say nothing, so the app asks: they delete, restore, write files,
+# download, or start other programs.
+READ_TOOLS = {"project_file_status", "get_part_geometry", "max_edge_size", "screenshot", "compute", "design_propeller",
+              "simulation_status", "check_design", "measure", "read_log"}
+EDIT_TOOLS = {   # ordinary edits of the open document: visible in the window and undone with Ctrl+Z
+    "create_document", "create_sketch", "update_sketch", "extrude", "revolve", "fillet", "chamfer", "shell", "create_plane",
+    "linear_pattern", "circular_pattern", "transform", "mirror", "boolean", "split", "sweep", "loft", "helix", "thicken",
+    "offset_surface", "fill_surface", "knit", "delete_face", "trim_surface", "update_feature", "move_feature", "set_rollback",
+    "set_part_properties", "set_variable", "set_configuration_inputs", "set_configuration", "build_blade", "build_propeller",
+    "create_tab", "add_instance", "transform_instance", "add_mate", "add_mate_relation", "add_joint", "set_joint_value",
+    "create_library_item", "set_library_parameters", "create_simulation", "add_simulation_load", "set_flow_openings",
+    "set_spinning_part", "update_simulation", "run_simulation",
+    # bundled plugins
+    "sheet_metal_base", "edge_flange", "fold", "flat_pattern", "create_drawing", "set_drawing_sheet", "add_drawing_view",
+    "add_drawing_dimension", "add_drawing_note", "add_balloons", "move_drawing_item", "create_generative_part",
+    "set_generative_part", "add_generative_load", "run_generative_part"}
+
+
+def annotations(name):
+    """MCP tool annotations, None for a tool the user should be asked about."""
+    if name in READ_TOOLS or name.startswith(("get_", "list_")):
+        return {"readOnlyHint": True, "openWorldHint": False}
+    if name in EDIT_TOOLS:
+        return {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False}
+    return None
+
+
 def tool_list():
-    return [{k: v for k, v in t.items() if k != "fn"} for t in all_tools()]
+    out = []
+    for t in all_tools():
+        d = {k: v for k, v in t.items() if k != "fn"}
+        a = annotations(t["name"])
+        if a:
+            d["annotations"] = a
+        out.append(d)
+    return out
