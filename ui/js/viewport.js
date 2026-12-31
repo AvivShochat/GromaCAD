@@ -545,6 +545,15 @@ class Viewport {
       return l;
     };
     for (const e of entities || []) {
+      if (e.type === 'point') {
+        const m = new THREE.Points(new THREE.BufferGeometry().setFromPoints([this.sk2w(frame, e.p)]),
+          new THREE.PointsMaterial({ color, size: 7, sizeAttenuation: false, depthTest: false, transparent: true }));
+        m.renderOrder = 6;
+        m.userData = sketchId ? { kind: 'skpoint', sketch: sketchId, entity: e.id, p: e.p, key: `l|${sketchId}|${e.id}`, baseColor: color,
+          label: `Point of ${sketchName || 'sketch'}` } : { entity: e.id };
+        g.add(m);
+        continue;
+      }
       const pts = entityPolyline(e);
       if (!pts) continue;
       const l = add(pts, e.construction);
@@ -589,7 +598,7 @@ class Viewport {
       this.asm.add(g);
     }
     const gone = new THREE.Group();
-    gone.add(...drawn.values());
+    for (const g of drawn.values()) gone.add(g);
     this.clearGroup(gone);
     this.applySection();
     this.rebuildPickables();
@@ -762,7 +771,7 @@ class Viewport {
   // ------------------------------------------------------------ picking
   rebuildPickables() {
     this.pickables = [];
-    const visit = (o) => { if (o.userData?.kind && o.visible !== false && (o.isMesh || o.isLine)) this.pickables.push(o); };
+    const visit = (o) => { if (o.userData?.kind && o.visible !== false && (o.isMesh || o.isLine || o.isPoints)) this.pickables.push(o); };
     for (const g of [this.parts, this.sketches, this.asm, this.origin]) g.traverseVisible(visit);
     for (const g of this.planes.children) if (g.visible) visit(g.children[0]);
     for (const g of this.datums.children) visit(g.children[0]);
@@ -782,6 +791,7 @@ class Viewport {
     this.raycaster.setFromCamera(this.ndc(x, y), this.camera);
     const wpp = this.worldPerPixel();
     this.raycaster.params.Line.threshold = wpp * 5;
+    this.raycaster.params.Points.threshold = wpp * 7;
     let hits = this.raycaster.intersectObjects(this.pickables, false);
     if (this.section) hits = this.sectionHits(hits);
     hits = hits.map((h) => this.resolveBigHit(h)).filter(Boolean);
@@ -789,8 +799,8 @@ class Viewport {
     const front = hits.find((h) => h.object.isMesh && h.object.userData.kind !== 'plane' && h.object.userData.kind !== 'region');
     const frontDist = front ? front.distance : Infinity;
     const tol = wpp * 2;
-    const tiers = [['origin'], ['edge', 'skline', 'skcurve'], ['face', 'region'], ['plane']];
-    const onTop = ['face', 'plane', 'region', 'skline', 'skcurve'];   // sketches draw over parts, so they stay pickable
+    const tiers = [['origin', 'skpoint'], ['edge', 'skline', 'skcurve'], ['face', 'region'], ['plane']];
+    const onTop = ['face', 'plane', 'region', 'skline', 'skcurve', 'skpoint'];   // sketches draw over parts, so they stay pickable
     for (const tier of tiers) {
       const h = hits.find((h) => tier.includes(h.object.userData.kind) && ok(h) &&
         (onTop.includes(h.object.userData.kind) || h.distance <= frontDist + tol + 1e-6));
