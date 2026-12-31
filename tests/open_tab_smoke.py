@@ -57,6 +57,7 @@ with sync_playwright() as p:
     chip = pg.locator("#backChip")
     check("the window says what it prepares", chip.is_visible() and "other tab" in chip.inner_text(), chip.inner_text())
     check("without the rebuild indicator", not pg.locator("#rebuildChip").is_visible())
+    pg.evaluate("document.getElementById('splash')?.remove()")
     pg.screenshot(path=os.path.join(OUT, "open_tab.png"))
     # another tab: what it shows goes first
     n = pg.evaluate("window.__asked.length")
