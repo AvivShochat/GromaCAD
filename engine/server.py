@@ -12,7 +12,7 @@ Serves the UI and a small JSON API on http://127.0.0.1:8765
   POST /api/project/unlink?name=X  -> stop saving a document to its project file
   GET  /api/project/recent          -> project files opened or saved lately
   POST /api/export   {"features": [...], "part": id, "format": "step"|"stl"} -> file
-  GET  /api/status                  -> {"engine": "freecad"|"mock", "version": ...}
+  GET  /api/status                  -> {"engine": "freecad"|"mock", "version": <of FreeCAD>, "app": <GromaCAD build, like "v0.36-dev">|None, ...}
   GET  /api/update/status           -> {"current", "latest", "available", "pending_restart", ...}
   POST /api/update/check            -> the same, after asking the release page now
   POST /api/update/apply            -> install the newest release and restart the engine
@@ -573,6 +573,18 @@ class _user_errors:
 
 HOST = Host()
 BOOT_ID = "%x" % int(time.time() * 1000)   # changes when the engine restarts: open windows reload to pick up new code
+
+
+def app_build():
+    """The GromaCAD version this engine was started from, like "v0.36-dev". None in a development copy."""
+    try:
+        with open(os.path.join(ROOT, "version.json"), encoding="utf-8-sig") as fh:
+            return json.load(fh).get("build")
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+APP_BUILD = app_build()                     # read once: an update replaces the file while the old version still runs
 
 
 # ---------------------------------------------------------------- developer engine (testing without touching the user's window)
@@ -2122,7 +2134,7 @@ class Handler(BaseHTTPRequestHandler):
                 since, work = ENGINE_LOCK.since, builder.busy()
                 if since is None and work:
                     since = work[1]
-                return self.send_json({"engine": ENGINE_NAME, "version": ENGINE_VERSION, "boot": BOOT_ID,
+                return self.send_json({"engine": ENGINE_NAME, "version": ENGINE_VERSION, "app": APP_BUILD, "boot": BOOT_ID,
                                        "busy": (ENGINE_LOCK.what or ENGINE_LOCK.owner or (work and work[0]) or "the engine") if since else None,
                                        "busy_s": round(time.time() - since, 1) if since else 0,
                                        "simulations": sum(1 for j in list(sim.JOBS.values()) if j.state == "running"),

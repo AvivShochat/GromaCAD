@@ -2,7 +2,7 @@
 
 Release feed (update.json in the package root):
     {"repo": "owner/name"}   GitHub releases. The newest release counts, pre-releases included while
-                             PRERELEASES is True (every release is marked experimental for now); drafts and
+                             PRERELEASES is True (every release is a GitHub pre-release for now); drafts and
                              develop builds ("experimental" versions, tag ending -dev, e.g. v0.30-dev) never.
                              scripts/update.ps1 and the installers follow the same rule.
     {"folder": "<path>"}     a folder holding release.json and the files make_package.py writes.
@@ -57,7 +57,7 @@ import hostos  # noqa: E402
 # launch or while running, no update button, nothing sent over the network. scripts/update.ps1 (Windows) reads this line too.
 # GROMA_UPDATES=1 turns it on for one run (the updater tests do).
 UPDATES_ENABLED = True
-# Every GromaCAD release is a pre-release (experimental) for now, so the updater takes pre-releases too.
+# Every GromaCAD release is a pre-release (early software) for now, so the updater takes pre-releases too.
 # False: only the latest full release counts. scripts/update.ps1 reads this line too.
 PRERELEASES = True
 API = os.environ.get("GROMA_UPDATE_API", "https://api.github.com")   # tests point this at a local fake

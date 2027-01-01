@@ -11,7 +11,7 @@ import { api, el, modal, toast } from './util.js';
 const POLL_MS = 30 * 60 * 1000;
 let pill = null;
 // v0.30-dev, a build from develop, is shown as "0.30 Experimental"
-const verName = (b) => b && b.replace(/^v(.+)-dev$/, '$1 Experimental');
+export const verName = (b) => b && b.replace(/^v(.+)-dev$/, '$1 Experimental');
 
 function ensurePill() {
   if (pill) return pill;

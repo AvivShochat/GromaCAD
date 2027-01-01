@@ -53,6 +53,7 @@ os.makedirs(os.path.join(tmp, "documents"))
 for x in ("engine", "ui", "docs", "mcp", "licenses", "CHANGELOG.md", "plugins"):
     if os.path.exists(os.path.join(ROOT, x)):
         os.symlink(os.path.join(ROOT, x), os.path.join(tmp, x))
+json.dump({"build": "v0.36-dev"}, open(os.path.join(tmp, "version.json"), "w"))
 with open(os.path.join(ROOT, "plugins", "libraries", "plugin.json"), encoding="utf-8") as fh:
     BUNDLED = json.load(fh)["version"]
 # the feed: Libraries 1.1.0 and 1.2.0-dev.1 (copies of the bundled plugin with a new version and changelog)
@@ -121,6 +122,16 @@ try:
         pg.on("console", lambda m: errors.append(m.text) if m.type == "error" and "Failed to fetch" not in m.text and "ERR_CONNECTION" not in m.text else None)
         pg.goto(URL)
         pg.wait_for_timeout(2500)
+        pg.locator("#docMenuBtn").click()
+        pg.locator(".ctx .mi").filter(has_text="About GromaCAD").click()
+        try:
+            pg.wait_for_function("document.querySelector('.about-version')?.textContent === 'Version 0.36 Experimental'", timeout=5000)
+        except Exception:
+            pass
+        about = pg.locator(".modal").inner_text()
+        check("About shows the version", "Version 0.36 Experimental" in about, about[:120])
+        pg.screenshot(path=os.path.join(OUT, "about.png"))
+        pg.locator(".modal .mfoot button").click()
         pg.locator("#engineStatus").click()
         pg.wait_for_timeout(200)
         check("the engine menu has Updates…", pg.locator(".ctx .mi").filter(has_text="Updates…").count() == 1)

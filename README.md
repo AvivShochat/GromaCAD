@@ -2,7 +2,7 @@
 
 Groma for short: a free, open-source CAD app with built-in stress and airflow analysis.
 
-> **Experimental.** GromaCAD is early, experimental software. Every release is a pre-release: expect bugs,
+> **Early software.** GromaCAD is not finished, and that includes the stable versions: expect bugs,
 > missing features and changes to the document format between versions. Keep backups of designs you care about,
 > and don't rely on its simulation results for anything safety-critical. Bug reports are welcome.
 

@@ -19,7 +19,7 @@ import { loadSlicers, startInsert, startTransform } from './actions.js';
 import { clearFlow } from './flowviz.js';
 import { runCheck } from './checks.js';
 import { openSurface, surfaceShot } from './surfacecheck.js';
-import { startUpdateChecks } from './updates.js';
+import { startUpdateChecks, verName } from './updates.js';
 import { hideWelcome, showWelcome } from './welcome.js';
 import { initEngineControls } from './enginectl.js';
 import { engineCrashed, engineErrors } from './report.js';
@@ -872,9 +872,14 @@ let lastLinkError = null;
 function showAbout() {
   const td = (c, cls) => el('td', { class: cls || '', style: { padding: '3px 10px 3px 0', verticalAlign: 'top' } }, c);
   const row = (name, ver, lic, use) => el('tr', {}, td(el('b', {}, name)), td(ver), td(lic), td(use, 'muted'));
+  // the version that is running, from this computer's engine: needs no internet
+  const version = el('p', { class: 'about-version' }, 'Version …');
+  api('/api/status').then((st) => { version.textContent = st.app ? `Version ${verName(st.app).replace(/^v/, '')}` : 'Development copy (no version number)'; })
+    .catch(() => { version.textContent = "Version unknown: GromaCAD's engine isn't answering"; });
   const body = el('div', { style: { maxWidth: '620px' } },
+    version,
     el('p', {}, el('b', {}, 'GromaCAD'), ' (Groma), made by Aviv Shochat, is free, open-source parametric CAD software, licensed under the GNU General Public License v3.0 or later, with one added term: programs built from its code must credit GromaCAD (LICENSE-TERMS.md). The designs you make with it are yours. Copyright © 2026 Aviv Shochat and contributors. It comes with no warranty.'),
-    el('p', {}, el('b', {}, 'Experimental software:'), ' expect bugs and changes between versions. Keep backups of your designs, and do not rely on simulation results for safety-critical work.'),
+    el('p', {}, el('b', {}, 'Early software:'), ' expect bugs and changes between versions. Keep backups of your designs, and do not rely on simulation results for safety-critical work.'),
     el('div', { class: 'sim-sec' }, 'Open-source software it uses'),
     el('table', { style: { borderCollapse: 'collapse', fontSize: '12px' } },
       row('FreeCAD', '1.1.4', 'LGPL-2.1-or-later', 'Geometry engine (with Open CASCADE Technology and the libraries FreeCAD bundles)'),

@@ -157,6 +157,6 @@ jobs:
         run: |
           v=${BUILD#v}
           case "$BUILD" in *-dev) title="GromaCAD ${v%-dev} Experimental" ;; *) title="GromaCAD $v" ;; esac
-          # every release is marked experimental (a GitHub pre-release) for now, stable ones too
+          # every release is a GitHub pre-release for now (early software), stable ones too
           gh release create "$BUILD" "$RUNNER_TEMP"/out/* -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
             --title "$title" --notes-file ".github/releases/$BUILD.md"
