@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (develop)
+## v0.33-dev, "0.33 Preview" — 2027-01-01
 - **Parts lists for assemblies.** The new **Parts list** button opens a table under the model: every different part with its
   number, count, size, material and mass, and the total mass. Type a material, part number or description right in the table,
   sort it, leave parts out, or add columns of your own such as Supplier. Screws, nuts and bearings come with their size,
