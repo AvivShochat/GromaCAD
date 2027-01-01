@@ -74,7 +74,7 @@ button, input { font: inherit; }
 .seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; background: var(--soft); border-radius: 12px; padding: 4px; }
 .seg button { min-height: 44px; border: 0; border-radius: 9px; background: none; color: var(--dim); font-weight: 600; font-size: 15px; cursor: pointer; }
 .seg button:hover { color: var(--ink); }
-.seg button[aria-selected=true] { background: #fff; color: var(--ink); box-shadow: 0 1px 4px rgba(20, 40, 80, .18); }
+.seg button[aria-selected=true], .seg button[aria-pressed=true] { background: #fff; color: var(--ink); box-shadow: 0 1px 4px rgba(20, 40, 80, .18); }
 .get .seg { margin-bottom: 14px; }
 .dl { display: flex; align-items: center; justify-content: center; gap: 14px; min-height: 68px; padding: 10px 20px; border-radius: 14px; background: var(--blue); color: #fff; text-decoration: none; transition: background .15s; }
 .dl:hover { background: var(--deep); }
@@ -160,12 +160,38 @@ input[type=range] { flex: 1; height: 32px; margin: 0; accent-color: var(--blue);
 .sim { grid-column: span 12; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); align-items: center; }
 .sim .ramp { margin-top: 22px; max-width: 340px; color: var(--dim); }
 .card.sim img { height: 380px; mix-blend-mode: normal; }
-.w7 { grid-column: span 7; } .w5 { grid-column: span 5; } .w4 { grid-column: span 4; }
+.w6 { grid-column: span 6; } .w7 { grid-column: span 7; } .w5 { grid-column: span 5; } .w4 { grid-column: span 4; }
 .w4 { min-height: 270px; justify-content: space-between; }
 .huge { font: 600 clamp(48px, 5vw, 76px)/1 var(--head); letter-spacing: -.04em; padding-bottom: 0 !important; }
 .blue { background: var(--blue); color: #fff; } .blue p { color: #fff; }
 .dark { background: var(--night); color: #fff; } .dark p { color: #aeb9cb; }
 .card p.say { color: #e6ecf6; align-self: flex-start; margin: 28px 28px 0; padding: 12px 16px !important; border-radius: 16px 16px 16px 4px; background: #26324a; font-size: 15px; }
+
+.new { background: var(--night); color: #fff; padding-block: clamp(56px, 7vw, 104px); }
+.new :focus-visible { outline-color: #fff; }
+.new .top { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 20px 48px; align-items: end; margin-bottom: clamp(28px, 4vw, 52px); }
+.new .top p { color: #aeb9cb; font-size: 17px; } .new .top a { color: #9fc0ff; }
+.tile { border-radius: 24px; background: #18233a; overflow: hidden; display: flex; flex-direction: column; }
+.tile > .txt { padding: 28px 28px 24px; } .tile .txt p { color: #b9c4d6; margin-top: 8px; max-width: 36em; }
+.tile img { display: block; width: 100%; height: auto; }
+.tile.main { grid-column: span 12; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); }
+.tile.main h3 { font-size: clamp(26px, 2.6vw, 38px); line-height: 1.1; } .tile.main > .txt { padding: clamp(24px, 3.2vw, 48px); align-self: center; }
+.tile .pic { position: relative; } .tile.main .pic > img { height: 100%; object-fit: cover; }
+.turn { margin-top: 24px; background: #0d1526; max-width: 400px; } .turn button { color: #aeb9cb; } .turn button:not([aria-pressed=true]):hover { color: #fff; }
+.turn button[aria-pressed=true] { color: var(--ink); }
+.pins { margin: 20px 0 0; } .pins li { counter-increment: none; padding-left: 38px; margin-top: 12px; color: #fff; }
+.pins li::before { content: none; } .pins i { position: absolute; left: 0; top: 0; width: 25px; height: 25px; border-radius: 50% 50% 50% 3px; background: #c9440a; color: #fff; font: 600 13px/25px Inter, sans-serif; text-align: center; }
+.pins small { display: block; font-size: 14px; color: #9fd8ae; visibility: hidden; } .pins.done small { visibility: visible; } .pins.done i { background: #23793a; }
+.cmp { position: relative; } .cmp .b { position: absolute; inset: 0; height: 100%; clip-path: inset(0 calc(100% - var(--x)) 0 0); }
+.cmp::after { content: ""; position: absolute; top: 0; bottom: 0; left: var(--x); width: 3px; margin-left: -1.5px; background: #fff; box-shadow: 0 0 6px rgba(13, 20, 32, .5); pointer-events: none; }
+.cmp .knob { position: absolute; z-index: 1; left: var(--x); top: 50%; width: 40px; height: 40px; margin: -20px; border-radius: 50%; background: #fff; color: var(--ink); display: grid; place-items: center; box-shadow: 0 2px 10px rgba(13, 20, 32, .4); pointer-events: none; }
+.cmp input { position: absolute; z-index: 2; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: ew-resize; touch-action: pan-y; }
+.cmp:has(input:focus-visible) { outline: 3px solid #fff; outline-offset: -3px; }
+.cmp .tag { position: absolute; bottom: 12px; padding: 4px 10px; border-radius: 99px; background: rgba(13, 20, 32, .78); color: #fff; font-size: 13px; font-weight: 600; pointer-events: none; } .cmp .tag.l { left: 12px; } .cmp .tag.r { right: 12px; }
+.pic.fill { flex: 1; } .pic.fill > img:first-child { height: 100%; object-fit: cover; }
+.tile .src { position: absolute; left: 14px; bottom: 14px; width: 30%; border: 3px solid #fff; border-radius: 8px; box-shadow: 0 4px 16px rgba(13, 20, 32, .45); }
+.plus { margin-top: 28px; color: #b9c4d6; max-width: 70em; } .plus b { color: #fff; }
+.also { margin-top: 28px; color: var(--dim); max-width: 64em; } .also b { color: var(--ink); }
 
 .own { background: var(--night); color: #fff; padding-block: clamp(64px, 8vw, 116px); }
 .own .wrap { display: grid; grid-template-columns: minmax(0, 6fr) minmax(0, 6fr); gap: 32px 64px; }
@@ -183,10 +209,10 @@ footer a { color: #e2e8f2; }
 footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
 [hidden] { display: none !important; }
 @media (max-width: 1000px) {
-  .hero .wrap, .more .top, .own .wrap { grid-template-columns: minmax(0, 1fr); }
+  .hero .wrap, .more .top, .new .top, .own .wrap, .tile.main { grid-template-columns: minmax(0, 1fr); }
   .stage { position: relative; top: 0; height: clamp(420px, 92vw, 640px); margin-inline: calc(-1 * max(4vw, 16px)); }
   .get { max-width: none; }
-  .w7, .w5 { grid-column: span 12; } .w4 { grid-column: span 6; } .w4:last-child { grid-column: span 12; }
+  .w7, .w6, .w5 { grid-column: span 12; } .w4 { grid-column: span 6; } .w4:last-child { grid-column: span 12; }
 }
 @media (max-width: 560px) {
   .w4 { grid-column: span 12; min-height: 0; }
@@ -194,7 +220,7 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
   .cmd { flex-direction: column; } .cmd button { min-height: 50px; }
   .sim { display: flex; } .card.sim img { height: 300px; }
   .shot img { aspect-ratio: 13 / 10; object-fit: cover; object-position: left; }
-  .bar nav a:not(.go):first-child { display: none; }
+  .bar nav a[href^="#"]:not(.go) { display: none; } .pins:not(.done) small { display: none; } .tile > .txt { padding: 22px 20px; }
   .steps { display: none; } .stepnav { display: flex; }
   .stage { height: 460px; } .hint { top: 62px; font-size: 13px; }
   .panel { padding: 8px 10px; }
@@ -207,14 +233,14 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
 <body>
 <div class="bar"><div class="wrap">
   <a class="brand" href="./"><svg width="28" height="28" viewBox="0 0 16 16" fill="none" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M2 11l6 3 6-3M2 8l6 3 6-3M8 2l6 3-6 3-6-3z"/></svg>GromaCAD</a>
-  <nav><a href="#what">Features</a><a href="https://github.com/AvivShochat/GromaCAD">GitHub</a><a class="go" href="#get">Download</a></nav>
+  <nav><a href="#new">What's new</a><a href="#what">Features</a><a href="https://github.com/AvivShochat/GromaCAD">GitHub</a><a class="go" href="#get">Download</a></nav>
 </div></div>
 
 <main>
 <div class="hero"><div class="wrap">
   <div>
     <h1>Design real parts, for free</h1>
-    <p class="lead">GromaCAD is an open-source CAD app. Sketch, model, assemble and test parts on your own computer, with no account.</p>
+    <p class="lead">An open-source CAD app with its own interface on FreeCAD's geometry engine. Model, assemble and stress-test parts on your own computer, with no account. Your AI agent can work in it too.</p>
     <p class="by">Made by Aviv Shochat<span id="count" hidden></span></p>
     <section class="get" id="get" aria-label="Download">
       <div class="phone" id="phone" hidden>
@@ -325,11 +351,42 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
   </div>
 </div></div>
 
+<section class="new" id="new"><div class="wrap">
+  <div class="top">
+    <h2>Tools you won't find in most CAD apps</h2>
+    <p>These are new, so they are in the <a href="#get" id="toDev">experimental version</a> for now. They reach the stable version after more testing.</p>
+  </div>
+  <div class="grid">
+    <div class="tile main"><div class="txt"><h3>Point at it. Your AI agent changes it.</h3>
+      <p>Click a face, write what should change, and carry on. Your agent works through the comments, edits the model and answers each one. The changes are normal features you can edit or undo.</p>
+      <div class="seg turn" role="group" aria-label="Show the bracket"><button type="button" id="ask" aria-pressed="true">Your comments</button><button type="button" id="done" aria-pressed="false">After the agent</button></div>
+      <ol class="pins" id="pins">
+        <li><i>1</i>Four 9 mm holes, one in each corner<small>Added four 9 mm holes, 9 mm in from each edge.</small></li>
+        <li><i>2</i>Too thin, make it 12 mm and brace both sides<small>Now 12 mm thick, with a 6 mm brace on each side.</small></li>
+        <li><i>3</i>Should fit a 32 mm bearing<small>The bore is 32 mm now.</small></li>
+      </ol></div>
+      <div class="pic"><img id="pinPic" src="new-comments.webp" width="987" height="861" loading="lazy" alt="A plain bracket in GromaCAD with three numbered comment pins on it"></div></div>
+
+    <div class="tile w6"><div class="txt"><h3>Open an STL and really edit it</h3><p>GromaCAD finds the flat and round faces in an STL, OBJ or 3MF. Sketch on them, cut them, round them. Sculpted areas stay triangles.</p></div>
+      <div class="cmp" style="--x: 50%"><img src="new-stl-after.webp" width="1000" height="651" loading="lazy" alt="The same part with smooth, real faces and a new rounded slot cut into it"><img class="b" src="new-stl-before.webp" width="1000" height="651" loading="lazy" alt="">
+        <span class="tag l">The STL</span><span class="tag r">Edited</span><span class="knob" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7l-5 5 5 5M15 7l5 5-5 5"/></svg></span><input type="range" min="0" max="100" value="50" aria-label="Compare the STL with the edited part"></div></div>
+    <div class="tile w6"><div class="txt"><h3>Take a fillet back off</h3><p>Click a rounded edge on a part someone else made, and it turns sharp again. Works best on STEP files, and not on every fillet.</p></div>
+      <div class="cmp" style="--x: 50%"><img src="new-fillet-after.webp" width="1000" height="651" loading="lazy" alt="The same part with sharp corners and edges"><img class="b" src="new-fillet-before.webp" width="1000" height="651" loading="lazy" alt="">
+        <span class="tag l">Rounded</span><span class="tag r">Sharp again</span><span class="knob" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7l-5 5 5 5M15 7l5 5-5 5"/></svg></span><input type="range" min="0" max="100" value="50" aria-label="Compare the rounded part with the sharp one"></div></div>
+
+    <div class="tile w7"><div class="txt"><h3>Missing a tool? Have your agent build it.</h3><p>An AI agent wrote this gear tool, and GromaCAD tested it before adding it to the toolbar. You get a dialog you can use again, not one fixed shape. Its code can only make shapes. It can't open your files or go online.</p></div>
+      <img src="new-tool.webp" width="1254" height="909" loading="lazy" alt="The Spur gear dialog, with teeth, module, width and bore to fill in, beside the gear it made"></div>
+    <div class="tile w5"><div class="txt"><h3>Put a photo on a part</h3><p>Any picture becomes a raised or engraved relief you can 3D print, on flat or curved faces. Logos can be cut out sharp.</p></div>
+      <div class="pic fill"><img src="new-photo.webp" width="926" height="562" loading="lazy" alt="A cat's face as a relief on a plate"><img class="src" src="new-photo-source.webp" width="300" height="200" loading="lazy" alt="The photo it was made from"></div></div>
+  </div>
+  <p class="plus"><b>Also new:</b> frames from standard beams with a cut list, parts lists for assemblies, and colours that show where walls are too thin.</p>
+</div></section>
+
 <section class="more" id="what"><div class="wrap">
-  <figure class="shot"><img src="app.webp?v=3" width="2040" height="1140" loading="lazy" alt="The GromaCAD window: a toolbar on top, the list of features and parts on the left, and the groma in the 3D view"><figcaption>The same groma, open in GromaCAD.</figcaption></figure>
+  <figure class="shot"><img src="app.webp?v=3" width="2040" height="1140" loading="lazy" alt="The GromaCAD window: a toolbar on top, the list of features and parts on the left, and the groma in the 3D view"><figcaption>The groma from the top of this page, open in GromaCAD.</figcaption></figure>
   <div class="top">
     <h2>From first sketch to finished part</h2>
-    <p>GromaCAD is named after the groma. The one above was modelled, assembled, stress-tested and put in the wind in the app.</p>
+    <p>GromaCAD is named after the groma. The one at the top of this page was modelled, assembled, stress-tested and put in the wind in the app.</p>
   </div>
   <div class="grid">
     <div class="card w7"><div><h3>Sketches that hold their dimensions</h3><p>Change a number and the whole part follows, however many steps came after it.</p></div>
@@ -339,9 +396,10 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
     <div class="card sim"><div><h3>See where a part will bend</h3><p>Set a material, a support and a force, and GromaCAD shows the stress on the part itself. It can simulate air and water flow too, using OpenFOAM, which is also free.</p><span class="ramp">Low stress <i></i> High stress</span></div>
       <img src="stress.webp" width="1240" height="640" loading="lazy" alt="The groma's frame bending under a load, coloured by stress: blue where it is low, yellow along the staff where it is high"></div>
     <div class="card w4 blue"><div class="huge">M2 to M12</div><div><h3>Screws are already drawn</h3><p>Pick screws, nuts, washers and inserts from the library, in the size you need.</p></div></div>
-    <div class="card w4"><div class="huge">STEP, STL</div><div><h3>Ready to print or machine</h3><p>Export any part, or open it straight in your 3D-printing slicer.</p></div></div>
+    <div class="card w4"><div class="huge">STEP, STL</div><div><h3>Opens and saves real files</h3><p>Open STEP, IGES, STL, OBJ and 3MF. Export STEP or STL, or send a part straight to your slicer.</p></div></div>
     <div class="card w4 dark"><p class="say">Add four 9 mm mounting holes to the base</p><div><h3>Work with an AI agent</h3><p>Connect Claude, Cursor and others. What they build are normal features you can edit.</p></div></div>
   </div>
+  <p class="also"><b>Also in the stable version:</b> screw holes and real threads, lofts and sweeps, technical drawings, and assemblies that move.</p>
 </div></section>
 
 <section class="own"><div class="wrap">
@@ -351,6 +409,7 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
   </div>
   <dl>
     <dt>Your files stay on your computer</dt><dd>GromaCAD runs locally and saves as you work. Nothing is uploaded.</dd>
+    <dt>How is it different from FreeCAD?</dt><dd>It uses FreeCAD's geometry engine, which installs with it. The interface, the sketcher, the assemblies and the AI tools are GromaCAD's own.</dd>
     <dt>Open source</dt><dd>The code is <a href="https://github.com/AvivShochat/GromaCAD">on GitHub</a> under the GPL. The designs you make are yours.</dd>
     <dt id="early">Early software</dt><dd>Expect bugs and changes between versions. Keep backups, and don't rely on simulation results for anything safety-critical. If something breaks, <a href="https://github.com/AvivShochat/GromaCAD/issues">report it</a>.</dd>
     <dt>Updates ask first</dt><dd>When a new version is out, GromaCAD offers it. For older versions and offline packages, <a href="https://github.com/AvivShochat/GromaCAD/releases">see all downloads</a>.</dd>
@@ -420,6 +479,20 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
     });
   }
 
+  for (const i of document.querySelectorAll('.cmp input')) i.addEventListener('input', () => i.parentElement.style.setProperty('--x', i.value + '%'));
+  const turn = (after) => {
+    $('ask').setAttribute('aria-pressed', !after); $('done').setAttribute('aria-pressed', after); $('pins').classList.toggle('done', after);
+    $('pinPic').src = after ? 'new-answers.webp' : 'new-comments.webp';
+    $('pinPic').alt = after ? 'The bracket after the agent: thicker, with four holes, two braces and a larger bore' : 'A plain bracket in GromaCAD with three numbered comment pins on it';
+  };
+  $('ask').addEventListener('click', () => turn(false)); $('done').addEventListener('click', () => turn(true));
+  // "experimental version" goes to that part of the download box, for the system that is chosen there
+  $('toDev').addEventListener('click', (e) => {
+    if ($('downloads').hidden) $('showDl').click();
+    const box = [...document.querySelectorAll('.next')].find((n) => n.offsetParent);
+    if (box) { e.preventDefault(); box.scrollIntoView({ block: 'center' }); }
+  });
+
   // The links in the page work as they are; this moves them to the newest releases. Stable: the newest release that is
   // not a develop build (tag ...-dev). Experimental: the newest develop build that has a file for that system.
   const COUNT_FROM = 100;      // the page shows its download count from this number on (Aviv, 2027-01-01); downloads.html always shows it
@@ -473,6 +546,6 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
   });
 }
 </script>
-<script src="part.js?v=15" defer></script>
+<script src="part.js?v=16" defer></script>
 </body>
 </html>
