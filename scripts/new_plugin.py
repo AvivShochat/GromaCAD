@@ -5,8 +5,10 @@
     python scripts/new_plugin.py gears "Gears" --official       one that ships with GromaCAD, in plugins/gears
 
 It adds a feature (a block) with its toolbar button and dialog, an agent tool, an engine route and a guide.
-docs/PLUGINS.md says what else a plugin can do. Plugins of your own only run in a development engine for now:
+docs/PLUGINS.md says what else a plugin can do. To run it, restart the engine and allow it under engine menu > Plugins…
+GromaCAD asks again each time its files change; while you work on it, a development engine doesn't:
     GROMA_DEV=1 GROMA_TRUST_PLUGINS=gears python engine/server.py --mock
+When it is ready for other people: python scripts/pack_plugin.py <its folder>
 """
 import argparse
 import json
@@ -80,7 +82,7 @@ def create(pid, name, base, official=False):
     tool = pid.replace("-", "_")
     ftype = tool + "Block" if official else pid + ".block"
     major, minor = plugins.parse_version(plugins.PLUGIN_API_VERSION)[:2]
-    manifest = {"id": pid, "name": name, "version": "0.1.0", "api": "^%d.%d" % (major, minor), "description": "What %s adds." % name,
+    manifest = {"id": pid, "name": name, "version": "0.1.0", "api": "^%d.%d" % (major, minor), "description": "What %s adds." % name, "author": "",
                 "provides": {"features": [ftype], "toolbar": ["partStudio"], "routes": ["about"], "agent_tools": [tool + "_block"]},
                 "permissions": []}
 
@@ -108,7 +110,8 @@ if __name__ == "__main__":
     out = a.out or (os.path.join(ROOT, "plugins") if a.official else plugins.user_dir())
     print("made %s" % create(a.id, nm, out, a.official))
     if not a.official:
-        print("run it: GROMA_DEV=1 GROMA_TRUST_PLUGINS=%s%s python engine/server.py --mock"
+        print("run it: restart GromaCAD's engine and allow it in engine menu > Plugins…")
+        print("while you work on it: GROMA_DEV=1 GROMA_TRUST_PLUGINS=%s%s python engine/server.py --mock"
               % (a.id, " GROMA_PLUGIN_DIR=%s" % os.path.abspath(a.out) if a.out else ""))
     else:
         print("add it to OFFICIAL_CATALOG in engine/plugins.py, so documents can name it when it is missing")

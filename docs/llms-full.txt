@@ -986,6 +986,18 @@ Recent lines of the Groma engine log (logs/engine.log): requests with their time
 - `level`: (string, one of "all" | "warn" | "error")
 - `contains`: (string) Only lines containing this text (case-insensitive)
 
+### list_plugins
+GromaCAD's plugins, its own and ones other people made: on or off, running or why not, what they add, and changes waiting for the engine to restart.
+
+- (no arguments besides document / part_studio)
+
+### manage_plugins
+Add, switch or update plugins. add_file: bring in a plugin's .zip (path: full path the user named). turn_on / turn_off. check_update / update: a newer version of a plugin other people made. go_back: its version before. remove. undo: drop a change that waits for a restart. restart: restart the engine, which is when changes take effect (the window saves and reloads; your next call may have to wait a few seconds). A plugin GromaCAD did not make runs only after the user reads a warning in the window and clicks Run it: you can't answer it for them. Tell them it is there, and never suggest a plugin from a source they don't trust.
+
+- `action`*: (string, one of "add_file" | "turn_on" | "turn_off" | "check_update" | "update" | "go_back" | "remove" | "undo" | "restart")
+- `plugin`: (string) Plugin id from list_plugins
+- `path`: (string) add_file: full path of the .zip
+
 ### list_tools
 Every Groma tool with a one-line description. Your app may load Groma's tool list only when it starts, so tools added in a Groma update can be missing from your list: use call_tool to run them.
 
@@ -1353,6 +1365,11 @@ the head is at z=0, the shank points down -Z (countersunk: the head top is at z=
 create_library_item {empty: true, name} then import_model with part_studio = that item. Your own parametric
 model: create_library_item {empty: true}, build it with the normal tools (part_studio = item name) using
 Variables, then set_library_parameters to expose them.
+
+Plugins: list_plugins shows what is installed and why something is not running; manage_plugins adds a plugin from a .zip the
+user named, turns plugins on and off, updates, removes and restarts the engine (changes need the restart). For a plugin
+GromaCAD did not make, the window shows the user a warning and only their click lets it run: tell them it is waiting, and
+don't urge them to accept it.
 
 If your tool list lacks a tool this guide mentions (your app loads the list when it starts), use
 list_tools and call_tool {name, arguments}.

@@ -1,6 +1,14 @@
 # Changelog
 
 ## Unreleased (develop)
+- **Plugins other people made.** Engine menu › **Plugins…** adds a plugin from a .zip file. A warning comes first: it is not
+  official, run it only from a source you trust. Nothing of it runs before you click **Run it**, and Groma asks again when its
+  files change. Every plugin, official ones too, now has an on / off switch.
+  - **Updates…** also asks the makers of those plugins for newer versions. Nothing is downloaded or changed without your click.
+  - A plugin that keeps Groma from starting is turned off by itself, and the list says why.
+  - AI agents can bring in, switch and update plugins; only you can allow one that is not official. (list_plugins, manage_plugins)
+  - For authors: `scripts/pack_plugin.py` makes the .zip and the update file. New guide under **?**: Add and manage plugins.
+  - (engine/userplugins.py, ui/js/pluginmanager.js, docs/PLUGINS.md, tests/user_plugins_test.py, tests/user_plugins_ui_smoke.py)
 - **Help covers the new tools.** New guides under **?**: Holes, ribs and drafted walls; Put parts together; Mechanisms that move;
   Measure and look inside; One part, several versions; Saving, sharing and updates. The guides for importing models and for
   AI agents now describe Find faces, ChatGPT and Codex. (ui/guides)

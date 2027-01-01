@@ -19,7 +19,7 @@ import { clearFlow } from './flowviz.js';
 import { runCheck } from './checks.js';
 import { startUpdateChecks } from './updates.js';
 import { hideWelcome, showWelcome } from './welcome.js';
-import { initEngineControls } from './enginectl.js';
+import { initEngineControls, restartEngine } from './enginectl.js';
 import { engineCrashed, engineErrors } from './report.js';
 import { exitSection, sectionDialog, sectionFromSpec, sectionOf, startSection, syncSection } from './section.js';
 import { adoptSimJobs, setSimView, loadSimCatalog, newSimTab, refreshSimViewport, simAction, simHover } from './simulation.js';
@@ -29,6 +29,7 @@ import { findLooks, forgetLooks, lookOf, progress, standinsFor, watchBuild } fro
 import { removeInstances, startExplode, startPattern } from './asmpattern.js';
 import { activeMateDialog, assemblyHandlers, bakePlacements, drawConnectors, pickConnector, flatInstances, nodeOf, solveAssembly, startMate, startRelation, studioPoseMats } from './assembly.js';
 import { activeJointDialog, animating, startAnimate, startJoint } from './motion.js';
+import { askAboutPlugin } from './pluginmanager.js';
 import { CORE_TAB_TYPES, MENU_ITEMS, PLUGIN_ACTIONS, TAB_KINDS, loadPlugins, setCoreHooks } from './plugins.js';
 
 // ------------------------------------------------------------ mode helpers
@@ -1267,6 +1268,8 @@ async function pollEngine() {
       adoptSimJobs(r.sims);
       for (const [tid, jid] of Object.entries(r.sims)) TAB_KINDS[tabById(tid)?.type]?.adoptJob?.(tid, jid);   // a plugin tab's running job
     }
+    if (r.plugin_ask) askAboutPlugin(r.plugin_ask);              // an agent brought in a plugin: only the user can allow it
+    if (r.plugin_restart) restartEngine('plugin changes, asked by an agent');
     if (r.shot) await answerShot(r.shot);
   } catch { /* engine restarting */ }
   polling = false;

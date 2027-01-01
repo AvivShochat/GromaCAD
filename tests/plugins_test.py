@@ -41,12 +41,12 @@ for v, r, want in [("1.0.0", "^1.0", True), ("1.4.2", "^1.0", True), ("2.0.0", "
     check("satisfies(%s, %s) is %s" % (v, r, want), plugins.satisfies(v, r) == want)
 check("a bad range is refused", not plugins.valid_range("soon"))
 
-# ---- a user (third party) plugin: listed, never run
+# ---- a user (third party) plugin: listed, not run without the user's OK (tests/user_plugins_test.py has the rest)
 os.makedirs(os.path.join(tmp, "plugins", "outsider", "engine"))
 with open(os.path.join(tmp, "plugins", "outsider", "plugin.json"), "w") as fh:
     json.dump({"id": "outsider", "name": "Outsider", "version": "1.0.0", "api": "^1.0", "provides": {"features": ["outsiderThing"]}}, fh)
 with open(os.path.join(tmp, "plugins", "outsider", "engine", "__init__.py"), "w") as fh:
-    fh.write("raise SystemExit('third-party code must not run yet')\n")
+    fh.write("raise SystemExit('third-party code must not run without the user's OK')\n")
 os.makedirs(os.path.join(tmp, "plugins", "Bad_Name"))
 with open(os.path.join(tmp, "plugins", "Bad_Name", "plugin.json"), "w") as fh:
     json.dump({"id": "Bad_Name", "version": "1", "api": "^1.0"}, fh)

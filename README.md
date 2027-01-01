@@ -121,6 +121,7 @@ python tests/openfoam_mac_test.py   # Set up OpenFOAM on a Mac, with a stand-in 
 python tests/custom_features_smoke.py   # Groma Script language (its geometry part needs FreeCAD's Python)
 python tests/plugins_test.py        # plugin host: manifests, versions, loading, missing plugins
 python tests/plugin_contract_test.py # plugin API: names, SDK, a third-party plugin, what bundled plugins may import
+python tests/user_plugins_test.py   # plugins other people made: the user's OK, zips, updates, on / off
 python tests/plugin_updates_test.py # official plugin updates: signatures, install, rollback, a core update that breaks a plugin
 python tests/codex_setup_test.py    # adding Groma to AI apps: their settings files stay intact and private
 python tests/closed_window_test.py # closing the window mid-answer is not an engine error

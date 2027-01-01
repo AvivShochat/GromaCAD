@@ -5,9 +5,8 @@ feature delivered as a plugin, so that most updates are plugin updates. This pag
 and a plugin: what a plugin folder holds, what the engine and the window give it, and how versions work.
 
 Status: the plugin host is in place (plugin API **1.1.0**). Bundled plugins: `libraries`, `drawings`, `sheetmetal`
-and `generative`. For now plugins are how GromaCAD's own code is organised. Only plugins bundled with the app (its `plugins/` folder)
-run. Plugins in the user's plugin folder are listed but do not run yet: running a plugin that did not come from the
-official source will need the user's OK, after a warning, and that prompt is still to come.
+and `generative`. Anyone can make more: a plugin that did not come from GromaCAD has the same powers, and runs once the
+user said yes to a warning (see "Plugins other people made").
 
 ## Start one
 
@@ -17,8 +16,15 @@ python scripts/new_plugin.py gears "Gears" --official    # one that ships with G
 ```
 
 makes a small plugin that works (a feature with its toolbar button and dialog, a route, an agent tool, a guide), to
-change into yours. An official one also needs an entry in `OFFICIAL_CATALOG` (engine/plugins.py). A plugin of your own
-runs in a development engine that names it: `GROMA_DEV=1 GROMA_TRUST_PLUGINS=gears python engine/server.py --mock`.
+change into yours. An official one also needs an entry in `OFFICIAL_CATALOG` (engine/plugins.py). To run your own, restart
+the engine and allow it in the engine menu › **Plugins…**. GromaCAD asks again whenever its files changed; while you work on
+it, a development engine that names it doesn't: `GROMA_DEV=1 GROMA_TRUST_PLUGINS=gears python engine/server.py --mock`.
+
+To give it to other people:
+
+```
+python scripts/pack_plugin.py path/to/gears              # dist/gears-1.0.0.zip (and gears-update.json, see Updates)
+```
 
 ## Names
 
@@ -56,10 +62,11 @@ Where plugins are found:
 | Folder | Source | Runs |
 |--------|--------|------|
 | `plugins/` next to `engine/` and `ui/` (bundled with GromaCAD) | official | yes |
-| `<config dir>/plugins` (`~/.config/gromacad/plugins`, `%APPDATA%\GromaCAD\plugins`, `~/Library/Application Support/GromaCAD/plugins`) | third party | not yet (listed as "needs your OK to run") |
+| `<config dir>/plugins` (`~/.config/gromacad/plugins`, `%APPDATA%\GromaCAD\plugins`, `~/Library/Application Support/GromaCAD/plugins`) | third party | once the user allowed exactly these files |
 
-`official` is decided by where a plugin was found, never by its manifest. Turn a plugin off by listing its id in
-`<config dir>/plugins.json` as `{"disabled": ["<id>"]}` (or `GROMA_DISABLE_PLUGINS=a,b` for tests).
+`official` is decided by where a plugin was found, never by its manifest. Plugins are turned on and off
+in the Plugins window, which keeps the choice in `<config dir>/plugins.json` as `{"disabled": ["<id>"]}` (tests:
+`GROMA_DISABLE_PLUGINS=a,b`).
 Tests can point the loader elsewhere with `GROMA_BUNDLED_PLUGINS`, `GROMA_PLUGIN_DIR` and `GROMA_PLUGIN_HOME`.
 
 ## plugin.json
@@ -86,7 +93,9 @@ Tests can point the loader elsewhere with `GROMA_BUNDLED_PLUGINS`, `GROMA_PLUGIN
 | `api` | the range of the **plugin API** it was written for (`^1.0`, `~1.2`, `>=1.1 <2`, `1.x`). A plugin whose range does not include the running API is not loaded, with the reason in the log and the Plugins list |
 | `requires` | other plugins it needs, id → version range. It loads after them, and not at all if one is missing |
 | `provides` | what it adds. The core reads `features` and `tabs` to tell the user which plugin a document needs when that plugin is missing or off; the rest is for people and the Plugins list |
-| `permissions` | `network`, `files`, `processes`: what it will do outside the app. Declared now; shown in the warning when third-party plugins can be allowed |
+| `permissions` | `network`, `files`, `processes`: what it will do outside the app. Shown in the warning as what the plugin says; nothing enforces it |
+| `author`, `homepage` | optional: who made it (shown in the warning and the list), and an https address |
+| `updates` | optional, for plugins that are not official: the https address of its update file (see "Plugins other people made") |
 
 ## Engine side: `register(groma)`
 
@@ -227,17 +236,46 @@ Official plugins update on their own, without a GromaCAD release (engine/pluginu
 - Testing: `GROMA_PLUGIN_FEED=<folder>` reads plugins.json and the zips from a folder; in a development engine
   (`GROMA_DEV=1`) `GROMA_PLUGIN_TEST_KEY=<hex public key>` replaces the official key so tests can sign their own feed.
 
-## Opening this to third-party plugins
+## Plugins other people made
 
-Not offered to users yet. Already in place: the user plugin folder, names that cannot clash, the SDK, API version
-checks, failures that stay inside the plugin, and tests that run a third-party plugin end to end. What is left:
+engine/userplugins.py and ui/js/pluginmanager.js. In the engine menu › **Plugins…** the user adds a plugin from its .zip,
+turns plugins on and off, goes back a version and removes one. Changes take effect when the engine restarts, which the
+window offers.
 
-1. **The user's OK.** `run_refusal(info)` in engine/plugins.py is the only place that decides whether a plugin that did
-   not come from the official source runs. It needs a stored answer per plugin id, version and content hash (so changed
-   code asks again), and the warning with Run / Don't run in the window.
-2. **Install from a zip**, and turning plugins on and off in the Plugins list. The staging, checking and
-   swap-on-restart code in engine/pluginupdates.py does this for official plugins today.
-3. **Updates** from an address in the plugin's manifest, asked for like every other update.
+**The user's OK.** A plugin that is not official can do anything the user can do on the computer: nothing sandboxes it. So
+none of its code runs before the user read a warning (it is not official, run it only from a source you trust, who made it,
+where it came from, what it says it uses) and clicked **Run it**. The yes is kept for the plugin's id and a hash over all its
+files, so changed code asks again. `run_refusal(info)` in engine/plugins.py is the one place that decides; helper processes
+go through it too. Who can say yes:
+
+- only the window: requests need a header another site's page can't send, and the right Host and Origin (`window_only` in
+  engine/server.py), and the button only takes a real click;
+- only a window on the computer the engine runs on. In server mode someone with the access code can draw, not add programs;
+- never an AI agent. `manage_plugins` can bring a plugin in, update, switch, remove and restart, and the window then shows
+  the warning. (An agent that may run commands on the computer could of course write files itself; no app can prevent that.)
+
+**From a file.** `plugin.json` is at the top of the zip, or in the one folder at its top (GitHub's *Download ZIP* works).
+Refused: paths that leave the folder, links, more than 1 GB unpacked, an official plugin's id, another plugin API. What came
+in waits in `<config dir>/plugin-installs/incoming/` for the answer and is swapped in at the next start. The version before is
+kept (**Back to …**). Removed plugins, and folders edited by hand that an install replaced, go to `plugin-installs/removed/`.
+
+**Updates.** `"updates"` in plugin.json is the address of a small file next to the zip:
+
+```json
+{"id": "gears", "version": "1.1.0", "api": "^1.1", "file": "gears-1.1.0.zip", "sha256": "…", "changelog": "- Finer teeth"}
+```
+
+`scripts/pack_plugin.py` writes both. `file` is relative to the update file. With GitHub releases, attach both files to every
+release and use `https://github.com/<you>/<repo>/releases/latest/download/gears-update.json`. The address is asked only when
+the user opens **Updates…**, and only for plugins the user allowed. Nothing is downloaded without a click, and the new version
+shows the warning again, with what it newly wants to use. Nobody but the author vouches for these files: the sha256 finds a
+damaged download, not a bad author.
+
+**A broken plugin does not take GromaCAD down.** One that ends or hangs the engine while loading is turned off at the next
+start, with the reason in the list (`plugin-installs/loading-<port>` names the plugin being loaded). In the window, one that
+is not ready after 8 seconds is left out, and one that hangs the window is skipped the next time it opens. Not covered: a
+plugin that crashes the engine later, while it builds a feature. Turn it off in `<config dir>/plugins.json` if it keeps the
+document from opening.
 
 ## Tests
 
@@ -250,5 +288,9 @@ checks, failures that stay inside the plugin, and tests that run a third-party p
 - `python tests/plugin_updates_test.py`: Ed25519 (RFC 8032 vectors), the signed index, refusing changed entries and
   zips, install / rollback / back to bundled, development builds, the core update check naming plugins it breaks.
 - `python tests/plugin_updates_ui_smoke.py`: the Updates page, a plugin update through an engine restart, and back.
+- `python tests/user_plugins_test.py`: plugins other people made: the OK and changed files, good and bad zips, on / off,
+  updates from a server, going back, removing, a plugin that stops the engine from starting, pack_plugin.py (no FreeCAD).
+- `python tests/user_plugins_ui_smoke.py`: the same in the window, with the warning, restarts, an agent, and plugins that hang
+  (its own mock engine on port 8782).
 - `python tests/plugins_ui_smoke.py`: the window with the fixtures (starts its own mock engine on port 8779).
 - `<FreeCAD python> tests/plugins_engine.py`: plugin features in the real rebuild.

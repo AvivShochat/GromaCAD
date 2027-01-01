@@ -233,6 +233,11 @@ create_library_item {empty: true, name} then import_model with part_studio = tha
 model: create_library_item {empty: true}, build it with the normal tools (part_studio = item name) using
 Variables, then set_library_parameters to expose them.
 
+Plugins: list_plugins shows what is installed and why something is not running; manage_plugins adds a plugin from a .zip the
+user named, turns plugins on and off, updates, removes and restarts the engine (changes need the restart). For a plugin
+GromaCAD did not make, the window shows the user a warning and only their click lets it run: tell them it is waiting, and
+don't urge them to accept it.
+
 If your tool list lacks a tool this guide mentions (your app loads the list when it starts), use
 list_tools and call_tool {name, arguments}.
 

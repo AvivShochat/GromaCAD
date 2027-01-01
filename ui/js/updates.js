@@ -3,8 +3,9 @@
 // the program files, restarts, and the window reloads. Development checkouts never show it.
 // The Updates page (engine menu > Updates…, showUpdates) lists GromaCAD and its official plugins with their
 // changelogs (engine/pluginupdates.py via /api/plugin-updates/*). Nothing installs without a click; plugin changes
-// take effect when the engine restarts.
+// take effect when the engine restarts. Plugins other people made have their own rows (pluginmanager.js updateRows).
 import { scheduleSave } from './state.js';
+import { restartRow, updateRows } from './pluginmanager.js';
 import { api, el, modal, toast } from './util.js';
 
 const POLL_MS = 30 * 60 * 1000;
@@ -85,13 +86,11 @@ export function startUpdateChecks() {
 }
 
 // ---------------------------------------------------------------- the Updates page
-let restartNeeded = false;
 
 async function pluginAction(action, body, done) {
   let r;
   try { r = await api('/api/plugin-updates/' + action, body); } catch (e) { toast(e.message, 6000); return null; }
   if (r.error) { toast(r.error, 7000); return null; }
-  if (r.restart) restartNeeded = true;
   if (done) toast(done, 4000);
   return r;
 }
@@ -124,6 +123,10 @@ function pluginRow(p, redraw) {
 
 export async function showUpdates() {
   const body = el('div', { class: 'updates-page' }, el('p', { class: 'muted' }, 'Checking…'));
+  // plugins other people made: each asks its own server, so their rows fill in by themselves
+  const restart = restartRow();
+  let othersPending = false;
+  const others = updateRows((pending) => { othersPending = pending; if (pending) restart.hidden = false; });
   const redraw = async () => {
     let core = null, pl = null;
     [core, pl] = await Promise.all([
@@ -144,20 +147,15 @@ export async function showUpdates() {
     const devBox = el('input', { type: 'checkbox', checked: !!pl.dev, onchange: async (e) => { await pluginAction('settings', { dev: e.target.checked }); redraw(); } });
     body.replaceChildren(...[
       coreRow,
-      el('h4', {}, 'Plugins'),
+      el('h4', {}, 'GromaCAD plugins'),
       pl.error ? el('p', { class: 'muted err' }, pl.error) : null,
       pl.refused?.length ? el('p', { class: 'err' }, `Refused (bad signature): ${pl.refused.join(', ')}`) : null,
       ...(pl.plugins || []).map((p) => pluginRow(p, redraw)),
       (pl.plugins || []).length ? null : el('p', { class: 'muted' }, 'No plugin updates.'),
       el('label', { class: 'upd-dev' }, devBox, ' Show development builds of plugins (may be unfinished)'),
-      restartNeeded || (pl.plugins || []).some((p) => p.pending)
-        ? el('div', { class: 'upd-restart' }, 'Plugin changes take effect when the engine restarts.',
-          el('button', { class: 'btn primary', onclick: async () => {
-            try { await scheduleSave.flush(); } catch { /* nothing to save */ }
-            const { restartEngine } = await import('./enginectl.js');
-            restartEngine('plugin update');
-          } }, 'Restart engine now'))
-        : null].filter(Boolean));
+      others,
+      restart].filter(Boolean));
+    restart.hidden = !(pl.plugins || []).some((p) => p.pending) && !othersPending;
   };
   redraw();
   return modal('Updates', body);

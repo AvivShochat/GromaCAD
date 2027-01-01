@@ -20,7 +20,7 @@ Simulation results are left out unless you ask for them, because they can be lar
 
 When a new version is out, a button at the top offers it. Nothing is installed until you confirm.
 
-**Drawings**, **Sheet metal**, **Libraries** and **Generative** are plugins and can be updated on their own. Click the engine status in the top bar → **Updates…** to see what is new. **Back to …** returns a plugin to the version before.
+**Drawings**, **Sheet metal**, **Libraries** and **Generative** are plugins and can be updated on their own. Click the engine status in the top bar → **Updates…** to see what is new. **Back to …** returns a plugin to the version before. You can also [add plugins other people made](#plugins).
 
 ## Open it from another computer or your phone
 

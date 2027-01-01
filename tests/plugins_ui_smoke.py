@@ -29,7 +29,7 @@ PORT = int(os.environ.get("GROMA_PLUGIN_TEST_PORT", "8779"))
 URL = "http://127.0.0.1:%d/" % PORT
 CHROME = os.environ.get("CHROME") or ("/usr/bin/google-chrome" if os.path.exists("/usr/bin/google-chrome") else None)
 DOC = "Plugins smoke"
-errors, fails = [], []
+errors, fails, warnings = [], [], []
 
 
 def check(name, ok, info=""):
@@ -96,7 +96,7 @@ try:
         b = p.chromium.launch(executable_path=CHROME, args=["--use-gl=swiftshader", "--enable-unsafe-swiftshader"])
         pg = b.new_page(viewport={"width": 1500, "height": 900})
         pg.on("pageerror", lambda e: errors.append(str(e)))
-        pg.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+        pg.on("console", lambda m: errors.append(m.text) if m.type == "error" else warnings.append(m.text) if m.type == "warning" else None)
         pg.add_init_script("localStorage.setItem('groma.lastDoc', %s)" % json.dumps(DOC))
         pg.goto(URL)
         pg.wait_for_timeout(2500)
@@ -144,9 +144,8 @@ try:
         # third-party plugins
         pg.evaluate("groma.app.switchTab('T1')")
         pg.wait_for_timeout(500)
-        half_err = next((e for e in errors if "plugin half" in e), "")
+        half_err = next((e for e in warnings if "plugin half" in e), "")
         check("a short feature name is refused in the window too", "must start with" in half_err, half_err or errors)
-        errors[:] = [e for e in errors if "plugin half" not in e]
         check("a plugin that fails to start leaves nothing behind", pg.locator('[data-tool="tool.half.block"]').count() == 0
               and pg.locator('[data-tool="tool.extrude2"]').count() == 0)
         pg.keyboard.press("Control+Alt+g")
@@ -175,8 +174,8 @@ try:
         pg.locator(".ctx .mi").filter(has_text="Plugins…").click()
         pg.wait_for_timeout(300)
         body = pg.locator(".modal").inner_text()
-        check("Plugins list shows hello loaded", "Hello (test plugin)" in body and "Loaded" in body, body[:400])
-        check("third-party plugins say so, with what went wrong", "Third party" in body and "panel broke" in body, body[:900])
+        check("Plugins list shows hello loaded", "Hello (test plugin)" in body and "Running" in body, body[:400])
+        check("third-party plugins say so, with what went wrong", "FROM OTHER PEOPLE" in body.upper() and "panel broke" in body, body[:900])
         check("and the refused ones with why", "needs plugin API ^2.0" in body and "deliberate failure" in body, body[:600])
         pg.screenshot(path=os.path.join(OUT, "plugins-4-list.png"))
         pg.locator(".modal .mfoot button").click()

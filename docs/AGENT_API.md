@@ -105,6 +105,9 @@ get_generative_part, export_generative_part.
 Drawings: create_drawing, get_drawing, set_drawing_sheet, add_drawing_view, add_drawing_dimension,
 add_drawing_note, add_balloons, delete_drawing_item, move_drawing_item, export_drawing.
 
+Plugins: list_plugins, manage_plugins (add a .zip, on / off, update, go back, remove, restart the engine). A plugin GromaCAD
+did not make runs only after the user clicks Run it in the window.
+
 For clients that cache the tool list: list_tools, call_tool.
 
 Arguments and conventions: `docs/llms-full.txt`.

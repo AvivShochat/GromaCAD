@@ -34,10 +34,11 @@ export const uid = (p = 'F') => p + Math.random().toString(36).slice(2, 9);
 export const clone = (o) => JSON.parse(JSON.stringify(o));
 
 // Engine calls are logged (ui/js/log.js -> logs/engine.log) when they fail or take long; polls only when they fail.
-const QUIET = ['/api/ui/poll', '/api/regen/progress', '/api/regen/look', '/api/mesh/live', '/api/regen/drop', '/api/sim/job', '/api/gen/result', '/api/gen/preview'];
+const QUIET = ['/api/ui/poll', '/api/regen/progress', '/api/regen/look', '/api/mesh/live', '/api/regen/drop', '/api/sim/job', '/api/gen/result', '/api/gen/preview', '/api/user-plugins/job'];
 export async function api(path, body) {
-  const opt = body === undefined ? {} :
-    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+  // X-Groma-Window: another site's page can't send it, so the engine knows the request is from this window (window_only)
+  const opt = body === undefined ? { headers: { 'X-Groma-Window': '1' } } :
+    { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Groma-Window': '1' }, body: JSON.stringify(body) };
   const t0 = performance.now();
   const short = String(path).split('?')[0];
   const slow = setTimeout(() => log('warn', `${short} still waiting for the engine after 15 s`), 15000);
@@ -102,12 +103,13 @@ export function contextMenu(x, y, items) {
 }
 window.addEventListener('mousedown', (e) => { if (openMenu && !openMenu.contains(e.target)) closeMenu(); });
 
+// buttons: { label, value, primary, human }; human: only a real click counts, not one made by a script or an agent
 export function modal(title, body, buttons = [{ label: 'Close', primary: true }]) {
   return new Promise((resolve) => {
     const back = el('div', { class: 'modal-back' });
     const close = (v) => { back.remove(); resolve(v); };
     const foot = el('div', { class: 'mfoot' }, buttons.map((b) =>
-      el('button', { class: 'btn' + (b.primary ? ' primary' : ''), onclick: () => close(b.value ?? b.label) }, b.label)));
+      el('button', { class: 'btn' + (b.primary ? ' primary' : ''), onclick: (e) => { if (!b.human || e.isTrusted) close(b.value ?? b.label); } }, b.label)));
     back.append(el('div', { class: 'modal' }, el('h3', {}, title), el('div', { class: 'mbody' }, body), foot));
     back.addEventListener('mousedown', (e) => { if (e.target === back) close(null); });
     document.body.append(back);

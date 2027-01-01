@@ -144,6 +144,12 @@
     "summary": "Mesh, turbulence, unsteady flow, raw OpenFOAM entries, ParaView."
   },
   {
+    "id": "plugins",
+    "group": "More",
+    "title": "Add and manage plugins",
+    "summary": "Turn plugins on and off, and add ones other people made."
+  },
+  {
     "id": "ai-agents",
     "group": "More",
     "title": "Let an AI work in Groma",

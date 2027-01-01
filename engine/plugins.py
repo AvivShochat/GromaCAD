@@ -10,9 +10,9 @@ A plugin is a folder with a plugin.json manifest (docs/PLUGINS.md has the full c
 
 Plugins come from two places:
   - the app's own plugins/ folder (bundled with GromaCAD, official), and
-  - the user plugins folder (<config dir>/plugins, or GROMA_PLUGIN_DIR). Plugins there are listed but never run
-    yet: running a plugin that did not come from the official source needs the user's OK first, and the prompt
-    for that is a later step. They show as "not loaded: needs your OK". run_refusal() is the one place that decides.
+  - the user plugins folder (<config dir>/plugins, or GROMA_PLUGIN_DIR): plugins other people made. None of their code
+    runs before the user said yes to a warning about exactly these files (engine/userplugins.py). run_refusal() is the
+    one place that decides.
 
 `official` is set here from where the plugin was found; a manifest cannot claim it.
 
@@ -419,10 +419,16 @@ class PluginInfo:
         self.requires = {}
         self.provides = {}
         self.permissions = []
+        self.author = ""
+        self.homepage = ""          # https address, or ""
+        self.updates = ""           # https address of its update file (third party: engine/userplugins.py), or ""
+        self.needs_ok = None        # "new" | "changed": waits for the user's OK
+        self.duplicate = False      # another plugin with this id was found first
         self.enabled = True
         self.loaded = False
         self.error = None
         self.module = None
+        self.stopped = None         # why GromaCAD turned it off by itself
         self.order = None           # place in the load order: a plugin comes after the ones it requires
         self.source = "bundled" if official else "user"     # bundled | update (an official update) | user
 
@@ -434,14 +440,15 @@ class PluginInfo:
         if self.loaded:
             return "loaded"
         if not self.enabled:
-            return "turned off"
+            return self.stopped or "turned off"
         return self.error or "not loaded"
 
     def as_json(self):
         return {"id": self.id, "name": self.name, "version": self.version, "api": self.api, "description": self.description,
                 "official": self.official, "enabled": self.enabled, "loaded": self.loaded, "error": self.error,
                 "requires": self.requires, "provides": self.provides, "permissions": self.permissions, "source": self.source,
-                "order": self.order,
+                "order": self.order, "author": self.author, "homepage": self.homepage, "updates": self.updates,
+                "needs_ok": self.needs_ok, "stopped": self.stopped,
                 "ui": self.ui_url("main.js"), "phone": self.ui_url("phone.js")}
 
 
@@ -489,6 +496,15 @@ def _disabled_ids():
     return out
 
 
+def _stopped():
+    """{id: why} of the plugins GromaCAD turned off by itself."""
+    try:
+        with open(os.path.join(_user_base(), "plugins.json"), encoding="utf-8") as fh:
+            return dict(json.load(fh).get("stopped") or {})
+    except (OSError, ValueError, AttributeError, TypeError):
+        return {}
+
+
 def read_manifest(info):
     """Fill a PluginInfo from its plugin.json; raises PluginError with a reason a person can act on."""
     try:
@@ -528,6 +544,12 @@ def read_manifest(info):
     if not isinstance(perms, list) or any(p not in PERMISSIONS for p in perms):
         raise PluginError("permissions must be a list of %s" % ", ".join(PERMISSIONS))
     info.permissions = perms
+    info.author = str(m.get("author") or "")
+    for k in ("homepage", "updates"):
+        v = m.get(k) or ""
+        if not isinstance(v, str) or (v and not v.startswith("https://") and not (os.environ.get("GROMA_DEV") and v.startswith("http://127.0.0.1:"))):
+            raise PluginError("%s must be an https:// address" % k)
+        setattr(info, k, v)
     return m
 
 
@@ -583,13 +605,51 @@ def discover(root=None):
 
 def run_refusal(info):
     """Why a plugin that is otherwise fine may not run, or None when it may. Every plugin passes through here before any
-    of its code runs, so this is where the user's OK for a third-party plugin goes when that becomes a feature.
-    Until then only a development engine (GROMA_DEV=1) runs them, and only the ids in GROMA_TRUST_PLUGINS=a,b."""
+    of its code runs. One that is not official needs the user's stored OK for its present files (engine/userplugins.py); a
+    development engine (GROMA_DEV=1) also runs the ids in GROMA_TRUST_PLUGINS=a,b, so a plugin can be worked on."""
     if info.official:
         return None
     if os.environ.get("GROMA_DEV") and info.id in [x.strip() for x in os.environ.get("GROMA_TRUST_PLUGINS", "").split(",")]:
         return None
-    return "needs your OK to run (it did not come from the official source)"
+    import userplugins
+    return userplugins.refusal(info)
+
+
+# A third-party plugin that hangs or crashes the engine while loading would keep GromaCAD from ever starting again. While
+# one loads, a note on disk names it; an engine that finds the note at its start turns that plugin off. Only the engine
+# itself does this (ENGINE_INFO["port"]), not its helper processes; two engines never share a port.
+def _loading_note():
+    port = ENGINE_INFO.get("port")
+    return port and os.path.join(_user_base(), "plugin-installs", "loading-%s" % port)
+
+
+def _note_loading(pid):
+    path = _loading_note()
+    if not path:
+        return
+    try:
+        if pid:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(pid)
+        else:
+            os.remove(path)
+    except OSError:
+        pass
+
+
+def _stop_unfinished():
+    """Turn off the plugin the last start of this engine never got past."""
+    path = _loading_note()
+    try:
+        with open(path or "", encoding="utf-8") as fh:
+            pid = fh.read().strip()
+    except OSError:
+        return
+    _note_loading(None)
+    if ID_RE.match(pid):
+        import userplugins
+        userplugins.stop_plugin(pid, "turned off, because GromaCAD did not get past it the last time it started")
 
 
 def _import_engine(info):
@@ -621,17 +681,23 @@ def load_all(root=None):
             restore_bundled(root)
         except Exception as e:  # noqa: BLE001   start without them rather than not at all
             print("plugins: could not restore the bundled plugins: %s" % e, flush=True)
-        disabled = _disabled_ids()
+        try:
+            _stop_unfinished()
+        except OSError as e:
+            _log("warn", "could not turn off the plugin that stopped the last start: %s", e)
+        disabled, stopped = _disabled_ids(), _stopped()
         infos = discover(root)
         for info in infos:
             if info.id in PLUGINS:
                 info.error = "another plugin with the id %r was found first (%s)" % (info.id, PLUGINS[info.id].path)
                 info.enabled = False
+                info.duplicate = True
                 PLUGINS.setdefault("%s@%s" % (info.id, len(PLUGINS)), info)
                 continue
             PLUGINS[info.id] = info
             if info.id in disabled:
                 info.enabled = False
+                info.stopped = stopped.get(info.id)
             if info.error:
                 continue
             if not satisfies(PLUGIN_API_VERSION, info.api):
@@ -673,6 +739,8 @@ def load_all(root=None):
 
 
 def _load_one(info):
+    if not info.official:
+        _note_loading(info.id)
     try:
         mod = _import_engine(info)
         info.module = mod
@@ -684,10 +752,13 @@ def _load_one(info):
         _unregister(info.id)
         info.error = "failed to load: %s: %s" % (type(e).__name__, e)
         _log("warn", "plugin %s failed to load (a plugin problem, not a GromaCAD error):\n%s", info.id, traceback.format_exc().rstrip())
+    finally:
+        if not info.official:
+            _note_loading(None)
 
 
 def installed():
-    return [p.as_json() for k, p in PLUGINS.items()]
+    return [p.as_json() for p in PLUGINS.values()]
 
 
 def official_catalog():

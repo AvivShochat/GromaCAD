@@ -114,7 +114,7 @@ import meshjobs  # noqa: E402   imported meshes converted beside the engine, and
 import savedmodels  # noqa: E402   built models kept on disk, so opening a document doesn't rebuild them
 import plugins  # noqa: E402   plugin host (engine/plugins.py, docs/PLUGINS.md)
 plugins.ENGINE_LOCK = ENGINE_LOCK
-plugins.ENGINE_INFO.update(mock=MOCK, name=ENGINE_NAME)
+plugins.ENGINE_INFO.update(mock=MOCK, name=ENGINE_NAME, port=PORT)
 
 # ---------------------------------------------------------------- documents, live sync, agent host
 DOC_REV = {}          # name -> {"rev": n, "writer": client id}
@@ -235,6 +235,46 @@ class Host:
 
     def set_default_document(self, name):
         DEFAULT_DOC[0] = name
+
+    # plugins for agents: they can bring one in, but only the user's click in the window lets it run
+    def plugins_list(self):
+        import userplugins
+        return userplugins.listing()
+
+    def plugins_do(self, action, pid=None, path=None):
+        import userplugins as up
+        if action == "add_file":
+            p = os.path.expanduser(os.path.expandvars(str(path or "")))
+            if not os.path.isabs(p) or not os.path.isfile(p):
+                raise agent.AgentError("Give the full path of the plugin's .zip file (%r is not one)" % (path or ""))
+            r = up.add_file(p)
+        elif action == "update":
+            jid = up.start_update(pid)["job"]
+            while up.job_status(jid)["state"] == "running":
+                time.sleep(0.3)
+            j = up.job_status(jid)
+            if j["state"] != "done":
+                raise agent.AgentError(j.get("error") or "The update was stopped.")
+            r = j["result"]
+        elif action in ("turn_on", "turn_off"):
+            r = up.set_enabled(pid, action == "turn_on")
+            if not r.get("needs_ok"):
+                return r
+            r = up.review(pid)
+        elif action == "restart":
+            if any(j.state == "running" for j in list(sim.JOBS.values())):
+                raise agent.AgentError("A simulation is running; the restart would stop it. Wait for it, or ask the user.")
+            if open_in_ui():
+                USER_PLUGIN_RESTART[0] = True          # the window saves the document first
+            else:
+                threading.Timer(1.0, lambda: restart_engine("plugin changes, asked by an agent")).start()
+            return {"ok": True, "restarting": True}
+        else:
+            return {"check_update": up.check_update, "go_back": up.rollback, "remove": up.remove, "undo": up.cancel}[action](pid)
+        USER_PLUGIN_ASK[0] = r["id"]
+        r.pop("hash", None)
+        return {"waiting_for_user": True, "plugin": r,
+                "next": "GromaCAD now shows the user a warning about this plugin. It runs only after they click Run it there."}
 
     # project files for agents: paths come from the user (given in the chat) or from the dialog the user answers
     def project_path(self, path, kind, name=None, results=False, overwrite=False):
@@ -638,6 +678,43 @@ def plugin_updates(action, req):
         return {"error": str(e)}
 
 
+USER_PLUGIN_ASK = [None]     # a plugin an agent brought in: the next window that polls shows its warning
+USER_PLUGIN_RESTART = [False]  # an agent asked for the restart that plugin changes wait for: the window saves, then does it
+
+
+def user_plugins(action, req):
+    """POST /api/user-plugins/<action> (engine/userplugins.py): list | review {id} | accept {id, hash} | decline {id} |
+    enable {id, on} | rollback {id} | remove {id} | cancel {id} | check {id} | update {id} | job {id} | stop {id}.
+    Only the window calls this (window_only), and only accept lets a plugin run."""
+    import userplugins as up
+    pid = str(req.get("id") or "")
+    acts = {"list": up.listing, "review": lambda: up.review(pid), "accept": lambda: up.accept(pid, req.get("hash")),
+            "decline": lambda: up.decline(pid), "enable": lambda: up.set_enabled(pid, bool(req.get("on"))),
+            "rollback": lambda: up.rollback(pid), "remove": lambda: up.remove(pid), "cancel": lambda: up.cancel(pid),
+            "check": lambda: up.check_update(pid), "update": lambda: up.start_update(pid),
+            "job": lambda: up.job_status(pid), "stop": lambda: up.stop_job(pid)}
+    if action not in acts:
+        raise BadInput("unknown action %r" % action)
+    out = acts[action]()
+    if action not in ("list", "review", "check", "job"):
+        logs.info("plugin %s: %s %s", pid, action, req.get("on") if action == "enable" else "")
+    return out
+
+
+def window_only(handler, here=False):
+    """Plugin changes can end in code running on this computer, so a request must come from GromaCAD's own window: a web
+    page elsewhere can't send the header, nor a page that renamed itself to this address. here: only from a window on
+    this very computer, also in server mode (someone with the access code may draw, not install programs).
+    -> why not, or None."""
+    origin = handler.headers.get("Origin")
+    if handler.headers.get("X-Groma-Window") != "1" or (origin and urlparse(origin).netloc != (handler.headers.get("Host") or "")) \
+            or not (remote.ENABLED or remote.is_local(handler)):
+        return "Only the GromaCAD window can do this."
+    if here and not remote.is_local(handler):
+        return "Plugins other people made can only be added and allowed in a GromaCAD window on the computer it runs on."
+    return None
+
+
 def dev_allowed():
     """Test engines can be started over HTTP only when the Groma folder holds a .groma-dev file (or this is one)."""
     return bool(os.environ.get("GROMA_DEV")) or any(os.path.exists(os.path.join(ROOT, n)) for n in (".groma-dev", ".strata-dev"))
@@ -725,6 +802,7 @@ def agent_call(name, args):
 
 
 UNLOCKED_TOOLS = ("screenshot", "run_simulation", "build_propeller", "run_generative_part", "check_design", "read_log",
+                  "list_plugins", "manage_plugins",        # (an update's download)
                   "save_project_file", "open_project_file", "export_simulation_results", "import_simulation_results")  # (file dialogs)
 
 
@@ -1991,7 +2069,7 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---- request log: every API call with its status and time; polls and files only when slow or failing
     QUIET = ("/api/ui/poll", "/api/regen/progress", "/api/mesh/live", "/api/mesh/data", "/api/status", "/api/ping", "/api/sim/job", "/api/gen/result", "/api/gen/preview",
-             "/api/update/status", "/api/ui/log", "/api/log")
+             "/api/update/status", "/api/ui/log", "/api/log", "/api/user-plugins/job", "/api/user-plugins/list")
 
     def send_response(self, code, message=None):
         self._status = code
@@ -2225,9 +2303,15 @@ class Handler(BaseHTTPRequestHandler):
         follow = FOLLOW["doc"] if FOLLOW["doc"] and FOLLOW["doc"] != name and time.time() - FOLLOW["t"] < 30 \
             and os.path.exists(doc_file(FOLLOW["doc"])) else None
         sims = {tab: jid for (doc, tab), jid in SIM_RUNS.items() if doc == name}
+        ask = restart = None
+        if cid and not window_only(self, here=True):        # only a window that can answer the warning gets it
+            ask, USER_PLUGIN_ASK[0] = USER_PLUGIN_ASK[0], None
+        if cid and USER_PLUGIN_RESTART[0]:
+            restart, USER_PLUGIN_RESTART[0] = True, False
         return self.send_json({"rev": r["rev"], "writer": r["writer"], "shot": shot, "open": follow, "sims": sims, "boot": BOOT_ID,
                                "errors": logs.error_count(), "last_error": report.scrub(logs.last_error(), ROOT),
-                              "link": link_info(name) if name else None, "open_project": take_launch()})
+                              "link": link_info(name) if name else None, "open_project": take_launch(),
+                               "plugin_ask": ask, "plugin_restart": restart})
 
     def serve_file(self, full, ctype):
         if not os.path.isfile(full):
@@ -2312,6 +2396,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(update_apply())
             if u.path.startswith("/api/plugin-updates/"):     # official plugin updates (engine/pluginupdates.py)
                 return self.send_json(plugin_updates(u.path.rsplit("/", 1)[-1], self.read_json()))
+            if u.path.startswith("/api/user-plugins/"):       # plugins other people made (engine/userplugins.py)
+                act = u.path.rsplit("/", 1)[-1]
+                why = window_only(self, here=act in ("upload", "accept", "update"))
+                if why:
+                    self.read_body()
+                    return self.send_json({"error": why}, 403)
+                if act == "upload":
+                    import userplugins
+                    if int(self.headers.get("Content-Length") or 0) > userplugins.MAX_ZIP:
+                        self.close_connection = True
+                        return self.send_json({"error": "This file is too big for a plugin."}, 400)
+                    return self.send_json(userplugins.upload((q.get("name") or [""])[0], self.read_body()))
+                return self.send_json(user_plugins(act, self.read_json()))
             if u.path == "/api/import/upload":
                 name = (q.get("name") or ["model.stl"])[0]
                 up = store_import(name, self.read_body())
@@ -2760,7 +2857,8 @@ plugins.provide_core("jobs", types.SimpleNamespace(start=start_stored_job))
 def _apply_plugin_updates():
     """Plugin updates the user accepted are swapped in here, before the plugins load (engine/pluginupdates.py)."""
     import pluginupdates
-    for pid, act, ok, msg in pluginupdates.apply_pending():
+    import userplugins
+    for pid, act, ok, msg in pluginupdates.apply_pending() + userplugins.apply_pending():
         if ok:
             logs.info("plugin %s: %s %s done", pid, act, msg)
         else:

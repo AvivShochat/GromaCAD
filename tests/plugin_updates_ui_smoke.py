@@ -149,7 +149,7 @@ try:
 
         row.locator("button").filter(has_text="Update").click()
         for _ in range(40):
-            if pg.locator(".upd-restart").count():
+            if pg.locator(".upd-restart:visible").count():
                 break
             pg.wait_for_timeout(250)
         check("the update is downloaded and waits for a restart", "restart the engine" in pg.locator(".updates-page").inner_text().lower())

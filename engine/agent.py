@@ -5099,6 +5099,38 @@ def t_read_log(host, a):
     return host.read_log(a.get("lines") or 100, None if lvl in (None, "all") else lvl, a.get("contains"))
 
 
+# ---------------------------------------------------------------- plugins
+@tool("list_plugins", "GromaCAD's plugins, its own and ones other people made: on or off, running or why not, what they add, and changes "
+      "waiting for the engine to restart.", {})
+def t_list_plugins(host, a):
+    r = host.plugins_list()
+    keep = ("id", "name", "version", "description", "author", "official", "on", "loaded", "error", "stopped", "needs_ok", "pending",
+            "previous", "updates", "provides", "permissions")
+    return {"plugins": [{k: p[k] for k in keep if p.get(k) not in (None, "", [], {})} for p in r["plugins"]],
+            "waiting_for_user": r["waiting"], "failed": r["failed"], "restart_needed": r["restart"]}
+
+
+PLUGIN_ACTIONS = ("add_file", "turn_on", "turn_off", "check_update", "update", "go_back", "remove", "undo", "restart")
+
+
+@tool("manage_plugins", "Add, switch or update plugins. add_file: bring in a plugin's .zip (path: full path the user named). "
+      "turn_on / turn_off. check_update / update: a newer version of a plugin other people made. go_back: its version before. "
+      "remove. undo: drop a change that waits for a restart. restart: restart the engine, which is when changes take effect (the "
+      "window saves and reloads; your next call may have to wait a few seconds). A plugin GromaCAD did not make runs only after "
+      "the user reads a warning in the window and clicks Run it: you can't answer it for them. Tell them it is there, and never "
+      "suggest a plugin from a source they don't trust.",
+      {"action": {"type": "string", "enum": list(PLUGIN_ACTIONS)},
+       "plugin": {"type": "string", "description": "Plugin id from list_plugins"},
+       "path": {"type": "string", "description": "add_file: full path of the .zip"}}, ["action"])
+def t_manage_plugins(host, a):
+    act = a.get("action")
+    if act not in PLUGIN_ACTIONS:
+        raise AgentError("action must be one of %s" % ", ".join(PLUGIN_ACTIONS))
+    if act not in ("add_file", "restart") and not a.get("plugin"):
+        raise AgentError("Say which plugin (its id from list_plugins)")
+    return host.plugins_do(act, str(a.get("plugin") or ""), a.get("path"))
+
+
 # technical drawings: the Drawings plugin registers its tools (plugins/drawings/engine/agent_tools.py)
 
 

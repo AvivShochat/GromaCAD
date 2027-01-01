@@ -63,6 +63,8 @@ jobs:
         run: python tests/plugins_test.py
       - name: Plugin contract (names, SDK, third-party plugins, what bundled plugins may use)
         run: python tests/plugin_contract_test.py
+      - name: Plugins other people made (the user's OK, zips, updates, a plugin that stops the start)
+        run: python tests/user_plugins_test.py
       - name: Official plugin updates (signed index, install, rollback)
         run: python tests/plugin_updates_test.py
       - name: Add Groma to AI apps (settings files, then a real Codex loads it and calls a tool)
@@ -125,6 +127,8 @@ jobs:
         run: python tests/plugins_ui_smoke.py shots
       - name: UI - Updates page and a plugin update (own mock engine on port 8780)
         run: python tests/plugin_updates_ui_smoke.py shots
+      - name: UI - plugins other people made (own mock engine on port 8782)
+        run: python tests/user_plugins_ui_smoke.py shots
       - name: UI - Library tab (the Libraries plugin)
         run: python tests/library_smoke.py shots
       - name: UI - Drawing tab (the Drawings plugin)

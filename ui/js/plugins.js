@@ -1,6 +1,6 @@
 // Plugins in the window: load each enabled plugin's ui/main.js and give its activate(groma) a small API.
-// The contract is in docs/PLUGINS.md. The engine decides which plugins are loaded (GET /api/plugins);
-// a plugin's UI only runs when its engine side loaded.
+// The contract is in docs/PLUGINS.md; the Plugins window (adding, on and off, the warning) is pluginmanager.js.
+// The engine decides which plugins are loaded (GET /api/plugins); a plugin's UI only runs when its engine side loaded.
 import { app } from './state.js';
 import { FEATURES } from './dialogs.js';
 import { KEYMAP, SHORTCUT_HELP } from './shortcuts.js';
@@ -160,6 +160,26 @@ function makeGroma(p, undo) {
   };
 }
 
+// A plugin other people made may not keep the window from opening. One that takes too long is left out, and one that hangs
+// the whole window (the user closes it) is found by the note it left and skipped the next time.
+const START_SECONDS = 8;
+const STARTING = 'groma.pluginStarting';
+function takeStuck() {
+  const id = localStorage.getItem(STARTING);
+  localStorage.removeItem(STARTING);
+  addEventListener('pagehide', () => localStorage.removeItem(STARTING));     // an ordinary reload in the middle of it
+  return id;
+}
+
+// what the opening screen waits for, when a plugin takes its time
+function splashNote(text) {
+  const s = document.getElementById('splash');
+  let n = s?.querySelector('.splash-plugin');
+  if (!s || (!n && !text)) return;
+  if (!n) { n = el('div', { class: 'splash-plugin', role: 'status' }); s.append(n); }
+  n.textContent = text;
+}
+
 // Called once at start, before the document opens, so plugin features and tabs show from the first paint.
 export async function loadPlugins() {
   let r;
@@ -169,39 +189,42 @@ export async function loadPlugins() {
   // fetched side by side, started one by one in the engine's load order: a plugin comes after the ones it requires, and
   // toolbar buttons are always in the same order
   const list = state.list.filter((p) => p.loaded && p.ui).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
-  const mods = list.map((p) => import(p.ui).then((mod) => ({ mod }), (error) => ({ error })));
+  const fetchUi = (p) => import(p.ui).then((mod) => ({ mod }), (error) => ({ error }));
+  const mods = list.map((p) => (p.official ? fetchUi(p) : null));
+  const stuck = takeStuck();
   for (const [i, p] of list.entries()) {
     const undo = [];
+    let waiting = 0;
+    let given = false;     // its time is up: nothing it adds after that stays
     try {
-      const { mod, error } = await mods[i];
-      if (error) throw error;
       const dep = Object.keys(p.requires || {}).find((d) => state.errors[d]);
       if (dep) throw new Error(`needs the ${dep} plugin, which did not start`);
-      await mod.activate?.(makeGroma(p, undo));
+      if (p.official) {
+        const { mod, error } = await mods[i];
+        if (error) throw error;
+        await mod.activate?.(makeGroma(p, undo));
+      } else {
+        if (stuck === p.id) throw new Error('the window did not get past it the last time it opened. Reload the window to try it again, or turn it off');
+        localStorage.setItem(STARTING, p.id);
+        waiting = setTimeout(() => splashNote(`Starting the ${p.name} plugin…`), 800);
+        const start = fetchUi(p).then(({ mod, error }) => {
+          if (error) throw error;
+          if (!given) return mod.activate?.(makeGroma(p, undo));
+        });
+        start.catch(() => {});
+        await Promise.race([start, new Promise((_, no) => { setTimeout(() => no(new Error(`it was not ready after ${START_SECONDS} seconds`)), START_SECONDS * 1000); })]);
+        localStorage.removeItem(STARTING);
+      }
     } catch (e) {
+      given = true;
+      undo.push = (f) => { f(); return 0; };      // what it still adds later goes away at once
+      if (localStorage.getItem(STARTING) === p.id) localStorage.removeItem(STARTING);
       for (const f of undo.reverse()) f();
       state.errors[p.id] = String(e?.message || e);
-      console.error(`plugin ${p.id}:`, e);
+      console[p.official ? 'error' : 'warn'](`plugin ${p.id}:`, e);     // someone else's plugin failing is no GromaCAD error report
     }
+    clearTimeout(waiting);
+    splashNote('');
   }
   return state.list;
-}
-
-// Engine menu > Plugins…: a read-only list of what is installed
-export function showPlugins() {
-  const rows = state.list.map((p) => {
-    const err = state.errors[p.id] ? `window: ${state.errors[p.id]}` : p.error;
-    const status = p.loaded && !err ? 'Loaded' : !p.enabled ? 'Turned off' : 'Not loaded';
-    return el('tr', {},
-      el('td', {}, el('b', {}, p.name), p.description ? el('div', { class: 'muted' }, p.description) : ''),
-      el('td', {}, p.version),
-      el('td', {}, p.official ? 'Official' : 'Third party'),
-      el('td', { class: err ? 'err' : '' }, status, err ? el('div', { class: 'muted' }, err) : ''));
-  });
-  const body = el('div', { class: 'plugins-list' },
-    el('p', { class: 'muted' }, `Plugin API ${PLUGIN_API_VERSION}. Features that come as plugins are listed here.`),
-    state.list.length
-      ? el('table', {}, el('tr', {}, el('th', {}, 'Plugin'), el('th', {}, 'Version'), el('th', {}, 'Source'), el('th', {}, 'Status')), ...rows)
-      : el('p', {}, 'No plugins are installed.'));
-  return modal('Plugins', body);
 }
