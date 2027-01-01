@@ -21,7 +21,9 @@
 - **Shift** smooths with any brush. **Ctrl** turns Clay, Inflate and Crease around, to push in.
 - **[** and **]** change the brush size, **Ctrl+Z** undoes a stroke. A pen's pressure changes the strength.
 - **Mirror along / across** repeats each stroke on the other side: about the middle of a flat face, or about the middle of the part when the first face you brushed is round.
-- **Detail** sets how fine the surface is. High is slower, and fillets next to a detailed sculpt can take long.
+- **Detail** sets how fine the surface is. The higher levels are slower to check and finish, and fillets next to a detailed
+  sculpt can take long. **Ultra** and **Finest** are for small details on a large face; there the brushes run on your graphics
+  card when Chrome or Edge can use it, and a big brush may stutter without one.
 
 ## Edges and holes
 
