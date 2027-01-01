@@ -376,6 +376,7 @@ export class FeatureDialog {
     const res = await regenStudio(this.studio, { features: this.previewFeatures(), rollback: this.index + 1, preview: true });
     if (!res || current !== this) return;
     let err = res.errors?.[this.f.id];
+    if (this.f.type === 'import' && !this.f.file) err = null;       // the dialog itself asks for the file
     if (err && /^Select /.test(err)) err = null; // empty required selection: just wait for input
     if (err && this.spec.errorHint) { const h = this.spec.errorHint(this); if (h) err = err.replace(/\.?\s*$/, '') + h; }
     this.errBox.hidden = !err;

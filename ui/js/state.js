@@ -388,7 +388,7 @@ async function runRegen(st, body, sig, preview, job) {
   const quiet = job?.back, whole = !preview && st.id !== activeTab().id;      // not the open Part Design: full detail at once
   if (job?.helper) body.helper = true;
   const first = !preview && !whole && !app.results[st.id];
-  if (first) body.grow = true;
+  if (first || (!whole && !displayResult(st.id)?.parts?.length)) body.grow = true;      // nothing to look at yet: show it while it is built
   if (!quiet) app.emit('busy', true);
   let res;
   const seen = whole ? null : app.watchBuild?.(st.id, body.key, first, body.features);

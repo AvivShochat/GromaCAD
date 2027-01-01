@@ -24,7 +24,7 @@ import { engineCrashed, engineErrors } from './report.js';
 import { exitSection, sectionDialog, sectionFromSpec, sectionOf, startSection, syncSection } from './section.js';
 import { adoptSimJobs, setSimView, loadSimCatalog, newSimTab, refreshSimViewport, simAction, simHover } from './simulation.js';
 import { followConnectors } from './connectors.js';
-import { findLooks, forgetLooks, lookOf, standinsFor, watchBuild } from './standins.js';
+import { findLooks, forgetLooks, ghostsOf, lookOf, standinsFor, watchBuild } from './standins.js';
 import { initRebuildLine } from './rebuildline.js';
 import { removeInstances, startExplode, startPattern } from './asmpattern.js';
 import { activeMateDialog, assemblyHandlers, bakePlacements, drawConnectors, pickConnector, flatInstances, nodeOf, solveAssembly, startMate, startRelation, studioPoseMats } from './assembly.js';
@@ -90,8 +90,14 @@ function refreshViewport() {
   const hp = t.hiddenPlanes || {};
   vp.setPlanesVisible({ Top: !hp.Top, Front: !hp.Front, Right: !hp.Right });
   const look = lookOf(t.id);
-  vp.setStandins(look && !sketch.active ? look.parts.filter((p) => !t.hidden?.[p.id]).map((data) => ({ id: data.id, data })) : []);
+  showStandins(t);
   if (firstFit && (res || look)) { if (res) firstFit = false; if ((res || look).parts?.length) vp.fit(false); }
+}
+
+/** what is being built, beside or instead of the model of this Part Design */
+function showStandins(t) {
+  const show = sketch.active ? [] : [...(lookOf(t.id)?.parts || []), ...ghostsOf(t.id)];
+  vp.setStandins(show.filter((p) => !t.hidden?.[p.id]).map((data) => ({ id: data.id, data })));
 }
 
 let asmHandlers = null;
@@ -1114,6 +1120,13 @@ async function boot() {
   app.on('tab', () => { firstFit = true; buildOpenTab(); warmActive(); refreshAll(); findLooks(); });
   for (const e of ['pointerdown', 'wheel']) document.getElementById('viewport').addEventListener(e, () => { firstFit = false; }, { capture: true, passive: true });
   app.on('newdoc', forgetLooks);
+  app.on('ghost', (id) => {
+    const t = activeTab();
+    if (id !== t.id || t.type !== 'partStudio') return;
+    showStandins(t);
+    if (!ghosted && ghostsOf(id).length && !displayResult(id)?.parts?.length) vp.fit(false);     // the first thing in an empty Part Design
+    ghosted = ghostsOf(id).length > 0;
+  });
   app.on('look', (id) => { if (id === activeTab().id) refreshViewport(); else { shownArrived = true; asmSoon(); } });
   app.on('selection', () => { renderPanel(); vp.applyHighlight(); updateSelCount(); });
   initRebuildLine();
@@ -1210,6 +1223,7 @@ async function boot() {
   setInterval(pollEngine, 1000);
 }
 
+let ghosted = false;
 let polling = false;
 let followed = null;
 async function pollEngine() {

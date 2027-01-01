@@ -249,6 +249,7 @@ class Viewport {
       part: Object.assign(new THREE.MeshLambertMaterial({ color: 0x9fb0c3, transparent: true, opacity: 0.45, side: THREE.DoubleSide }), { shared: true }),
       // a face that is finished, over the rough part
       done: Object.assign(new THREE.MeshLambertMaterial({ color: 0xb9c2cc, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }), { shared: true }),
+      edge: Object.assign(new THREE.LineBasicMaterial({ color: 0x4f6b8c, transparent: true, opacity: 0.75 }), { shared: true }),       // of a file that is being read
       line: Object.assign(new THREE.LineBasicMaterial({ color: 0x8296ad, transparent: true, opacity: 0.6 }), { shared: true }) });
     const had = new Map(this.standins.children.filter((g) => g.userData.id != null).map((g) => [g.userData.id, g]));
     const keep = new Set(), pts = [], v = new THREE.Vector3();
@@ -263,12 +264,11 @@ class Viewport {
         let geo = standinGeos.get(s.data);
         if (!geo) {
           geo = new THREE.BufferGeometry();
-          geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(s.data.verts), 3));
-          geo.setIndex(s.data.idx);
-          setPartNormals(geo, s.data);
+          geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(s.data.lines || s.data.verts), 3));
+          if (!s.data.lines) { geo.setIndex(s.data.idx); setPartNormals(geo, s.data); }
           standinGeos.set(s.data, geo);
         }
-        g = new THREE.Mesh(geo, s.data.solid ? M.done : M.part);
+        g = s.data.lines ? new THREE.LineSegments(geo, M.edge) : new THREE.Mesh(geo, s.data.solid ? M.done : M.part);
         g.userData = { id: s.id, data: s.data };
         this.standins.add(g);
       }

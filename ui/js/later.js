@@ -33,6 +33,8 @@ async function ask() {
   asking = false;
 }
 
+window.addEventListener('pagehide', () => { if (waiting.size) navigator.sendBeacon?.(`/api/bye?window=${me}`); });
+
 /** fetch() for a request to the engine that may take long */
 export async function send(path, opt) {
   const id = `${me}-${++nth}`;

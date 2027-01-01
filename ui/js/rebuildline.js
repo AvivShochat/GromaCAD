@@ -46,7 +46,7 @@ function draw() {
   lastFrac = Math.max(lastFrac, (sum(cost.slice(from, p.i)) + now * sub) / all);
   const was = app.featureTimes?.[f?.id];
   const more = [!view && p.n > 1 ? `${p.i + 1} of ${p.n}` : '', p.at ? detail(...p.at) : '', !view && was >= 2 && p.t >= 1 ? `took ${time(was)} last time` : ''].filter(Boolean).join(' · ');
-  paint(row, { text: view ? 'Making the 3D view' : `Building ${f?.name || 'feature'}`, detail: more, frac: lastFrac, part: (now * (1 - sub)) / all, secs, stop: () => stop(p.key) });
+  paint(row, { text: view ? 'Making the 3D view' : `${f?.type === 'import' ? 'Importing' : 'Building'} ${f?.name || 'feature'}`, detail: more, frac: lastFrac, part: (now * (1 - sub)) / all, secs, stop: () => stop(p.key) });
 }
 
 const stop = (key) => fetch(`/api/stop?id=${encodeURIComponent(key)}`, { method: 'POST', body: '{}' }).catch(() => {});

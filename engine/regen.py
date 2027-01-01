@@ -903,6 +903,7 @@ _FEAT = collections.OrderedDict()   # feature hash -> [(reads, delta, added part
 _FEAT_MAX = 600
 ELSEWHERE = None       # builder.py in the engine: models are built in a process of their own, never in this one
 CHECKPOINTS = None     # builder_process.py: (studio, keys) -> index of a feature whose state it loaded from a file
+ON_IMPORT = None        # builder_process.py: a model file is about to be read: (path, feature)
 EDGE_GROUP = 32         # fillet and chamfer: edges done at a time, see Studio._edges_in_groups
 ON_FACES = None        # builder_process.py: shows the faces of the final view as they are ready
 FEATURE_CACHE = os.environ.get("GROMA_FEATURE_CACHE", "1") != "0"   # 0: rebuild everything after an edit (to compare)
@@ -2864,6 +2865,8 @@ class Studio(AdvancedShapes):
         scale = UNITS_MM.get(f.get("units") or "mm", 1.0)
         most = int(f.get("maxTriangles") or 60000)
         kinds = None
+        if ON_IMPORT and not any(k[0] == path for k in _import_cache):
+            ON_IMPORT(path, f, scale)
         if f.get("meshFaces") == "find" and IMPORT_FORMATS.get(os.path.splitext(path)[1].lower().lstrip(".")) == "mesh":
             bodies, notes, kinds = load_mesh_faces(path, scale, max(0.0, float(f.get("meshTolerance") or 0)), most)
             scale = 1.0
@@ -3181,10 +3184,11 @@ def tessellate_part(shape, level="fine"):
     tol = max(0.01, diag * 0.0015) * k
     groups, faces = [], []
     meshed = []        # per face: index, face, normal, planar, points, point normals, triangles, hollow moves
-    allf, shown = shape.Faces, 0
+    allf, all_edges, shown = shape.Faces, shape.Edges, 0
+    steps = len(allf) + len(all_edges)
     for fi, face in enumerate(allf):
         if level != "draft":
-            progress.report(fi, len(allf), "face")
+            progress.report(fi, steps, "faces and edges")
             if ON_FACES and ON_FACES.due():
                 _show_faces(shape, meshed, shown)
                 shown = len(meshed)
@@ -3260,7 +3264,9 @@ def tessellate_part(shape, level="fine"):
     # outlines: a chord-height limit alone left a small hole as an 8-sided polygon at the part's tolerance, so
     # also limit the turn between segments (about 64 per full circle when fine); a straight edge stays 2 points
     edge_ang = EDGE_ANGLE.get(level, EDGE_ANGLE["fine"])
-    for e in shape.Edges:
+    for ei, e in enumerate(all_edges):
+        if level != "draft":
+            progress.report(len(allf) + ei, steps, "faces and edges")
         try:
             pts = e.discretize(Angular=edge_ang, Curvature=tol, Minimum=2)
         except Exception:

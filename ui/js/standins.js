@@ -10,8 +10,10 @@ const looks = new Map();        // Part Design id -> { parts: [{ id, verts, idx,
 export const progress = {};     // Part Design id -> { i, n, feature } while the engine builds it
 const boxes = new WeakMap();    // its features -> { feature id: [min, max] }
 
+const ghosts = new Map();       // Part Design id -> the edges and faces of a file that is being imported, beside what is shown
+export const ghostsOf = (id) => ghosts.get(id) || [];
 export const lookOf = (id) => (app.results[id] ? null : looks.get(id) || null);
-export function forgetLooks() { looks.clear(); asked.clear(); for (const k of Object.keys(progress)) delete progress[k]; }
+export function forgetLooks() { looks.clear(); ghosts.clear(); asked.clear(); for (const k of Object.keys(progress)) delete progress[k]; }
 app.on('results', (id) => { if (app.results[id]) looks.delete(id); });
 
 // ---- what an earlier version built
@@ -41,12 +43,16 @@ export function watchBuild(id, key, grow, features) {
       const p = await api(`/api/regen/progress?key=${encodeURIComponent(key)}&rev=${rev}`);
       if (!on) return;
       if (p.n || p.waiting || p.i != null) { if (p.n && i0 == null) i0 = p.i; progress[id] = { ...p, parts: null, key, i0: i0 || 0, features }; } else delete progress[id];
-      if (grow && p.parts && !app.results[id]) { rev = p.rev; looks.set(id, { parts: p.fresh ? p.parts : [...(looks.get(id)?.parts || []), ...p.parts] }); app.emit('look', id); }
-    } catch { /* the rebuild itself reports a lost engine */ }
+      if (p.parts && !(grow && !app.results[id])) {
+        rev = p.rev;
+        ghosts.set(id, p.fresh ? p.parts : [...ghostsOf(id), ...p.parts]);
+        app.emit('ghost', id);
+      } else if (p.parts) { rev = p.rev; looks.set(id, { parts: p.fresh ? p.parts : [...(looks.get(id)?.parts || []), ...p.parts] }); app.emit('look', id); }
+    } catch (e) { if (!/fetch|engine/i.test(e.message)) console.error(e); }      // the rebuild itself reports a lost engine
     if (on) setTimeout(ask, 250);
   };
   setTimeout(ask, 300);
-  return () => { on = false; if (progress[id]?.key === key) delete progress[id]; };
+  return () => { on = false; if (ghosts.delete(id)) app.emit('ghost', id); if (progress[id]?.key === key) delete progress[id]; };
 }
 
 // ---- boxes

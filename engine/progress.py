@@ -61,7 +61,9 @@ JOBS = {}
 
 class Job:
     """One request the window follows: what it is at, and whether it was stopped."""
-    def __init__(self, jid):
+    def __init__(self, jid, gone=lambda: False):
+        """gone: () -> True when nobody waits for it any more"""
+        self.gone = gone
         self.id, self.t0, self.stopped = jid, time.time(), False
         self.done = self.total = 0
         self.text, self.on_stop = "", None
@@ -72,7 +74,7 @@ class Job:
     def __enter__(self):
         with _lock:
             JOBS[self.id] = self
-        self._l = listen(self.sink, lambda: self.stopped)
+        self._l = listen(self.sink, lambda: self.stopped or self.gone())
         self._l.__enter__()
         return self
 

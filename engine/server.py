@@ -1813,7 +1813,7 @@ class Handler(BaseHTTPRequestHandler):
         jid = self.headers.get("X-Progress")      # the window follows this one (/api/progress) and can stop it (/api/stop)
         if not jid:
             return self._logged(self._do_POST)
-        with progress.Job(jid[:80]):
+        with progress.Job(jid[:80], later.gone(self)):
             return self._logged(self._do_POST)
 
     def _do_GET(self):
@@ -2130,7 +2130,8 @@ class Handler(BaseHTTPRequestHandler):
                 if hit is not None:
                     self._note = " [saved]"
                     return self.send_gzip_json(hit)
-                stale = lambda: key is not None and seq is not None and REGEN_LATEST.get(key, -1) > seq
+                left = later.gone(self)
+                stale = lambda: left() or (key is not None and seq is not None and REGEN_LATEST.get(key, -1) > seq)
                 helper = bool(req.get("helper"))
                 if not MOCK and not preview and (helper or int(req.get("missing") or 0) >= 3) and buildpool.available(helper):
                     # a part of the open assembly, side by side with others. Or a tab nobody looks at: built in a
@@ -2186,6 +2187,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(res)
             if u.path == "/api/regen/again":       # build features again that were stopped
                 builder.unhalt(self.read_json().get("features", []))
+                return self.send_json({"ok": True})
+            if u.path == "/api/bye":               # ?window=<first part of its X-Later ids>: it closed
+                later.bye((q.get("window") or [""])[0])
                 return self.send_json({"ok": True})
             if u.path == "/api/stop":              # ?id=<regen key or X-Progress id>
                 jid = (q.get("id") or [""])[0]

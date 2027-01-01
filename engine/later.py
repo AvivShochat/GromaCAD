@@ -17,7 +17,7 @@ _all = {}           # id -> _Later
 
 class _Later:
     def __init__(self):
-        self.out, self.ready, self.at = io.BytesIO(), threading.Event(), None
+        self.out, self.ready, self.at, self.gone = io.BytesIO(), threading.Event(), None, False
 
 
 def serve(handler, rid, work):
@@ -46,6 +46,21 @@ def state(ids):
     """-> (the ids that are ready, the ids nobody knows: the engine restarted)"""
     with _lock:
         return [i for i in ids if i in _all and _all[i].at], [i for i in ids if i not in _all]
+
+
+def bye(window):
+    """A window closed or was reloaded: nobody waits for its answers, so its builds don't keep the next window waiting"""
+    with _lock:
+        for k, v in _all.items():
+            if window and k.startswith(window + "-"):
+                v.gone = True
+
+
+def gone(handler):
+    """() -> True once the window that asked is gone"""
+    with _lock:
+        mine = _all.get((handler.headers.get("X-Later") or "")[:80])
+    return lambda: mine is not None and mine.gone
 
 
 def take(handler, rid):

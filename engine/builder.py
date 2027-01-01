@@ -131,6 +131,36 @@ class Proc:
             pass
 
 
+class Outline:
+    """The edges of a STEP or IGES file, from its text, while the kernel reads the real model (modeloutline.py)"""
+    def __init__(self, path, place, follow):
+        self.p = None
+        threading.Thread(target=self._run, args=(path, place, follow), name="outline", daemon=True).start()
+        self.ended = False
+
+    def _run(self, path, place, follow):
+        try:
+            self.p = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "modeloutline.py"), path, json.dumps(place)],
+                                      stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                      env=dict(os.environ, PYTHONPATH=os.pathsep.join(p for p in sys.path if p)), **hostos.no_window())
+            for line in self.p.stdout:
+                if self.ended:
+                    break
+                follow.look(line.strip(), False)
+            self.p.stdout.close()
+            self.p.wait()
+        except (OSError, ValueError):
+            pass
+
+    def end(self):
+        self.ended = True
+        if self.p:
+            try:
+                self.p.kill()
+            except OSError:
+                pass
+
+
 def setup(root, docs):
     global _ROOT, _DOCS
     _ROOT, _DOCS = root, docs
@@ -204,6 +234,7 @@ def _ask(job, follow, what):
         follow.heard = time.time()
         _busy[0] = (what, time.time())
         over = threading.Event()
+        outline = None
         try:
             p.send(job)
             threading.Thread(target=_guard, args=(p, follow, over), name="builder-stop", daemon=True).start()
@@ -215,10 +246,13 @@ def _ask(job, follow, what):
                     _failed[0] = 0 if _failed[0] < 2 else 2
                 elif t == "step":
                     follow.step(head["i"], head["n"], head["feature"])
+                    outline = outline and outline.end()
                 elif t == "at":
                     follow.sink(*head["at"])
                 elif t == "look":
                     follow.look(body, head["fresh"])
+                elif t == "outline":
+                    outline = Outline(head["path"], head["place"], follow)
                 elif t == "done":
                     return head, body
                 elif t == "stopped":
@@ -233,6 +267,8 @@ def _ask(job, follow, what):
             raise
         finally:
             over.set()
+            if outline:
+                outline.end()
             _busy[0] = None
             if p.dead and p.ready:
                 p.kill()
