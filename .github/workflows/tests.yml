@@ -59,6 +59,8 @@ jobs:
         run: python tests/expected_errors_test.py
       - name: Closing the window mid-answer is not an error report
         run: python tests/closed_window_test.py
+      - name: Other web sites can't use the engine
+        run: python tests/own_page_only_test.py
       - name: Groma Script language
         run: python tests/custom_features_smoke.py
       - name: Plugin host (manifests, versions, loading, missing plugins)

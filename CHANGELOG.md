@@ -14,6 +14,9 @@
   - (plugins/custom-features, engine/featlang.py, plugin API 1.2, agent tools get_feature_language, list_custom_features,
     get_custom_feature, create_custom_feature, add_custom_feature, remove_saved_feature; tests/custom_features_agent.py,
     tests/custom_features_ui_smoke.py)
+- **Security: only GromaCAD's own window and your own programs can use the engine.** Requests made by other web pages open in
+  your browser are refused, and other sites can't show GromaCAD inside their pages. AI apps, scripts, the phone viewer and
+  server mode work as before. (engine/remote.py foreign(), tests/own_page_only_test.py)
 - **Nothing gets stuck any more.** Building happens beside the app, so menus, help, tabs and saving answer at once, however
   heavy the model is. (Before, one fillet of a plate with 900 holes froze everything for almost a minute.) Closing or
   reloading a window in the middle of a build no longer makes the next one wait.
