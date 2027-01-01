@@ -63,9 +63,11 @@ def launch(root, answer=None, *args, **env):
     if answer is not None:
         e["GROMA_SWITCH"] = answer
     e.update(env)
-    r = subprocess.run(["/bin/sh", os.path.join(root, "scripts", "gromacad"), *args], env=e, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                       text=True, stdin=subprocess.DEVNULL, timeout=90, start_new_session=True)          # (no terminal to ask in)
-    return r.returncode, r.stdout
+    with tempfile.TemporaryFile("w+") as out:          # no pipe: the window it opens may hold on to one
+        r = subprocess.run(["/bin/sh", os.path.join(root, "scripts", "gromacad"), *args], env=e, stdout=out, stderr=subprocess.STDOUT,
+                           stdin=subprocess.DEVNULL, timeout=90, start_new_session=True)          # (no terminal to ask in)
+        out.seek(0)
+        return r.returncode, out.read()
 
 
 def now():
