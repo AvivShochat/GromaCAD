@@ -43,5 +43,5 @@ jobs:
       - name: No builder is left behind
         run: |
           sleep 5
-          if [ "$RUNNER_OS" = Windows ]; then n=$(powershell -c "@(Get-CimInstance Win32_Process | ? { \$_.CommandLine -match 'builder_process' -and \$_.Name -match 'python' }).Count"); else n=$(pgrep -f builder_process | wc -l); fi
+          if [ "$RUNNER_OS" = Windows ]; then n=$(powershell -c "@(Get-CimInstance Win32_Process | ? { \$_.CommandLine -match 'builder_process' -and \$_.Name -match 'python' }).Count"); else n=$( (pgrep -f builder_process || true) | wc -l); fi
           echo "left: $n"; [ "$(echo $n | tr -d '\r ')" = 0 ]
