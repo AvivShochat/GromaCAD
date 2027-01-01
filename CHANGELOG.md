@@ -1,6 +1,16 @@
 # Changelog
 
 ## Unreleased (develop)
+- **AI agents can work the window too.** An agent can now open tabs, turn and zoom the view, pull an assembly apart, cut it open,
+  hide and show things, select and highlight, play a mechanism, press any toolbar button, undo and redo. It also sees what you
+  have selected, so "round this edge" works. A dialog or sketch you have open is left alone, and with several windows open it
+  uses the one you touched last. Tools: get_view, set_view, select, set_visibility, play_motion, run_window_command,
+  list_window_commands.
+  - Agents can also insert derived parts (derive_parts), rename documents, rename, sort, copy and delete Library models, reorder
+    tabs, bring back deleted pattern copies, and stop saving to a project file.
+  - A test now fails when a button, shortcut or menu entry has no agent tool (tests/agent_parity_test.py).
+  - The exploded view stays apart when the document changes while it is open.
+  - (engine/agentview.py, engine/windows.py, ui/js/agentview.js, ui/js/ticker.js, /api/ui/answer, tests/agent_view_smoke.py)
 - **Features GromaCAD doesn't have: an AI agent can add them, and so can you.** The new **Custom features** button in the Part
   Design toolbar holds features written in Groma Script, a small safe language. They have a dialog with a live preview,
   rebuild like any other feature, and can be used by you and by the agent, in every document. Three examples come with it:

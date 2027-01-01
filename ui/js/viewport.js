@@ -1014,10 +1014,11 @@ class Viewport {
     step();
   }
 
-  fit(animate = true) {
+  // only: fit just these objects
+  fit(animate = true, only = null) {
     if (!this.canvas.clientWidth || !this.canvas.clientHeight) return;   // hidden window: a fit now would set zoom to 0
     const box = new THREE.Box3();
-    for (const g of [this.parts, this.sketches, this.asm, this.overlay, this.standins, this.meshLive]) if (g?.children.length) box.expandByObject(g);
+    for (const g of only || [this.parts, this.sketches, this.asm, this.overlay, this.standins, this.meshLive]) if (only || g?.children.length) box.expandByObject(g);
     if (box.isEmpty()) box.setFromCenterAndSize(new THREE.Vector3(), new THREE.Vector3(PLANE_SIZE, PLANE_SIZE, PLANE_SIZE));
     const center = box.getCenter(new THREE.Vector3());
     // projected extents in camera space
