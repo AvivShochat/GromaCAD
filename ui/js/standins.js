@@ -33,20 +33,20 @@ export async function findLooks() {
 
 // ---- the open Part Design while it is built
 /** follow a rebuild until done() is called. grow: also show the parts so far */
-export function watchBuild(id, key, grow) {
-  let on = true, rev = 0;
+export function watchBuild(id, key, grow, features) {
+  let on = true, rev = 0, i0 = null;
   const ask = async () => {
     if (!on) return;
     try {
       const p = await api(`/api/regen/progress?key=${encodeURIComponent(key)}&rev=${rev}`);
       if (!on) return;
-      if (p.n) progress[id] = { i: p.i, n: p.n, feature: p.feature }; else delete progress[id];
-      if (grow && p.parts && !app.results[id]) { rev = p.rev; looks.set(id, { parts: p.parts }); app.emit('look', id); }
+      if (p.n || p.waiting || p.i != null) { if (p.n && i0 == null) i0 = p.i; progress[id] = { ...p, parts: null, key, i0: i0 || 0, features }; } else delete progress[id];
+      if (grow && p.parts && !app.results[id]) { rev = p.rev; looks.set(id, { parts: p.fresh ? p.parts : [...(looks.get(id)?.parts || []), ...p.parts] }); app.emit('look', id); }
     } catch { /* the rebuild itself reports a lost engine */ }
-    if (on) setTimeout(ask, 350);
+    if (on) setTimeout(ask, 250);
   };
-  setTimeout(ask, 500);
-  return () => { on = false; delete progress[id]; };
+  setTimeout(ask, 300);
+  return () => { on = false; if (progress[id]?.key === key) delete progress[id]; };
 }
 
 // ---- boxes

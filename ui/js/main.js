@@ -24,7 +24,8 @@ import { engineCrashed, engineErrors } from './report.js';
 import { exitSection, sectionDialog, sectionFromSpec, sectionOf, startSection, syncSection } from './section.js';
 import { adoptSimJobs, setSimView, loadSimCatalog, newSimTab, refreshSimViewport, simAction, simHover } from './simulation.js';
 import { followConnectors } from './connectors.js';
-import { findLooks, forgetLooks, lookOf, progress, standinsFor, watchBuild } from './standins.js';
+import { findLooks, forgetLooks, lookOf, standinsFor, watchBuild } from './standins.js';
+import { initRebuildLine } from './rebuildline.js';
 import { removeInstances, startExplode, startPattern } from './asmpattern.js';
 import { activeMateDialog, assemblyHandlers, bakePlacements, drawConnectors, pickConnector, flatInstances, nodeOf, solveAssembly, startMate, startRelation, studioPoseMats } from './assembly.js';
 import { activeJointDialog, animating, startAnimate, startJoint } from './motion.js';
@@ -1115,26 +1116,7 @@ async function boot() {
   app.on('newdoc', forgetLooks);
   app.on('look', (id) => { if (id === activeTab().id) refreshViewport(); else { shownArrived = true; asmSoon(); } });
   app.on('selection', () => { renderPanel(); vp.applyHighlight(); updateSelCount(); });
-  // rebuild indicator: shows after a short moment so quick rebuilds don't flicker
-  let busyN = 0, busyT0 = 0, busyTimer = null;
-  const chip = document.getElementById('rebuildChip');
-  const paintBusy = () => {
-    const secs = (Date.now() - busyT0) / 1000;
-    chip.hidden = !(busyN > 0 && secs > 0.25);
-    const t = activeTab(), took = secs < 2 ? '' : ` ${secs.toFixed(0)} s`;
-    const need = t.type === 'assembly' ? [...neededIds()].filter((id) => id !== t.id && tabById(id)?.features) : [];
-    const have = need.filter((id) => app.results[id]).length, p = progress[t.id];
-    const f = p && t.features?.find((x) => x.id === p.feature);
-    chip.querySelector('.txt').textContent = have < need.length ? `Building parts: ${have} of ${need.length} ready${took && ',' + took}`
-      : p && p.n > 1 && p.i >= p.n ? `Preparing the 3D view${took && ',' + took}`
-      : p && p.n > 1 ? `Building ${f?.name || 'feature'}, ${Math.min(p.i + 1, p.n)} of ${p.n}${took && ',' + took}` : `Rebuilding…${took}`;
-    document.body.classList.toggle('rebuilding', !chip.hidden);
-  };
-  app.on('busy', (on) => {
-    if (on) { if (busyN++ === 0) { busyT0 = Date.now(); clearInterval(busyTimer); busyTimer = setInterval(paintBusy, 250); } }
-    else if (--busyN <= 0) { busyN = 0; clearInterval(busyTimer); }
-    paintBusy();
-  });
+  initRebuildLine();
   app.watchBuild = watchBuild;
   const backChip = document.getElementById('backChip');
   app.on('background', (n) => { backChip.hidden = !n; backChip.textContent = `Preparing ${n} other tab${n === 1 ? '' : 's'}`; });
@@ -1333,14 +1315,12 @@ function blockBrowserChrome() {
 async function importDropped(file) {
   const t = activeTab();
   if (TAB_KINDS[t?.type]?.dropFile) {     // a plugin tab takes the file (the Library adds it as an item)
-    toast(`Uploading ${file.name}…`, 6000);
     try { toast(await TAB_KINDS[t.type].dropFile(t, file, uploadModel) || `Added ${file.name}`); } catch (err) { toast('Could not import: ' + err.message, 5000); }
     return;
   }
   if (!t || t.type !== 'partStudio') { toast(TAB_KINDS.library ? 'Open a Part Design or a Library to import a 3D model' : 'Open a Part Design to import a 3D model'); return; }
   const d = activeDialog();
   if (d) { if (d.f.type === 'sketch' && sketch.active) d.ok(); else d.cancel(); }
-  toast(`Uploading ${file.name}…`, 6000);
   try {
     const up = await uploadModel(file);
     startFeature('import', t, { file: up.file, label: up.name, name: up.name.replace(/\.[^.]+$/, '') });

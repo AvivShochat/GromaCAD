@@ -336,13 +336,33 @@ def _model_job(job, features, rollback, follow, what):
 def regen(features, rollback, detail, follow=None, what="a rebuild"):
     """regen.regenerate there -> (JSON bytes, has errors); None when it was stopped or replaced"""
     follow = follow or _here()
+    _hurry(features)
     got = _model_job({"op": "regen", "detail": detail, "grow": follow.grow}, features, rollback, follow, what)
     return None if got is None else (got[1], bool(got[0]["errors"]))
 
 
+_warming = [None]
+
+
 def warm(features, rollback, stale=None):
     follow = Follow(stale=stale)
-    _model_job({"op": "warm"}, features, rollback, follow, "getting a model ready for editing")
+    me = _warming[0] = (features, follow)
+    try:
+        _model_job({"op": "warm"}, features, rollback, follow, "the model to be ready for editing")
+    finally:
+        if _warming[0] is me:
+            _warming[0] = None
+
+
+def _hurry(features):
+    """Someone waits for these features: a model that is only made ready stops, unless it is at something they need."""
+    w = _warming[0]
+    if w:
+        same = next((i for i, (a, b) in enumerate(zip(w[0], features)) if a != b), min(len(w[0]), len(features)))
+        if w[1].i >= same or w[1].n == 0:
+            old = w[1].stale
+            w[1].stale = lambda: True
+            w[1].asked = old is None or w[1].i >= same
 
 
 # ---- what regen.py asks (regen.ELSEWHERE = this module)

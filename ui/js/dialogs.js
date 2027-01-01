@@ -2,6 +2,7 @@
 // green check / red X, selection boxes that take picks from the viewport.
 import { app, clearPreview, commit, displayResult, dropPendingPreviews, engineFeatures, nextName, partName, regenStudio, rollbackIndex } from './state.js';
 import { api, clone, debounce, el, ico, parseLength, toast, uid } from './util.js';
+import { upload } from './activity.js';
 import { icons } from './icons.js';
 import { vp } from './viewport.js';
 import { vertexNear } from './measure.js';
@@ -1194,10 +1195,7 @@ export const IMPORT_ACCEPT = '.step,.stp,.iges,.igs,.brep,.brp,.stl,.obj,.3mf,.p
 
 // send a model file to the engine, which keeps it with the documents; returns {file, name, size}
 export async function uploadModel(file) {
-  const r = await fetch(`/api/import/upload?name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error || r.statusText);
-  return j;
+  return upload(`/api/import/upload?name=${encodeURIComponent(file.name)}`, file, `Copying ${file.name}`);
 }
 
 FEATURES.import = {

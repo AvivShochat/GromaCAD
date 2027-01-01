@@ -903,6 +903,7 @@ _FEAT = collections.OrderedDict()   # feature hash -> [(reads, delta, added part
 _FEAT_MAX = 600
 ELSEWHERE = None       # builder.py in the engine: models are built in a process of their own, never in this one
 CHECKPOINTS = None     # builder_process.py: (studio, keys) -> index of a feature whose state it loaded from a file
+EDGE_GROUP = 32         # fillet and chamfer: edges done at a time, see Studio._edges_in_groups
 ON_FACES = None        # builder_process.py: shows the faces of the final view as they are ready
 FEATURE_CACHE = os.environ.get("GROMA_FEATURE_CACHE", "1") != "0"   # 0: rebuild everything after an edit (to compare)
 _MISSING = object()
@@ -1112,6 +1113,29 @@ def sketch_regions(frame, loops, lines):
 
 
 from advanced import AdvancedShapes, polyline    # noqa: E402  (needs the helpers above)
+
+
+_PLACES = collections.OrderedDict()    # (id of a shape, kind) -> (shape, its faces or edges, where they are, normals)
+
+
+def _places(shape, kind):
+    """The faces or edges of a shape with their centres (and normals) as arrays. Finding hundreds of references
+    one by one through the kernel took half a minute on a plate with 400 holes."""
+    k = (id(shape), kind)
+    hit = _PLACES.get(k)
+    if hit is None or hit[0] is not shape:
+        normals = None
+        if kind == "faces":
+            items = shape.Faces
+            at = [face_center(f) for f in items]
+            normals = _np.array([tuple(face_normal(f)) for f in items]).reshape(-1, 3)
+        else:
+            items = shape.Edges
+            at = [edge_mid(e) for e in items]
+        hit = _PLACES[k] = (shape, items, _np.array([tuple(p) for p in at]).reshape(-1, 3), normals)
+        while len(_PLACES) > 8:
+            _PLACES.popitem(last=False)
+    return hit[1:]
 
 
 class Studio(AdvancedShapes):
@@ -1495,21 +1519,21 @@ class Studio(AdvancedShapes):
         c = vec(ref["c"])
         n = vec(ref["n"]) if ref.get("n") else None
         best, best_d = None, 1e18
-        for face in shape.Faces:
+        faces, centers, normals = _places(shape, "faces")
+        if faces:
+            d = _np.linalg.norm(centers - (c.x, c.y, c.z), axis=1)
             if n is not None:
-                fn = face_normal(face)
-                if fn.dot(n) < 0.98:
-                    continue
-            d = (face_center(face) - c).Length
-            if d < best_d:
-                best, best_d = face, d
+                d[normals @ (n.x, n.y, n.z) < 0.98] = 1e18
+            i = int(d.argmin())
+            if d[i] < 1e18:
+                best, best_d = faces[i], float(d[i])
         if best is None or best_d > max(5.0, shape.BoundBox.DiagonalLength * 0.25):
             raise FeatureError("Missing reference: face not found")
         return best
 
     def resolve_edges(self, refs):
         """Returns {partId: [edges]} from edge/face refs."""
-        out = {}
+        out, had = {}, {}
         for ref in refs:
             pid = ref.get("part")
             shape = self.parts.get(pid)
@@ -1521,16 +1545,19 @@ class Studio(AdvancedShapes):
             else:
                 c = vec(ref["c"])
                 best, best_d = None, 1e18
-                for e in shape.Edges:
-                    d = (edge_mid(e) - c).Length
-                    if d < best_d:
-                        best, best_d = e, d
+                all_edges, mids, _ = _places(shape, "edges")
+                if all_edges:
+                    d = _np.linalg.norm(mids - (c.x, c.y, c.z), axis=1)
+                    i = int(d.argmin())
+                    best, best_d = all_edges[i], float(d[i])
                 if best is None or best_d > max(2.0, shape.BoundBox.DiagonalLength * 0.1):
                     raise FeatureError("Missing reference: edge not found")
                 edges = [best]
             lst = out.setdefault(pid, [])
             for e in edges:
-                if not any(e.isSame(x) for x in lst):
+                twins = had.setdefault((pid, e.hashCode()), [])
+                if not any(e.isSame(x) for x in twins):
+                    twins.append(e)
                     lst.append(e)
         return out
 
@@ -1804,8 +1831,10 @@ class Studio(AdvancedShapes):
         first distance."""
         if spec is not None:
             return cls._chamfer_try(shape, edges, size, spec)
+        make = lambda s, es: s.makeFillet(size, es) if kind == "fillet" else s.makeChamfer(size, es)
+        res = cls._edges_in_groups(shape, edges, make) if len(edges) > EDGE_GROUP else None
         try:
-            res = shape.makeFillet(size, edges) if kind == "fillet" else shape.makeChamfer(size, edges)
+            res = res or make(shape, edges)
         except Exception:
             res = None
         if res is not None and res.isValid() and res.Solids:
@@ -1825,6 +1854,47 @@ class Studio(AdvancedShapes):
                 failed += 1
         return res, failed
 
+    @staticmethod
+    def _edges_in_groups(shape, edges, make):
+        """Hundreds of edges, some at a time: as fast and the same result as all at once, but the kernel says
+        nothing until it is done, so this is what gives the user progress. Edges that meet stay together.
+        None when that doesn't work out: then they are done in one go."""
+        where = lambda e: tuple(round(x, 5) for x in (*e.CenterOfMass, e.Length))
+        ends = {}
+        groups = []
+        for e in edges:
+            keys = {tuple(round(x, 5) for x in v.Point) for v in e.Vertexes}
+            mine = {"edges": [where(e)], "ends": keys}
+            for g in {id(ends[k]): ends[k] for k in keys if k in ends}.values():
+                mine["edges"] += g["edges"]
+                mine["ends"] |= g["ends"]
+                g["edges"] = []
+            for k in mine["ends"]:
+                ends[k] = mine
+            groups.append(mine)
+        size = max(EDGE_GROUP, len(edges) // 20)
+        batches = [[]]
+        for g in groups:
+            if g["edges"]:
+                if len(batches[-1]) >= size:
+                    batches.append([])
+                batches[-1] += g["edges"]
+        if len(batches) < 2:
+            return None
+        res, done = shape, 0
+        for batch in batches:
+            progress.report(done, len(edges), "edge")
+            if done and ON_FACES:
+                ON_FACES.step(shape, res)
+            there = {where(e): e for e in res.Edges}
+            try:
+                res = drop_names(make(res, [there[w] for w in batch]))
+            except Exception:
+                return None         # an edge was used up by its neighbours, or a size that is too large
+            done += len(batch)
+        progress.report(done, len(edges), "edge")
+        return res
+
     def max_edge_size(self, f, budget=20.0, tol=0.005):
         """Largest fillet radius / chamfer distance for which every selected edge of feature f builds.
         Run on a studio rolled back to just before f. Bisection on the real kernel with the same edge
@@ -1841,7 +1911,7 @@ class Studio(AdvancedShapes):
         def ok(r):
             r = round(r, 6)
             if r not in memo:
-                progress.report(len(memo), 0, "size tried, largest so far %g mm" % max([k for k, v in memo.items() if v], default=0))
+                progress.report(len(memo), 0, "sizes tried, largest so far %g mm" % max([k for k, v in memo.items() if v], default=0))
                 good = True
                 for shape, edges in groups:
                     res, failed = self._edge_try(shape, edges, r, kind, spec)
@@ -3220,7 +3290,14 @@ def tessellate_part(shape, level="fine"):
 
 
 def tessellate_face_flat(face):
-    pts, tris = face.tessellate(0.05)
+    pts = tris = None
+    if _MeshPart is not None:      # face.tessellate() takes ten times as long on a region with hundreds of holes
+        try:
+            pts, tris = _MeshPart.meshFromShape(Shape=face, LinearDeflection=0.05, AngularDeflection=0.3, Relative=False).Topology
+        except Exception:
+            pts = tris = None
+    if not tris:
+        pts, tris = face.tessellate(0.05)
     verts = []
     for p in pts:
         verts.extend((round(p.x, 4), round(p.y, 4), round(p.z, 4)))
@@ -3299,6 +3376,7 @@ def regenerate(features, rollback=None, detail="fine", on_step=None):
             if hit is not None and hit[0] is face:
                 verts, idx = hit[1]
             else:
+                progress.report(len(regs), len(sk["regions"]), "sketch region")
                 verts, idx = tessellate_face_flat(face)
                 _MESH[k] = (face, (verts, idx))
             regs.append({"c": arr(center), "a": round(area, 4), "verts": verts, "idx": idx})

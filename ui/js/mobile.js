@@ -6,7 +6,7 @@
 // solver (assembly.js). Nothing here commits or saves: show/hide and the section are this phone's own view.
 import * as THREE from 'three';
 import { CURVE_FEATURES, app, applyAsmConfig, engineFeatures, partName, regenStudio, rollbackIndex, tabById } from './state.js';
-import { api } from './util.js';
+import { api, engineFetch } from './util.js';
 import { vp } from './viewport.js';
 import { flatInstances, solveAssembly, studioPoseMats } from './assembly.js';
 import { toEngineEntities } from './solver.js';
@@ -468,8 +468,7 @@ async function showFlat(pid) {
   toast('Unfolding…', 8000);
   let svg;
   try {
-    const r = await fetch('/api/export', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ features: engineFeatures(t.features), part: pid, format: 'svg', name: partName(t, pid) }) });
+    const r = await engineFetch('/api/export', { features: engineFeatures(t.features), part: pid, format: 'svg', name: partName(t, pid) });
     if (!r.ok) { const j = await r.json().catch(() => ({})); toast(j.error || 'No flat pattern'); return; }
     svg = await r.text();
   } catch (e) { toast('Flat pattern failed: ' + e.message); return; }

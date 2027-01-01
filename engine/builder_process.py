@@ -75,22 +75,25 @@ dumps = lambda o: json.dumps(o, separators=(",", ":")).encode()
 class Looks:
     """What the model looks like so far, for a Part Design nobody has seen yet. Costs about a tenth of the time."""
     def __init__(self):
-        self.next, self.sent, self.cost = time.time() + 0.5, {}, 0.0
+        self.at, self.cost, self.st = 0.0, 0.0, None
 
-    def due(self):
-        return time.time() >= self.next
+    def due(self, slow=False):
+        """slow: what comes next may take long without a word, so what there is now is worth more"""
+        return time.time() >= self.at + (max(0.05, 2 * self.cost) if slow else max(0.35, 10 * self.cost))
 
     def paid(self, t0):
-        now = time.time()
-        self.next = now + max(0.35, 10 * (now - t0))
+        self.at = time.time()
+        self.cost = self.at - t0
 
-    def parts(self, st):
-        """after a feature: every part, roughly"""
+    def parts(self, st, old=None, new=None):
+        """after a feature: every part, roughly. old, new: a part that is half way through a feature"""
         t0 = time.time()
         out = []
+        self.st = st
         try:
             for pid in list.__iter__(st.part_order):
-                d = regen.tessellate_part(dict.__getitem__(st.parts, pid).copy(), "draft")
+                shape = dict.__getitem__(st.parts, pid)
+                d = regen.tessellate_part((new if old is not None and shape.isSame(old) else shape).copy(), "draft")
                 out.append({"id": pid, "verts": d["verts"], "idx": d["idx"], "norms": d["norms"]})
         except Exception:
             out = []
@@ -98,15 +101,23 @@ class Looks:
             send("look", dumps(out), fresh=True)
         self.paid(t0)
 
+    def step(self, old, new):
+        if self.st is not None and self.due():
+            self.parts(self.st, old, new)
+
     def faces(self, name, verts, norms, idx, fresh):
         """while the final view is made: the faces that are ready"""
         t0 = time.time()
-        send("look", dumps([{"id": name, "verts": verts, "idx": idx, "norms": norms}]), fresh=fresh)
+        send("look", dumps([{"id": name, "verts": verts, "idx": idx, "norms": norms, "solid": True}]), fresh=fresh)
         self.paid(t0)
 
 
 CHECK_EVERY = 1.0      # seconds of building that are worth keeping when the process has to be ended
 CHECKS_KEPT = 8
+
+
+SLOW = {"fillet", "chamfer", "shell", "draft", "boolean", "linearPattern", "circularPattern", "curvePattern", "mirror",
+        "loft", "sweep", "thread", "wrap", "import"}
 
 
 class Steps:
@@ -121,7 +132,7 @@ class Steps:
         if i and time.time() - self.t > CHECK_EVERY:
             save_state(st, st.keys[i - 1])
             self.t = time.time()
-        if self.looks and i < n and self.looks.due() and list.__len__(st.part_order):
+        if self.looks and self.looks.due(i == n or st.features[i].get("type") in SLOW) and list.__len__(st.part_order):
             self.looks.parts(st)
 
 

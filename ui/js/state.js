@@ -291,15 +291,16 @@ function turn(job) {
 const WEIGHT = { sketch: 0.2, plane: 0, variable: 0, configuration: 0, extrude: 1, revolve: 1, fillet: 3, chamfer: 3, shell: 5, thicken: 5, loft: 2, sweep: 4, helix: 4, import: 30 };
 const CURVED = new Set(['loft', 'sweep', 'helix', 'import', 'fillSurface', 'offsetSurface']);
 const QUICK = 30;
-function costOf(features) {
-  let sum = 0, hard = 1;
-  features.forEach((f, i) => {
-    if (f.suppressed) return;
-    sum += (WEIGHT[f.type] ?? 3) * (1 + i / 60) * (f.type === 'sketch' ? 1 : hard) + (f.entities?.length || 0) / 10;
+export function featureCosts(features) {
+  let hard = 1;
+  return features.map((f, i) => {
+    if (f.suppressed) return 0;
+    const c = (WEIGHT[f.type] ?? 3) * (1 + i / 60) * (f.type === 'sketch' ? 1 : hard) + (f.entities?.length || 0) / 10;
     if (CURVED.has(f.type)) hard = 20;
+    return c;
   });
-  return sum;
 }
+const costOf = (features) => featureCosts(features).reduce((s, c) => s + c, 0);
 function start(job, kind, big = false) {
   line.splice(line.indexOf(job), 1);
   running[kind]++;
@@ -390,7 +391,7 @@ async function runRegen(st, body, sig, preview, job) {
   if (first) body.grow = true;
   if (!quiet) app.emit('busy', true);
   let res;
-  const seen = whole || preview ? null : app.watchBuild?.(st.id, body.key, first);
+  const seen = whole ? null : app.watchBuild?.(st.id, body.key, first, body.features);
   try {
     // 1. fast: a light display mesh, so the model responds right away
     const t0 = performance.now();
