@@ -63,6 +63,10 @@ jobs:
         run: python tests/closed_window_test.py
       - name: Other web sites can't use the engine
         run: python tests/own_page_only_test.py
+      - name: Agent and simulation inputs stay safe
+        run: python tests/agent_security_test.py
+      - name: Per-agent keys in server mode
+        run: python tests/remote_keys_test.py
       - name: Groma Script language
         run: python tests/custom_features_smoke.py
       - name: Plugin host (manifests, versions, loading, missing plugins)

@@ -124,6 +124,8 @@ python tests/custom_features_smoke.py   # Groma Script language (its geometry pa
 python tests/custom_features_agent.py   # an AI agent adds a feature (against a running engine, --mock checks less)
 python tests/plugins_test.py        # plugin host: manifests, versions, loading, missing plugins
 python tests/agent_parity_test.py   # every button, shortcut and menu entry has an AI agent tool
+python tests/agent_security_test.py # downloads stay on the public internet; expert simulation settings stay plain text
+python tests/remote_keys_test.py    # server mode: each agent's own key works and can be removed on its own
 python tests/plugin_contract_test.py # plugin API: names, SDK, a third-party plugin, what bundled plugins may import
 python tests/plugin_updates_test.py # official plugin updates: signatures, install, rollback, a core update that breaks a plugin
 python tests/codex_setup_test.py    # adding Groma to AI apps: their settings files stay intact and private

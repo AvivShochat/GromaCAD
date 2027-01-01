@@ -738,8 +738,83 @@ UNLOCKED_TOOLS = ("screenshot", "run_simulation", "build_propeller", "run_genera
                   "save_project_file", "open_project_file", "export_simulation_results", "import_simulation_results")  # (file dialogs)
 
 
+# ---- asking the window before agents act (engine/windows.py delivers the question to the open window) ----
+_AGENTS_ALLOWED = [None]       # None = not read yet; the user's once-only yes/no to AI agents on this computer
+
+
+def _agents_allowed():
+    if _AGENTS_ALLOWED[0] is None:
+        try:
+            with open(os.path.join(hostos.config_dir(), "agents.json")) as fh:
+                _AGENTS_ALLOWED[0] = bool(json.load(fh).get("allowed"))
+        except (OSError, ValueError):
+            _AGENTS_ALLOWED[0] = False
+    return _AGENTS_ALLOWED[0]
+
+
+def _set_agents_allowed(v):
+    _AGENTS_ALLOWED[0] = bool(v)
+    try:
+        p = os.path.join(hostos.config_dir(), "agents.json")
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as fh:
+            json.dump({"allowed": bool(v)}, fh)
+    except OSError:
+        pass
+
+
+def _ask_window_approve(title, detail, allow_if_no_window):
+    """Ask the open window to allow something. Returns True/False. With no window to ask, returns the fallback."""
+    try:
+        r = windows.ask("approve", {"title": title, "detail": detail}, timeout=120)
+    except windows.NoWindow:
+        return allow_if_no_window
+    except Exception as e:                      # never let the gate itself break a call in an unexpected way
+        logs.warn("approval prompt failed (%s); allowing", e)
+        return True
+    return bool(r.get("ok"))
+
+
+def _risky_reason(tool, a):
+    """A sentence for the window when a tool does something rare and outside the design, else None."""
+    a = a if isinstance(a, dict) else {}
+    if tool == "save_project_file":
+        return "Save this document as a file on your computer%s." % (" at %s" % a["path"] if a.get("path") else " (you choose where)")
+    if tool == "open_in_slicer":
+        return "Open the part in your slicer program."
+    if tool == "import_model" and a.get("path"):
+        return "Read a file from your computer to import: %s" % a["path"]
+    if tool == "add_photo" and a.get("path"):
+        return "Read an image file from your computer: %s" % a["path"]
+    return None
+
+
+def _gate_agent(name, args):
+    """Before an agent tool runs: let the user allow AI agents once (local app, no server mode), and approve rare
+    actions that reach outside a design. Raises agent.AgentError when the user says no. In server mode each agent
+    already has its own key the user made, so the one-time allow is skipped there."""
+    tool, targs = name, (args if isinstance(args, dict) else {})
+    if name == "call_tool" and isinstance(args, dict):
+        tool = args.get("name") or name
+        targs = args.get("arguments") or {}
+    if not remote.ENABLED and not _agents_allowed():
+        ok = _ask_window_approve("An AI agent wants to use GromaCAD",
+                                 "An AI app on this computer is asking to build and change your designs in GromaCAD. Allow AI agents?",
+                                 allow_if_no_window=True)
+        if ok is False:
+            raise agent.AgentError("AI agents are not allowed yet. The user can allow them in the GromaCAD window "
+                                   "(menu > Connect an AI agent).")
+        if ok:
+            _set_agents_allowed(True)
+    why = _risky_reason(tool, targs)
+    if why and not _ask_window_approve("Allow this agent action?", why, allow_if_no_window=False):
+        raise agent.AgentError("The user did not allow this action. %s needs a yes in the GromaCAD window." % tool)
+
+
 def _agent_call(name, args):
     try:
+        _gate_agent(name, args)
         # long waits must not hold the engine lock: they wait for another thread (a simulation, the window) that needs it.
         # call_tool runs another tool, so it counts as the tool it runs (holding the lock there deadlocked the engine).
         inner = (args or {}).get("name") if name == "call_tool" and isinstance(args, dict) else None
@@ -2474,6 +2549,16 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/engine/restart":
                 req = self.read_json()
                 return self.send_json(restart_engine(str(req.get("why") or "")[:200]))
+            if u.path in ("/api/remote/agent/add", "/api/remote/agent/remove"):
+                # managing per-agent keys is only for the window on this computer, never over the network
+                if not remote.is_local(self):
+                    return self.send_json({"error": "Only the GromaCAD window on this computer can manage agent keys."}, 403)
+                if not remote.ENABLED:
+                    return self.send_json({"error": "Agent keys are used in server mode. Turn on server mode first."}, 400)
+                req = self.read_json()
+                if u.path.endswith("add"):
+                    return self.send_json(remote.add_agent_key(req.get("name")))
+                return self.send_json({"removed": remote.remove_agent_key(req.get("id")), "agents": remote.agent_keys()})
             if u.path in ("/api/project/save", "/api/project/open"):
                 req = self.read_json()
                 saving = u.path.endswith("save")
