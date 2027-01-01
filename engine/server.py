@@ -273,6 +273,13 @@ class Host:
         return {"document": name, "project_file": link_info(name), "stored_results": results_summary(name),
                 "recent_project_files": recent_projects()[:10]}
 
+    def unlink_project(self, name):
+        was = link_info(name)
+        if not was:
+            raise agent.AgentError("%r is not tied to a project file" % name)
+        unlink(name)
+        return {"stopped_saving_to": was.get("path")}
+
     def results_export(self, name, path, tabs=None):
         with _user_errors():
             return export_results(name, path, tabs)
@@ -1942,7 +1949,10 @@ MCP_INSTRUCTIONS = (
     "Check your work with check_design (failed features, mate problems) and measure (clearances) instead of screenshots; it tests "
     "for overlapping parts only with overlaps: true, which is slow in a big model: do that when the user asks for it. Screws, nuts, washers and electronics come from Library tabs "
     "(list_library, create_library_item, add_instance library_item + parameters). import_model imports STEP/STL files, "
-    "downloading a url on the user's computer itself. If a tool named in the guide is missing from your list, run it with call_tool. "
+    "downloading a url on the user's computer itself. "
+    "The user watches the GromaCAD window: get_view tells what they see and have selected ('this face'), set_view shows them something "
+    "(tab, camera, exploded view, section), select highlights, set_visibility hides and shows, play_motion moves mechanisms. "
+    "If a tool named in the guide is missing from your list, run it with call_tool. "
     "Read /llms-full.txt on the server for the full guide.")
 
 MIME = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml",

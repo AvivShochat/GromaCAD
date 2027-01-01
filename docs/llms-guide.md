@@ -469,13 +469,13 @@ is reported there.
   too: if a revolute cannot hold ("off by ... mm" in flags), use cylindrical or ball for one of them. Set one mate's value
   (edit_assembly) and the whole loop follows; a note says when the loop cannot reach it.
 - pattern_instance {instance, type "linear"|"circular", axis, count, step} repeats a part; the copies follow it. Give
-  pattern (its name) to change count, step or axis, or with delete: true to remove the copies.
+  pattern (its name) to change count, step or axis, with delete: true to remove the copies, or restore_copies: true to bring back single deleted ones.
 - add_mate_relation {type "gear"|"rack", driver, driven, ratio, reverse} ties two mates: gear = driven turns
   ratio times per driver turn (reverse for meshing gears); rack = one pinion turn slides the rack ratio mm
   (pi x pitch diameter). Nothing jumps when it is added; get_assembly lists relations and marks driven motions.
 - Fix only ONE part per assembly (the first instance is fixed for you). Never set fixed on more than one
   part: hold the others in place with mates (fastened, revolute, slider) to the fixed part instead.
-- create_tab, edit_tab (rename, duplicate, delete), versions (list, create, restore, delete).
+- create_tab, edit_tab (rename, duplicate, delete, move), rename_document, versions (list, create, restore, delete).
 - Tab folders (bottom bar) keep big documents tidy: create_tab {folder} or edit_tab {action "move_to_folder",
   folder} (the folder is created if needed; "" takes the tab out); rename_folder / delete_folder (its tabs
   stay). get_document lists each tab's folder. Group related tabs, e.g. a folder per subassembly with
@@ -498,6 +498,28 @@ is reported there.
 - Every free motion of a mate takes min / max too. In the app, Animate plays every joint and limited mate
   motion through its range together; check_design with "overlaps": true moves each one through its range looking for collisions
   (motions a relation drives follow their driver).
+
+## Showing things in the user's window
+
+The user watches the GromaCAD window. You can look at it and work it (the window has to be open):
+
+- get_view: open document and tab, camera, section, exploded view, hidden things, open dialog, and the user's SELECTION. Each
+  selected thing has a `selector` you can pass on: for "make this hole bigger", read it there instead of asking which hole.
+- set_view, any combination: {tab, view "iso"|"top"|...}, {direction [1,1,-1]}, {turn [30, 0]} degrees, {zoom 2},
+  {zoom_to {"part": "Lid", "face": "top"}} or a list, or "selection", {normal_to {"plane": "Front"}}, {fit true},
+  {explode 60} pulls an assembly apart (0 puts it together), {section {"plane": "Front", "offset": 5}} cuts it open ("off" ends it),
+  {result {...}} picks what a simulation shows. It stays that way for the user.
+- select {items [{"part": "Bracket", "edge": "top"}]} highlights things and returns the Measure panel's readings. An empty list clears.
+- set_visibility {hide [...], show [...], only [...] (isolate), show_all}: parts, instances, sketches, "planes". Needs no window.
+- play_motion {drivers [{"mate": "Hinge", "from": 0, "to": 90}]} moves a mechanism on screen; action "show" with position
+  holds it, "stop" puts it back, "keep" saves the pose.
+- run_window_command {command "undo"}: any toolbar button, menu or shortcut; {command "edit", item {"feature": "Fillet 1"}} opens a
+  dialog for the user to finish. list_window_commands lists them.
+- If the user has a dialog or sketch open, calls that would close it fail and say so. Ask the user, don't press escape on their work.
+- screenshot {"view": "current"} gives you the picture the user has.
+
+"Show me how it fits together": set_view {tab "Assembly 1", view "iso", explode 70}. "Where is the weak spot?":
+set_view {tab "Simulation 1", zoom_to {...}}.
 
 ## Good habits
 

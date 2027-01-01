@@ -29,9 +29,10 @@ def any_tab(doc, sel):
     for t in doc["tabs"]:
         if sel in (t["id"], t["name"]):
             return t
-    for t in doc["tabs"]:          # a library item opens in its Library tab: not a tab to switch to
-        if any(sel in (i["id"], i["name"]) for i in t.get("items") or []):
-            return t
+    for t in doc["tabs"]:          # a library item: the window opens it in its Library tab
+        for i in t.get("items") or []:
+            if sel in (i["id"], i["name"]):
+                return dict(i, type="partStudio")
     raise AgentError("Tab %r not found. Tabs: %s" % (sel, ", ".join(t["name"] for t in doc["tabs"])))
 
 
@@ -40,7 +41,10 @@ def shown_tab(host, doc_name, doc, a):
     if a.get("tab"):
         return any_tab(doc, a["tab"])
     tid = host.window_tab(doc_name, a.get("window")) or doc.get("activeTab")
-    return next((t for t in doc["tabs"] if t["id"] == tid), doc["tabs"][0])
+    try:
+        return any_tab(doc, tid)
+    except AgentError:
+        return doc["tabs"][0]
 
 
 def resolve(host, doc_name, tab, spec):
@@ -146,7 +150,7 @@ def t_get_view(host, a):
        "zoom": {"type": "number", "description": "2 = twice as close, 0.5 = half"},
        "zoom_to": {"description": "Fill the window with these: an item or a list. An item is a part or instance name, or " + ITEM + ". Or 'selection'."},
        "fit": {"type": "boolean", "description": "Fit everything in the window"},
-       "center": {"type": "array", "items": {"type": "number"}, "description": "[x,y,z] to put in the middle of the window"},
+       "center": {"type": "array", "items": {"type": "number"}, "description": "[x,y,z] to put in the middle of the window (a drawing: [x,y] mm on the sheet)"},
        "height": {"type": "number", "description": "mm of model from the top to the bottom of the window"},
        "explode": {"description": "Assembly: how far apart in percent, 0-150 (60 is usual); 0 or false puts it back together"},
        "section": {"description": "Cut the model open: {'plane': 'Top'|'Front'|'Right'|plane feature, 'offset': mm, 'flip': false}, {'face': an item with a flat face, "
@@ -160,7 +164,7 @@ def t_set_view(host, a):
     out = {k: a.get(k) for k in ("view", "direction", "up", "turn", "zoom", "fit", "center", "height", "explode", "result")}
     if a.get("view") not in (None, *VIEWS):
         raise AgentError("view must be one of %s" % ", ".join(VIEWS))
-    for k, n in (("direction", 3), ("up", 3), ("center", 3), ("turn", 2)):
+    for k, n in (("direction", 3), ("up", 3), ("center", 2 if tab["type"] == "drawing" else 3), ("turn", 2)):
         if a.get(k) is not None and (not isinstance(a[k], list) or len(a[k]) != n):
             raise AgentError("%s needs %d numbers" % (k, n))
     for k in ("zoom", "height"):

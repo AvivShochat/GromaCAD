@@ -1262,7 +1262,7 @@ async function pollEngine() {
   if (polling || !app.doc) return;
   polling = true;
   try {
-    const r = await api(`/api/ui/poll?client=${app.clientId}&doc=${encodeURIComponent(app.docName)}&agent=1&tab=${app.activeTabId}&idle=${((performance.now() - touched) / 1000).toFixed(1)}${document.hidden ? '&hidden=1' : ''}`);
+    const r = await api(`/api/ui/poll?client=${app.clientId}&doc=${encodeURIComponent(app.docName)}&agent=1&tab=${encodeURIComponent(activeTab()?.id || '')}&idle=${((performance.now() - touched) / 1000).toFixed(1)}${document.hidden ? '&hidden=1' : ''}`);
     if (r.ask) askedAt = performance.now();
     if (r.open && !r.ask && r.open !== followed && !app.isEditing()) {   // an agent is building in another document: show it
       followed = r.open;

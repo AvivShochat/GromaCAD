@@ -1,6 +1,16 @@
 # Changelog
 
 ## Unreleased (develop)
+- **AI agents can work the window too.** An agent can now open tabs, turn and zoom the view, pull an assembly apart, cut it open,
+  hide and show things, select and highlight, play a mechanism, press any toolbar button, undo and redo. It also sees what you
+  have selected, so "round this edge" works. A dialog or sketch you have open is left alone, and with several windows open it
+  uses the one you touched last. Tools: get_view, set_view, select, set_visibility, play_motion, run_window_command,
+  list_window_commands.
+  - Agents can also insert derived parts (derive_parts), rename documents, rename, sort, copy and delete Library models, reorder
+    tabs, bring back deleted pattern copies, and stop saving to a project file.
+  - A test now fails when a button, shortcut or menu entry has no agent tool (tests/agent_parity_test.py).
+  - The exploded view stays apart when the document changes while it is open.
+  - (engine/agentview.py, engine/windows.py, ui/js/agentview.js, ui/js/ticker.js, /api/ui/answer, tests/agent_view_smoke.py)
 - **Help covers the new tools.** New guides under **?**: Holes, ribs and drafted walls; Put parts together; Mechanisms that move;
   Measure and look inside; One part, several versions; Saving, sharing and updates. The guides for importing models and for
   AI agents now describe Find faces, ChatGPT and Codex. (ui/guides)
