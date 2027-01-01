@@ -1236,7 +1236,7 @@ function setupTopbar() {
   const btn = (id, icon) => { document.getElementById(id).innerHTML = icons[icon]; };
   btn('docMenuBtn', 'menu'); btn('helpBtn', 'help'); btn('addTabBtn', 'plus'); btn('tabListBtn', 'list');
   document.getElementById('viewMenuBtn').innerHTML = icons.caret;
-  document.getElementById('exportBtn').innerHTML = icons.print + '<span>Export / 3D print</span>';
+  document.getElementById('exportBtn').innerHTML = icons.print + '<span>Export<span class="more"> / 3D print</span></span>';
   document.getElementById('exportBtn').addEventListener('click', showExport);
   setSearchExtras(searchExtras);
   document.getElementById('versionsBtn').innerHTML = icons.versions + '<span>Versions</span>';

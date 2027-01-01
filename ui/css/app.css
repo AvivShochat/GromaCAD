@@ -52,13 +52,14 @@ input, select { font: inherit; color: var(--text); }
 .ptab.active { background: var(--bg-chrome); border-color: var(--border); color: var(--text); flex-shrink: 0; cursor: default; }
 .ptab.visiting { font-style: italic; }
 .ptab.drop { box-shadow: inset 3px 0 0 var(--accent); }
-.ptab .pname, .ptab .doc-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; font-size: 13px; }
+.ptab .pname, .ptab .doc-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 46px; font-size: 13px; }
 .ptab .doc-name, .ptab .doc-name:hover { padding: 0; border: 0; cursor: inherit; }
 .pclose { flex: none; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 3px; background: transparent; color: var(--text-faint); cursor: pointer; font-size: 14px; line-height: 1; }
 .pclose:hover { background: var(--bg-active); color: var(--text); }
+@media (max-width: 1400px) { #topbar:has(.ptab:nth-of-type(3)) #exportBtn .more { display: none; } }     /* room for the project tabs */
 .padd { flex: none; width: 26px; height: 26px; margin-bottom: 4px; }
 .padd svg { width: 14px; height: 14px; }
-.pagent { flex: none; display: inline-flex; align-items: center; gap: 5px; max-width: 110px; height: 20px; padding: 0 7px; border: 0; border-radius: 10px; background: var(--accent-soft); color: var(--accent-dark); font-size: 11px; font-style: normal; cursor: pointer; }
+.pagent { flex: 0 9 auto; min-width: 21px; overflow: hidden; display: inline-flex; align-items: center; gap: 5px; max-width: 110px; height: 20px; padding: 0 7px; border: 0; border-radius: 10px; background: var(--accent-soft); color: var(--accent-dark); font-size: 11px; font-style: normal; cursor: pointer; }
 .pagent span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .pagent i, .tab .agentdot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: agentpulse 1.6s ease-in-out infinite; }
 @keyframes agentpulse { 50% { opacity: .3; } }
