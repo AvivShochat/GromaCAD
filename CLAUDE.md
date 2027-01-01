@@ -32,6 +32,10 @@ The UI never uses FreeCAD's Qt interface. FreeCAD is the geometry/regeneration e
   matched to the nearest entity on each regen. Never reference by face/edge index.
 - Engine is stateless and deterministic: same feature list in → same result out.
   Part ids derive from the creating feature id (`<featureId>.<n>`).
+- **Always show what is happening.** The user must never wonder whether the app is stuck. Anything that can take longer than
+  a moment shows real progress: best the model itself appearing and getting finer, else a bar that counts work that is done,
+  with Stop. Never a bare spinner, an empty view, or a bar that is only a timer. And nothing may block the rest: menus, help,
+  tabs and saving answer at once whatever is being built. How: docs/ARCHITECTURE.md, "Always show what is happening".
 - A failing feature must not break the studio: engine reports it in `errors`, skips it,
   and the UI shows it red in the feature list.
 - Keep `ui/` dependency-free apart from vendored three.js. No bundler.

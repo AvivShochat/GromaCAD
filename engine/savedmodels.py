@@ -28,7 +28,7 @@ ENABLED = os.environ.get("GROMA_SAVED_MODELS", "1") != "0"
 DIR = None
 _CODE = _PLUGIN_CODE = ""
 _PLUGIN_FEATURE = lambda ftype: False
-NOT_MODELS = {"logs", "hostos"}     # regen.py uses these, but no shape depends on them
+NOT_MODELS = {"logs", "hostos", "progress", "builder"}     # regen.py uses these, but no shape depends on them
 _QUEUE = queue.Queue(maxsize=64)
 _LOG = lambda msg: None
 
@@ -164,7 +164,7 @@ def store(k, res):
 
 
 def store_bytes(k, data):
-    """Keep an answer that is already gzipped (from a build worker)."""
+    """Keep an answer that is already gzipped (from a build worker), or a function that makes it."""
     if not k:
         return
     try:
@@ -187,7 +187,7 @@ def _writer():
         tmp = "%s.%d.tmp" % (p, os.getpid())
         try:
             if not os.path.exists(p):
-                data = res if isinstance(res, bytes) else gzip.compress(json.dumps(res, separators=(",", ":")).encode(), 1)
+                data = res() if callable(res) else res if isinstance(res, bytes) else gzip.compress(json.dumps(res, separators=(",", ":")).encode(), 1)
                 os.makedirs(os.path.dirname(p), exist_ok=True)
                 with open(tmp, "wb") as fh:
                     fh.write(data)

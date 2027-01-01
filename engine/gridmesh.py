@@ -6,7 +6,7 @@ about a tenth of a second, or None for every other kind of face. solid_mesh(shap
 import numpy as np
 
 LEAST = 40          # spans each way from which it is worth it
-MOST = {"export": 400, "fine": 260, "medium": 160, "coarse": 110}
+MOST = {"export": 400, "fine": 260, "medium": 160, "coarse": 110, "draft": 60}
 
 
 def _side(k, n, most):

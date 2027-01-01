@@ -5,6 +5,7 @@ What goes in:
     output with --from-trace): FreeCAD's modules and shared libraries, the Python modules it imported
   * FreeCAD's Python with its whole standard library (no tests / GUI toolkits) and its compiled modules,
     the whole site-packages packages the engine uses (numpy, scipy ...), certificates for HTTPS downloads
+  * FreeCAD's material cards (DATA)
   * gmsh and CalculiX (ccx) for strength simulations
   * every shared library those need from the FreeCAD folder (ldd closure); system libraries (glibc) are not copied
 Symlinks are kept as symlinks.
@@ -20,6 +21,9 @@ OS = "macos" if sys.platform == "darwin" else "linux"
 LIST = os.path.join(HERE, "runtime-files-%s.txt" % OS)
 EXTRA_PACKAGES = ["numpy", "numpy.libs", "scipy", "scipy.libs"]   # copied whole: generative parts use scipy
 PROGRAMS = ["bin/gmsh", "bin/ccx"]                                 # simulation tools the engine starts
+# FreeCAD's material cards, copied whole: data files no trace of loaded code shows. Without them a document can't hold a
+# shape ("Material not found"), and a coloured STEP file came in grey. FreeCAD reads them from its share folder.
+DATA = ["share/Mod/Material/Resources", "Mod/Material/Resources"]
 STDLIB_SKIP = {"site-packages", "test", "tests", "idlelib", "tkinter", "turtledemo", "ensurepip", "lib2to3",
                "__pycache__", "unittest/test"}
 SKIP_SUFFIX = (".a", ".pyc", ".pyo")
@@ -134,6 +138,11 @@ def build(fc, out):
             c.file(r)
         except FileNotFoundError:
             missing.append(r)
+    data = [r for r in DATA if os.path.isdir(os.path.join(fc, r))]
+    if not data:
+        missing.append(DATA[0])
+    for r in data:
+        c.tree(r)
     c.tree("lib/" + pyver, skip=STDLIB_SKIP)       # the standard library, lib-dynload included
     # FreeCAD runs each loaded workbench's Init.py from Mod/<name>
     for r in list(c.done):

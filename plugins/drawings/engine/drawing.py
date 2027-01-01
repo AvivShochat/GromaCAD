@@ -29,6 +29,8 @@ import math
 import time
 import zlib
 
+from groma_sdk import report_progress
+
 # ---------------------------------------------------------------------------------------------------- sheet
 SHEETS = {   # name: (width, height) in landscape, mm
     "A4": (297.0, 210.0), "A3": (420.0, 297.0), "A2": (594.0, 420.0), "A1": (841.0, 594.0), "A0": (1189.0, 841.0),
@@ -705,7 +707,8 @@ def compose(doc, tab, ctx, today=None, _scale=None):
     else:
         sc = parse_scale(sheet_scale)
 
-    for v in order:
+    for nth, v in enumerate(order):
+        report_progress(nth, len(order), "view")
         if v.error:
             continue
         s = v.spec

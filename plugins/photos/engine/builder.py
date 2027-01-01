@@ -18,7 +18,7 @@ import os
 import numpy as np
 import FreeCAD  # noqa: F401  (before Part)
 import Part
-from groma_sdk import FeatureError, UserError, V, files_dir, is_planar
+from groma_sdk import FeatureError, UserError, V, files_dir, is_planar, report_progress
 
 from . import raster
 
@@ -572,6 +572,12 @@ def build(ctx, f):
         ctx.notes[f["id"]] = "%d tiny shapes were left out" % left
 
 
+def _each(shapes):
+    for i, s in enumerate(shapes):
+        report_progress(i, len(shapes), "shape")
+        yield s
+
+
 def _relief(ctx, m, f, faces, w, h, shade, alpha, sharp):
     """-> (solids to add or remove, how many tiny shapes were left out)"""
     cut = f.get("op", "add") == "remove"
@@ -639,7 +645,7 @@ def _relief(ctx, m, f, faces, w, h, shade, alpha, sharp):
         if flat:
             low, high = (-depth, sink) if cut else (-sink, depth)
             return [g.translated(n * low).extrude(n * (high - low)) for g in m.region(clip)], left
-        return [s for c in m.region(clip) for s in ctx.wrap_region(c, n, faces[0], depth, cut)], left
+        return [s for c in _each(m.region(clip)) for s in ctx.wrap_region(c, n, faces[0], depth, cut)], left
 
     big = max(w, h)
     cells = int(num(f, "detail")) or int(min(CELLS[1], max(CELLS[0], big / AUTO_CELL)))
@@ -661,7 +667,7 @@ def _relief(ctx, m, f, faces, w, h, shade, alpha, sharp):
     top, bottom = (sink, -lift) if cut else (lift, -sink)
     top, bottom = m.at(P, under + top), m.at(P, under + bottom)
     place = lambda q: (q / (w + 2 * margin, h + 2 * margin) + 0.5) * N
-    tools = [block(top, bottom, _outline2d(c, place)) for c in clip] if clip else [block(top, bottom)]
+    tools = [block(top, bottom, _outline2d(c, place)) for c in _each(clip)] if clip else [block(top, bottom)]
     if trim:
         prisms = [fc.translated(n * -(depth + 1)).extrude(n * (2 * depth + 2)) for fc in trim]
         tools = [s for t in tools for q in prisms for s in t.common(q).Solids]

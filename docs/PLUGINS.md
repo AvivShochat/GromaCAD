@@ -121,7 +121,7 @@ What `groma` offers (API 1.2):
 |--------|--|
 | `feature(type, build, mock=None)` | a Part Design feature builder `build(ctx, f)`. `ctx` is the rebuild: `add_part`, `remove_part`, `set_part_result`, `parts`, `resolve_face/edges/parts/direction/frame`, `sketches`; since 1.2 also `wrap_region(region, n, face, h, cut)` (a flat region rolled or projected onto a face, as a solid) and `pictures[f["id"]] = {…}` (a picture drawn on a part, ui/js/pictures.js). `mock(ctx, f)` is an optional stand-in for the mock engine, where `ctx` has `add_part(pid, mesh)` and `add_box(pid, lo, hi)` |
 | `FeatureError` | raise it for problems the user should see; the feature turns red with the message |
-| `route(path, fn, methods=("GET","POST"))` | an HTTP route at `/api/p/<id>/<path>`, behind the same server-mode access check as the rest of the API |
+| `route(path, fn, methods=("GET","POST"), geometry=False)` | an HTTP route at `/api/p/<id>/<path>`, behind the same server-mode access check as the rest of the API. `geometry=True` (1.2) for one that works with shapes: it runs in the process that builds models, so the engine goes on answering while the kernel is busy |
 | `agent_tool(name, description, props, required=())` | a tool for AI agents (MCP and `/api/agent/call`); `document` and `part_studio` are added to its parameters like the core's tools |
 | `tab_kind(kind, label)` | announces a tab type (its UI comes from `ui/main.js`) |
 | `on(event, fn)` | `engine_started(port)`, `doc_saved(name, doc)`. A failing hook is logged and ignored |
@@ -133,6 +133,7 @@ What `groma` offers (API 1.2):
 | `files_dir` | where the files that features use are kept (1.2): imported models and pictures, `documents/_files` |
 | `data_dir` | a folder of the plugin's own for settings and caches |
 | `log(msg, *args, level="info")` | a line in the engine log, prefixed with the plugin id |
+| `groma_sdk.report_progress(done, total, "view")` | real progress of a feature or route (1.2), shown in the window; also where Stop takes effect. Call it in every loop that can take long. Count only what is done |
 | `api_version`, `plugin` | the running plugin API version and this plugin's manifest data |
 
 A plugin may not take a feature type or agent tool name the core or another plugin already has; if `register()`
@@ -173,7 +174,7 @@ export async function activate(groma) {
 | `addStyles(path)` | add one of the plugin's CSS files (`groma.addStyles('ui/drawing.css')`) |
 | `refresh` | `panel()`, `toolbar()`, `viewport()`, `all()`: redraw parts of the window after the plugin changed something |
 | `addMenuItem(menu, item)` | `engine` (the engine pill's menu), `newTab` (the + menu) or `part` (a Part Design part's right-click menu: `{label, icon, when(studio, partId, part), action(studio, partId)}`) |
-| `api(path, body)` / `api.core(path, body)` | fetch JSON from this plugin's routes / the core's |
+| `api(path, body)` / `api.core(path, body)` | fetch JSON from this plugin's routes / the core's. A POST that takes long gets a line with progress and Stop. `engineFetch(path, body, what)` in the SDK does the same for answers that aren't JSON |
 | `url(path)` | the address of one of the plugin's files (`groma.url('icons/gear.svg')`) |
 | `on(event, fn)`, `app` | the window's events and state (`doc`, `tab`, `results`, `selection`, …) |
 | `ui` | `el`, `toast`, `modal`, `contextMenu`, `icons` |
@@ -185,7 +186,7 @@ window goes on without it and the Plugins list shows the error; an official plug
 ### On the phone viewer: `ui/phone.js`
 
 Optional. The phone viewer (view only) doesn't load `ui/main.js`; it loads `ui/phone.js` and calls its
-`activate(groma)`, where `groma` has just `id` and `addTabKind(type, spec)`. A tab kind added there is listed next to the
+`activate(groma)`, where `groma` has just `id`, `addTabKind(type, spec)` and `engineFetch(path, body)`. A tab kind added there is listed next to the
 Part Designs and assemblies and shown as a flat sheet to move and zoom. `spec`: `{ label, icon, paper(tab, doc) }`, and
 `paper` returns (or resolves to) `{ svg, W, H, notes }`: the sheet, its size and lines of text to show under it. When
 it throws, the message is shown. Example: plugins/drawings/ui/phone.js.

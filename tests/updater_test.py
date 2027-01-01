@@ -102,7 +102,7 @@ def release(build, assets, prerelease=False):
     rel = {"tag_name": build, "prerelease": prerelease, "draft": False, "assets": []}
     for name, data in assets.items():
         FILES[name] = data
-        rel["assets"].append({"name": name, "url": "%s/assets/%s" % (updater.API, name)})
+        rel["assets"].append({"name": name, "url": "%s/assets/%s" % (updater.API, name), "size": len(data)})
     RELEASES.insert(0, rel)
 
 
@@ -180,7 +180,13 @@ check("up to date afterwards", updater.apply(root)["updated"] is False)
 
 # a new runtime, uploaded with this release; then one only on an older release
 release("v4", {"GromaCAD-app-v4.zip": app_zip("v4", "fc-b", "engine v4"), runtime_name("fc-b"): runtime_archive("fc-b")})
+told = []
+updater.fetch(root, lambda what, done, total: told.append((what, done, total)))       # what the window shows before the restart
+check("the download says how far it is", told and told[-1][1] == told[-1][2] > 0 and len({t[0] for t in told}) == 2, told[-3:])
+SEEN.clear()
 r = updater.apply(root)
+check("files that were fetched are not downloaded again", not any("/file" in p or "asset" in p for _, p, _ in SEEN), SEEN)
+check("and are cleaned up", not os.path.exists(os.path.join(root, updater.READY)))
 check("v4 with new runtime", r["updated"] and read(root, "freecad", "id.txt") == "fc-b" and
       read(root, "engine", "server.py") == "engine v4", r)
 check("runtime swapped, nothing staged", not os.path.exists(os.path.join(root, "freecad.new")) and

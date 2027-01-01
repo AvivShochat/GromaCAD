@@ -1,6 +1,6 @@
 // Sheet metal plugin, window side: the Base flange, Edge flange, Fold and Flat pattern dialogs and toolbar group,
 // and the part menu's flat pattern entries (preview, print 1:1, export DXF / SVG).
-import { displayResult, el, engineFeatures, exportPart, icons as ICONS, modal, partName, toast } from '/js/plugin-sdk.js';
+import { displayResult, el, engineFeatures, engineFetch, exportPart, icons as ICONS, modal, partName, toast } from '/js/plugin-sdk.js';
 
 const planarFace = (r) => r.kind !== 'face' || r.planar !== false;
 
@@ -114,8 +114,7 @@ const flatPattern = {
 export async function showFlatPattern(st, pid) {
   let svg;
   try {
-    const r = await fetch('/api/export', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ features: engineFeatures(st.features), part: pid, format: 'svg', name: partName(st, pid) }) });
+    const r = await engineFetch('/api/export', { features: engineFeatures(st.features), part: pid, format: 'svg', name: partName(st, pid) });
     if (!r.ok) { const j = await r.json().catch(() => ({})); toast(j.error || 'No flat pattern'); return; }
     svg = await r.text();
   } catch (e) { toast('Flat pattern failed: ' + e.message); return; }

@@ -37,6 +37,8 @@ jobs:
         run: node tests/sketch_corners.test.mjs
       - name: Sketches made by AI agents
         run: node tests/sketch_agent.test.mjs
+      - name: Every wait says what the user waits for
+        run: node tests/waits.test.mjs
       - name: Measure panel math
         run: node tests/measure.test.mjs
       - name: Mate solver, closed loops and contacts (JavaScript)
@@ -218,6 +220,8 @@ jobs:
         run: $PY tests/part_tools_engine.py
       - name: Outlines for tangent mates (cams, slots)
         run: $PY tests/outline_engine.py
+      - name: The engine always answers, shows its progress and can be stopped
+        run: $PY tests/always_answers_engine.py
       - name: Long feature lists stay fast
         run: $PY tests/long_feature_list_engine.py
       - name: Saved models (opening a document without rebuilding)
