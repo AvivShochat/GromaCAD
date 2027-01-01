@@ -4,7 +4,7 @@ GromaCAD is moving to a small core (documents, Part Designs, sketches, assemblie
 feature delivered as a plugin, so that most updates are plugin updates. This page is the contract between the core
 and a plugin: what a plugin folder holds, what the engine and the window give it, and how versions work.
 
-Status: the plugin host is in place (plugin API **1.1.0**). Bundled plugins: `libraries`, `drawings`, `sheetmetal`
+Status: the plugin host is in place (plugin API **1.2.0**). Bundled plugins: `libraries`, `drawings`, `sheetmetal`
 and `generative`. For now plugins are how GromaCAD's own code is organised. Only plugins bundled with the app (its `plugins/` folder)
 run. Plugins in the user's plugin folder are listed but do not run yet: running a plugin that did not come from the
 official source will need the user's OK, after a warning, and that prompt is still to come.
@@ -115,13 +115,13 @@ def register(groma):
     groma.on("doc_saved", lambda name, doc: None)    # also "engine_started" (port)
 ```
 
-What `groma` offers (API 1.1):
+What `groma` offers (API 1.2):
 
 | Member | |
 |--------|--|
 | `feature(type, build, mock=None)` | a Part Design feature builder `build(ctx, f)`. `ctx` is the rebuild: `add_part`, `remove_part`, `set_part_result`, `parts`, `resolve_face/edges/parts/direction/frame`, `sketches`. `mock(ctx, f)` is an optional stand-in for the mock engine, where `ctx` has `add_part(pid, mesh)` and `add_box(pid, lo, hi)` |
 | `FeatureError` | raise it for problems the user should see; the feature turns red with the message |
-| `route(path, fn, methods=("GET","POST"))` | an HTTP route at `/api/p/<id>/<path>`, behind the same server-mode access check as the rest of the API |
+| `route(path, fn, methods=("GET","POST"), geometry=False)` | an HTTP route at `/api/p/<id>/<path>`, behind the same server-mode access check as the rest of the API. `geometry=True` (1.2) for one that works with shapes: it runs in the process that builds models, so the engine goes on answering while the kernel is busy |
 | `agent_tool(name, description, props, required=())` | a tool for AI agents (MCP and `/api/agent/call`); `document` and `part_studio` are added to its parameters like the core's tools |
 | `tab_kind(kind, label)` | announces a tab type (its UI comes from `ui/main.js`) |
 | `on(event, fn)` | `engine_started(port)`, `doc_saved(name, doc)`. A failing hook is logged and ignored |
@@ -132,6 +132,7 @@ What `groma` offers (API 1.1):
 | `engine_lock` | hold it for geometry work outside a feature build (OpenCASCADE is not thread-safe) |
 | `data_dir` | a folder of the plugin's own for settings and caches |
 | `log(msg, *args, level="info")` | a line in the engine log, prefixed with the plugin id |
+| `groma_sdk.report_progress(done, total, "view")` | real progress of a feature or route (1.2), shown in the window; also where Stop takes effect. Call it in every loop that can take long. Count only what is done |
 | `api_version`, `plugin` | the running plugin API version and this plugin's manifest data |
 
 A plugin may not take a feature type or agent tool name the core or another plugin already has; if `register()`
@@ -171,7 +172,7 @@ export async function activate(groma) {
 | `addStyles(path)` | add one of the plugin's CSS files (`groma.addStyles('ui/drawing.css')`) |
 | `refresh` | `panel()`, `toolbar()`, `viewport()`, `all()`: redraw parts of the window after the plugin changed something |
 | `addMenuItem(menu, item)` | `engine` (the engine pill's menu), `newTab` (the + menu) or `part` (a Part Design part's right-click menu: `{label, icon, when(studio, partId, part), action(studio, partId)}`) |
-| `api(path, body)` / `api.core(path, body)` | fetch JSON from this plugin's routes / the core's |
+| `api(path, body)` / `api.core(path, body)` | fetch JSON from this plugin's routes / the core's. A POST that takes long gets a line with progress and Stop. `engineFetch(path, body, what)` in the SDK does the same for answers that aren't JSON |
 | `url(path)` | the address of one of the plugin's files (`groma.url('icons/gear.svg')`) |
 | `on(event, fn)`, `app` | the window's events and state (`doc`, `tab`, `results`, `selection`, …) |
 | `ui` | `el`, `toast`, `modal`, `contextMenu`, `icons` |

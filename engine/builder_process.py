@@ -82,6 +82,10 @@ class Looks:
         """slow: what comes next may take long without a word, so what there is now is worth more"""
         return self.on and time.time() >= self.at + (max(0.05, 2 * self.cost) if slow else max(0.35, 10 * self.cost))
 
+    def faces_due(self):
+        """sending finished faces costs little: no need to wait as after a rough look at everything"""
+        return self.on and time.time() >= self.at + 0.35
+
     def paid(self, t0):
         self.at = time.time()
         self.cost = self.at - t0

@@ -3285,7 +3285,7 @@ def tessellate_part(shape, level="fine"):
     for fi, face in enumerate(every):
         if level != "draft":
             progress.report(fi, steps, "faces and edges")
-            if ON_FACES and ON_FACES.due():
+            if ON_FACES and ON_FACES.faces_due():
                 _show_faces(shape, meshed, shown)
                 shown = len(meshed)
         if some and fi in some[0]:
