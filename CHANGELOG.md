@@ -20,6 +20,12 @@
   - AI agents: edit_in_place, then 'around:<instance>' wherever a tool takes a part. Guide under **?**.
   - (engine/incontext.py, ui/js/fits.js, ui/js/fitmath.js, tests/fits_engine.py, fits_fields_engine.py, fits_smoke.py, fits_twin.test.mjs)
 
+## v0.34-dev, "0.34 Preview" — 2027-01-01
+- **Fixed: after installing on Windows, an older copy could open instead.** When another GromaCAD from a different folder was
+  still running in the background (an AI app connected to it keeps it running), the new one opened a window onto it. Setup
+  and the shortcut now ask, close the other copy, and bring its designs along if the new one has none. The originals stay where they are.
+  (Groma.vbs, scripts/packaging/GromaCAD.iss, tested by .github/workflows/windows-setup.yml)
+
 ## v0.33-dev, "0.33 Preview" — 2027-01-01
 - **Parts lists for assemblies.** The new **Parts list** button opens a table under the model: every different part with its
   number, count, size, material and mass, and the total mass. Type a material, part number or description right in the table,

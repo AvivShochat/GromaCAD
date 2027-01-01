@@ -76,6 +76,53 @@ jobs:
           $plugins = Invoke-RestMethod http://127.0.0.1:8765/api/plugins
           Check 'plugins load' (@($plugins.plugins | Where-Object { $_.loaded }).Count -ge 4)
           $plugins | ConvertTo-Json -Depth 4 -Compress | ForEach-Object { $_.Substring(0, [Math]::Min(600, $_.Length)) }
+          # an engine of this copy run by another Python (the computer's FreeCAD): Setup stops it, else the old code stays up
+          function Engine() {
+            $c = Get-NetTCPConnection -LocalPort 8765 -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($c) { Get-CimInstance Win32_Process -Filter "ProcessId=$($c.OwningProcess)" }
+          }
+          function StopEngine() { $e = Engine; if ($e) { Stop-Process -Id $e.ProcessId -Force; Start-Sleep 2 } }
+          function WaitEngine($like) {
+            for ($i = 0; $i -lt 180; $i++) { $e = Engine; if ($e -and $e.CommandLine -like $like) { return $true }; Start-Sleep -Milliseconds 500 }
+            "      running instead: $($e.CommandLine)" | Out-Host; $false
+          }
+          StopEngine
+          Copy-Item "$dest\freecad" "$t\sysfc" -Recurse
+          $env:FREECAD_DIR = "$t\sysfc"
+          Start-Process "$t\sysfc\bin\python.exe" -ArgumentList "`"$dest\engine\server.py`"" -WindowStyle Hidden
+          Check 'an engine of this copy runs in another Python' (WaitEngine "*sysfc*$dest\engine*")
+          $old = (Engine).ProcessId
+          $code = Setup 'over-running.log'
+          Check "Setup over it (exit code $code) stops it" (($code -eq 0) -and -not (Get-Process -Id $old -ErrorAction SilentlyContinue))
+          # an older copy in another folder keeps running, as with an AI app connected to it: the shortcut switches
+          foreach ($case in 'old copy', 'oldcopy') {
+            StopEngine
+            Get-ChildItem "$dest\documents" | Remove-Item -Recurse -Force
+            $o = "$t\$case"
+            New-Item -ItemType Directory $o | Out-Null
+            foreach ($d in 'engine', 'ui', 'plugins', 'docs') { Copy-Item "$dest\$d" "$o\$d" -Recurse }
+            Copy-Item "$dest\CHANGELOG.md" $o
+            New-Item -ItemType Directory "$o\documents\_files" -Force | Out-Null
+            '{}' | Set-Content "$o\documents\My design.json"; 'x' | Set-Content "$o\documents\_files\part.bin"
+            $arg = if ($case -match ' ') { "`"$o\engine\server.py`"" } else { "$o\engine\server.py" }
+            Start-Process "$t\sysfc\bin\python.exe" -ArgumentList $arg -WindowStyle Hidden
+            Check "${case}: it runs" (WaitEngine "*$o\engine*")
+            $env:GROMA_SWITCH = '1'
+            if ($case -eq 'oldcopy') {      # Setup asks by itself, before it opens anything
+              $old = (Engine).ProcessId
+              $code = Setup 'switch.log'
+              Check "${case}: Setup closes it (exit code $code)" (($code -eq 0) -and -not (Get-Process -Id $old -ErrorAction SilentlyContinue) -and -not (Engine))
+            }
+            Start-Process wscript.exe -ArgumentList "`"$dest\Groma.vbs`""
+            Check "${case}: the shortcut switches to the installed one" (WaitEngine "*$dest\engine*")
+            Check "${case}: its designs come along" ((Test-Path "$dest\documents\My design.json") -and (Test-Path "$dest\documents\_files\part.bin"))
+            Check "${case}: and stay where they were" (Test-Path "$o\documents\My design.json")
+          }
+          # opened again, the running engine is this copy's own: it is left alone
+          $mine = (Engine).ProcessId
+          Start-Process wscript.exe -ArgumentList "`"$dest\Groma.vbs`""
+          Start-Sleep 6
+          Check 'opening it again keeps its own engine' ((Engine).ProcessId -eq $mine)
           New-Item -ItemType File -Force "$dest\documents\keep-me.json" | Out-Null
           $code = (Start-Process "$dest\unins000.exe" -Wait -PassThru -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART').ExitCode
           Start-Sleep 3
