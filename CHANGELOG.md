@@ -9,6 +9,24 @@
   surface. Tests: tests/organic_clay.test.mjs, tests/organic_engine.py (real kernel), tests/organic_smoke.py (browser).
 
 ## Unreleased (develop)
+- **Security: only GromaCAD's own window and your own programs can use the engine.** Requests made by other web pages open in
+  your browser are refused, and other sites can't show GromaCAD inside their pages. AI apps, scripts, the phone viewer and
+  server mode work as before. (engine/remote.py foreign(), tests/own_page_only_test.py)
+- **Nothing gets stuck any more.** Building happens beside the app, so menus, help, tabs and saving answer at once, however
+  heavy the model is. (Before, one fillet of a plate with 900 holes froze everything for almost a minute.) Closing or
+  reloading a window in the middle of a build no longer makes the next one wait.
+- **You see what is being built.** A line at the top says what the app is doing, how far it really is and for how long, with
+  a **Stop** button; the feature list ticks along, and the edges being worked on light up. A new part appears as it is built
+  and fills up with finished faces. A feature you stopped is marked; change it, or right-click it and choose **Build again**.
+- **STEP and IGES files show right away**: first all their edges, then the finished faces, then the part.
+- Checks, exports, measurements, drawings and updates show their progress too, and can be stopped.
+- Fillets and chamfers of hundreds of edges take about half as long.
+  - For developers: the rule and how to follow it are in docs/ARCHITECTURE.md, "Always show what is happening". Plugin API
+    1.2: `report_progress`, routes with `geometry=True`, `engineFetch`. Tests: tests/always_answers_engine.py, tests/waits.test.mjs.
+- **Help covers the new tools.** New guides under **?**: Holes, ribs and drafted walls; Put parts together; Mechanisms that move;
+  Measure and look inside; One part, several versions; Saving, sharing and updates. The guides for importing models and for
+  AI agents now describe Find faces, ChatGPT and Codex. (ui/guides)
+  - Tables in the guides show all their rows; most were left out, such as the mouse buttons in Getting around Groma.
 - **Importing a mesh never holds you up.** The mesh shows right away, and the faces found in it light up as they come: blue
   for flat, green for round. A card below says what happens now and how much of the surface is found. Other Part Designs keep
   updating meanwhile. "Keep triangles" on the card ends the search at any moment, and closing the dialog stops it.
@@ -16,6 +34,8 @@
     about 25 seconds instead of 9 minutes. "Keep triangles" is much faster too, and damaged meshes no longer hang.
   - If the geometry kernel stops on a mesh, only the import is affected: it comes in as triangles.
   - (engine/meshjobs.py, engine/mesh_worker.py, ui/js/meshlive.js, /api/mesh/live, tests/mesh_live_engine.py)
+- **STEP files keep their colors on Linux.** The Linux version lacked FreeCAD's material cards, so colored STEP parts came in
+  grey. This needs the next release with a new Linux runtime. (scripts/packaging/build_runtime_posix.py, tests/step_colours_engine.py)
 - **Selecting a plane no longer breaks the Measure panel.** Picking Top, Front, Right or a plane of your own raised an error,
   so the panel stayed as it was. With a face or point picked too, it shows the distance to the plane again.
 - **Something to see while parts are built.** An assembly shows a box in place of every part right away, and each real part

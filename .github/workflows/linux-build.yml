@@ -21,6 +21,7 @@ on:
       - scripts/trace_runtime.py
       - scripts/packaging/build_runtime_posix.py
       - scripts/packaging/runtime-files-linux.txt
+      - tests/step_colours_engine.py
 
 permissions:
   contents: read

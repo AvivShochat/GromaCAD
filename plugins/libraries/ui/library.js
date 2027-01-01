@@ -164,7 +164,6 @@ function addImport(t) {
     const file = pick.files[0];
     pick.remove();
     if (!file) return;
-    toast(`Uploading ${file.name}…`, 6000);
     try {
       const { uploadModel } = await import('/js/plugin-sdk.js');
       const up = await uploadModel(file);

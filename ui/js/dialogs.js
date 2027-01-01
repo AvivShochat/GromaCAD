@@ -2,6 +2,7 @@
 // green check / red X, selection boxes that take picks from the viewport.
 import { app, clearPreview, commit, displayResult, dropPendingPreviews, engineFeatures, nextName, partName, regenStudio, rollbackIndex } from './state.js';
 import { api, clone, debounce, el, ico, parseLength, toast, uid } from './util.js';
+import { upload } from './activity.js';
 import { icons } from './icons.js';
 import { vp } from './viewport.js';
 import { vertexNear } from './measure.js';
@@ -375,6 +376,7 @@ export class FeatureDialog {
     const res = await regenStudio(this.studio, { features: this.previewFeatures(), rollback: this.index + 1, preview: true });
     if (!res || current !== this) return;
     let err = res.errors?.[this.f.id];
+    if (this.f.type === 'import' && !this.f.file) err = null;       // the dialog itself asks for the file
     if (err && /^Select /.test(err)) err = null; // empty required selection: just wait for input
     if (err && this.spec.errorHint) { const h = this.spec.errorHint(this); if (h) err = err.replace(/\.?\s*$/, '') + h; }
     this.errBox.hidden = !err;
@@ -1156,7 +1158,8 @@ FEATURES.derived = {
         const doc = d._docCache?.[d.f.doc] || (await api(`/api/doc?name=${encodeURIComponent(d.f.doc)}`));
         (d._docCache ||= {})[d.f.doc] = doc;
         const st = doc.tabs.find((t) => t.id === d.f.tab);
-        const res = await api('/api/regen', { features: engineFeatures(st.features), rollback: st.rollback ?? null });
+        const res = await api('/api/regen', { features: engineFeatures(st.features), rollback: st.rollback ?? null }, { what: `Building ${st.name} to choose parts from` });
+        if (res.stale) throw new Error('stopped');
         partsBox.innerHTML = '';
         if (!res.parts.length) partsBox.append(el('div', { class: 'ph' }, 'That Part Design has no parts'));
         for (const p of res.parts) {
@@ -1194,10 +1197,7 @@ export const IMPORT_ACCEPT = '.step,.stp,.iges,.igs,.brep,.brp,.stl,.obj,.3mf,.p
 
 // send a model file to the engine, which keeps it with the documents; returns {file, name, size}
 export async function uploadModel(file) {
-  const r = await fetch(`/api/import/upload?name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error || r.statusText);
-  return j;
+  return upload(`/api/import/upload?name=${encodeURIComponent(file.name)}`, file, `Copying ${file.name}`);
 }
 
 FEATURES.import = {
