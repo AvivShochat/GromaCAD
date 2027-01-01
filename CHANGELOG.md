@@ -14,6 +14,11 @@
 - **Tabs for your open projects** in the top bar. Each keeps its view, tab and undo steps, and they are there again after a
   restart. Alt+Page Up / Page Down go through them, Alt+W closes one. (ui/js/projects.js)
 
+## v0.37-dev, "0.37 Experimental" — 2027-01-01
+- **One window after an update (Windows).** When GromaCAD is open while Setup installs over it, that window continues in the
+  new version and no second one opens. Also when you update from an older version. With no window open, a new one opens as before.
+  (Groma.vbs, scripts/show-window.ps1, .github/workflows/windows-setup.yml)
+
 ## v0.36-dev, "0.36 Experimental" — 2027-01-01
 - **More ways to point in Comments.**
   - An × on each selected item takes it out of the selection.
