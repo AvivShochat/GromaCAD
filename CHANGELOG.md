@@ -1,6 +1,19 @@
 # Changelog
 
 ## Unreleased (develop)
+- **Features GromaCAD doesn't have: an AI agent can add them, and so can you.** The new **Custom features** button in the Part
+  Design toolbar holds features written in Groma Script, a small safe language. They have a dialog with a live preview,
+  rebuild like any other feature, and can be used by you and by the agent, in every document. Three examples come with it:
+  Airfoil wing (NACA sections with chord, thickness, camber, sweep and twist), Coil spring and Bolt circle.
+  - **See how a shape is made.** The dialog lists the build steps (Airfoil points, Root section, Tip section, Wing); click one
+    and the model shows it. **Show the code** opens the script in a tab, where you can change it.
+  - **Tools, not one-off shapes.** What an agent adds is checked first: it has to build, every input has to change the model,
+    its build has to be in steps, and long tables of fixed numbers are refused without a reason.
+  - Write your own, save it for all documents, and export or import it as a file. Guides under **?**.
+  - New in Groma Script: `step`, `sweep`, `path`, `helix` and smooth outlines (`spline`).
+  - (plugins/custom-features, engine/featlang.py, plugin API 1.2, agent tools get_feature_language, list_custom_features,
+    get_custom_feature, create_custom_feature, add_custom_feature, remove_saved_feature; tests/custom_features_agent.py,
+    tests/custom_features_ui_smoke.py)
 - **Help covers the new tools.** New guides under **?**: Holes, ribs and drafted walls; Put parts together; Mechanisms that move;
   Measure and look inside; One part, several versions; Saving, sharing and updates. The guides for importing models and for
   AI agents now describe Find faces, ChatGPT and Codex. (ui/guides)

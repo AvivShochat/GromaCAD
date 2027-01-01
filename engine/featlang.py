@@ -849,6 +849,15 @@ def _remember(src, v):
         _COMPILED.pop(next(iter(_COMPILED)))
 
 
+def param_kind(f, key):
+    """What a custom feature's field p_<name> holds: 'length', 'angle', 'number', 'integer', 'text' ... or None."""
+    try:
+        feat = find_feature(compile_source(f.get("code") or ""), f.get("fn") or "")
+    except ScriptError:
+        return None
+    return next((p["type"] for p in (feat or {}).get("params", ()) if "p_" + p["key"] == key), None)
+
+
 def describe(src):
     """What the UI and agents need without running geometry: features with their parameter specs, or errors."""
     try:
@@ -867,6 +876,9 @@ def describe(src):
             ps.append(d)
         feats.append({"label": f["label"], "icon": f["icon"], "params": ps, "line": f["line"]})
     return {"ok": True, "errors": [], "features": feats, "defines": sorted(prog["defines"])}
+
+
+describe_script = describe          # its name in groma_sdk
 
 
 # ================================================================ values
@@ -1049,6 +1061,15 @@ class Profile(Value):
         self.last = None       # 2D pen position
 
 
+class PathV(Value):
+    """A curve in space to sweep along."""
+    TYPE = "a path"
+    __slots__ = ("wire",)
+
+    def __init__(self, wire):
+        self.wire = wire
+
+
 class RangeV:
     __slots__ = ("a", "b", "incl")
 
@@ -1174,6 +1195,10 @@ class _Continue(Exception):
     pass
 
 
+class _StepStop(Exception):
+    """step(...) reached the build step the user wants to look at: the rest of the build is left out."""
+
+
 class Ctx:
     """One run of one feature: budgets, output, and the studio the feature works on."""
 
@@ -1191,6 +1216,9 @@ class Ctx:
         self.log = []
         self.warnings = []
         self.changed = []
+        self.build_steps = []          # names given to step(), in order
+        stop = feature.get("showStep") if feature else None
+        self.stop_at = stop if isinstance(stop, int) and not isinstance(stop, bool) and stop > 0 else None
 
     def kernel_op(self, n=1):
         self.kernel += n
@@ -1480,7 +1508,7 @@ class Interp:
                 if not x.line:
                     x.line = L
                 raise
-            except (ScriptError, _Return, _Break, _Continue):
+            except (ScriptError, _Return, _Break, _Continue, _StepStop):
                 raise
             except TypeError as x:
                 raise self.err("%s: wrong arguments (%s)" % (f.name, clean_msg(x)), L)
@@ -1692,7 +1720,7 @@ def show(x, depth=0):
 
 # ================================================================ members
 def member_type(obj):
-    for cls in (Vec, Frame, FaceH, EdgeH, PartH, Solid, RegionH, AxisV, Profile):
+    for cls in (Vec, Frame, FaceH, EdgeH, PartH, Solid, RegionH, AxisV, Profile, PathV):
         if isinstance(obj, cls):
             return cls
     if isinstance(obj, list):
@@ -1834,6 +1862,32 @@ def _prof_arc(pr, ctx, through, end):
     return pr
 
 
+def _prof_spline(pr, ctx, pts):
+    """a smooth curve from the pen position through the points"""
+    pts = [_prof_pt(p) for p in as_list(pts)]
+    if pr.start is None:
+        raise ArgError("start the outline with move(point) first")
+    w = [_prof_world(pr, pr.last)]
+    for p in pts:
+        q = _prof_world(pr, p)
+        if (q - w[-1]).Length > 1e-7:
+            w.append(q)
+    if len(w) < 2:
+        raise ArgError("needs at least one point away from the pen position")
+    pr.cur.append(_curve_through(w))
+    ctx.kernel_op(1 + len(w) // 50)
+    pr.last = pts[-1]
+    return pr
+
+
+def _curve_through(w):
+    if len(w) == 2:
+        return Part.LineSegment(w[0], w[1]).toShape()
+    c = Part.BSplineCurve()
+    c.interpolate(w)
+    return c.toShape()
+
+
 def _prof_close(pr, ctx):
     if pr.start is None or not pr.cur:
         raise ArgError("nothing to close: draw with move() and line()/arc() first")
@@ -1941,7 +1995,11 @@ MEMBERS = {
     Profile: {
         "move": ("method", _prof_move), "line": ("method", _prof_line), "arc": ("method", _prof_arc),
         "close": ("method", _prof_close), "circle": ("method", _prof_circle), "rect": ("method", _prof_rect),
-        "polygon": ("method", _prof_polygon), "frame": ("prop", lambda p, c: p.frame),
+        "polygon": ("method", _prof_polygon), "spline": ("method", _prof_spline), "frame": ("prop", lambda p, c: p.frame),
+    },
+    PathV: {
+        "length": ("prop", lambda p, c: L(p.wire.Length)),
+        "start_frame": ("prop", lambda p, c: _path_frame(p)),
     },
     list: {
         "add": ("method", _list_add), "join": ("method", _list_join),
@@ -2446,6 +2504,137 @@ def _loft(ctx, profiles, ruled=None):
     return ctx.made(Part.makeLoft(wires, True, bool(ruled) if ruled is not None else False))
 
 
+def _path_frame(p):
+    """the plane at the start of a path, its normal along the path: where a swept profile is drawn"""
+    e = p.wire.OrderedEdges[0]
+    a, b = e.FirstParameter, e.LastParameter
+    if e.Orientation == "Reversed":
+        a, b = b, a
+    o, t = e.valueAt(a), e.tangentAt(a)
+    return frame_from(vec_of(o), vec_of(t) if b >= a else Vec(-t.x, -t.y, -t.z))
+
+
+@builtin("path", 1, 1, kw=("smooth",), ctx=True)
+def _path(ctx, points, smooth=None):
+    """a curve in space through a list of points: smooth (default) or straight pieces"""
+    _need_kernel()
+    w = []
+    for p in as_list(points):
+        q = as_vec(p).fc()
+        if not w or (q - w[-1]).Length > 1e-7:
+            w.append(q)
+    if len(w) < 2:
+        raise ArgError("needs at least 2 different points")
+    ctx.kernel_op(1 + len(w) // 50)
+    if smooth is None or as_bool(smooth):
+        return PathV(Part.Wire([_curve_through(w)]))
+    return PathV(Part.makePolygon(w))
+
+
+@builtin("helix", 5, ctx=True)
+def _helix(ctx, base, direction, r, pitch, h):
+    """a coil around an axis: base point, axis direction, radius, rise per turn, height"""
+    _need_kernel()
+    r, pitch, h = _pos(r, "radius"), _pos(pitch, "pitch"), _pos(h, "height")
+    if h / pitch > 500:
+        raise ArgError("too many turns (limit 500)")
+    fr = frame_from(as_vec(base), as_vec(direction))
+    sh = Part.makeHelix(pitch, h, r)
+    m = App.Matrix(fr.x.x, fr.y.x, fr.n.x, fr.o.x, fr.x.y, fr.y.y, fr.n.y, fr.o.y, fr.x.z, fr.y.z, fr.n.z, fr.o.z, 0, 0, 0, 1)
+    sh = sh.copy()
+    sh.transformShape(m)
+    ctx.kernel_op(1 + int(h / pitch))
+    return PathV(Part.Wire(sh.Edges))
+
+
+@builtin("sweep", 2, ctx=True)
+def _sweep(ctx, pr, along):
+    """a profile carried along a path. Draw the profile on path.start_frame"""
+    _need_kernel()
+    if not isinstance(along, PathV):
+        raise ArgError("needs a path (from path(points) or helix(...)), got %s" % type_name(along))
+    faces, _ = _profile_faces(pr)
+    out = []
+    for f in faces:
+        def pipe(wire):
+            ctx.kernel_op(5)
+            sh = along.wire.makePipeShell([wire], True, True)
+            if not sh.Solids:
+                raise ArgError("the profile doesn't sweep along this path (is it too big for the bends?)")
+            return sh
+        sh = pipe(f.OuterWire)
+        holes = [pipe(w) for w in f.Wires if not w.isSame(f.OuterWire)]
+        out.append(sh.cut(holes) if holes else sh)
+    return ctx.made(out[0] if len(out) == 1 else out[0].fuse(out[1:]))
+
+
+# -- build steps people can look at one by one
+def _show_shapes(x, out):
+    """FreeCAD shapes for what step() was given: solids, profiles, paths, faces, points and lists of them"""
+    if isinstance(x, list):
+        for i in x:
+            _show_shapes(i, out)
+    elif isinstance(x, Solid):
+        out["shapes"].append(x.shape.copy())
+    elif isinstance(x, Profile):
+        for w in x.loops:
+            try:
+                out["shapes"].append(Part.Face(w))
+            except Exception:
+                out["wires"].append(w)
+        if x.cur:
+            out["wires"].append(Part.Wire(x.cur))
+    elif isinstance(x, PathV):
+        out["wires"].append(x.wire)
+    elif isinstance(x, (RegionH, FaceH)):
+        out["shapes"].append(x.face.copy())
+    elif isinstance(x, EdgeH):
+        out["wires"].append(Part.Wire([x.edge.copy()]))
+    elif isinstance(x, Vec):
+        out["points"].append(x.fc())
+    elif isinstance(x, Frame):
+        out["points"].append(x.o.fc())
+    elif x is not None and not isinstance(x, PartH):        # a part is in the model anyway
+        raise ArgError("can show solids, profiles, paths, faces, edges, points and lists of them, not %s" % type_name(x))
+
+
+@builtin_var("step", 1, ctx=True)
+def _step(ctx, name, *things):
+    """a build step people can look at: its name, then what was made in it (points, profiles, solids)"""
+    nm = as_text(name).strip()[:80]
+    if not nm:
+        raise ArgError("needs the step's name")
+    out = {"shapes": [], "wires": [], "points": []}
+    _show_shapes(list(things), out)
+    if len(ctx.build_steps) < 100:
+        ctx.build_steps.append(nm)
+    if ctx.stop_at is None or len(ctx.build_steps) < ctx.stop_at or Part is None:
+        return None
+    # the step to look at: its lines and points get a little thickness, so they show like any part
+    size = 0.0
+    for s in out["shapes"] + out["wires"]:
+        size = max(size, s.BoundBox.DiagonalLength)
+    if len(out["points"]) > 1:
+        bb = App.BoundBox()
+        for p in out["points"]:
+            bb.add(p)
+        size = max(size, bb.DiagonalLength)
+    r = max(0.02, (size or 20.0) / 160.0)
+    shown, fine = list(out["shapes"]), []        # all points and lines are one part: a hundred of them would fill the parts list
+    for w in out["wires"]:
+        for e in w.Edges:
+            n = 2 if e.Curve.TypeId in ("Part::GeomLine", "Part::GeomLineSegment") else 60
+            pts = e.discretize(n)
+            fine += [Part.makeCylinder(r / 3, (b - a).Length, a, b - a) for a, b in zip(pts, pts[1:]) if (b - a).Length > 1e-6]
+    fine += [Part.makeSphere(r, p) for p in out["points"][:400]]
+    if fine:
+        shown.append(Part.makeCompound(fine))
+    for k, s in enumerate(shown):
+        ctx.studio.add_part("%s.step%d" % (ctx.fid, k), s)
+        ctx.studio.part_default_names["%s.step%d" % (ctx.fid, k)] = nm
+    raise _StepStop()
+
+
 @builtin("prism", 3, ctx=True)
 def _prism(ctx, points, fr, h):
     pr = Profile(as_frame(fr))
@@ -2765,6 +2954,8 @@ def run_feature(studio, f, limits=None):
             it.run_block(feat["build"], env)
         except _Return:
             pass
+        except _StepStop:
+            pass
         except (_Break, _Continue):
             raise ScriptError("break/continue outside a loop", it.line)
         except RecursionError:
@@ -2775,7 +2966,7 @@ def run_feature(studio, f, limits=None):
     except ScriptError as e:
         e.ctx = ctx
         raise
-    return {"log": ctx.log, "warnings": ctx.warnings, "changed": ctx.changed, "steps": ctx.steps,
+    return {"log": ctx.log, "build_steps": ctx.build_steps, "warnings": ctx.warnings, "changed": ctx.changed, "steps": ctx.steps,
             "seconds": round(time.time() - ctx.t0, 3)}
 
 

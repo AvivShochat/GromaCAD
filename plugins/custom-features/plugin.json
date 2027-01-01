@@ -1,0 +1,14 @@
+{
+  "id": "custom-features",
+  "name": "Custom features",
+  "version": "1.0.0",
+  "api": "^1.2",
+  "description": "Make features GromaCAD does not have, in Groma Script (a small, safe language), or let an AI agent write them. They get a dialog, rebuild like any other feature and can be looked at one build step at a time.",
+  "provides": {
+    "tabs": ["customFeatures"],
+    "toolbar": ["partStudio"],
+    "routes": ["describe", "saved", "save", "remove"],
+    "agent_tools": ["get_feature_language", "list_custom_features", "get_custom_feature", "create_custom_feature", "add_custom_feature", "remove_saved_feature"]
+  },
+  "permissions": []
+}

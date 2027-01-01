@@ -26,3 +26,22 @@
 .gs-op { color: var(--text-dim); }
 .gs-lock { position: absolute; top: 8px; right: 14px; z-index: 2; display: flex; gap: 8px; align-items: center;
   font-size: 12px; color: var(--text-dim); background: var(--bg-chrome); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; }
+#scriptHost { position: absolute; inset: 0; z-index: 2; }
+#scriptHost[hidden] { display: none; }
+#viewport.gs-on > #gl, #viewport.gs-on > #labels, #viewport.gs-on > #viewcube { display: none; }
+.gs-panel { padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.gs-panel h4 { margin: 0; }
+.gs-list { display: flex; flex-direction: column; gap: 10px; margin-bottom: 6px; }
+.gs-feature { display: flex; flex-direction: column; gap: 6px; }
+.gs-link { background: none; border: 0; padding: 4px 0; color: var(--accent); cursor: pointer; font: inherit; text-align: left; }
+.gs-link:hover { text-decoration: underline; }
+/* the build steps in a custom feature's dialog */
+.gs-steps { display: flex; flex-direction: column; gap: 2px; }
+.gs-step { display: flex; gap: 8px; align-items: center; padding: 4px 8px; border: 0; border-radius: 4px; background: none; font: inherit; text-align: left; cursor: pointer; color: var(--text); }
+.gs-step:hover { background: var(--bg-chrome); }
+.gs-step.on { background: var(--accent-soft); font-weight: 600; }
+.gs-step span { flex: none; width: 1.3em; text-align: center; color: var(--text-dim); }
+.gs-step span svg { width: 13px; height: 13px; }
+.gs-saved { display: flex; flex-direction: column; gap: 10px; max-height: 50vh; overflow: auto; }
+.gs-saved-row { display: flex; gap: 8px; align-items: center; }
+.gs-saved-row > div { flex: 1; }

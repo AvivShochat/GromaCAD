@@ -80,6 +80,10 @@ Checks: check_design (with `overlaps: true` also overlaps and collisions while m
 
 Library (standard parts): list_library, create_library_item, set_library_parameters.
 
+Missing features: get_feature_language, list_custom_features, create_custom_feature (write one in Groma Script; it is
+checked and lands in the user's toolbar), add_custom_feature, get_custom_feature (code, inputs, build steps),
+remove_saved_feature.
+
 Math: compute (sandboxed calculations), set_variable (#variables usable as "=expr" in any number
 field), math sketch curves (airfoil, parametric, function), design_propeller (Adkins-Liebeck
 minimum-induced-loss design), build_propeller, build_blade.

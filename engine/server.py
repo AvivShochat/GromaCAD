@@ -1904,7 +1904,9 @@ MCP_INSTRUCTIONS = (
     "Check your work with check_design (failed features, mate problems) and measure (clearances) instead of screenshots; it tests "
     "for overlapping parts only with overlaps: true, which is slow in a big model: do that when the user asks for it. Screws, nuts, washers and electronics come from Library tabs "
     "(list_library, create_library_item, add_instance library_item + parameters). import_model imports STEP/STL files, "
-    "downloading a url on the user's computer itself. If a tool named in the guide is missing from your list, run it with call_tool. "
+    "downloading a url on the user's computer itself. "
+    "If Groma has no tool for a shape (airfoils, gears, lattices), add one with create_custom_feature: a general feature with inputs, "
+    "not one fixed shape (get_feature_language first). If a tool named in the guide is missing from your list, run it with call_tool. "
     "Read /llms-full.txt on the server for the full guide.")
 
 MIME = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml",
