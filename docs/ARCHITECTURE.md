@@ -140,7 +140,8 @@ never builds: engine/builder.py hands every rebuild, check, export and measureme
 (engine/builder_process.py, geometry jobs in engine/geomjobs.py), passes its messages on and always answers. Imported meshes
 are converted in engine/meshjobs.py. Stop asks first and ends the process when it stays inside the kernel; checkpoints
 (engine/shapestore.py) keep what was built before, and a stopped or crashed feature is not tried again until something changes
-or the user picks Build again. Without room for the process (`GROMA_BUILDER=0`, little memory) the engine builds itself.
+or the user picks Build again. Stopped while the 3D view is made (no feature is at fault), the answer says `stopped`, and the window
+keeps what it shows with a "Build stopped" line and Build again (`app.stopped` in ui/js/state.js). Without room for the process (`GROMA_BUILDER=0`, little memory) the engine builds itself.
 A browser has six connections for all its windows, so a request that takes longer than half a second is answered with
 "later" and its answer fetched when it is ready (engine/later.py, ui/js/later.js). A window that closes stops its work.
 

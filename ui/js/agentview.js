@@ -19,7 +19,7 @@ import { editItem } from './libitems.js';
 import { helpOpen } from './help.js';
 import { PLUGIN_ACTIONS, TAB_KINDS } from './plugins.js';
 import { KEYMAP } from './shortcuts.js';
-import { buildAgain, canBuildAgain, stopBuild } from './rebuildline.js';
+import { buildAgain, canBuildAgain, stopBuild, stoppedBuild } from './rebuildline.js';
 import { TOOLSETS } from './toolbar.js';
 
 let h = {};           // from main.js: {switchTab, run, mode, contexts, onPick, itemOf, rename, toggleVersions}
@@ -166,6 +166,7 @@ function state(extra = {}) {
   if (helpOpen()) out.help_open = true;
   if (!document.getElementById('rightPanel').hidden) out.versions_open = true;
   if (building) out.still_building = true;
+  if (stoppedBuild(t)) out.build_stopped = 'The build was stopped before its model was ready: run_window_command build.again builds it';
   if (document.hidden) out.window_minimized_or_covered = true;
   return { ...out, ...extra };
 }
@@ -410,6 +411,8 @@ async function command(a) {
   if (c === 'build.again') {
     const r = app.results[t.id];              // none: stopped before the first result
     if (building) throw new Error('This tab is being built now. Call get_view until still_building is gone, then try again if the feature is marked as stopped');
+    const again = stoppedBuild(t);
+    if (again) { again(); return state(); }
     if (r && !Object.values(r.errors || {}).some(canBuildAgain)) throw new Error('No feature of this tab was stopped');
     buildAgain(t);
     return state();

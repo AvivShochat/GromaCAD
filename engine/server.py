@@ -2283,8 +2283,8 @@ class Handler(BaseHTTPRequestHandler):
                             got = builder.regen(feats, req.get("rollback"), detail, follow, self._what(req))
                         except builder.Gone:
                             logs.warn("the builder does not work: models are built in the engine from now on")
-                    if got is None:
-                        return self.send_json(gone)
+                    if got is None:              # stopped is not the same as replaced: the window then says so (state.js)
+                        return self.send_json(dict(gone, stopped=follow.stopped and not stale()))
                     if got:
                         if detail == "fine" and not got[1]:
                             savedmodels.store_bytes(skey, lambda b=got[0]: gzip.compress(b[:-1] + b',"saved":true}', 1))

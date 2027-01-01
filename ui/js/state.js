@@ -233,6 +233,9 @@ const inFlight = {};    // studio id -> { sig, promise } of the rebuild that is 
 
 // unchanged: when the Part Design is exactly what was last sent, keep its result instead of rebuilding
 // (an edit in one tab used to rebuild and redraw every tab). Parts derived from other documents are always re-read.
+// Part Design id (+ ':p' for a dialog's preview) -> what was being built when the user pressed Stop and nothing came of it.
+// It isn't built again by itself: rebuildline.js shows that it was stopped, with Build again; a change builds it too.
+app.stopped = {};
 const built = {};          // Part Design id -> the request its shown result answers
 // The same goes for one that was asked for and hasn't answered yet: a big assembly asks for its missing Part Designs
 // every time one of them arrives, which used to replace (and so restart) the rebuilds that were already waiting.
@@ -240,6 +243,7 @@ const built = {};          // Part Design id -> the request its shown result ans
 export function regenStudio(st, { features, rollback, preview = false, unchanged = false, now = !unchanged } = {}) {
   const body = { features: engineFeatures(features || st.features), rollback: rollback ?? rollbackIndex(st) };
   const sig = preview ? null : JSON.stringify(body);
+  if (unchanged && sig && app.stopped[st.id] === sig) return Promise.resolve(null);
   if (unchanged && sig === requested[st.id]) {
     const fl = inFlight[st.id];
     // on its way already, unless a helper builds it at low priority and its tab was just opened: then the engine
@@ -369,6 +373,7 @@ async function runRegen(st, body, sig, preview, job) {
   const my = ++seq, doc = docSeq;
   const lk = st.id + (preview ? ':p' : '');
   latest[lk] = my;
+  delete app.stopped[lk];
   if (!preview) requested[st.id] = sig;
   body.key = `${app.clientId}|${st.id}${preview ? ':p' : ''}`;
   body.seq = my;
@@ -408,6 +413,7 @@ async function runRegen(st, body, sig, preview, job) {
       loggedErrors[st.id] = errs;
     }
     // a newer rebuild replaced this one (a helper's answer still counts while the engine works on the same model)
+    if (res.stopped && doc === docSeq && latest[lk] === my) app.stopped[lk] = sig || true;
     if (res.stale || doc !== docSeq || (latest[lk] !== my && !(job?.helper && requested[st.id] === sig && !app.results[st.id]))) return null;
     apply(res);
     setEngineState(res.engine === 'mock' ? 'mock' : 'freecad');
@@ -453,7 +459,7 @@ export async function regenAll() {
 }
 
 export function dropPendingPreviews() {
-  for (const k of Object.keys(latest)) if (k.endsWith(':p')) latest[k] = -1;
+  for (const k of Object.keys(latest)) if (k.endsWith(':p')) { latest[k] = -1; delete app.stopped[k]; }
 }
 
 export function clearPreview() {
@@ -560,7 +566,7 @@ export function setDoc(d, name) {
   app.rev = 0;
   app.activeTabId = d.activeTab && d.tabs.some((t) => t.id === d.activeTab) ? d.activeTab : d.tabs[0].id;
   app.undoStack = []; app.redoStack = [];
-  app.results = {}; app.preview = null; app.selection = [];
+  app.results = {}; app.stopped = {}; app.preview = null; app.selection = [];
   app.emit('doc');
   app.emit('tab');
   regenAll();
