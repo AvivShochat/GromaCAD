@@ -4,7 +4,7 @@ GromaCAD is moving to a small core (documents, Part Designs, sketches, assemblie
 feature delivered as a plugin, so that most updates are plugin updates. This page is the contract between the core
 and a plugin: what a plugin folder holds, what the engine and the window give it, and how versions work.
 
-Status: the plugin host is in place (plugin API **1.3.0**). Bundled plugins: `libraries`, `drawings`, `sheetmetal`,
+Status: the plugin host is in place (plugin API **1.3.0**). Bundled plugins: `libraries`, `drawings`, `sheetmetal`, `custom-features`,
 `generative` and `partslist`. For now plugins are how GromaCAD's own code is organised. Only plugins bundled with the app (its `plugins/` folder)
 run. Plugins in the user's plugin folder are listed but do not run yet: running a plugin that did not come from the
 official source will need the user's OK, after a warning, and that prompt is still to come.
@@ -40,6 +40,9 @@ Those names and the `groma` object are the plugin API and follow its version. Ev
 update. When a plugin needs something more from the core, add it to the SDK (a minor API version) instead of importing
 the module. Some bundled plugins still reach into a few core modules; tests/plugin_contract_test.py lists them, and
 that list may only get shorter.
+
+Added in 1.3: `part_size`, `find_asm`, `studio_parts`, `config_inputs`, `config_values`, `config_id` and `MATERIALS` in `groma_sdk`, and each
+part's exact `size` in rebuild results. Added in 1.2: `describe_script` (check Groma Script code) and `tab_folder` in `groma_sdk`.
 
 ## A plugin folder
 
@@ -168,7 +171,7 @@ export async function activate(groma) {
 | `addGuide({id, title, summary, group, file})` | a page in the Help panel (1.1), from the plugin's `guides/` folder |
 | `job(id, onStatus)`, `cancelJob(id)` | follow a background job to its result (1.1); null when cancelled |
 | `addIcon(name, svg)` | an icon usable by name in tools, menus and tabs |
-| `addTabKind(type, spec)` | a tab type: label, icon, toolset, `create(doc)` (+ `createAfter: 'assembly'` to place it in the + menu; `afterCreate()` runs once the new tab is open), `refresh(tab)`, `panel(tab, container)`, `actionPrefix` + `action(id, tab, event)`, `refreshOn`, `dropFile(tab, file, uploadModel)` for model files dropped on the window. A tab that draws its own view instead of the 3D viewport sets `ownsView: true` and `hide()` (called when another tab is shown). `handle(action, tab, event)` sees every action first while the tab is active (return true/false to take it, undefined to pass it on); `activeTools()` names the toolbar buttons to show pressed. `create(doc)` may return `[tab, ...tabs]`: tabs the new one owns (a Part Design with `genOf: <owner id>` has no chip of its own and goes when its owner is closed); `createRegen: true` rebuilds after creating; `createAfter` is `'assembly'`, `'simulation'` or null (the end). In the 3D view: `simView: true` (drawn like a simulation, with its legend), `pickRef(hit, tab)` (what a click selects), `contextMenu(e, hit, tab)`, `hover(x, y, tab)`; `adoptJob(tabId, jobId)` picks up a running engine job after a reload; `refreshOn: ['results', 'simjob']` |
+| `addTabKind(type, spec)` | a tab type: label, icon, toolset, `create(doc)` (+ `createAfter: 'assembly'` to place it in the + menu; `afterCreate()` runs once the new tab is open), `refresh(tab)`, `panel(tab, container)`, `actionPrefix` + `action(id, tab, event)`, `refreshOn`, `dropFile(tab, file, uploadModel)` for model files dropped on the window. A tab that draws its own view instead of the 3D viewport sets `ownsView: true` and `hide()` (called when another tab is shown). `handle(action, tab, event)` sees every action first while the tab is active (return true/false to take it, undefined to pass it on); `activeTools()` names the toolbar buttons to show pressed. `create(doc)` may return `[tab, ...tabs]`: tabs the new one owns (a Part Design with `genOf: <owner id>` has no chip of its own and goes when its owner is closed); `createRegen: true` rebuilds after creating; `createAfter` is `'assembly'`, `'simulation'` or null (the end). In the 3D view: `simView: true` (drawn like a simulation, with its legend), `pickRef(hit, tab)` (what a click selects), `contextMenu(e, hit, tab)`, `hover(x, y, tab)`; `adoptJob(tabId, jobId)` picks up a running engine job after a reload; `agentView(tab, spec)` lets the `set_view` and `get_view` tools reach the tab's own view: spec is null to read, or what to change (`{result}`, or `{zoom, center, fit}` for a tab with `ownsView`), and it returns the view as a plain object; `refreshOn: ['results', 'simjob']` |
 | `addStyles(path)` | add one of the plugin's CSS files (`groma.addStyles('ui/drawing.css')`) |
 | `refresh` | `panel()`, `toolbar()`, `viewport()`, `all()`: redraw parts of the window after the plugin changed something |
 | `addMenuItem(menu, item)` | `engine` (the engine pill's menu), `newTab` (the + menu) or `part` (a Part Design part's right-click menu: `{label, icon, when(studio, partId, part), action(studio, partId)}`) |
