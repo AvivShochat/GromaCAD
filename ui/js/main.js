@@ -25,10 +25,13 @@ import { exitSection, sectionDialog, sectionFromSpec, sectionOf, startSection, s
 import { adoptSimJobs, setSimView, loadSimCatalog, newSimTab, refreshSimViewport, simAction, simHover } from './simulation.js';
 import { followConnectors } from './connectors.js';
 import { watchMesh } from './meshlive.js';
-import { findLooks, forgetLooks, lookOf, progress, standinsFor, watchBuild } from './standins.js';
-import { removeInstances, startExplode, startPattern } from './asmpattern.js';
+import { findLooks, forgetLooks, ghostsOf, lookOf, standinsFor, watchBuild } from './standins.js';
+import { initRebuildLine } from './rebuildline.js';
+import { keepExploded, removeInstances, startExplode, startPattern } from './asmpattern.js';
 import { activeMateDialog, assemblyHandlers, bakePlacements, drawConnectors, pickConnector, flatInstances, nodeOf, solveAssembly, startMate, startRelation, studioPoseMats } from './assembly.js';
 import { activeJointDialog, animating, startAnimate, startJoint } from './motion.js';
+import { answerAsk, initAgentView } from './agentview.js';
+import { sleep } from './ticker.js';
 import { CORE_TAB_TYPES, MENU_ITEMS, PLUGIN_ACTIONS, TAB_KINDS, loadPlugins, setCoreHooks } from './plugins.js';
 
 // ------------------------------------------------------------ mode helpers
@@ -90,8 +93,14 @@ function refreshViewport() {
   const hp = t.hiddenPlanes || {};
   vp.setPlanesVisible({ Top: !hp.Top, Front: !hp.Front, Right: !hp.Right });
   const look = lookOf(t.id);
-  vp.setStandins(look && !sketch.active ? look.parts.filter((p) => !t.hidden?.[p.id]).map((data) => ({ id: data.id, data })) : []);
+  showStandins(t);
   if (firstFit && (res || look)) { if (res) firstFit = false; if ((res || look).parts?.length) vp.fit(false); }
+}
+
+/** what is being built, beside or instead of the model of this Part Design */
+function showStandins(t) {
+  const show = sketch.active ? [] : [...(lookOf(t.id)?.parts || []), ...ghostsOf(t.id)];
+  vp.setStandins(show.filter((p) => !t.hidden?.[p.id]).map((data) => ({ id: data.id, data })));
 }
 
 let asmHandlers = null;
@@ -106,6 +115,7 @@ function refreshAssembly(as) {
     const p = app.results[inst.studio]?.parts?.find((x) => x.id === inst.part);
     return p ? { data: p, color: st?.partColors?.[inst.part] } : null;
   }, mats);
+  keepExploded(as);
   vp.setStandins(!missing.length ? [] : src.instances.filter((i) => !i.hidden && !i.suppressed && !app.results[i.studio]).flatMap((i) => standinsFor(i).map((s) => ({ ...s, id: `${i.id}/${s.data?.id}`, m: mats.get(i.id) }))));
   // fit when something shows first and again when everything is there; in between it would only jump about
   if (firstFit && !(missing.length && firstFit === as.id)) { vp.fit(false); firstFit = missing.length && (vp.asm.children.length || vp.standins.children.length) ? as.id : !!missing.length; }
@@ -383,10 +393,24 @@ function onPick(e, hit) {
   if (d) { if (hit) d.acceptPick(hit, e); return; }
   if (app.miniDialog) return;
   const t = activeTab();
+  const item = hit ? itemOf(hit, t, e) : null;
+  // in a Part Design or an assembly every click adds to the selection (a second click on it takes it out,
+  // a click on empty space clears it); elsewhere Shift or Ctrl does
+  const multi = e.shiftKey || e.ctrlKey || ((t.type === 'partStudio' || t.type === 'assembly') && !!item);
+  if (!item) { if (!multi) app.selection = []; }
+  else if (multi) {
+    const i = app.selection.findIndex((s) => s.key === item.key);
+    if (i >= 0) app.selection.splice(i, 1); else app.selection.push(item);
+  } else app.selection = [item];
+  app.emit('selection');
+}
+
+// what a click on something selects (e: the click; an AI agent's selection has none)
+function itemOf(hit, t, e = null) {
   let item = null;
-  if (hit) {
+  {
     // an edge clicked near one of its ends picks that end (a vertex, for measuring)
-    const vx = (t.type === 'partStudio' || t.type === 'assembly') && vertexNear(hit, e.clientX, e.clientY);
+    const vx = (t.type === 'partStudio' || t.type === 'assembly') && e && vertexNear(hit, e.clientX, e.clientY);
     const owner = hit.data.inst || hit.data.part;
     const vkey = vx && `v|${owner}|${vx.local.map((v) => v.toFixed(4)).join(',')}`;
     if (t.type === 'simulation') item = tabById(t.studio) ? refFromHit(hit, tabById(t.studio)) : null;
@@ -400,15 +424,7 @@ function onPick(e, hit) {
     } else if (vx) item = { kind: 'vertex', part: hit.data.part, key: vkey, edgeKey: hit.data.key, local: vx.local, label: `Vertex of ${partName(t, hit.data.part)}` };
     else item = refFromHit(hit, t);
   }
-  // in a Part Design or an assembly every click adds to the selection (a second click on it takes it out,
-  // a click on empty space clears it); elsewhere Shift or Ctrl does
-  const multi = e.shiftKey || e.ctrlKey || ((t.type === 'partStudio' || t.type === 'assembly') && !!item);
-  if (!item) { if (!multi) app.selection = []; }
-  else if (multi) {
-    const i = app.selection.findIndex((s) => s.key === item.key);
-    if (i >= 0) app.selection.splice(i, 1); else app.selection.push(item);
-  } else app.selection = [item];
-  app.emit('selection');
+  return item;
 }
 
 function onContext(e, hit) {
@@ -946,8 +962,12 @@ async function askDocName(title, value) {
 async function renameDoc() {
   const n = await askDocName('Rename document', app.docName);
   if (!n || n === app.docName) return;
-  const old = app.docName;
-  try { await api(`/api/rename?from=${encodeURIComponent(old)}&to=${encodeURIComponent(n)}`, {}); } catch (err) { toast(err.message); return; }
+  try { await renameTo(n); } catch (err) { toast(err.message); }
+}
+
+async function renameTo(n) {
+  await scheduleSave.flush?.();
+  await api(`/api/rename?from=${encodeURIComponent(app.docName)}&to=${encodeURIComponent(n)}`, {});
   app.docName = n; app.doc.name = n;
   localStorage.setItem('groma.lastDoc', n);
   scheduleSave();
@@ -1117,28 +1137,16 @@ async function boot() {
   app.on('tab', () => { firstFit = true; buildOpenTab(); warmActive(); refreshAll(); findLooks(); });
   for (const e of ['pointerdown', 'wheel']) document.getElementById('viewport').addEventListener(e, () => { firstFit = false; }, { capture: true, passive: true });
   app.on('newdoc', forgetLooks);
+  app.on('ghost', (id) => {
+    const t = activeTab();
+    if (id !== t.id || t.type !== 'partStudio') return;
+    showStandins(t);
+    if (!ghosted && ghostsOf(id).length && !displayResult(id)?.parts?.length) vp.fit(false);     // the first thing in an empty Part Design
+    ghosted = ghostsOf(id).length > 0;
+  });
   app.on('look', (id) => { if (id === activeTab().id) refreshViewport(); else { shownArrived = true; asmSoon(); } });
   app.on('selection', () => { renderPanel(); vp.applyHighlight(); updateSelCount(); });
-  // rebuild indicator: shows after a short moment so quick rebuilds don't flicker
-  let busyN = 0, busyT0 = 0, busyTimer = null;
-  const chip = document.getElementById('rebuildChip');
-  const paintBusy = () => {
-    const secs = (Date.now() - busyT0) / 1000;
-    chip.hidden = !(busyN > 0 && secs > 0.25);
-    const t = activeTab(), took = secs < 2 ? '' : ` ${secs.toFixed(0)} s`;
-    const need = t.type === 'assembly' ? [...neededIds()].filter((id) => id !== t.id && tabById(id)?.features) : [];
-    const have = need.filter((id) => app.results[id]).length, p = progress[t.id];
-    const f = p && t.features?.find((x) => x.id === p.feature);
-    chip.querySelector('.txt').textContent = have < need.length ? `Building parts: ${have} of ${need.length} ready${took && ',' + took}`
-      : p && p.n > 1 && p.i >= p.n ? `Preparing the 3D view${took && ',' + took}`
-      : p && p.n > 1 ? `Building ${f?.name || 'feature'}, ${Math.min(p.i + 1, p.n)} of ${p.n}${took && ',' + took}` : `Rebuilding…${took}`;
-    document.body.classList.toggle('rebuilding', !chip.hidden);
-  };
-  app.on('busy', (on) => {
-    if (on) { if (busyN++ === 0) { busyT0 = Date.now(); clearInterval(busyTimer); busyTimer = setInterval(paintBusy, 250); } }
-    else if (--busyN <= 0) { busyN = 0; clearInterval(busyTimer); }
-    paintBusy();
-  });
+  initRebuildLine();
   app.watchBuild = watchBuild;
   app.watchMesh = watchMesh;
   const backChip = document.getElementById('backChip');
@@ -1198,6 +1206,8 @@ async function boot() {
     drawConnectors([md.m.a, md.m.b, app.asmHoverConnector], app.asmMats || new Map());
   });
 
+  const opening = (text) => { const e = document.getElementById('splashNow'); if (e) e.textContent = text; };
+  opening('Looking for the engine');
   try {
     const st = await api('/api/status');
     app.engine = st.engine; app.engineVersion = st.version;
@@ -1206,6 +1216,7 @@ async function boot() {
   } catch { app.engine = 'down'; }
   setEnginePill();
   startUpdateChecks();
+  opening('Loading plugins');
   await loadPlugins();          // before the document opens: plugin features and tabs show from the first paint
 
   let docs = [];
@@ -1213,6 +1224,7 @@ async function boot() {
   const last = localStorage.getItem('groma.lastDoc') ?? localStorage.getItem('strata.lastDoc');
   const pick = docs.find((d) => d.name === last) || docs.sort((a, b) => b.modified - a.modified)[0];
   if (pick) {
+    opening(`Opening ${pick.name}`);
     try { await loadDoc(pick.name); } catch { setDoc(newDoc(), 'Untitled document'); }
   } else {
     setDoc(newDoc(), 'Untitled document');
@@ -1220,7 +1232,7 @@ async function boot() {
   }
   showWelcome(docs.length, { run, openProject });
   // the opening screen stays long enough to read, counted from when the window opened
-  setTimeout(() => document.getElementById('splash')?.classList.add('done'), Math.max(0, 1500 - performance.now()));
+  setTimeout(() => document.getElementById('splash')?.classList.add('done'), document.documentElement.classList.contains('reopened') ? 0 : Math.max(0, 1500 - performance.now()));
   loadSlicers();
   loadSimCatalog().then(() => { if (activeTab().type === 'simulation') renderPanel(); });
   app.switchTab = switchTab;
@@ -1230,17 +1242,32 @@ async function boot() {
   // Live sync with AI agents (also the heartbeat: the engine stops itself when nothing talks to it)
   app.isEditing = () => !!activeDialog() || !!sketchState();
   app.on('external', () => toast('Updated by an AI agent — Ctrl+Z to undo'));
-  setInterval(pollEngine, 1000);
+  initAgentView({ switchTab, run, mode, contexts, onPick, itemOf, rename: renameTo, toggleVersions, freeCamera: () => { firstFit = false; } });
+  for (const e of ['pointerdown', 'keydown', 'wheel']) addEventListener(e, () => { touched = performance.now(); }, { capture: true, passive: true });
+  addEventListener('pagehide', () => navigator.sendBeacon?.('/api/ui/answer', new Blob([JSON.stringify({ closed: app.clientId })], { type: 'application/json' })));
+  pollLoop();
 }
 
+// once a second; for a few seconds after an AI agent asked this window for something much more often, so that its next
+// request doesn't wait. The ticks go on in a minimized or covered window (ticker.js).
+let touched = 0, askedAt = -1e9;
+async function pollLoop() {
+  for (;;) {
+    await pollEngine();
+    await sleep(performance.now() - askedAt < 6000 ? 120 : 1000);
+  }
+}
+
+let ghosted = false;
 let polling = false;
 let followed = null;
 async function pollEngine() {
   if (polling || !app.doc) return;
   polling = true;
   try {
-    const r = await api(`/api/ui/poll?client=${app.clientId}&doc=${encodeURIComponent(app.docName)}`);
-    if (r.open && r.open !== followed && !app.isEditing()) {   // an agent is building in another document: show it
+    const r = await api(`/api/ui/poll?client=${app.clientId}&doc=${encodeURIComponent(app.docName)}&agent=1&tab=${encodeURIComponent(activeTab()?.id || '')}&idle=${((performance.now() - touched) / 1000).toFixed(1)}${document.hidden ? '&hidden=1' : ''}`);
+    if (r.ask) askedAt = performance.now();
+    if (r.open && !r.ask && r.open !== followed && !app.isEditing()) {   // an agent is building in another document: show it
       followed = r.open;
       scheduleSave.flush();
       await loadDoc(r.open);
@@ -1259,7 +1286,7 @@ async function pollEngine() {
     if (r.rev > app.rev && r.writer !== app.clientId && !app.isEditing()) await pullExternal();
     if (r.boot) {   // the engine restarted with new code: reload the window too (once nothing is being edited)
       app.engineBoot ||= r.boot;
-      if (r.boot !== app.engineBoot && !app.isEditing()) {
+      if (r.boot !== app.engineBoot && !r.ask && !app.isEditing()) {
         await scheduleSave.flush?.();
         location.reload();
         return;
@@ -1270,6 +1297,7 @@ async function pollEngine() {
       adoptSimJobs(r.sims);
       for (const [tid, jid] of Object.entries(r.sims)) TAB_KINDS[tabById(tid)?.type]?.adoptJob?.(tid, jid);   // a plugin tab's running job
     }
+    if (r.ask) answerAsk(r.ask).finally(() => { askedAt = performance.now(); });       // polls go on meanwhile
     if (r.shot) await answerShot(r.shot);
   } catch { /* engine restarting */ }
   polling = false;
@@ -1281,9 +1309,9 @@ async function answerShot(req) {
   try {
     if (req.tab && req.tab !== app.activeTabId && tabById(req.tab)) {   // the agent asked to look at another tab
       switchTab(req.tab);
-      await new Promise((r) => setTimeout(r, 900));
+      await sleep(900);
     }
-    if (req.simView && activeTab().type === 'simulation') { setSimView(req.simView); app.emit('simjob'); await new Promise((r) => setTimeout(r, 400)); }
+    if (req.simView && activeTab().type === 'simulation') { setSimView(req.simView); app.emit('simjob'); await sleep(400); }
     const st = activeTab();
     if (st.type === 'partStudio' && !app.results[st.id]) await regenStudio(st);
     const saved = { q: vp.camera.quaternion.clone(), t: vp.target.clone(), h: vp.viewHeight, z: vp.camera.zoom, sec: vp.section };
@@ -1338,14 +1366,12 @@ function blockBrowserChrome() {
 async function importDropped(file) {
   const t = activeTab();
   if (TAB_KINDS[t?.type]?.dropFile) {     // a plugin tab takes the file (the Library adds it as an item)
-    toast(`Uploading ${file.name}…`, 6000);
     try { toast(await TAB_KINDS[t.type].dropFile(t, file, uploadModel) || `Added ${file.name}`); } catch (err) { toast('Could not import: ' + err.message, 5000); }
     return;
   }
   if (!t || t.type !== 'partStudio') { toast(TAB_KINDS.library ? 'Open a Part Design or a Library to import a 3D model' : 'Open a Part Design to import a 3D model'); return; }
   const d = activeDialog();
   if (d) { if (d.f.type === 'sketch' && sketch.active) d.ok(); else d.cancel(); }
-  toast(`Uploading ${file.name}…`, 6000);
   try {
     const up = await uploadModel(file);
     startFeature('import', t, { file: up.file, label: up.name, name: up.name.replace(/\.[^.]+$/, '') });

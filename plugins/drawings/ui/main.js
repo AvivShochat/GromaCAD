@@ -1,5 +1,5 @@
 // Drawings plugin, window side: the Drawing tab kind (a sheet view of its own), its toolbar and styles.
-import { activeDrawingTool, addBaseView, drawingAction, newDrawingTab, refreshDrawing, renderDrawingPanel,
+import { activeDrawingTool, addBaseView, drawingAction, newDrawingTab, refreshDrawing, sheetView, renderDrawingPanel,
   runDrawingAction, setDrawingHooks, showDrawing } from './drawing.js';
 
 export function activate(groma) {
@@ -26,6 +26,7 @@ export function activate(groma) {
     create(d) { const t = newDrawingTab(d); d.activeTab = t.id; return t; },
     afterCreate() { setTimeout(() => addBaseView(), 50); },
     ownsView: true,                         // the sheet replaces the 3D view
+    agentView: (t, spec) => sheetView(t, spec),
     refresh: (t) => refreshDrawing(t),
     hide: () => showDrawing(false),
     panel: (t, p) => renderDrawingPanel(t, p),

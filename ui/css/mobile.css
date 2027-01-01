@@ -50,7 +50,6 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .m-docname { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .m-tabname { font-size: 13px; color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .m-tabname::after { content: " ▾"; }
-.m-busy { width: 20px; height: 20px; border: 2.5px solid #c9d6ea; border-top-color: var(--accent); border-radius: 50%; animation: m-spin .8s linear infinite; margin-right: 8px; }
 @keyframes m-spin { to { transform: rotate(360deg); } }
 
 #viewport { position: relative; flex: 1; min-height: 0; overflow: hidden; background: linear-gradient(var(--vp-top), var(--vp-bottom)); touch-action: none; }
@@ -104,3 +103,6 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 
 #m-toast { position: fixed; left: 50%; bottom: calc(80px + var(--safe-b)); transform: translateX(-50%); background: #2b2f33; color: #fff;
   padding: 10px 16px; border-radius: 10px; font-size: 14px; z-index: 30; max-width: 90%; }
+/* what the app is doing (work.css); stopping a build is for the window where the model is edited */
+#work { max-width: calc(100% - 20px); }
+.work-row .stop { display: none; }

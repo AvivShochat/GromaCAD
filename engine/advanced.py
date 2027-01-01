@@ -8,6 +8,7 @@ import re
 
 import Part
 
+import progress
 import regen as R          # its helpers are defined before it imports this module
 import skin
 from elementnames import drop_names
@@ -505,7 +506,7 @@ class AdvancedShapes:
             per = (max(i for i, _ in mats) - 1) if mirror is None else 1
             copies, ks = [], []
             for a, p in enumerate(src):
-                for g, k in zip(place, nth):
+                for g, k in progress.each(zip(place, nth), "copy"):
                     copies.append(g(self.parts[p]))
                     ks.append(a * per + k)
             self.apply_copies(f, src, copies, ks)
@@ -540,18 +541,18 @@ class AdvancedShapes:
             return self.set_part_result(hit[0], res)
         if not hit:
             raise FeatureError("The copies do not touch any part")
-        for p in hit:
+        for p in progress.each(hit, "part"):
             part = self.parts[p]
             near = [t for t in tools if R.touches(t, part)]
             if op == "intersect":
-                for t in near:
+                for t in progress.each(near, "copy"):
                     part = part.common(t)
                 self.set_part_result(p, part.removeSplitter())
                 continue
             m = self.sheets.get(p)
             sm = R.plugins.service("sheetmetal")
             if sm and m is not None and m.get("shape") is part and not m.get("flat"):
-                for t in near:                        # holes go into the sheet model, so they unfold
+                for t in progress.each(near, "hole"):                        # holes go into the sheet model, so they unfold
                     sm.cut(self, p, self.sheets.get(p), t)
                 continue
             if near:
@@ -791,7 +792,7 @@ class AdvancedShapes:
     def _offset_faces(self, shape, todo):
         todo = [(fc, d, inner_point(fc)) for fc, d in todo if abs(d) > 1e-9]
         done = shape
-        for fc, d, p in todo:
+        for fc, d, p in progress.each(todo, "face"):
             # the same face on the shape as it is now: same surface, nearest to a point inside the old one
             n = normal_at(fc, p)
             v = Part.Vertex(p)

@@ -27,7 +27,7 @@ import sys
 import threading
 import traceback
 
-PLUGIN_API_VERSION = "1.1.0"     # the plugin API, separate from the app version (see docs/PLUGINS.md > Versioning)
+PLUGIN_API_VERSION = "1.2.0"     # the plugin API, separate from the app version (see docs/PLUGINS.md > Versioning)
 
 ID_RE = re.compile(r"^[a-z][a-z0-9-]{1,39}$")
 # ids that are the core's own prefixes for actions ("sk.line") or would read as the core
@@ -63,6 +63,9 @@ OFFICIAL_CATALOG = {      # plugin id -> {"name": ..., "features": [...], "tabs"
     "drawings": {"name": "Drawings", "features": [], "tabs": ["drawing"],
                  "tools": ["create_drawing", "get_drawing", "set_drawing_sheet", "add_drawing_view", "add_drawing_dimension",
                            "add_drawing_note", "add_balloons", "delete_drawing_item", "move_drawing_item", "export_drawing"]},
+    "custom-features": {"name": "Custom features", "features": [], "tabs": ["customFeatures"],
+                        "tools": ["get_feature_language", "list_custom_features", "get_custom_feature", "create_custom_feature",
+                                  "add_custom_feature", "remove_saved_feature"]},
     "generative": {"name": "Generative", "features": [], "tabs": ["generative"],
                    "tools": ["create_generative_part", "set_generative_part", "add_generative_load", "run_generative_part",
                              "get_generative_part", "export_generative_part"]},
@@ -329,9 +332,12 @@ class Groma:
         return deco(build) if build else deco
 
     # -- HTTP routes, served at /api/p/<plugin id>/<path>
-    def route(self, path, fn=None, methods=("GET", "POST")):
+    def route(self, path, fn=None, methods=("GET", "POST"), geometry=False):
+        """geometry: it works on shapes and may take a while. It then runs in the process that builds the models (1.2), so
+        the window stays alive and the user can stop it: it gets its data from the request and the "geometry" service
+        only, and says how far it is with groma_sdk.report_progress(done, total, "view")."""
         def deco(f):
-            ROUTES[(self.id, path.strip("/"))] = {"fn": f, "methods": tuple(m.upper() for m in methods)}
+            ROUTES[(self.id, path.strip("/"))] = {"fn": f, "methods": tuple(m.upper() for m in methods), "geometry": geometry}
             return f
         return deco(fn) if fn else deco
 

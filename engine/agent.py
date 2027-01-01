@@ -1133,6 +1133,10 @@ def studio_by_id(doc, sid):
 TOOLS = []
 
 
+def strip_none(d):
+    return {k: v for k, v in d.items() if v is not None}
+
+
 def tool(name, description, props, required=()):
     def deco(fn):
         TOOLS.append({"name": name, "description": description,
@@ -1190,6 +1194,11 @@ def _doc_name(host, a):
       "which tabs have stored simulation results, and recently used project files.", {})
 def t_project_status(host, a):
     return host.project_status(_doc_name(host, a))
+
+
+@tool("stop_project_file", "Stop saving a document to its .groma project file. The file stays as it is and the document goes on inside GromaCAD.", {})
+def t_stop_project(host, a):
+    return dict(host.unlink_project(_doc_name(host, a)), document=_doc_name(host, a))
 
 
 @tool("save_project_file", "Save a document as a .groma project file (one file with the document, its imported model files and the "
@@ -1967,6 +1976,23 @@ def t_import(host, a):
     if note and isinstance(out, dict):
         out["note"] = note
     return out
+
+
+@tool("derive_parts", "Bring parts of another document, or of another Part Design of this one, into this Part Design. They stay linked: when "
+      "the source changes, they follow.",
+      {"from_document": {"type": "string", "description": "Default: this document"}, "from_part_studio": {"type": "string", "description": "Name or id. Default: the first one"},
+       "parts": PARTS, "name": {"type": "string"}}, [])
+def t_derive(host, a):
+    s = Session(host, a)
+    src = Session(host, strip_none({"document": a.get("from_document") or s.doc_name, "part_studio": a.get("from_part_studio")}))
+    if src.doc_name == s.doc_name and src.studio["id"] == s.studio["id"]:
+        raise AgentError("Parts can't be derived from the same Part Design: name another from_part_studio or from_document")
+    pids = [r["part"] for r in src.parts_refs(a.get("parts"))]
+    if not pids:
+        raise AgentError("%s has no parts" % src.studio["name"])
+    f = {"id": uid("F"), "type": "derived", "name": a.get("name") or next_name(s.studio, "Derived"), "doc": src.doc_name, "tab": src.studio["id"],
+         "parts": pids, "names": {p: src.part_name(p) for p in pids}}
+    return s.add_feature(f)
 
 
 @tool("split", "Split parts with a plane or planar face.", {"parts": PARTS, "plane": PLANE, "name": {"type": "string"}}, ["parts", "plane"])
@@ -3092,9 +3118,11 @@ def tabs_summary(doc):
 
 @tool("edit_tab", "Rename, duplicate (Part Designs) or delete a tab, or organise tabs into folders in the bottom bar: "
       "move_to_folder (folder name; created if needed; \"\" takes it out of its folder), rename_folder (tab = the folder's "
-      "name, name = new name), delete_folder (tab = the folder's name; its tabs stay, outside any folder).",
+      "name, name = new name), delete_folder (tab = the folder's name; its tabs stay, outside any folder), move (put it in front of the tab "
+      "named in before; without before it goes to the end).",
       {"tab": {"type": "string"}, "action": {"type": "string", "enum": ["rename", "duplicate", "delete", "move_to_folder", "rename_folder",
-                                                                       "delete_folder"]},
+                                                                       "delete_folder", "move"]},
+       "before": {"type": "string", "description": "move: tab name or id"},
        "name": {"type": "string"}, "folder": {"type": "string"}},
       ["tab", "action"])
 def t_edittab(host, a):
@@ -3121,6 +3149,16 @@ def t_edittab(host, a):
         else:
             t.pop("folder", None)
         s.save()
+        return tabs_summary(s.doc)
+    if act == "move":
+        other = find_tab(s, a["before"]) if a.get("before") else None
+        if other is not t:
+            s.doc["tabs"].remove(t)
+            s.doc["tabs"].insert(s.doc["tabs"].index(other) if other else len(s.doc["tabs"]), t)
+            t.pop("folder", None)
+            if other and other.get("folder"):
+                t["folder"] = other["folder"]
+            s.save()
         return tabs_summary(s.doc)
     if act == "rename":
         if not a.get("name"):
@@ -3998,7 +4036,8 @@ def apply_pattern(asm, p, doc):
       "count, step or axis, or delete: true, which removes its copies.",
       {"assembly": ASM, "instance": {"type": "string"}, "type": {"type": "string", "enum": ["linear", "circular"]}, "axis": {"type": "object"},
        "count": {"type": "integer", "description": "how many in all, the first one included"}, "step": {"type": "number"}, "name": {"type": "string"},
-       "pattern": {"type": "string", "description": "an existing pattern to change"}, "delete": {"type": "boolean"}}, [])
+       "pattern": {"type": "string", "description": "an existing pattern to change"}, "restore_copies": {"type": "boolean", "description": "with pattern: bring back copies that were deleted one by one"},
+       "delete": {"type": "boolean"}}, [])
 def t_patinst(host, a):
     s = Session(host, a)
     asm = find_asm(s, a.get("assembly"))
@@ -4009,6 +4048,8 @@ def t_patinst(host, a):
             raise AgentError("No pattern '%s'. Patterns: %s" % (a["pattern"], ", ".join(x["name"] for x in pats) or "none"))
         if not any(i["id"] == p["seed"] for i in asm["instances"]):
             raise AgentError("The part this pattern repeats is gone")
+        if a.get("restore_copies"):
+            p.pop("skip", None)
     else:
         lack = [k for k in ("instance", "type", "axis", "count") if not a.get(k)]
         if lack:
@@ -4980,6 +5021,36 @@ def t_libparams(host, a):
     return item_summary(it)
 
 
+@tool("edit_library_item", "Rename, recategorize, duplicate or delete a model of a Library tab.",
+      {"item": {"type": "string", "description": "Name or id"}, "action": {"type": "string", "enum": ["change", "duplicate", "delete"], "description": "Default change"},
+       "name": {"type": "string"}, "category": {"type": "string"}}, ["item"])
+def t_edititem(host, a):
+    s = Session(host, dict(a, part_studio=None))
+    it = library_item(s.doc, a["item"])
+    if it is None:
+        raise AgentError("Library item %r not found" % a["item"])
+    lib = next(t for t in s.doc["tabs"] if t["type"] == "library" and it in (t.get("items") or []))
+    act = a.get("action") or "change"
+    if act == "delete":
+        used = [t["name"] for t in s.doc["tabs"] if t["type"] == "assembly" and any(i["studio"].split("@")[0] == it["id"] for i in t["instances"])]
+        if used:
+            raise AgentError("%s is used in %s; remove those instances first" % (it["name"], ", ".join(used)))
+        lib["items"].remove(it)
+    elif act == "duplicate":
+        c = dict(copy.deepcopy(it), id=uid("L"), name=a.get("name") or it["name"] + " (copy)")
+        c["category"] = a.get("category") or c.get("category")
+        lib["items"].insert(lib["items"].index(it) + 1, c)
+    elif act == "change":
+        if not (a.get("name") or a.get("category")):
+            raise AgentError("Give name or category")
+        it["name"] = a.get("name") or it["name"]
+        it["category"] = a.get("category") or it.get("category")
+    else:
+        raise AgentError("action must be change, duplicate or delete")
+    s.save()
+    return {"library": lib["name"], "items": [item_summary(i) for i in lib["items"]]}
+
+
 # ---------------------------------------------------------------- checks
 def asm_bodies(s, asm):
     mats = solve_assembly(asm, s.doc)
@@ -5169,11 +5240,13 @@ EDIT_TOOLS = {   # ordinary edits of the open document: visible in the window an
     "set_part_properties", "set_variable", "set_configuration_inputs", "set_configuration", "build_blade", "build_propeller",
     "create_tab", "add_instance", "transform_instance", "add_mate", "add_mate_relation", "add_joint", "set_joint_value",
     "create_library_item", "set_library_parameters", "create_simulation", "add_simulation_load", "set_flow_openings",
-    "set_spinning_part", "update_simulation", "run_simulation",
+    "set_spinning_part", "update_simulation", "run_simulation", "derive_parts", "rename_document",
+    # the window (engine/agentview.py)
+    "set_view", "select", "set_visibility", "play_motion", "run_window_command",
     # bundled plugins
     "sheet_metal_base", "edge_flange", "fold", "flat_pattern", "create_drawing", "set_drawing_sheet", "add_drawing_view",
     "add_drawing_dimension", "add_drawing_note", "add_balloons", "move_drawing_item", "create_generative_part",
-    "set_generative_part", "add_generative_load", "run_generative_part"}
+    "set_generative_part", "add_generative_load", "run_generative_part", "create_custom_feature", "add_custom_feature"}
 
 
 def annotations(name):
@@ -5194,3 +5267,6 @@ def tool_list():
             d["annotations"] = a
         out.append(d)
     return out
+
+
+import agentview  # noqa: E402,F401   the tools for what is on screen; it needs everything above

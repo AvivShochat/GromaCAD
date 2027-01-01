@@ -17,7 +17,10 @@ for p in json.loads(os.environ.get("GROMA_SYSPATH", "[]")):
 import FreeCAD  # noqa: E402
 import Part  # noqa: E402
 import regen  # noqa: E402,F401  (advanced.py needs it first)
+import hostos  # noqa: E402
 import unfillet  # noqa: E402
+
+hostos.end_with_parent()
 
 
 def answer(**obj):

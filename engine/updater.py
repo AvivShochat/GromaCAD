@@ -163,6 +163,7 @@ class _NoAuthOnRedirect(urllib.request.HTTPRedirectHandler):
 
 class Feed:
     def __init__(self, cfg, timeout=8):
+        self.ready = None          # a folder with files that are there already
         self.cfg, self.timeout = cfg, timeout
         self.folder = os.path.expandvars(cfg["folder"]) if cfg.get("folder") else None
         self.repo = cfg.get("repo")
@@ -207,7 +208,7 @@ class Feed:
             raise UpdateError("release check failed: HTTP %s" % e.code)
         except (urllib.error.URLError, OSError) as e:
             raise UpdateError("release check failed: %s" % getattr(e, "reason", e))
-        return {"build": rel["tag_name"], "assets": [{"name": a["name"], "url": a["url"]} for a in rel.get("assets", [])]}
+        return {"build": rel["tag_name"], "assets": [{"name": a["name"], "url": a["url"], "size": a.get("size")} for a in rel.get("assets", [])]}
 
     def find_older(self, names):
         """An asset uploaded with an earlier release (the runtime is only uploaded when it changes)."""
@@ -219,16 +220,30 @@ class Feed:
                     continue
                 for a in rel.get("assets", []):
                     if a["name"] in names:
-                        return {"name": a["name"], "url": a["url"]}
+                        return {"name": a["name"], "url": a["url"], "size": a.get("size")}
         return None
 
-    def download(self, asset, dest_dir):
+    def download(self, asset, dest_dir, tell=None):
+        """tell(bytes so far, all of them): the window shows it (fetch)"""
         path = os.path.join(dest_dir, asset["name"])
+        ready = os.path.join(self.ready, asset["name"]) if self.ready else None
+        if ready and asset.get("size") and os.path.isfile(ready) and os.path.getsize(ready) == asset["size"]:
+            if ready != path:
+                shutil.copyfile(ready, path)        # fetch() got it while the engine still ran
+            return path
         if self.folder:
             shutil.copyfile(asset["url"], path)
             return path
         with self._get(asset["url"], {"Accept": "application/octet-stream"}, timeout=900) as r, open(path, "wb") as fh:
-            shutil.copyfileobj(r, fh, 1 << 20)
+            total, done = int(r.headers.get("Content-Length") or asset.get("size") or 0), 0
+            while True:
+                part = r.read(1 << 18)
+                if not part:
+                    break
+                fh.write(part)
+                done += len(part)
+                if tell:
+                    tell(done, total)
         return path
 
 
@@ -348,6 +363,45 @@ def swap_runtime(root, log):
     return True
 
 
+READY = "update-files"        # in the program folder: what fetch() downloaded
+
+
+def fetch(root, tell=None):
+    """Download what apply() will need while the engine still runs, so the window can show how far it is and stop it.
+    tell(name, bytes so far, all of them)."""
+    cfg, cur = state(root)
+    feed = Feed(cfg, 8)
+    rel, plat = feed.latest(), platform_id()
+    folder = feed.ready = os.path.join(root, READY)
+    if feed.folder:
+        return
+    shutil.rmtree(folder, ignore_errors=True)
+    os.makedirs(folder)
+    say = lambda what: (lambda done, total: tell(what, done, total)) if tell else None
+    try:
+        by_name = {a["name"]: a for a in rel["assets"]}
+        app = next((a for n, a in sorted(by_name.items()) if n.startswith("GromaCAD-app-") and n.endswith(".zip")), None)
+        if not app:
+            full = next((a for n, a in by_name.items() if n.startswith("GromaCAD-") and "-%s." % plat in n), None)
+            if full:
+                feed.download(full, folder, say("Downloading GromaCAD"))
+            return
+        with zipfile.ZipFile(feed.download(app, folder, say("Downloading GromaCAD"))) as z:
+            name = min((n for n in z.namelist() if n.split("/")[-1] == "version.json"), key=len, default=None)
+            new = json.loads(z.read(name)) if name else {}
+        rid = runtime_of(new, plat)
+        have = os.path.exists(hostos.freecad_python_in(os.path.join(root, "freecad")) or os.path.join(root, "-none-"))
+        system = (read_json(os.path.join(root, "setup.json")) or {}).get("engine") == "system" and not have
+        if rid and not system and (runtime_of(cur, plat) != rid or not have):
+            names = runtime_names(rid, plat)
+            a = next((by_name[n] for n in names if n in by_name), None) or feed.find_older(names)
+            if a:
+                feed.download(a, folder, say("Downloading the new FreeCAD part"))
+    except BaseException:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
+
+
 def apply(root, force=False, timeout=8):
     """Install the newest release. Returns {'updated', 'build', ...}; raises UpdateError."""
     log = log_to(root)
@@ -356,6 +410,7 @@ def apply(root, force=False, timeout=8):
         return {"updated": False, "reason": why}
     cfg, cur = state(root)
     feed = Feed(cfg, timeout)
+    feed.ready = os.path.join(root, READY)
     rel = feed.latest()
     build, plat = rel["build"], platform_id()
     if not force and cur and not newer(build, cur.get("build")):
@@ -416,6 +471,7 @@ def apply(root, force=False, timeout=8):
         raise UpdateError(str(e)) from e
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+        shutil.rmtree(feed.ready, ignore_errors=True)
     for _, old in backups:
         if old:
             shutil.rmtree(old, ignore_errors=True) if os.path.isdir(old) else os.remove(old)

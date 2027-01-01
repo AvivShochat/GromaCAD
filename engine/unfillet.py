@@ -11,10 +11,12 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 import Part
 
 import hostos
+import progress
 from elementnames import drop_names
 
 TANGENT = math.radians(3.0)        # faces that meet at less than this angle run on smoothly
@@ -711,9 +713,11 @@ _helper = [None, None]   # the process, and the timer that ends it when it has n
 
 def _start():
     env = dict(os.environ, GROMA_SYSPATH=json.dumps([p for p in sys.path if p]))
-    return subprocess.Popen([sys.executable, "-u", os.path.join(os.path.dirname(os.path.abspath(__file__)), "unfillet_worker.py")],
-                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env,
-                            text=True, encoding="utf-8", bufsize=1, **hostos.no_window())
+    p = subprocess.Popen([sys.executable, "-u", os.path.join(os.path.dirname(os.path.abspath(__file__)), "unfillet_worker.py")],
+                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env,
+                         text=True, encoding="utf-8", bufsize=1, **hostos.no_window())
+    hostos.end_with_me(p)
+    return p
 
 
 def _end():
@@ -761,10 +765,14 @@ def remove(shape, points, everything=False):
             threading.Thread(target=_listen_one, args=(p, lines), daemon=True).start()
             answers, file = [], None
             while True:
-                try:
-                    a = lines.get(timeout=PATIENCE)
-                except queue.Empty:
-                    a = {"stop": "slow"}
+                a, since = {"stop": "slow"}, time.time()
+                while time.time() - since < PATIENCE:
+                    progress.report(len(answers), len(points), "fillet")       # Stop takes effect here
+                    try:
+                        a = lines.get(timeout=0.2)
+                        break
+                    except queue.Empty:
+                        pass
                 if a is None or "stop" in a:
                     why = "slow" if a else "crash"
                     _end()
@@ -778,6 +786,9 @@ def remove(shape, points, everything=False):
                 shape = Part.Shape()
                 shape.importBrep(file)
             return shape, answers
+        except progress.Stopped:
+            _end()
+            raise
         finally:
             for n in os.listdir(d):
                 try:

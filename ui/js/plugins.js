@@ -8,7 +8,7 @@ import { TOOLSETS } from './toolbar.js';
 import { icons, pluginFeatureIcons } from './icons.js';
 import { api, contextMenu, el, modal, toast } from './util.js';
 
-export const PLUGIN_API_VERSION = '1.1.0';
+export const PLUGIN_API_VERSION = '1.2.0';
 
 // tab type -> { label, icon, toolset, create(doc) -> tab, refresh(tab), panel(tab, container), action(id, tab, event),
 //               actionPrefix, refreshOn: ['results', ...], plugin }
@@ -131,7 +131,7 @@ function makeGroma(p, undo) {
       own('Tab type', type);
       if (CORE_TAB_TYPES.includes(type)) throw new Error(`Tab type “${type}” belongs to the core`);
       const s = { ...spec, plugin: p.id };
-      for (const k of ['refresh', 'hide', 'panel', 'activeTools', 'handle', 'action', 'pickRef', 'contextMenu', 'hover', 'adoptJob']) {
+      for (const k of ['refresh', 'hide', 'panel', 'activeTools', 'handle', 'action', 'pickRef', 'contextMenu', 'hover', 'adoptJob', 'agentView']) {
         if (s[k]) s[k] = guarded(p, s[k]);
       }
       put(undo, 'Tab type', TAB_KINDS, type, s);

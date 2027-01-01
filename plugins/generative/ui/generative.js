@@ -1,7 +1,7 @@
 // Generative Part tab: mark what to keep, what to avoid and where it is held and loaded; the engine grows the
 // lightest stiff shape in the design space (topology optimisation) and returns a smooth printable surface.
 import { api, app, commit, contextMenu, displayResult, el, engineFeatures, ico, icons, openGuide, partName, refFromHit, regenStudio,
-  rollbackIndex, startFeature, tabById, toast, uid, vp } from '/js/plugin-sdk.js';
+  engineFetch, rollbackIndex, startFeature, tabById, toast, uid, vp } from '/js/plugin-sdk.js';
 import { closeSimDialog, glyphs, openLoadDialog } from '/js/simulation.js';
 import { simColor } from '/js/viewport.js';
 
@@ -34,6 +34,18 @@ export function newGenTab(d) {
   const g = { id: gid, type: 'generative', name, studio: st.id, roles: {}, loads: [], material: 'PLA', targetMode: 'fill', fill: 30, targetMass: null,
     minThickness: 0, resolution: 'medium', keepHolesOpen: true, clearLoadFaces: true, level: 0.5 };
   return [g, st];
+}
+
+// get_view / set_view of an AI agent: which result is drawn
+export function genView(t, spec) {
+  const has = results[t.id]?.result?.check?.fields;
+  const can = Object.keys(VIEWS).filter((k) => k === 'shape' || has?.[k]), want = spec?.result?.field;
+  if (want) {
+    if (!can.includes(want)) throw new Error(`The result shows ${can.join(', ')}${has ? '' : ' (run the part first)'}`);
+    ui.view = want; ui.showSpace = false;
+    refreshGenViewport(t); app.emit('simjob');
+  }
+  return { field: ui.view, can_show: can };
 }
 
 const roleOf = (t, pid) => t.roles?.[pid] || 'design';
@@ -407,7 +419,7 @@ const fileName = (t) => (t.name || 'Generative part').replace(/[^\w\- ]/g, '_');
 
 async function genFile(t, body) {
   const mesh = results[t.id]?.result?.mesh;
-  const r = await fetch('/api/gen/file', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mesh, name: fileName(t), ...body }) });
+  const r = await engineFetch('/api/gen/file', { mesh, name: fileName(t), ...body });
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
   return r;
 }

@@ -1,14 +1,13 @@
 // Assembly dialogs (Insert, Transform) and part export.
 import { activeTab, app, baseId, commit, configuredId, displayResult, engineFeatures, partName, regenStudio, studios, tabById } from './state.js';
-import { clone, el, ico, modal, parseAngle, parseLength, toast, uid } from './util.js';
+import { clone, el, engineFetch, ico, modal, parseAngle, parseLength, toast, uid } from './util.js';
 import { icons } from './icons.js';
 import { flatInstances, liveJoints, nodeOf } from './assembly.js';
 
 export async function exportPart(st, pid, format) {
   try {
-    const r = await fetch('/api/export', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ features: engineFeatures(st.features), part: pid, format, name: partName(st, pid) }) });
-    if (!r.ok) { const j = await r.json().catch(() => ({})); toast(j.error || 'Export failed'); return; }
+    const r = await engineFetch('/api/export', { features: engineFeatures(st.features), part: pid, format, name: partName(st, pid) });
+    if (!r.ok) { const j = await r.json().catch(() => ({})); if (!j.stopped) toast(j.error || 'Export failed'); return; }
     const blob = await r.blob();
     const ext = { step: 'step', stl: 'stl', dxf: 'dxf', svg: 'svg' }[format] || 'stl';
     const a = el('a', { href: URL.createObjectURL(blob), download: `${partName(st, pid)}${format === 'dxf' || format === 'svg' ? ' flat' : ''}.${ext}` });
@@ -25,12 +24,10 @@ export async function loadSlicers() {
 }
 
 async function sendToSlicer(slicer, items) {
-  toast(`Opening in ${slicer.name}…`, 4000);
   try {
-    const r = await fetch('/api/slicer/open', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ slicer: slicer.id, items }) });
+    const r = await engineFetch('/api/slicer/open', { slicer: slicer.id, items });
     const j = await r.json();
-    if (!r.ok) toast(j.error || 'Could not open the slicer');
+    if (!r.ok) { if (!j.stopped) toast(j.error || 'Could not open the slicer'); } else toast(`Opened in ${slicer.name}`);
   } catch (e) { toast('Could not open the slicer: ' + e.message); }
 }
 

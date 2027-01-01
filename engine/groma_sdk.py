@@ -13,10 +13,13 @@ NAMES = {
     # problems the user should see
     "FeatureError": "plugins",          # in a feature build: the feature turns red with the message
     "UserError": "usererror",           # anywhere else: a plain message, no error report
+    "report_progress": "progress",      # report_progress(done, total, "view"): real progress of the present work; also where Stop ends it
     # geometry (FreeCAD only)
     "V": "regen", "vec": "regen", "is_planar": "regen", "plane_frame_from_face": "regen", "set_face_colours": "regen",
+    # custom features (Groma Script): check code without running it
+    "describe_script": "featlang",
     # agent tools: fn(host, args)
-    "AgentError": "agent", "Session": "agent", "uid": "agent", "next_name": "agent", "find_tab": "agent",
+    "AgentError": "agent", "Session": "agent", "uid": "agent", "next_name": "agent", "find_tab": "agent", "tab_folder": "agent",
     "studio_by_id": "agent", "library_items": "agent", "curve_refs": "agent", "describe_load": "agent",
     # agent tool parameter descriptions
     "PART": "agent", "PARTS": "agent", "FACES": "agent", "EDGES": "agent", "REGIONS": "agent",
@@ -27,4 +30,4 @@ __all__ = sorted(NAMES)
 def __getattr__(name):
     if name not in NAMES:
         raise AttributeError("groma_sdk has no %r (docs/PLUGINS.md lists what plugins can use)" % name)
-    return getattr(importlib.import_module(NAMES[name]), name)
+    return getattr(importlib.import_module(NAMES[name]), {"report_progress": "report"}.get(name, name))
