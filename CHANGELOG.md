@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased (develop)
+- **Security: only GromaCAD's own window and your own programs can use the engine.** Requests made by other web pages open in
+  your browser are refused, and other sites can't show GromaCAD inside their pages. AI apps, scripts, the phone viewer and
+  server mode work as before. (engine/remote.py foreign(), tests/own_page_only_test.py)
 - **Help covers the new tools.** New guides under **?**: Holes, ribs and drafted walls; Put parts together; Mechanisms that move;
   Measure and look inside; One part, several versions; Saving, sharing and updates. The guides for importing models and for
   AI agents now describe Find faces, ChatGPT and Codex. (ui/guides)
