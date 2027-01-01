@@ -49,6 +49,7 @@ function weights(t, n, wrap) {
 }
 
 const smooth = (t) => { const s = Math.max(0, 1 - t * t); return s * s; };       // 1 in the middle of the brush, 0 at its rim
+const TILE = 16;           // drawn cells along a side of a tile, see reach and hit
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 
 function floats(text) {
@@ -83,6 +84,8 @@ export class Clay {
     this.bv = Array.from({ length: this.mv }, (_, j) => weights(j, nv, this.wrap[1]));
     this.pos = new Float32Array(this.mu * this.mv * 3);
     this.nrm = new Float32Array(this.mu * this.mv * 3);
+    this.ta = Math.ceil((this.mu - 1) / TILE); this.tb = Math.ceil((this.mv - 1) / TILE);
+    this.tiles = new Float32Array(this.ta * this.tb * 6);          // the box around each tile's drawn points
     this.update();
   }
 
@@ -113,7 +116,8 @@ export class Clay {
   // drawn points and normals from the control points, all or only those the points in box [i0, i1, j0, j1] shape
   update(box = [0, this.nu - 1, 0, this.nv - 1]) {
     if (box[1] < box[0]) return;
-    this.dirty = true;         // for whoever saves or draws it
+    this.dirty = true;         // for whoever saves it
+    this.rev = (this.rev || 0) + 1;       // for the graphics card's copy
     const { p, nv, mu, mv, bu, bv, pos, nrm } = this;
     const [i0, i1] = this.drawn(box[0], box[1], this.nu, mu, this.wrap[0]), [j0, j1] = this.drawn(box[2], box[3], nv, mv, this.wrap[1]);
     for (let i = i0; i <= i1; i++) {
@@ -138,6 +142,87 @@ export class Clay {
         nrm[k] = nx / l; nrm[k + 1] = ny / l; nrm[k + 2] = nz / l;
       }
     }
+    this.drew(i0, i1, j0, j1);
+  }
+
+  // drawn rows i0..i1, columns j0..j1 have new points
+  drew(i0, i1, j0, j1) {
+    const f = this.fresh, { mv, pos, tiles, ta, tb } = this;
+    this.fresh = f ? [Math.min(f[0], i0), Math.max(f[1], i1)] : [i0, i1];          // rows that whoever draws it must send again
+    for (let a = Math.max(0, Math.floor((i0 - 1) / TILE)); a < ta && a * TILE <= i1; a++) for (let b = Math.max(0, Math.floor((j0 - 1) / TILE)); b < tb && b * TILE <= j1; b++) {
+      let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+      for (let i = a * TILE, ie = Math.min(this.mu - 1, i + TILE), je = Math.min(mv - 1, (b + 1) * TILE); i <= ie; i++) for (let j = b * TILE, k = (i * mv + j) * 3; j <= je; j++, k += 3) {
+        const x = pos[k], y = pos[k + 1], z = pos[k + 2];
+        if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z;
+      }
+      tiles.set([x0, y0, z0, x1, y1, z1], (a * tb + b) * 6);
+    }
+  }
+
+  // the drawn points to send to the screen since the last time: [first, how many], or null
+  sent() {
+    const f = this.fresh;
+    this.fresh = null;
+    return f && [f[0] * this.mv, (f[1] - f[0] + 1) * this.mv];
+  }
+
+  // [i0, i1, j0, j1]: a part of the grid that holds every point within r of c (with room to spare), null: none are near
+  reach(c, r) {
+    const { tiles, ta, tb } = this, R = r * 1.1, box = [ta, -1, tb, -1];
+    for (let a = 0, k = 0; a < ta; a++) for (let b = 0; b < tb; b++, k += 6) {
+      let d2 = 0;
+      for (let x = 0; x < 3; x++) { const d = Math.max(tiles[k + x] - c[x], c[x] - tiles[k + 3 + x], 0); d2 += d * d; }
+      if (d2 > R * R) continue;
+      if (a < box[0]) box[0] = a; if (a > box[1]) box[1] = a; if (b < box[2]) box[2] = b; if (b > box[3]) box[3] = b;
+    }
+    if (box[1] < 0) return null;
+    const side = (a, b, n, wrap) => {
+      const lo = a * TILE - 4, hi = (b + 1) * TILE + 5;
+      return wrap && (lo < 0 || hi > n - 1) ? [0, n - 1] : [Math.max(0, lo), Math.min(n - 1, hi)];
+    };
+    return [...side(box[0], box[1], this.nu, this.wrap[0]), ...side(box[2], box[3], this.nv, this.wrap[1])];
+  }
+
+  // where the ray from o along d first meets the drawn surface: { t (in lengths of d), uv, a (a drawn point there) } or null.
+  // ok(u, v) can turn a place down (outside the face's outline).
+  hit(o, d, ok = null) {
+    const { tiles, ta, tb, mu, mv, pos } = this, near = [];
+    for (let m = 0; m < ta * tb; m++) {
+      let t0 = 0, t1 = Infinity;
+      for (let x = 0; x < 3; x++) {
+        const lo = tiles[m * 6 + x] - 1e-5 - o[x], hi = tiles[m * 6 + 3 + x] + 1e-5 - o[x];
+        if (!d[x]) { if (lo > 0 || hi < 0) t1 = -1; continue; }
+        const a = lo / d[x], b = hi / d[x];
+        t0 = Math.max(t0, Math.min(a, b)); t1 = Math.min(t1, Math.max(a, b));
+      }
+      if (t0 <= t1) near.push([t0, m]);
+    }
+    near.sort((a, b) => a[0] - b[0]);
+    let best = null;
+    const tri = (a, b, c) => {
+      const p = a * 3, q = b * 3, r = c * 3;
+      const ax = pos[q] - pos[p], ay = pos[q + 1] - pos[p + 1], az = pos[q + 2] - pos[p + 2], bx = pos[r] - pos[p], by = pos[r + 1] - pos[p + 1], bz = pos[r + 2] - pos[p + 2];
+      const hx = d[1] * bz - d[2] * by, hy = d[2] * bx - d[0] * bz, hz = d[0] * by - d[1] * bx, det = ax * hx + ay * hy + az * hz;
+      if (!det) return;
+      const sx = o[0] - pos[p], sy = o[1] - pos[p + 1], sz = o[2] - pos[p + 2], u = (sx * hx + sy * hy + sz * hz) / det;
+      if (u < -1e-6 || u > 1 + 1e-6) return;
+      const qx = sy * az - sz * ay, qy = sz * ax - sx * az, qz = sx * ay - sy * ax, v = (d[0] * qx + d[1] * qy + d[2] * qz) / det;
+      if (v < -1e-6 || u + v > 1 + 1e-6) return;
+      const t = (bx * qx + by * qy + bz * qz) / det;
+      if (t < 0 || (best && t >= best.t)) return;
+      const at = (n, k) => (k ? n % mv : (n / mv) | 0), mix = (k) => at(a, k) + u * (at(b, k) - at(a, k)) + v * (at(c, k) - at(a, k));
+      const uv = { x: mix(0) / (mu - 1), y: mix(1) / (mv - 1) };
+      if (!ok || ok(uv)) best = { t, uv, a };
+    };
+    for (const [t0, m] of near) {
+      if (best && t0 > best.t) break;
+      const i0 = ((m / tb) | 0) * TILE, j0 = (m % tb) * TILE;
+      for (let i = i0; i < Math.min(mu - 1, i0 + TILE); i++) for (let j = j0; j < Math.min(mv - 1, j0 + TILE); j++) {
+        const a = i * mv + j, b = a + mv;                                // the same triangles as triangles()
+        if ((i + j) % 2) { tri(a, b, a + 1); tri(b, b + 1, a + 1); } else { tri(a, b, b + 1); tri(a, b + 1, a + 1); }
+      }
+    }
+    return best;
   }
 
   // the drawn normal nearest to control point (i, j)
@@ -157,8 +242,9 @@ export class Clay {
   // Unlocked points within r of c: { k: [point numbers], w: [weights], box }. n: the unsculpted normal under the brush;
   // a surface that faces the other way (the back of a thin wall, the far side of a tube) is left alone.
   near(c, r, n = null) {
-    const { p, nu, nv, lock } = this, k = [], w = [], box = [nu, -1, nv, -1], r2 = r * r;
-    for (let i = 0, m = 0; i < nu; i++) for (let j = 0; j < nv; j++, m++) {
+    const { p, nu, nv, lock } = this, k = [], w = [], box = [nu, -1, nv, -1], r2 = r * r, part = this.reach(c, r);
+    if (!part) return { k, w, box };
+    for (let i = part[0]; i <= part[1]; i++) for (let j = part[2], m = i * nv + j; j <= part[3]; j++, m++) {
       if (lock[m]) continue;
       const q = m * 3, dx = p[q] - c[0], dy = p[q + 1] - c[1], dz = p[q + 2] - c[2], d2 = dx * dx + dy * dy + dz * dz;
       if (d2 >= r2) continue;
@@ -249,8 +335,20 @@ export class Clay {
   hold(...a) { return this.body.hold(...a); }
   pull(...a) { return this.body.pull(...a); }
   settle(...a) { return this.body.settle(...a); }
-  snapshot() { return this.p.slice(); }
-  restore(p) { this.p.set(p); this.update(); }
+  // exact, but for very fine grids half the memory
+  snapshot() { return this.p.length > 120000 ? Float32Array.from(this.p) : this.p.slice(); }
+  restore(p) { this.take(p); this.update(); }
+
+  // points kept as 32-bit numbers (an old state, or what the graphics card made), `every` numbers apart. Those that did
+  // not really move keep their exact place, so that a face nobody touched still counts as untouched.
+  take(from, every = 3) {
+    const { p, base } = this;
+    if (from instanceof Float64Array) { p.set(from); return; }
+    for (let k = 0, q = 0; k < p.length; k += 3, q += every) for (let a = 0; a < 3; a++) {
+      const x = from[q + a];
+      if (Math.fround(p[k + a]) !== x) p[k + a] = Math.fround(base[k + a]) === x ? base[k + a] : x;
+    }
+  }
 }
 
 export class Body {
@@ -378,5 +476,5 @@ export class Body {
   }
 
   snapshot() { return this.clays.map((c) => c?.snapshot()); }
-  restore(all) { this.clays.forEach((c, k) => { if (!c) return; if (all[k]?.length === c.p.length) c.p.set(all[k]); else c.reset(); c.update(); }); }
+  restore(all) { this.clays.forEach((c, k) => { if (!c) return; if (all[k]?.length === c.p.length) c.take(all[k]); else c.reset(); c.update(); }); }
 }

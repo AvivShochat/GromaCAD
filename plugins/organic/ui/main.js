@@ -8,6 +8,7 @@
 import * as THREE from '../../../vendor/three/three.module.js';
 import { el, vp } from '/js/plugin-sdk.js';
 import { Body, Clay } from './clay.js';
+import { GpuBrushes } from './claygpu.js';
 
 const BRUSHES = [
   ['grab', 'Grab', 'Take hold of the surface and drag it'],
@@ -20,7 +21,8 @@ const BRUSHES = [
 ];
 // remembered while the app is open, not saved in documents. size: brush radius as a part of the part's longest side
 const brush = { id: 'clay', size: 0.12, strength: 0.5, symU: false, symV: false };
-const UNDO_MAX = 60;
+const UNDO_MAX = 60, UNDO_BYTES = 2e8;
+let gpu = null;       // the brushes on the graphics card: a promise once first wanted, then GpuBrushes or null (claygpu.js)
 let S = null;      // the sculpting session of the open dialog
 
 const V3 = (a) => new THREE.Vector3(...a);
@@ -31,7 +33,7 @@ const faceKey = (r) => [r.part, ...r.c.map((x) => x.toFixed(2))].join('|');
 // ------------------------------------------------------------------ session
 function start(d) {
   stop();
-  S = { d, body: new Body([]), lays: [], meshes: [], lines: [], hidden: [], undo: [], redo: [], queue: [], wait: false, ready: false, drag: null, scale: 50 };
+  S = { d, body: new Body([]), lays: [], meshes: [], lines: [], hidden: [], undo: [], redo: [], queue: [], wait: false, busy: false, ready: false, drag: null, scale: 50 };
   S.group = new THREE.Group();
   S.ring = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(Array.from({ length: 64 }, (_, k) =>
     new THREE.Vector3(Math.cos(k * Math.PI / 32), Math.sin(k * Math.PI / 32), 0))),
@@ -39,6 +41,7 @@ function start(d) {
   S.ring.renderOrder = 10; S.ring.visible = false;
   S.group.add(S.ring);
   vp.scene.add(S.group);
+  gpu ||= GpuBrushes.start(!!window.gromaTestGpu).then((g) => { gpu = g; });
   S.oldHandlers = vp.handlers;
   vp.setHover(null);
   vp.handlers = { down, move, up, leave: () => { if (!S?.drag) ringAt(null); } };
@@ -56,6 +59,7 @@ function stop() {
   S.meshes.forEach((_, k) => drop(k));
   S.lines.forEach((l) => { l.geometry.dispose(); l.material.dispose(); });
   S.ring.geometry.dispose(); S.ring.material.dispose();
+  if (!S.busy) gpu?.only?.([]);
   for (const o of S.hidden) o.visible = true;
   vp.handlers = S.oldHandlers || null;
   vp.canvas.style.cursor = 'default';
@@ -209,20 +213,24 @@ const groupOf = (part) => vp.parts.children.find((g) => g.userData.part === part
 function hitAt(x, y) {
   const ray = vp.raycaster;
   ray.setFromCamera(vp.ndc(x, y), vp.camera);
-  S.group.updateMatrixWorld(true);
-  const mine = S.meshes.filter(Boolean);
-  let best = ray.intersectObjects(mine, false).find((q) => q.object.userData.mask.inside(q.uv));
+  const o = ray.ray.origin.toArray(), d = ray.ray.direction.toArray();
+  let best = null;
+  S.body.clays.forEach((c, k) => {
+    if (!c || !S.meshes[k]) return;
+    const q = c.hit(o, d, S.meshes[k].userData.mask.inside);
+    if (q && (!best || q.t < best.t)) best = { ...q, c, k };
+  });
   let hits = ray.intersectObjects(vp.pickables.filter((o) => o.isMesh && o.visible && ['face', 'bigFaces'].includes(o.userData.kind)), false);
   if (vp.section) hits = vp.sectionHits(hits);
   const other = hits.map((h) => vp.resolveBigHit(h)).find((h) => h && !S.d.f.faces.some((r, k) => S.meshes[k] && faceKey(r) === faceKey(h.object.userData)));
-  if (other && (!best || other.distance < best.distance)) {
+  if (other && (!best || other.distance < best.t)) {
     const u = other.object.userData, n = other.face.normal.toArray();
     if (other.normal) n.splice(0, 3, ...other.normal.toArray());
     return { p: other.point.toArray(), n, up: n, part: u.part, ref: { kind: 'face', part: u.part, c: u.c, n: u.n, planar: !!u.planar } };
   }
   if (!best) return null;
-  const { clay } = best.object.userData, c = S.body.clays[clay], a = best.face.a;
-  return { p: best.point.toArray(), n: c.baseNormal(a), up: [...c.nrm.subarray(a * 3, a * 3 + 3)], part: S.lays[clay].part };
+  const { c, a, t } = best;
+  return { p: o.map((x, m) => x + t * d[m]), n: c.baseNormal(a), up: [...c.nrm.subarray(a * 3, a * 3 + 3)], part: S.lays[best.k].part };
 }
 
 // The part's faces within r of p that look the same way as n: [ref]. Walls of holes are left out, they stay exact until
@@ -318,10 +326,14 @@ function missing(q) {
 
 function run() {
   const g = S.drag;
+  if (!g || S.busy) return;
+  if (!g.ahead && !g.holds) g.gpu = !!gpu?.fits?.(S.body.clays);         // also once the grids a stroke asked for are there
+  const steps = [], put = (x) => (g.gpu ? steps.push(x) : onProcessor(g, x));
   let any = false;
-  while (g && S.queue.length && !S.wait) {
+  while (S.queue.length && !S.wait && steps.length < 32) {
     const q = S.queue[0], more = missing(q);
     if (more.length) {
+      if (g.gpu && (steps.length || g.ahead)) break;      // first bring back what the card has done: new grids start from that
       for (const r of more) { S.d.f.faces.push(r); S.d.f.patches.push({}); }
       S.wait = true;
       tell();
@@ -329,13 +341,47 @@ function run() {
       break;
     }
     S.queue.shift();
-    if (q.pull) S.body.pull(g.holds.map((h, k) => [h, mirroredMove(q.pull)[k]]));
-    else if (g.id === 'grab') g.holds = mirrored(q).map((m) => S.body.hold(m.p, q.r, m.n));
-    else for (const m of mirrored(q)) S.body.dab(g.id, m.p, q.r, q.s, g.sign, m.n);
+    if (q.pull) put({ pull: mirroredMove(q.pull) });
+    else if (g.id === 'grab') put({ hold: mirrored(q).map((m) => ({ p: m.p, r: q.r, n: m.n })) });
+    else for (const m of mirrored(q)) put({ dab: g.id, p: m.p, r: q.r, s: q.s, sign: g.sign, n: m.n });
     any = true;
   }
-  if (any) { g.changed = g.id !== 'grab' || g.pulled; redraw(); }
-  if (g?.done && !S.wait) finish();
+  if (any) g.changed = g.id !== 'grab' || g.pulled;
+  if (g.gpu && (steps.length || (g.ahead && S.queue.length && !S.wait))) onCard(g, steps);
+  else {
+    if (any) redraw();
+    if (g.done && !S.wait) finish();
+  }
+}
+
+function onProcessor(g, x) {
+  if (x.hold) g.holds = x.hold.map((h) => S.body.hold(h.p, h.r, h.n));
+  else if (x.pull) S.body.pull(g.holds.map((h, k) => [h, x.pull[k]]));
+  else if (x.dab) S.body.dab(x.dab, x.p, x.r, x.s, x.sign, x.n);
+  else for (const h of g.holds) S.body.settle(h);
+}
+
+// One frame of a stroke on the graphics card; what the pointer does meanwhile waits in the queue. No steps: fetch the
+// control points.
+async function onCard(g, steps) {
+  const was = S;
+  S.busy = true;
+  try {
+    if (steps.length) { await gpu.run(S.body.clays, steps); g.ahead = true; } else { await gpu.sync(); g.ahead = false; }
+  } catch (e) {          // the card is gone: take the stroke back and go on with the processor
+    console.warn('sculpting goes on without the graphics card:', e);
+    gpu = null;
+    was.busy = false;
+    if (S !== was) return;
+    S.drag = null; S.queue = [];
+    S.body.restore(g.before);
+    redraw();
+    return;
+  }
+  was.busy = false;
+  if (S !== was) { if (!S) gpu.only([]); return; }        // the dialog was closed meanwhile
+  redraw();
+  run();
 }
 
 function move(e) {
@@ -370,13 +416,19 @@ function up(e) {
   if (!g || g.done) return;
   if (g.id !== 'grab' || e.clientX !== g.x || e.clientY !== g.y) move(e);      // the last bit of the stroke, before the next frame
   g.done = true;
-  if (!S.wait) finish();
+  if (!S.wait && !S.busy) finish();
 }
 
 function finish() {
   const g = S.drag;
+  if (g.id === 'grab' && g.pulled && !g.settled) {
+    g.settled = true;
+    if (g.gpu) { onCard(g, [{ settle: true }]); return; }
+    onProcessor(g, { settle: true });
+    redraw();
+  }
+  if (g.ahead) { onCard(g, []); return; }
   S.drag = null; S.queue = [];
-  if (g.id === 'grab' && g.pulled) { for (const h of g.holds) S.body.settle(h); redraw(); }
   if (g.changed) changed(g.before);
 }
 
@@ -384,8 +436,9 @@ function redraw() {
   S.body.clays.forEach((c, k) => {
     const m = S.meshes[k];
     if (!m) return;
-    m.geometry.attributes.position.needsUpdate = true;
-    m.geometry.attributes.normal.needsUpdate = true;
+    const part = c.sent();
+    if (!part) return;
+    for (const a of [m.geometry.attributes.position, m.geometry.attributes.normal]) { a.addUpdateRange(part[0] * 3, part[1] * 3); a.needsUpdate = true; }
     m.geometry.boundingSphere = null; m.geometry.boundingBox = null;
   });
   drawLines();
@@ -404,7 +457,11 @@ function save() {
   tell();
 }
 function changed(before) {
-  if (before) { S.undo.push(before); if (S.undo.length > UNDO_MAX) S.undo.shift(); S.redo = []; }
+  if (before) {
+    S.undo.push(before); S.redo = [];
+    const size = before.reduce((n, p) => n + (p?.byteLength || 0), 0);
+    while (S.undo.length > UNDO_MAX || (S.undo.length > 3 && S.undo.length * size > UNDO_BYTES)) S.undo.shift();
+  }
   save();
   S.d.touched.add('patches');
   clearTimeout(S.timer);
@@ -478,7 +535,7 @@ const organic = {
     const btn = (id, label, tip, fn) => (buttons[id] = el('button', { class: 'btn', title: tip, onclick: fn }, label));
     d.body.append(el('div', { class: 'org-row' }, btn('undo', 'Undo', 'Undo the last stroke (Ctrl+Z)', undo),
       btn('redo', 'Redo', 'Redo (Ctrl+Y)', redo), btn('flat', 'Reset', 'Back to the original surfaces', flat)));
-    d.select('Detail', 'cells', [[32, 'Low'], [64, 'Medium'], [128, 'High (slower)'], [160, 'Highest (slowest)']]);
+    d.select('Detail', 'cells', [[32, 'Low'], [64, 'Medium'], [128, 'High (slower)'], [160, 'Very high (slower)'], [320, 'Ultra (slow to finish)'], [640, 'Finest (slowest, best with a graphics card)']]);
     d.checkbox('Let edges between faces move', 'softEdges');
     d.checkbox('Leave the edges level', 'flatRim');
     paintButtons();
@@ -495,7 +552,7 @@ const organic = {
   },
   beforeOk(d) {
     const { f } = d;
-    if (S.from || S.wait) throw new Error('One moment, the last change is still being worked out');
+    if (S.from || S.wait || S.drag) throw new Error('One moment, the last change is still being worked out');
     const used = f.faces.map((_, k) => k).filter((k) => f.patches[k]?.disp);
     if (!used.length) throw new Error('Brush on a part to sculpt it');
     f.faces = used.map((k) => f.faces[k]); f.patches = used.map((k) => f.patches[k]);

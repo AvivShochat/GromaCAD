@@ -139,6 +139,8 @@ jobs:
         run: python tests/phone_drawing_smoke.py shots
       - name: UI - sheet metal (the Sheet metal plugin)
         run: python tests/sheetmetal_smoke.py shots
+      - name: Sculpting brushes on the graphics card (WebGPU)
+        run: python tests/organic_gpu_smoke.py
       - name: UI - Edit organically (the Organic shapes plugin)
         run: python tests/organic_smoke.py shots
       - name: UI - Generative Part (the Generative plugin)

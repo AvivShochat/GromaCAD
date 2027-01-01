@@ -66,6 +66,8 @@ check('a finer grid keeps the shape', Math.abs(top(fine) - top(c)) < 0.35, [top(
 const before = c.snapshot();
 c.dab('erase', [30, 30, 5], 40, 1); c.restore(before);
 check('undo puts it back', c.p.every((x, k) => x === before[k]));
+const bare = make(44, 29, [33.3, 17.7]), f32 = Float32Array.from(bare.p); bare.dab('clay', [15, 9, 0], 6, 1); bare.take(f32);
+check('  also from 32-bit numbers, and an untouched face then counts as untouched', bare.p.every((x, k) => near(x, f32[k], 1e-5)) && bare.encode().disp === '');
 c = make(); for (let i = 0; i < 8; i++) c.dab('clay', [50, 30, 0], 15, 0.5);
 const high = top(c); for (let i = 0; i < 30; i++) c.dab('erase', [50, 30, high], 30, 1);
 check('erase goes back to flat', top(c) < 0.05 * high, top(c));
@@ -123,6 +125,25 @@ for (let i = 0; i < 6; i++) two.dab('smooth', [20, 0, 0], 10, 1, 1, [0, 0, 1]);
 check('Smooth rounds an edge that may move', ea[2] < -0.3 && ea[1] > 0.3 && ea.every((x, a) => near(x, eb[a], 1e-5)), [ea, eb]);
 two.restore([]);
 check('back to the original surfaces', two.clays.every((x) => !x.encode().disp));
+
+// ---- what the brush finds: the ray through a hilly grid against trying every triangle, and the points near a place
+c = make(83, 51); for (const [x, y] of [[30, 20], [60, 40], [75, 15]]) for (let i = 0; i < 9; i++) c.dab('clay', [x, y, 0], 14, 1);
+const tri = c.triangles(), P = (k) => [...c.pos.subarray(k * 3, k * 3 + 3)], sub = (a, b) => a.map((x, k) => x - b[k]), cr = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], dt = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+let same = true, met = 0;
+for (let m = 0; m < 60; m++) {
+  const o = [(m * 37) % 110 - 5, (m * 23) % 66 - 3, 60], d = [Math.sin(m) * 0.6, Math.cos(m * 1.7) * 0.6, -1];
+  let best = Infinity;
+  for (let k = 0; k < tri.length; k += 3) {
+    const [A, B, C] = [P(tri[k]), P(tri[k + 1]), P(tri[k + 2])], e = sub(B, A), f = sub(C, A), h = cr(d, f), q = dt(e, h), s = sub(o, A), u = dt(s, h) / q, w = cr(s, e), v = dt(d, w) / q, t = dt(f, w) / q;
+    if (u >= 0 && v >= 0 && u + v <= 1 && t > 0) best = Math.min(best, t);
+  }
+  const hit = c.hit(o, d); met += best < Infinity;
+  same &&= best === Infinity ? !hit : hit && near(hit.t, best, 1e-4);
+}
+check('the ray meets the surface where trying every triangle does', same && met > 20 && met < 60, met);
+check('  and a place outside the outline can be turned down', c.hit([30, 20, 60], [0, 0, -1], () => false) === null);
+const all = []; c.p.forEach((x, k) => { if (k % 3 === 0 && !c.lock[k / 3] && Math.hypot(x - 60, c.p[k + 1] - 40, c.p[k + 2] - 3) < 12) all.push(k / 3); });
+check('the points near a place are all found', c.near([60, 40, 3], 12).k.join() === all.join() && all.length > 20, all.length);
 
 const big = make(163, 103);
 const t0 = performance.now(); for (let i = 0; i < 20; i++) big.dab('clay', [50, 30, 0], 25, 0.2);
