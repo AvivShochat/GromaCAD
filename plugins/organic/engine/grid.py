@@ -15,7 +15,7 @@ import base64
 
 import numpy as np
 
-MIN_CELLS, MAX_CELLS = 4, 160
+MIN_CELLS, MAX_CELLS = 4, 640
 EASE = 4            # cells over which an old sculpt is eased back next to points that became locked
 
 
@@ -142,6 +142,26 @@ def inside(points, loops):
     return odd
 
 
+def cells_inside(loops, cells):
+    """(su, sv) bool: which cells have their middle inside the loops. The same test as inside, one row of cells at a time,
+    for grids of any size."""
+    su, sv = cells
+    turn = np.zeros((su + 1, sv), bool)           # [i, j]: cells from i on change sides, in row j
+    for lp in loops:
+        p, q = lp, np.roll(lp, -1, axis=0)
+        p, q = np.where((p[:, 1] <= q[:, 1])[:, None], p, q), np.where((p[:, 1] <= q[:, 1])[:, None], q, p)
+        # the rows whose middle j + 0.5 is in [p.y, q.y)
+        a, b = (np.clip(np.ceil(x[:, 1] - 0.5), 0, sv).astype(int) for x in (p, q))
+        n = b - a
+        k = np.repeat(np.arange(len(lp)), n)
+        j = np.arange(len(k)) - np.repeat(np.cumsum(n) - n, n) + a[k]
+        t = (j + 0.5 - p[k, 1]) / (q[k, 1] - p[k, 1])
+        x = p[k, 0] + t * (q[k, 0] - p[k, 0])
+        i = np.clip(np.ceil(x - 0.5), 0, su).astype(int)
+        np.logical_xor.at(turn, (i, j), True)
+    return np.logical_xor.accumulate(turn[:-1], axis=0)
+
+
 def on_sides(p, cells):
     """(4, n) bool: which points lie on the grid's sides u = 0, u = end, v = 0, v = end."""
     eps = 1e-6
@@ -180,8 +200,7 @@ def lock_mask(loops, su, sv, flat_rim=False, wrap=(False, False), free=()):
                         j %= sv
                     ok = (i >= 0) & (i < su) & (j >= 0) & (j < sv)
                     held[i[ok], j[ok]] = True
-    I, J = np.meshgrid(np.arange(su) + 0.5, np.arange(sv) + 0.5, indexing="ij")
-    held |= ~inside(np.c_[I.ravel(), J.ravel()], loops).reshape(su, sv)
+    held |= ~cells_inside(loops, cells)
     lock = np.zeros((points(su, wrap[0]), points(sv, wrap[1])), bool)
     I, J = np.nonzero(held)
     for a in range(4):

@@ -78,6 +78,13 @@ def hill(cx, cy, h, r):
     return fn
 
 
+# ---- fine grids: the quick test for the cells inside an outline, and triangles straight from the net
+import netmesh
+t_ = np.linspace(0, 2 * math.pi, 200, endpoint=False)
+odd = [np.array([[1, 1], [39, 1], [39, 29], [20, 12.5], [1, 29]], float), np.c_[12 + 4.3 * np.cos(t_), 8 + 4.3 * np.sin(t_)]]
+I, J = np.meshgrid(np.arange(40) + 0.5, np.arange(30) + 0.5, indexing="ij")
+check("cells inside an outline: same answer row by row", (grid.cells_inside(odd, (40, 30)) == grid.inside(np.c_[I.ravel(), J.ravel()], odd).reshape(40, 30)).all())
+
 box = block(rect(), [50, 30, 0])
 _, plain = run(box)
 
@@ -428,6 +435,26 @@ for name, shape in (("a moved edge", run(box + [sf])[1]), ("a bump across a seam
 r = regen.regenerate(box + [hill_f] + hole)
 i = np.array(r["parts"][0]["idx"]).reshape(-1, 3)
 check("the 3D view gets a mesh of it", not r["errors"] and len(i) > 500, (len(i), r["errors"]))
+
+
+fine, _ = sculpt(box, top((50, 30)), lambda x, y: (0 * x, 0 * x, 2 * np.sin(x / 4) * np.sin(y / 5)), cells=320)
+t0 = time.time()
+st, r = run(box + [fine])
+check("a 320 cell sculpt makes a valid solid", r is not None and r.isValid() and not st.errors, st.errors)
+face = max((f for f in r.Faces if f.Surface.TypeId.endswith("BSplineSurface")), key=lambda f: f.Area)
+n_ = face.normalAt(*[(a + b) / 2 for a, b in zip(face.ParameterRange[::2], face.ParameterRange[1::2])])
+X, N, T = netmesh.triangles(face, 0.05, tuple(n_))
+area = np.linalg.norm(np.cross(X[T[:, 1]] - X[T[:, 0]], X[T[:, 2]] - X[T[:, 0]]), axis=1).sum() / 2
+check("its net gives the face's triangles", abs(area / face.Area - 1) < 2e-3, (area, face.Area))
+m = X[T].mean(axis=1)[:: max(1, len(T) // 300)]
+gap = max(face.distToShape(Part.Vertex(*p))[0] for p in m)
+check("  close to the surface", gap < 0.08, gap)
+W = np.cross(X[T[:, 1]] - X[T[:, 0]], X[T[:, 2]] - X[T[:, 0]])
+check("  facing out, with normals that agree", (W[:, 2] > 0).all() and ((W * N[T[:, 0]]).sum(1) > 0).all())
+st, h = run(box + [fine, {"id": "S2", "type": "sketch", "plane": "Top", "entities": [{"id": "c", "type": "circle", "c": [50, 30], "r": 8}]},
+                  {"id": "H", "type": "extrude", "op": "remove", "regions": [{"kind": "region", "sketch": "S2", "c": [50, 30, 0]}], "endType": "throughAll"}])
+cut = [f for f in h.Faces if f.Surface.TypeId.endswith("BSplineSurface") and f.Area > 1000]
+check("a face with a hole in it is left to the kernel's mesher", not st.errors and cut and all(netmesh.triangles(f, 0.05, (0, 0, 1)) is None for f in cut), st.errors)
 
 print("\n%d failed" % len(FAIL) if FAIL else "\nall passed")
 sys.exit(1 if FAIL else 0)

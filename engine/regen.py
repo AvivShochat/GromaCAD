@@ -15,6 +15,7 @@ import FreeCAD as App
 import Part
 
 import mathx
+import netmesh
 import plugins
 import textoutline
 import progress
@@ -3295,8 +3296,12 @@ def tessellate_part(shape, level="fine"):
         n = face_normal(face)
         planar = is_planar(face)
         a = ang
+        net = None if planar else netmesh.triangles(face, tol / 3.0, (n.x, n.y, n.z))
         while True:
             pts = tris = None
+            if net:             # a finely sculpted face
+                pts, nrm, tris = net
+                break
             if _MeshPart is not None:
                 # linear AND angular deflection: plain face.tessellate() only bounds the chord error and
                 # over-refines high-degree B-spline faces (a swept tube gave 200k triangles in 6 s)
