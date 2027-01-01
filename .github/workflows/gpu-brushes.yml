@@ -1,0 +1,18 @@
+# The brush speed test of experiments/gpu-brushes on a Mac, whose runners have a real (shared) Apple graphics card.
+name: GPU brush speed test
+on:
+  push:
+    branches: [feature/gpu-acceleration]
+    paths: [experiments/gpu-brushes/**, .github/workflows/gpu-brushes.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m venv /tmp/ve && /tmp/ve/bin/pip -q install playwright
+      - run: python3 experiments/gpu-brushes/make.py /tmp/speed-test.html
+      - run: /tmp/ve/bin/python experiments/gpu-brushes/check.py /tmp/speed-test.html

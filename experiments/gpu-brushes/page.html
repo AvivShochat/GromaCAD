@@ -1,0 +1,57 @@
+<!doctype html><meta charset="utf-8"><title>Groma: graphics card speed test</title>
+<style>body{font:15px/1.5 system-ui;max-width:860px;margin:40px auto;padding:0 20px;color:#1d2733}table{border-collapse:collapse;margin:16px 0}td,th{padding:6px 12px;border-bottom:1px solid #d6dde4;text-align:right}td:first-child,th:first-child{text-align:left}button{font:inherit;padding:8px 18px}textarea{width:100%;height:130px;font:12px monospace}</style>
+<h1>Graphics card speed test</h1>
+<p>Times one frame of sculpting, 4 touches of the Clay brush, on the processor and on the graphics card. It takes under a minute. Nothing is installed or sent anywhere.</p>
+<button id="go">Start</button> <span id="say"></span>
+<div id="out"></div>
+<script type="module">
+/*CODE*/
+const $ = (id) => document.getElementById(id), med = (a) => a.sort((x, y) => x - y)[a.length >> 1], wait = () => new Promise((r) => setTimeout(r));
+// a hilly face, so that normals and weights are not all the same
+function face(s) {
+  const nu = s + 3, n = nu * nu, lock = new Uint8Array(n);
+  for (let k = 0; k < n; k++) lock[k] = +(k < nu || k >= n - nu || k % nu === 0 || k % nu === nu - 1);
+  const c = new Clay({ grid: [nu, nu], size: [170, 170], lock });
+  for (let k = 0; k < n; k++) if (!lock[k]) c.p[k * 3 + 2] += 6 * Math.sin(c.p[k * 3] / 9) * Math.cos(c.p[k * 3 + 1] / 7);
+  c.update();
+  return c;
+}
+const stroke = (k, r) => Array.from({ length: 4 }, (_, m) => { const x = 60 + (k * 4 + m) * r * 0.05; return [[x, 85, 6 * Math.sin(x / 9) * Math.cos(85 / 7)], r, 0.5, [0, 0, 1]]; });
+window.run = async (details = [160, 320, 640, 1280], frames = 9, force = false) => {
+  const gpu = await GpuBrush.device(force), res = { card: gpu?.name || 'none', browser: navigator.userAgent, rows: [] };
+  if (gpu) {
+    gpu.device.addEventListener('uncapturederror', (e) => { res.error = e.error.message; });
+    const g = new GpuBrush(gpu.device, face(16)), t = [];
+    for (let k = 0; k < 40; k++) { const a = performance.now(); await g.dabs([[[85, 85, 0], 5, 0.1, [0, 0, 1]]]); t.push(performance.now() - a); }
+    res.roundTrip = med(t); g.destroy();
+  }
+  for (const s of details) for (const r of [20, 50]) {
+    $('say').textContent = `${s} x ${s}...`; await wait();
+    const row = { detail: s, brush: r }, time = async (name, f) => { const t = []; for (let k = 0; k < frames; k++) { const a = performance.now(); await f(stroke(k, r)); t.push(performance.now() - a); } row[name] = med(t); await wait(); };
+    if (s <= 640) { const c = face(s); await time('today', (l) => { for (const [at, rr, st, n] of l) c.dab('clay', at, rr, st, 1, n); }); }
+    const c = face(s), cpu = new CpuBrush(c);
+    await time('tight', (l) => { for (const q of l) cpu.dab(...q); });
+    if (gpu) {
+      const g = face(s), b = new GpuBrush(gpu.device, g);
+      await b.dabs([[[20, 20, 0], 1e-3, 0, [0, 0, 1]]]);                 // the first run compiles the shaders
+      await time('gpu', (l) => b.dabs(l));
+      let off = 0; for (let k = 0; k < g.pos.length; k++) off = Math.max(off, Math.abs(g.pos[k] - c.pos[k]));
+      row.off = off;
+      await time('gpuOnly', (l) => b.dabs(l, false));
+      b.destroy();
+    }
+    res.rows.push(row); show(res);
+  }
+  $('say').textContent = 'Done.';
+  return res;
+};
+const ms = (x) => (x === undefined ? '' : x.toFixed(1));
+function show(res) {
+  $('out').innerHTML = '<p id="card"></p><table><tr><th>Grid, brush</th><th>Processor, as it is now</th><th>Processor, tightened</th><th>Graphics card</th><th>Card without copying back</th></tr>'
+    + res.rows.map((r) => `<tr><td>${r.detail} x ${r.detail}, ${r.brush} mm</td><td>${ms(r.today)}</td><td>${ms(r.tight)}</td><td>${ms(r.gpu)}</td><td>${ms(r.gpuOnly)}</td></tr>`).join('')
+    + '</table><p>Milliseconds for one frame. 16 or less feels smooth.</p><p>Copy this into the chat:</p><textarea readonly></textarea>';
+  $('card').textContent = `Graphics card: ${res.card}`;
+  document.querySelector('textarea').value = JSON.stringify(res);
+}
+$('go').onclick = () => { $('go').disabled = true; run().catch((e) => { $('say').textContent = `It stopped: ${e.message}`; }); };
+</script>
