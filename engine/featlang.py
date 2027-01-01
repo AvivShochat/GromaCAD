@@ -36,6 +36,7 @@ except ImportError:          # parsing and checking work without FreeCAD (tests,
     App = Part = None
     V = None
 
+import progress
 from elementnames import drop_names
 
 VERSION = 1
@@ -1222,6 +1223,7 @@ class Ctx:
 
     def kernel_op(self, n=1):
         self.kernel += n
+        progress.report(self.kernel, 0, "shape operations done")      # shown in the window, and where Stop takes effect
         if self.kernel > self.limits["kernel"]:
             raise ArgError("too many geometry operations (limit %d)" % self.limits["kernel"])
         if time.time() - self.t0 > self.limits["seconds"]:
@@ -1251,6 +1253,8 @@ class Interp:
         self.line = line
         if c.steps > c.limits["steps"]:
             raise self.err("The feature ran too long (more than %d steps). Is there an endless loop?" % c.limits["steps"])
+        if c.steps & 1023 == 0:
+            progress.report(c.kernel, 0, "shape operations done")
         if c.steps & 1023 == 0 and time.time() - c.t0 > c.limits["seconds"]:
             raise self.err("The feature took longer than %g s" % c.limits["seconds"])
 

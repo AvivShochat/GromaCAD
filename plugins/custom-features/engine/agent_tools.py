@@ -3,7 +3,7 @@ for the user as much as for the agent: a feature with a dialog, in the toolbar, 
 import copy
 import os
 
-from groma_sdk import AgentError, Session, describe_script, next_name, tab_folder, uid
+from groma_sdk import AgentError, Session, describe_script, next_name, report_progress, tab_folder, uid
 
 from . import generality
 
@@ -223,7 +223,7 @@ def make(saved, groma):
             if not log.get("steps"):
                 raise AgentError("The build has no step(...) lines. People have to be able to follow how the shape is made: after each stage call "
                                  "step(\"Name\", what was made), e.g. step(\"Root section\", outline), then step(\"Wing\", wing).")
-            ex = generality.examine(build, spec["params"], vals)
+            ex = generality.examine(build, spec["params"], vals, report_progress)
             if ex["dead"]:
                 raise AgentError("These inputs change nothing in the model: %s. Use them in the build or leave them out. If they do matter on "
                                  "another model (a depth that goes right through this one), give test_values that show it." % ", ".join(ex["dead"]))

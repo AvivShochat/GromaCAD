@@ -71,7 +71,7 @@ def condition(p, params, vals):
     return vals
 
 
-def examine(build, params, vals):
+def examine(build, params, vals, report=lambda done, total, text: None):
     """build(values) -> (model result, error text or None). Returns {"changed": [...], "dead": [...], "failed": {...}}."""
     t0 = time.time()
     own = [p for p in params if p["type"] not in SELECTIONS]
@@ -103,7 +103,8 @@ def examine(build, params, vals):
         if p["type"] in ("boolean", "choice"):
             bases += [dict(vals, **{p["key"]: o}) for o in other_values(p, vals.get(p["key"]))]
     out = {"changed": [], "dead": [], "failed": {}, "untested": []}
-    for p in own:
+    for i, p in enumerate(own):
+        report(i, len(own), "input")
         verdict, why = None, None
         for b in bases:
             if time.time() - t0 > SECONDS:

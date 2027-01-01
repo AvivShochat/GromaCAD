@@ -14,6 +14,17 @@
   - (plugins/custom-features, engine/featlang.py, plugin API 1.2, agent tools get_feature_language, list_custom_features,
     get_custom_feature, create_custom_feature, add_custom_feature, remove_saved_feature; tests/custom_features_agent.py,
     tests/custom_features_ui_smoke.py)
+- **Nothing gets stuck any more.** Building happens beside the app, so menus, help, tabs and saving answer at once, however
+  heavy the model is. (Before, one fillet of a plate with 900 holes froze everything for almost a minute.) Closing or
+  reloading a window in the middle of a build no longer makes the next one wait.
+- **You see what is being built.** A line at the top says what the app is doing, how far it really is and for how long, with
+  a **Stop** button; the feature list ticks along, and the edges being worked on light up. A new part appears as it is built
+  and fills up with finished faces. A feature you stopped is marked; change it, or right-click it and choose **Build again**.
+- **STEP and IGES files show right away**: first all their edges, then the finished faces, then the part.
+- Checks, exports, measurements, drawings and updates show their progress too, and can be stopped.
+- Fillets and chamfers of hundreds of edges take about half as long.
+  - For developers: the rule and how to follow it are in docs/ARCHITECTURE.md, "Always show what is happening". Plugin API
+    1.2: `report_progress`, routes with `geometry=True`, `engineFetch`. Tests: tests/always_answers_engine.py, tests/waits.test.mjs.
 - **Help covers the new tools.** New guides under **?**: Holes, ribs and drafted walls; Put parts together; Mechanisms that move;
   Measure and look inside; One part, several versions; Saving, sharing and updates. The guides for importing models and for
   AI agents now describe Find faces, ChatGPT and Codex. (ui/guides)

@@ -259,6 +259,14 @@ new_part(extrude(p, 2 mm))"""
                 r2[pid] = shape
         F.run_feature(St(), {"id": "T", "code": feat(coil), "fn": "a", "showStep": n})
         ok(len(r2) == count and all(s.isValid() for s in r2.values()), "showStep %d shows %d" % (n, len(r2)))
+    import progress
+    seen = []
+    with progress.listen(lambda *r: seen.append(r), lambda: len(seen) > 0):
+        try:
+            run(feat("for i in 1 .. 50 { new_part(box(i, 1, 1)) }"))
+            ok(False, "Stop ends a build")
+        except progress.Stopped:
+            ok(True, "Stop ends a build, and it says how far it is: %s" % (seen[0],))
     m = err_of(feat("box(0, 1, 1)")) or ""
     ok("greater than zero" in m, "bad sizes are refused: " + m)
     m = err_of(feat("let b = box(1, 1, 1)\nwhile true { b = b.moved(vec(1, 0, 0)) }"), solids=200) or ""

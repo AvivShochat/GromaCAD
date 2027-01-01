@@ -82,7 +82,7 @@ with sync_playwright() as p:
     pg.route("**/api/regen", regen)
     pg.route("**/api/regen/look", old_model)
     pg.route("**/api/ui/poll*", poll)
-    grown = {"i": 1, "n": 2, "feature": "B", "rev": 1, "parts": [{k: old["parts"][0].get(k) for k in ("id", "verts", "idx", "norms")}]}
+    grown = {"i": 1, "n": 2, "feature": "B", "rev": 1, "fresh": True, "parts": [{k: old["parts"][0].get(k) for k in ("id", "verts", "idx", "norms")}]}
     pg.route("**/api/regen/progress*", lambda route: route.fulfill(json=grown if "st1" in route.request.url else {"n": 0}))
     pg.add_init_script("localStorage.setItem('groma.lastDoc', %s)" % json.dumps(DOC))
     pg.goto(URL)
@@ -146,7 +146,7 @@ with sync_playwright() as p:
     pg.wait_for_timeout(400)
     s = pg.evaluate(STATE)
     check("a Part Design is shown as far as it is built", s["models"] == 1 and s["parts"] == 0, s)
-    check("with the feature it is at", "Base, 2 of 2" in s["chip"], s["chip"])
+    check("with the feature it is at", "Building Base" in s["chip"] and "2 of 2" in s["chip"], s["chip"])
     x, y = pg.evaluate(AT, [10, 10, 10])
     pg.mouse.click(x, y)
     pg.wait_for_timeout(100)
