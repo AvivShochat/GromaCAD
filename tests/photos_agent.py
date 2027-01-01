@@ -49,7 +49,7 @@ def call(tool, **args):
 status = json.load(urllib.request.urlopen(URL + "api/status", timeout=30))
 if "mock" in str(status.get("engine", "")).lower() or status.get("mock"):
     e = raw("add_photo").get("error", "")
-    check("tool add_photo", "nknown tool" not in e, e)
+    check("tool add_photo asks for what is missing", "Bad arguments" in e, e)
     sys.exit(1 if fails else 0)
 
 DOC = "Photos agent %d" % int(time.time())

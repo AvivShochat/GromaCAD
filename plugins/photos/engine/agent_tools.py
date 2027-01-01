@@ -27,12 +27,12 @@ def _data(a):
 
 
 def add_photo(host, a):
-    from . import raster
     s = Session(host, a)
     refs = s.face_refs(a.get("part"), a["face"])
     data, fname = _data(a)
     if len(data) > LIMIT:
         raise AgentError("That picture is over 60 MB")
+    from . import raster            # needs numpy, which the mock engine may not have
     png = raster.to_png(data, fname)
     stored = host.store_import(os.path.splitext(fname)[0] + ".png", png)
     w, h = int.from_bytes(png[16:20], "big"), int.from_bytes(png[20:24], "big")
