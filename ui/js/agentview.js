@@ -19,7 +19,7 @@ import { openLoadDialog, setSimView, simView } from './simulation.js';
 import { editItem } from './libitems.js';
 import { helpOpen } from './help.js';
 import { PLUGIN_ACTIONS, TAB_KINDS } from './plugins.js';
-import { commentsOpen, showComment } from './comments.js';
+import { commentsOpen, paintedNow, showComment } from './comments.js';
 import { KEYMAP } from './shortcuts.js';
 import { buildAgain, canBuildAgain, stopBuild, stoppedBuild } from './rebuildline.js';
 import { TOOLSETS } from './toolbar.js';
@@ -180,12 +180,15 @@ function state(extra = {}) {
     if (parts.length || planes.length || sk.length) out.hidden = { parts, planes, sketches_and_planes: sk };
   }
   out.selection = app.selection.map((s) => described(s, t));
+  if (paintedNow().length) out.painted = paintedNow();        // brushed or drawn on a part, for what the user says next
   if (readings().length) out.measure_panel = readings();
   if (ss) out.sketch_open = { name: activeDialog()?.f.name, tool: ss.tool || null, selected: [...sketch.active.selected] };
   if (dialogTitle()) out.open_dialog = dialogTitle();
   if (helpOpen()) out.help_open = true;
   if (commentsOpen()) out.comments_open = true; else if (!document.getElementById('rightPanel').hidden) out.versions_open = true;
-  const notes = (app.doc.comments || []).filter((c) => c.status !== 'done').length;
+  const notes = (app.doc.comments || []).filter((c) => c.status === 'open').length;
+  const looks = (app.doc.comments || []).filter((c) => c.status === 'look').length;
+  if (looks) out.comments_waiting_for_user = looks;
   if (notes) out.open_comments = notes;      // list_comments
   if (building) out.still_building = true;
   if (stoppedBuild(t)) out.build_stopped = 'The build was stopped before its model was ready: run_window_command build.again builds it';

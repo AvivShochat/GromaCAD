@@ -1359,6 +1359,7 @@ class Viewport {
     const s = this.worldPerPixel() * 3.5;
     this.originMesh.scale.setScalar(s);
     if (this.manips.length) this.layoutManips();
+    this.beforeRender?.();
     const t0 = performance.now();
     this.renderer.render(this.scene, this.camera);
     this.frameMs = performance.now() - t0;
