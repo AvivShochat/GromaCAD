@@ -5,7 +5,7 @@
 // It reuses the desktop window's document model and rebuild code (state.js), viewport (viewport.js) and assembly
 // solver (assembly.js). Nothing here commits or saves: show/hide and the section are this phone's own view.
 import * as THREE from 'three';
-import { CURVE_FEATURES, app, applyAsmConfig, engineFeatures, partName, regenStudio, rollbackIndex, tabById } from './state.js';
+import { CURVE_FEATURES, planeShown, sketchShown, usedSketches, app, applyAsmConfig, engineFeatures, partName, regenStudio, rollbackIndex, tabById } from './state.js';
 import { api, engineFetch } from './util.js';
 import { vp } from './viewport.js';
 import { flatInstances, solveAssembly, studioPoseMats } from './assembly.js';
@@ -190,7 +190,7 @@ app.on('engine', (msg) => { if (app.engine === 'down') toast(`GromaCAD isn't ans
 // ------------------------------------------------------------ visibility (this phone only)
 const shown = (t, kind, id, dflt) => { const v = view.vis[`${t.id}|${kind}|${id}`]; return v === undefined ? dflt : v; };
 const partShown = (t, pid) => shown(t, 'p', pid, !t.hidden?.[pid]);
-const featShown = (t, f) => shown(t, 'f', f.id, f.visible !== false);
+const featShown = (t, f) => shown(t, 'f', f.id, f.type === 'plane' ? f.visible !== false : sketchShown(f, usedSketches(t, app.results[t.id]?.errors)));
 const instShown = (t, inst) => shown(t, 'i', inst.id, !inst.hidden);
 function toggle(t, kind, id, now) { view.vis[`${t.id}|${kind}|${id}`] = !now; draw(); renderTree(); }
 
@@ -215,8 +215,7 @@ function drawStudio(t) {
   const hidden = {};
   for (const p of res?.parts || []) if (!partShown(t, p.id)) hidden[p.id] = true;
   vp.setStudio(res, { colors: t.partColors, hidden, sketches, datumNames, matrices: studioPoseMats(t, res?.parts) });
-  const hp = t.hiddenPlanes || {};
-  const pl = (n) => (view.planes == null ? !hp[n] : view.planes);
+  const pl = (n) => (view.planes == null ? planeShown(t, n, res) : view.planes);
   vp.setPlanesVisible({ Top: pl('Top'), Front: pl('Front'), Right: pl('Right') });
   if (view.planes === false) vp.origin.visible = false;
   if (res && !view.fitted[t.id]) { view.fitted[t.id] = true; vp.fit(false); }
@@ -430,8 +429,7 @@ function renderTree() {
 
 function renderViews() {
   const t = curTab();
-  const hp = t?.hiddenPlanes || {};
-  const planesOn = view.planes == null ? (t?.type === 'assembly' || !(hp.Top && hp.Front && hp.Right)) : view.planes;
+  const planesOn = view.planes == null ? (t?.type === 'assembly' || (!!t && ['Top', 'Front', 'Right'].some((n) => planeShown(t, n, app.results[t.id])))) : view.planes;
   const v = (k, l) => `<button class="m-chipbtn" data-view="${k}">${l}</button>`;
   openSheet('views', 'Views', `<div class="m-grid">${v('iso', 'Iso')}${v('front', 'Front')}${v('top', 'Top')}${v('right', 'Right')}
     ${v('back', 'Back')}${v('bottom', 'Bottom')}${v('left', 'Left')}<button class="m-chipbtn" data-act2="fit">Fit</button></div>

@@ -1,6 +1,6 @@
 // Feature dialogs: float top-left over the graphics area, live preview,
 // green check / red X, selection boxes that take picks from the viewport.
-import { app, clearPreview, commit, displayResult, dropPendingPreviews, engineFeatures, nextName, partName, regenStudio, rollbackIndex } from './state.js';
+import { app, clearPreview, commit, displayResult, dropPendingPreviews, engineFeatures, nextName, partName, regenStudio, rollbackIndex, sketchShown, usedSketches } from './state.js';
 import { api, clone, debounce, el, ico, parseLength, toast, uid } from './util.js';
 import { upload } from './activity.js';
 import { icons } from './icons.js';
@@ -41,6 +41,8 @@ export class FeatureDialog {
     this.inputs = {};
     this.activeField = null;
     this.touched = new Set();
+    this.bad = new Map();       // number field -> why what is typed there doesn't work
+    this.missing = null;        // what has to be picked before the check works
     this.preview = debounce(() => this.runPreview(), 120);
     this.baseResult = app.results[studio.id];   // geometry the user picks from (before this feature)
     // the model exactly as it is before this feature: picks must come from it, never from this feature's own result
@@ -73,11 +75,12 @@ export class FeatureDialog {
     this.title = el('div', { class: 'fd-title' }, this.f.name);
     const head = el('div', { class: 'fd-head' },
       el('span', { class: 'ico', html: this.spec.icon }), this.title,
-      el('button', { class: 'fd-btn ok', title: 'Accept (Enter)', html: icons.check, onclick: () => this.ok() }),
+      this.okBtn = el('button', { class: 'fd-btn ok', title: 'Accept (Enter)', html: icons.check, onclick: () => this.ok() }),
       el('button', { class: 'fd-btn cancel', title: 'Cancel (Esc)', html: icons.x, onclick: () => this.cancel() }));
     this.errBox = el('div', { class: 'fd-error', hidden: true });
+    this.needBox = el('div', { class: 'fd-need', hidden: true });
     this.body = el('div', { class: 'fd-body' });
-    this.root = el('div', { class: 'fdialog' }, head, el('div', { class: 'fd-body', style: { paddingBottom: 0 } }, this.errBox), this.body);
+    this.root = el('div', { class: 'fdialog' }, head, el('div', { class: 'fd-body', style: { paddingBottom: 0 } }, this.errBox), this.needBox, this.body);
     this.root.querySelector('.fd-body').hidden = true;
     host.append(this.root);
     this._pd = (e) => this.onPointerDown(e);
@@ -94,10 +97,27 @@ export class FeatureDialog {
     const af = this.activeField?.key;
     this.body.innerHTML = '';
     this.fields = [];
+    this.bad.clear();
     this.spec.build(this);
     this.activeField = this.fields.find((f) => f.key === af) || this.fields[0] || null;
+    this.checkMissing();
     this.paintFields();
   }
+
+  // The check stays off while the first thing to pick is missing, or the engine says "Select ..." and a field is empty.
+  empty(f) { const v = this.f[f.key]; return f.single ? !v : !v?.length; }
+  checkMissing(err) {
+    const first = this.fields[0];
+    let m = null;
+    if (err && /^(Select|Pick) /.test(err) && this.fields.some((f) => this.empty(f))) m = err;
+    else if (first && !first.optional && this.empty(first)) m = this.missing || `Pick: ${first.label.toLowerCase()}`;
+    this.missing = m;
+    this.okBtn.disabled = !!m;
+    this.okBtn.title = m || 'Accept (Enter)';
+    this.needBox.hidden = !m;
+    this.needBox.textContent = m || '';
+  }
+  nudge(msg) { toast(msg, 3000); return false; }
 
   dragHead(head) {
     head.addEventListener('pointerdown', (e) => {
@@ -121,8 +141,9 @@ export class FeatureDialog {
 
   seg(key, options, { disabled = [], cls = '' } = {}) {
     const s = el('div', { class: 'seg ' + cls });
+    const now = this.f[key] ?? options[0][0];         // not chosen yet: the first is what you get
     for (const [val, label] of options) {
-      s.append(el('button', { class: this.f[key] === val ? 'on' : '', disabled: disabled.includes(val),
+      s.append(el('button', { class: now === val ? 'on' : '', disabled: disabled.includes(val),
         onclick: () => this.set(key, val, { rebuild: true }) }, label));
     }
     this.body.append(s);
@@ -166,7 +187,9 @@ export class FeatureDialog {
     };
     const inp = el('input', { type: 'text', value: shown(this.f[key]) });
     inp.title = tip();
-    const bad = (msg) => { inp.style.borderColor = 'var(--error)'; inp.title = msg; };
+    const why = el('div', { class: 'fd-bad', hidden: true });
+    const fine = () => { inp.style.borderColor = ''; inp.title = tip(); why.hidden = true; this.bad.delete(key); };
+    const bad = (msg) => { inp.style.borderColor = 'var(--error)'; inp.title = why.textContent = msg; why.hidden = false; this.bad.set(key, msg); };
     const apply = () => {
       const txt = inp.value.trim();
       const r = parseField(txt, kind, this.env());
@@ -175,20 +198,20 @@ export class FeatureDialog {
       if (kind === 'number' && key === 'count' && !isExpr(r.stored)) r.stored = Math.round(r.stored);
       this.set(key, r.stored);
       if (document.activeElement !== inp) inp.value = shown(r.stored);
-      inp.title = tip(); inp.style.borderColor = '';
+      fine();
     };
     inp.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') { apply(); inp.blur(); e.preventDefault(); e.stopPropagation(); } // a second Enter accepts the dialog
+      if (e.key === 'Enter') { apply(); if (!this.bad.has(key)) inp.blur(); e.preventDefault(); e.stopPropagation(); } // a second Enter accepts the dialog
       if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !isExpr(this.f[key])) {
         const step = e.shiftKey ? 10 : 1;
         const n = (this.num(key) || 0) + (e.key === 'ArrowUp' ? step : -step);
-        if (n >= min) { this.set(key, n); inp.value = shown(n); }
+        if (n >= min) { this.set(key, n); inp.value = shown(n); fine(); }
         e.preventDefault();
       }
-      if (e.key === 'Escape') inp.blur();
+      if (e.key === 'Escape') { if (this.bad.has(key)) { inp.value = shown(this.f[key]); fine(); e.stopPropagation(); } inp.blur(); }
     });
     inp.addEventListener('change', apply);
-    this.inputs[key] = { inp, unit, kind, apply };
+    this.inputs[key] = { inp, unit, kind, apply, fine };
     inp.addEventListener('focus', () => {
       setTimeout(() => inp.select(), 0);
       this.numField = null;
@@ -202,7 +225,7 @@ export class FeatureDialog {
     }
     const hint = el('div', { class: 'fd-note fd-linkhint', hidden: true }, 'Tip: click an edge to use its length');
     this.inputs[key].hint = hint;
-    this.body.append(el('div', { class: 'field' }, el('label', {}, label), row), hint);
+    this.body.append(el('div', { class: 'field' }, el('label', {}, label), row), why, hint);
     return inp;
   }
 
@@ -271,9 +294,9 @@ export class FeatureDialog {
 
   // Selection box. key holds an array of refs (or a single ref when single:true)
   // map: turns a picked ref into the one to keep (e.g. any curve of a sketch into the sketch), or null to refuse it
-  selField(label, key, kinds, { single = false, filter = null, placeholder, asPart = false, map = null } = {}) {
+  selField(label, key, kinds, { single = false, filter = null, placeholder, asPart = false, map = null, optional = false } = {}) {
     const box = el('div', { class: 'selbox' });
-    const field = { key, kinds, single, filter, box, asPart, map };
+    const field = { key, kinds, single, filter, box, asPart, map, label, optional: optional || /optional/i.test(label) };
     const items = () => (single ? (this.f[key] ? [this.f[key]] : []) : (this.f[key] || []));
     const paint = () => {
       box.innerHTML = '';
@@ -291,6 +314,7 @@ export class FeatureDialog {
   }
 
   paintFields() {
+    if (this.missing && !this.empty(this.fields[0] || {})) { this.missing = null; this.checkMissing(); }      // picked: the engine says if more is needed
     for (const f of this.fields) f.box.classList.toggle('active', f === this.activeField);
     vp.hoverFilter = this.activeField ? this.activeField.kinds : null;
     vp.extraHighlight = new Set(this.fields.flatMap((f) => {
@@ -299,6 +323,7 @@ export class FeatureDialog {
       // while sketching, don't tint the sketch plane (keep it neutral)
       return refs.filter((r) => !(this.f.type === 'sketch' && this.f.editing)).map((r) => r.key).filter(Boolean);
     }));
+    app.emit('asks');
     vp.applyHighlight();
   }
 
@@ -306,6 +331,7 @@ export class FeatureDialog {
     if (field.single) this.f[field.key] = null; else this.f[field.key].splice(i, 1);
     this.touched.add(field.key);
     this.spec.onChange?.(this, field.key);
+    this.checkMissing();
     field.paint(); this.paintFields(); this.preview();
   }
 
@@ -324,6 +350,7 @@ export class FeatureDialog {
       label: `Vertex of ${partName(this.studio, hit.data.part)}` } : refFromHit(hit, this.studio);
     const asPart = ref && this.activeField?.asPart && (ref.kind === 'face' || ref.kind === 'edge') ? { kind: 'part', part: ref.part } : ref;
     if (!this.existedBefore(asPart)) {
+      if (this.auto) { this.auto = null; return true; }      // its area was picked by itself: this click meant the same area
       toast(`That is part of this ${this.f.name}'s own result. Pick something that exists before it.`);
       return true;
     }
@@ -345,7 +372,9 @@ export class FeatureDialog {
     } else {
       const arr = (this.f[field.key] ||= []);
       const k = arr.findIndex((r) => r.key === ref.key);
+      if (k >= 0 && this.auto === ref.key) { this.auto = null; return true; }      // picked by itself a moment ago: a click on it means yes
       if (k >= 0) arr.splice(k, 1); else arr.push(ref);
+      this.auto = null;
     }
     this.touched.add(field.key);
     this.spec.onChange?.(this, field.key, ref);
@@ -384,7 +413,9 @@ export class FeatureDialog {
     if (!res || current !== this) return;
     let err = res.errors?.[this.f.id];
     if (this.f.type === 'import' && !this.f.file) err = null;       // the dialog itself asks for the file
-    if (err && /^Select /.test(err)) err = null; // empty required selection: just wait for input
+    if (this.autoPick(res)) return;
+    this.checkMissing(err);
+    if (err && (this.missing === err || /^Select /.test(err))) err = null; // empty required selection: just wait for input
     if (err && this.spec.errorHint) { const h = this.spec.errorHint(this); if (h) err = err.replace(/\.?\s*$/, '') + h; }
     this.errBox.hidden = !err;
     this.errBox.parentElement.hidden = !err;
@@ -395,8 +426,25 @@ export class FeatureDialog {
     app.emit('preview', this);
   }
 
+  // The only sketch area there is goes into an empty field by itself (spec.autoRegion: the field)
+  autoPick(res) {
+    const key = this.spec.autoRegion, field = this.fields[0];
+    if (!key || !this.isNew || this.autoDone || field?.key !== key || !field.kinds.includes('region')) return false;
+    this.autoDone = true;
+    if (!this.empty(field) || this.touched.has(key)) return false;
+    const used = usedSketches(this.studio, res.errors), feats = new Map(this.studio.features.map((f) => [f.id, f]));
+    const all = (res.sketches || []).filter((s) => feats.get(s.id)?.type === 'sketch' && sketchShown(feats.get(s.id), used)).flatMap((s) => s.regions.map((r, i) => ({ s, r, i })));
+    if (all.length !== 1) return false;
+    const { s, r, i } = all[0], k = `r|${s.id}|${i}`;
+    if (!this.acceptRef({ kind: 'region', sketch: s.id, c: r.c, a: r.a, key: k, label: `${feats.get(s.id).name} region` })) return false;
+    this.auto = k;
+    return true;
+  }
+
   ok() {
     if (current !== this) return;
+    if (this.missing) return this.nudge(this.missing);
+    for (const [k, why] of this.bad) { this.inputs[k]?.inp.focus(); return this.nudge(why); }
     try { this.spec.beforeOk?.(this); } catch (e) { this.errBox.textContent = e.message; this.errBox.hidden = false; this.errBox.parentElement.hidden = false; return; }
     const f = clone(this.f);
     if (f.links) {      // forget picked edges no field uses any more
@@ -425,7 +473,7 @@ export class FeatureDialog {
     this.f[key] = value;
     this.touched.add(key);
     const i = this.inputs[key];
-    if (i) { i.inp.value = fieldText(+(+value).toFixed(3), i.unit); i.inp.style.borderColor = ''; }
+    if (i) { i.inp.value = fieldText(+(+value).toFixed(3), i.unit); i.fine(); }
     this.preview();
   }
 
@@ -481,6 +529,7 @@ function extrudeEnd(d, s) {
 }
 
 FEATURES.extrude = {
+  autoRegion: 'regions',
   label: 'Extrude', icon: icons.extrude,
   defaults: () => ({ op: 'new', endType: 'blind', depth: 25, flip: false, regions: [], mergeAll: true, targets: [] }),
   build(d) {
@@ -538,6 +587,7 @@ FEATURES.extrude = {
 const dd = (a, b) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
 
 FEATURES.revolve = {
+  autoRegion: 'regions',
   label: 'Revolve', icon: icons.revolve,
   defaults: () => ({ op: 'new', revType: 'full', angle: 360, flip: false, regions: [], axis: null, mergeAll: true }),
   build(d) {

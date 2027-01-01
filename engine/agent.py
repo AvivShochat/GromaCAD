@@ -2362,8 +2362,8 @@ def t_partprops(host, a):
 # sheet metal and foam board tools come from the Sheet metal plugin (plugins/sheetmetal/engine/agent_tools.py)
 
 
-@tool("export_part", "Export a part as STEP or STL into the Groma 'exports' folder; returns the file path.",
-      {"part": PART, "format": {"type": "string", "enum": ["step", "stl"]}}, ["format"])
+@tool("export_part", "Export a part as STEP (other CAD programs), STL or 3MF (3D printing) into the Groma 'exports' folder; returns the file path.",
+      {"part": PART, "format": {"type": "string", "enum": ["step", "stl", "3mf"]}}, ["format"])
 def t_export(host, a):
     s = Session(host, a)
     p = s.find_part(a.get("part"))
