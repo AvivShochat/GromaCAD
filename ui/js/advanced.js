@@ -298,6 +298,30 @@ FEATURES.moveFace = {
   },
 };
 
+// ---------------------------------------------------------------- reverse fillet
+const MESH_FILE = /\.(stl|obj|3mf|ply)$/i;
+const isMesh = (f) => f.type === 'import' && MESH_FILE.test(f.file || '');
+// is a picked part (or, before the first pick, any part) made from a triangle mesh?
+function onMesh(d) {
+  const meshes = new Set(d.studio.features.filter(isMesh).map((f) => f.id)), picked = d.f.faces || [];
+  return picked.length ? picked.some((r) => meshes.has(String(r.part).split('.')[0])) : meshes.size > 0;
+}
+
+FEATURES.reverseFillet = {
+  label: 'Reverse fillet', icon: icons.reverseFillet,
+  defaults: () => ({ faces: [], connected: false }),
+  build(d) {
+    d.selField('Fillets to remove', 'faces', ['face'], { filter: (r) => r.planar !== true, placeholder: 'Click rounded edges…' });
+    d.checkbox('Also every fillet they connect to', 'connected');
+    d.note('The faces beside the fillet run on until they meet in a sharp corner. One click takes the whole rounded edge; a smaller fillet around it is put back.');
+    d.note('Reverse fillet is mainly meant for STEP files. On STL, OBJ and other triangle meshes the result is approximate, and some corners may not work.');
+    d.meshNote = d.body.lastElementChild;
+    d.meshNote.classList.add('warn');
+    d.meshNote.hidden = !onMesh(d);
+  },
+  onChange(d, key) { if (key === 'faces' && d.meshNote) d.meshNote.hidden = !onMesh(d); },
+};
+
 // ---------------------------------------------------------------- threads
 // ISO metric coarse sizes, the same list as THREADS in engine/advanced.py
 export const THREAD_SIZES = { 'M1.6': 0.35, M2: 0.4, 'M2.5': 0.45, M3: 0.5, M4: 0.7, M5: 0.8, M6: 1, M8: 1.25, M10: 1.5, M12: 1.75, M14: 2, M16: 2,

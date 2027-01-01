@@ -2173,6 +2173,17 @@ def t_move_face(host, a):
     return s.add_feature(f)
 
 
+@tool("reverse_fillet", "Take fillets off: the faces beside a rounded edge run on until they meet in a sharp corner again. Mainly meant for STEP imports "
+      "and other exact models; on parts from triangle meshes (STL, OBJ, 3MF, PLY) the result is approximate and some corners may not work. "
+      "Give one face of each fillet: the whole rounded edge comes off, and a smaller fillet around it is put back. connected: also every "
+      "fillet they connect to. Not for holes (delete_face) or the rounded ends of slots. What can't come off is left as it was and reported.",
+      {"part": PART, "faces": FACES, "connected": {"type": "boolean"}, "name": {"type": "string"}}, ["faces"])
+def t_reverse_fillet(host, a):
+    s = Session(host, a)
+    return s.add_feature({"id": uid("F"), "type": "reverseFillet", "name": a.get("name") or next_name(s.studio, "Reverse fillet"),
+                          "faces": s.face_refs(a.get("part"), a["faces"]), "connected": bool(a.get("connected"))})
+
+
 @tool("thread", "Cut a real metric thread into a round rod or hole (for 3D printing). The rod's diameter is the thread's outside diameter; a hole is "
       "opened to its thread's core. Threads take seconds to rebuild, so add them last. Printed pairs need about 0.1-0.2 mm clearance on both.",
       {"part": PART, "face": FACES, "size": {"type": "string", "description": "'auto' (nearest coarse size, default), 'M8' ... or 'custom' with pitch"},
@@ -3184,6 +3195,7 @@ def t_versions(host, a):
     if act == "create":
         snap = copy.deepcopy(s.doc)
         snap.pop("versions", None)
+        snap.pop("comments", None)        # comments stay as they are when a version is restored
         vs.append({"id": uid("V"), "name": a.get("name") or "V%d" % (len(vs) + 1), "time": int(_t.time() * 1000), "snapshot": snap})
         s.save()
     elif act in ("restore", "delete"):
@@ -5225,13 +5237,15 @@ EDIT_TOOLS = {   # ordinary edits of the open document: visible in the window an
     "create_plane",
     "linear_pattern", "circular_pattern", "transform", "mirror", "boolean", "split", "sweep", "loft", "helix", "thicken",
     "offset_surface", "fill_surface", "knit", "delete_face", "trim_surface", "curve_through_points", "project_curve",
-    "intersection_curve", "curve_pattern", "sketch_pattern", "fill_pattern", "move_face", "thread", "wrap", "update_feature", "move_feature", "set_rollback",
+    "intersection_curve", "curve_pattern", "sketch_pattern", "fill_pattern", "move_face", "reverse_fillet", "thread", "wrap", "update_feature", "move_feature", "set_rollback",
     "set_part_properties", "set_variable", "set_configuration_inputs", "set_configuration", "build_blade", "build_propeller",
     "create_tab", "add_instance", "transform_instance", "add_mate", "add_mate_relation", "add_joint", "set_joint_value",
     "create_library_item", "set_library_parameters", "create_simulation", "add_simulation_load", "set_flow_openings",
     "set_spinning_part", "update_simulation", "run_simulation", "derive_parts", "rename_document",
     # the window (engine/agentview.py)
     "set_view", "select", "set_visibility", "play_motion", "run_window_command",
+    # comments (engine/commenttools.py)
+    "answer_comment", "add_comment", "edit_comment", "show_comment",
     # bundled plugins
     "add_frame", "sheet_metal_base", "edge_flange", "fold", "flat_pattern", "create_drawing", "set_drawing_sheet", "add_drawing_view",
     "add_drawing_dimension", "add_drawing_note", "add_balloons", "move_drawing_item", "create_generative_part",
@@ -5259,3 +5273,4 @@ def tool_list():
 
 
 import agentview  # noqa: E402,F401   the tools for what is on screen; it needs everything above
+import commenttools  # noqa: E402,F401   the tools for the comments pinned in the window

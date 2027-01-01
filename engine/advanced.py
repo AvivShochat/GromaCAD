@@ -888,6 +888,65 @@ class AdvancedShapes:
             res = res.cut([moved(s, m) for s in hole.Solids])
         return res.removeSplitter()
 
+    # ------------------------------------------------------------ reverse fillet
+    def f_reverseFillet(self, f):
+        """Take fillets off: the faces beside them run on until they meet in a sharp corner again."""
+        import unfillet
+        refs = f.get("faces") or []
+        if not refs:
+            raise FeatureError("Select the rounded edges to make sharp again")
+        by_part = {}
+        for r in refs:
+            by_part.setdefault(r.get("part"), []).append(self.resolve_face(r))
+        everything = bool(f.get("connected"))
+        total, failed, why, lost = 0, 0, "", 0
+        for pid, faces in by_part.items():
+            shape = self.parts[pid]
+            if not shape.Solids:
+                raise FeatureError("Reverse fillet works on solid parts")
+            fl = unfillet.Fillets(shape)
+            todo = []
+            for fc in faces:
+                no = unfillet.why_not(fl, fc)
+                total += 1
+                if no:
+                    failed, why = failed + 1, why or no
+                else:
+                    todo.append((fl.radius(fc), fc.Surface.TypeId, inner_point(fc)))
+            if not todo:
+                continue
+            todo.sort(key=lambda x: x[0])        # small ones first: they often run around the big ones
+            res, answers = unfillet.remove(shape, [x[1:] for x in todo], everything)
+            for (r, _, _), a in zip(todo, answers):
+                lost += a["lost"]
+                if not a["ok"]:
+                    failed += 1
+                    why = why or ("The fillet with radius %s can't be taken off: the faces beside it don't meet in a clean corner"
+                                  % self._short(r) if a["why"] != "slow" else
+                                  "The fillet with radius %s is too complicated to take off: it was stopped after %d seconds"
+                                  % (self._short(r), unfillet.PATIENCE))
+            if any(a["ok"] and a["faces"] for a in answers):
+                self.set_part_result(pid, res)
+        if failed == total:
+            raise FeatureError(why)
+        if failed:
+            self.errors[f["id"]] = "%d of %d fillets stayed. %s" % (failed, total, why)
+        said = []
+        if lost:
+            said.append("A smaller fillet next to it came off too and could not be put back along the new edge")
+        if any(self._from_mesh(pid) for pid in by_part):
+            said.append("This part comes from a triangle mesh, so the result is approximate. Reverse fillet is mainly meant for STEP files")
+        if said:
+            self.notes[f["id"]] = ". ".join(said)
+
+    @staticmethod
+    def _short(x):
+        return ("%.2f" % x).rstrip("0").rstrip(".") + " mm"
+
+    def _from_mesh(self, pid):
+        g = next((g for g in self.features if g.get("id") == str(pid).split(".")[0]), None)
+        return bool(g and R.mesh_import(g))
+
     # ------------------------------------------------------------ modeled threads
     def f_thread(self, f):
         """Real thread geometry cut into a rod or a hole (ISO metric 60 degree profile)."""
