@@ -221,6 +221,24 @@ def check_code(given):
 
 
 # ---------------------------------------------------------------- per request
+def key_of(handler):
+    """{"id", "name"} of the agent key, or the access code, a request from another computer signed in with; else None."""
+    if not ENABLED or is_local(handler):
+        return None
+    auth = handler.headers.get("Authorization") or ""
+    given = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+    norm = lambda s: "".join((s or "").replace("-", " ").split()).lower()   # noqa: E731
+    k = next((k for k in _keys() if given and _same(norm(given), norm(k["key"]))), None)
+    return {"id": k["id"], "name": k["name"]} if k else {"id": "code", "name": "An app with the access code"}
+
+
+def own_page(handler):
+    """The request comes from a page this server sent: GromaCAD's own window. (A program could pretend to be one.)"""
+    o = handler.headers.get("Origin")
+    return bool(o) and urlparse(o).netloc == (handler.headers.get("Host") or "") and not handler.headers.get("Authorization") \
+        and (handler.headers.get("Sec-Fetch-Site") or "same-origin") == "same-origin"
+
+
 def _host_name(handler):
     h = (handler.headers.get("Host") or "").strip()
     if h.startswith("["):

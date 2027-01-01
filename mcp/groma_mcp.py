@@ -16,6 +16,7 @@ engine here. Download it from the server's window: menu > Connect an AI agent.
 import json
 import os
 import hashlib
+import re
 import subprocess
 import sys
 import threading
@@ -110,6 +111,9 @@ def start_engine():
 
 def forward(msg):
     data = json.dumps(msg).encode()
+    info = (msg.get("params") or {}).get("clientInfo") if isinstance(msg, dict) and msg.get("method") == "initialize" else None
+    if isinstance(info, dict):       # the app's own name goes with every call, for the question in the GromaCAD window
+        HEADERS["X-Groma-Client"] = re.sub(r"[^\x20-\x7e]", "", str(info.get("title") or info.get("name") or ""))[:60]
     for attempt in range(2):
         try:
             req = urllib.request.Request(URL + "/mcp", data, dict(HEADERS, **{"Content-Type": "application/json",

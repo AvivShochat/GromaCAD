@@ -1,5 +1,5 @@
-"""The question "may AI agents use GromaCAD?" in a real window: Don't allow, Allow, what is remembered, actions that
-reach outside a design, and a window that was closed.
+"""The questions about AI agents in a real window: a new app (Don't allow, Allow, what is remembered), actions that
+reach outside a design, a window that was closed, and the settings in menu > AI agent permissions.
 
 Starts its own mock engine (port 8782) with an empty settings folder. Exits 1 on any failure.
 """
@@ -88,12 +88,12 @@ try:
             return said, box.get("r") or {"error": "no answer"}
 
         said, r = asked("list_documents", "Don't allow", "agent-allow.png")
-        check("the window asks", said and "Allow AI agents?" in said, said)
+        check("the window asks", said and "wants to use GromaCAD" in said and "Program: " in said, said)
         check("Don't allow: the agent is refused", not r.get("ok") and "not allowed" in str(r), r)
         check("Don't allow: nothing is remembered", not os.path.exists(saved))
         said, r = asked("list_documents", "Allow")
         check("Allow: the call works", said and r.get("ok"), r)
-        check("Allow: remembered", os.path.exists(saved) and json.load(open(saved)).get("allowed") is True)
+        check("Allow: remembered", os.path.exists(saved) and len(json.load(open(saved))["apps"]) == 1)
         _, r = asked("list_documents", None)
         check("after Allow: no more questions", r.get("ok") and not pg.locator(".modal").count(), r)
 
@@ -109,6 +109,77 @@ try:
             said, r = asked(t, "Don't allow", document=DOC, path=f)
             check("%s asks" % t, said and f in said and not r.get("ok"), (said, r))
         os.path.exists(out) and os.remove(out)
+
+        # --- the settings: menu > AI agent permissions
+        def shot(name):
+            if len(sys.argv) > 1:
+                pg.screenshot(path=os.path.join(sys.argv[1], name))
+
+        def level(v):
+            pg.click("#docMenuBtn")
+            pg.get_by_text("AI agent permissions…").click()
+            pg.locator(f".perm-level input[value={v}]").check()
+            pg.wait_for_selector(f".perm-level.on input[value={v}]")
+            shot("agent-perms-%s.png" % v)
+            pg.get_by_role("button", name="Done").click()
+
+        pg.click("#docMenuBtn")
+        pg.get_by_text("AI agent permissions…").click()
+        pg.wait_for_selector(".perm-level.on input[value=files]")
+        check("settings: the app that was allowed is listed", pg.locator(".perm-app").count() == 1)
+        pg.get_by_role("button", name="Done").click()
+        level("all")
+        said, r = asked("create_tab", "Don't allow", "agent-change.png", document=DOC, type="part_design", name="Lid")
+        check("every change: asks, with the project and what", said and DOC in said and "Lid" in said, said)
+        check("every change: Don't allow changes nothing", not r.get("ok") and "Lid" not in json.dumps(call("get_document", document=DOC)), r)
+        said, r = asked("create_tab", "Allow for an hour", document=DOC, type="part_design", name="Lid")
+        check("every change: Allow for an hour does it", said and r.get("ok"), r)
+        _, r = asked("create_tab", None, document=DOC, type="part_design", name="Base")
+        check("every change: the next one doesn't ask", r.get("ok"), r)
+        pg.click("#docMenuBtn")
+        pg.get_by_text("AI agent permissions…").click()
+        shot("agent-perms-hour.png")
+        pg.get_by_role("button", name="End now").click()
+        pg.wait_for_selector(".perm-until", state="detached")
+        pg.get_by_role("button", name="Done").click()
+        said, r = asked("create_tab", "Don't allow", document=DOC, type="part_design", name="Third")
+        check("End now: asks again", said and not r.get("ok"), r)
+        level("none")
+        _, r = asked("save_project_file", None, document=DOC, path=out, link=False)
+        check("allow everything: saves without asking", r.get("ok") and os.path.exists(out), r)
+        os.path.exists(out) and os.remove(out)
+
+        # an agent can't change the settings or answer for the user
+        def post(path, body, **headers):
+            req = urllib.request.Request(URL + path, json.dumps(body).encode(), dict({"Content-Type": "application/json"}, **headers))
+            try:
+                return urllib.request.urlopen(req, timeout=20).status
+            except urllib.error.HTTPError as e:
+                return e.code
+        level("big")
+        allow = {"rules": dict.fromkeys(("edit", "new", "remove", "files"), "allow")}
+        check("a program can't change the settings", post("api/agent/permissions", allow) == 403)
+        check("... also when it poses as the window", post("api/agent/permissions", allow, Origin=URL.rstrip("/")) == 403)
+        check("there is no tool for it", not any("permission" in t["name"] for t in json.load(urllib.request.urlopen(URL + "api/agent/tools"))["tools"]))
+        box = {}
+        pg.route("**/api/ui/answer", lambda route: route.abort())       # the window stays silent: only the program answers
+        ids = []
+        pg.on("response", lambda x: ids.append(x) if "/api/ui/poll" in x.url else None)
+        t = threading.Thread(target=lambda: box.update(r=call("create_document", name=DOC + " b")))
+        t.start()
+        rid = None
+        end = time.time() + 15
+        while not rid and time.time() < end:
+            pg.wait_for_timeout(200)
+            for x in ids:
+                try:
+                    rid = rid or ((x.json() or {}).get("ask") or {}).get("id")
+                except Exception:
+                    pass
+        check("a program can't answer the question", rid and post("api/ui/answer", {"id": rid, "result": {"ok": True}}, Origin=URL.rstrip("/")) == 403, rid)
+        while t.is_alive() and time.time() < end + 10:
+            pg.wait_for_timeout(100)
+        check("... and trying counts as no", "did not allow" in str(box.get("r")), box)
         b.close()
     time.sleep(12)          # the engine counts a window as gone after 10 s
     r = call("save_project_file", document=DOC, path=out, link=False)
@@ -121,9 +192,10 @@ finally:
     log.close()
     if fails:
         print(open(log.name).read()[-3000:])
-    f = os.path.join(ROOT, "documents", DOC + ".json")
-    if os.path.exists(f):
-        os.remove(f)
+    for f in (DOC, DOC + " b"):
+        f = os.path.join(ROOT, "documents", f + ".json")
+        if os.path.exists(f):
+            os.remove(f)
     shutil.rmtree(tmp, ignore_errors=True)
 print("FAILED: " + ", ".join(fails) if fails else "all passed")
 sys.exit(1 if fails else 0)

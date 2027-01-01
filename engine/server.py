@@ -97,6 +97,8 @@ import hostos  # noqa: E402
 import incontext  # noqa: E402   parts fitted to their neighbours in an assembly
 from usererror import BadInput, UserError  # noqa: E402   problems the user fixes: plain notices
 import report  # noqa: E402   error reports for GitHub issues (scrubbed logs)
+import caller  # noqa: E402   which program on this computer a request comes from
+import permissions  # noqa: E402   what AI agents may do without asking
 import remote  # noqa: E402   server mode (--remote): other computers on the network, behind an access code
 import sim  # noqa: E402
 
@@ -740,8 +742,6 @@ UNLOCKED_TOOLS = ("screenshot", "run_simulation", "build_propeller", "run_genera
 
 
 # ---- asking the window before agents act (engine/windows.py delivers the question to the open window) ----
-_AGENTS_ALLOWED = [None]       # None = not read yet; the user's once-only yes/no to AI agents on this computer
-
 # CI / automation only: let an agent's rare outside-the-design actions (save a file, open the slicer, import/photo
 # from a local path) run when there is NO GromaCAD window to ask. Read once from the environment at startup, so an
 # agent call can never set it and it lives in no saved setting. It must stay off in a normal install: the desktop app
@@ -750,31 +750,15 @@ _AGENTS_ALLOWED = [None]       # None = not read yet; the user's once-only yes/n
 _ALLOW_RISKY_WITHOUT_WINDOW = os.environ.get("GROMA_ALLOW_AGENT_ACTIONS_WITHOUT_WINDOW") == "1"
 
 
-def _agents_allowed():
-    if _AGENTS_ALLOWED[0] is None:
-        try:
-            with open(os.path.join(hostos.config_dir(), "agents.json")) as fh:
-                _AGENTS_ALLOWED[0] = bool(json.load(fh).get("allowed"))
-        except (OSError, ValueError):
-            _AGENTS_ALLOWED[0] = False
-    return _AGENTS_ALLOWED[0]
+DEMO_DOC = "GromaCAD demo"         # ui/js/demos.js
+ASK_LOCK = threading.Lock()       # one question at a time: a yes to the first can answer the next (allowed for an hour)
+_CALL = threading.local()         # .who: the app behind the agent call this thread runs (_who), None for the engine's own
 
 
-def _set_agents_allowed(v):
-    _AGENTS_ALLOWED[0] = bool(v)
-    try:
-        p = os.path.join(hostos.config_dir(), "agents.json")
-        os.makedirs(os.path.dirname(p), exist_ok=True)
-        fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w") as fh:
-            json.dump({"allowed": bool(v)}, fh)
-    except OSError:
-        pass
-
-
-def _ask_window_approve(title, detail):
+def _ask_window_approve(title, detail, **more):
     """Ask the open window to allow something. Returns one of:
         "allow"    - a window was asked and the user clicked Allow,
+        "hour"     - the user clicked Allow for an hour (only offered with hour=True),
         "deny"     - the user clicked Don't allow, a window was there but gave no answer, or the prompt errored,
         "nowindow" - there was no window to ask at all (headless engine, CI, server with no UI).
     A no-answer or an error is treated as "deny", never as a silent yes. The caller decides what "nowindow" may do,
@@ -787,71 +771,94 @@ def _ask_window_approve(title, detail):
     if not have_window:
         return "nowindow"
     try:
-        r = windows.ask("approve", {"title": title, "detail": detail}, timeout=120)
+        r = windows.ask("approve", dict({"title": title, "detail": detail}, **more), timeout=120)
     except windows.NoWindow:                    # the window we saw closed or did not answer in time: treat as no
         return "deny"
     except Exception as e:                      # any prompt failure refuses, it never lets the action through
         logs.warn("approval prompt failed (%s); refusing", e)
         return "deny"
-    return "allow" if r.get("ok") else "deny"
+    if r.get("ok") is not True:
+        return "deny"
+    return "hour" if r.get("hour") is True and more.get("hour") else "allow"
 
 
-def _risky_reason(tool, a):
-    """A sentence for the window when a tool does something rare and outside the design, else None."""
-    a = a if isinstance(a, dict) else {}
-    if tool == "save_project_file":
-        return "Save this document as a file on your computer%s." % (" at %s" % a["path"] if a.get("path") else " (you choose where)")
-    if tool == "open_in_slicer":
-        return "Open the part in your slicer program."
-    # (without a path these three open GromaCAD's own file dialog, where the user picks the file)
-    if tool == "export_simulation_results" and a.get("path"):
-        return "Save simulation results as a file on your computer at %s." % a["path"]
-    if tool == "open_project_file" and a.get("path"):
-        return "Open a project file from your computer: %s" % a["path"]
-    if tool == "import_simulation_results" and a.get("path"):
-        return "Read simulation results from a file on your computer: %s" % a["path"]
-    if tool == "import_model" and a.get("path"):
-        return "Read a file from your computer to import: %s" % a["path"]
-    if tool == "add_photo" and a.get("path"):
-        return "Read an image file from your computer: %s" % a["path"]
+def _who(handler):
+    """The app behind a request (permissions.app_of), plus "own_page": it came from GromaCAD's own window."""
+    key = remote.key_of(handler)
+    if key:                       # from another computer: the key it signed in with is who it is
+        who = {"id": "key:" + key["id"], "name": key["name"], "program": None, "claimed": None}
+    else:
+        c = caller.find(handler.client_address[1], PORT)
+        claimed = handler.headers.get("X-Groma-Client") or permissions.NAMES.get(c["pid"])
+        who = permissions.app_of(c["program"], claimed)
+        who["pid"] = c["pid"]
+    who["own_page"] = remote.own_page(handler)
+    return who
+
+
+def _user_only(handler, asking=None):
+    """Why this request can't answer for the user or change what AI agents may do, or None. It has to come from
+    GromaCAD's own window, and not from one that an AI app runs."""
+    if not remote.own_page(handler):
+        return "Only the user can do this, in the GromaCAD window."
+    who = _who(handler)
+    if who["id"] == asking or (who["program"] and permissions.known(who["id"])):
+        return "Do this in the GromaCAD window itself, not in a window inside %s." % who["name"]
     return None
 
 
-def _gate_agent(name, args):
-    """Before an agent tool runs: let the user allow AI agents once (local app, no server mode), and approve rare
-    actions that reach outside a design. Raises agent.AgentError when the user says no. In server mode each agent
-    already has its own key the user made, so the one-time allow is skipped there."""
+def _gate_agent(name, args, who=None):
+    """Before an agent tool runs: the user allows each new app once (local app, no server mode: there each agent
+    signs in with a key the user made), and the kinds of change they chose to be asked about (permissions.py) are
+    asked about. Raises agent.AgentError when the user says no."""
     tool, targs = name, (args if isinstance(args, dict) else {})
     if name == "call_tool" and isinstance(args, dict):
         tool = args.get("name") or name
-        targs = args.get("arguments") or {}
-    if remote.ENABLED:
-        return          # server mode: the agent signed in with a per-agent key the user made and can revoke = approval;
-                        #              there is no window to ask, so both prompts below are for the local app only
-    if not _agents_allowed():
-        d = _ask_window_approve("An AI agent wants to use GromaCAD",
-                                "An AI app on this computer is asking to build and change your designs in GromaCAD. Allow AI agents?")
-        if d == "deny":
-            raise agent.AgentError("AI agents are not allowed yet. The user can allow them in the GromaCAD window "
-                                   "(menu > Connect an AI agent).")
-        if d == "allow":
-            _set_agents_allowed(True)           # only a real click on Allow is remembered
-        # d == "nowindow": let this ordinary call through (no window to ask), but do NOT remember it
-    why = _risky_reason(tool, targs)
-    if why:
-        d = _ask_window_approve("Allow this agent action?", why)
-        if d == "deny":
-            raise agent.AgentError("The user did not allow this action. %s needs a yes in the GromaCAD window." % tool)
-        if d == "nowindow" and not _ALLOW_RISKY_WITHOUT_WINDOW:
-            # no window to ask and this is a rare action that reaches outside the design: refuse rather than do it
-            # unseen. The engine may still be running after the window was closed, so this is a real user case.
-            raise agent.AgentError("%s reaches outside your designs and needs a yes in the GromaCAD window, but no "
-                                   "GromaCAD window is open. Open GromaCAD and try again." % tool)
+        targs = dict(args.get("arguments") or {})
+        if args.get("document"):
+            targs.setdefault("document", args["document"])
+    who = who or permissions.app_of(None)
+    kind, what = permissions.kind_of(tool, targs, agent.annotations(tool))
+    if who.get("own_page") and targs.get("document") == DEMO_DOC and kind != "files":
+        return          # the live demos in GromaCAD's own window build in their own document with these tools
+    if not remote.ENABLED and not permissions.known(who["id"]):
+        if permissions.asks_new():
+            with ASK_LOCK:
+                d = "allow" if permissions.known(who["id"]) else _ask_window_approve(
+                    "%s wants to use GromaCAD" % who["name"],
+                    "This AI app on your computer asks to see, build and change your designs. Allow it?",
+                    program=who.get("program") or "GromaCAD could not tell which program is asking.", claimed=who.get("claimed"))
+                if d == "deny":
+                    raise agent.AgentError("%s is not allowed to use GromaCAD yet. The user can allow it when the GromaCAD "
+                                           "window asks. Don't try again until they say so." % who["name"])
+                if d == "allow":
+                    permissions.add_app(who)        # only a real click on Allow is remembered
+            # d == "nowindow": nobody to ask, so nothing is remembered; what it may change is decided below
+        else:
+            permissions.add_app(who)
+    if not kind or permissions.rules_for(who["id"], remote.ENABLED)[kind] == "allow" or permissions.granted(who["id"], kind):
+        return
+    with ASK_LOCK:
+        if permissions.rules_for(who["id"], remote.ENABLED)[kind] == "allow" or permissions.granted(who["id"], kind):
+            return      # the question before this one was answered with Allow for an hour
+        doc = targs.get("document") or (HOST.active_document() if kind != "new" else None)
+        d = _ask_window_approve("Allow %s to do this?" % who["name"], what, project=doc, asker=who["id"],
+                                hour={"edit": "changes to designs", "new": "new and renamed projects", "remove": "deleting and restoring"}.get(kind))
+    if d == "hour":
+        permissions.grant(who["id"], kind)
+    elif d == "deny":
+        raise agent.AgentError("The user did not allow this (%s). Nothing was changed. Don't try again or reach the same "
+                               "result another way: ask the user what they want." % tool)
+    elif d == "nowindow" and not (kind == "files" and _ALLOW_RISKY_WITHOUT_WINDOW):
+        # the engine may still be running after the window was closed: what the user wants to be asked about
+        # is refused rather than done unseen
+        raise agent.AgentError("%s needs a yes from the user in the GromaCAD window, but no GromaCAD window is open. "
+                               "Open GromaCAD and try again." % tool)
 
 
 def _agent_call(name, args):
     try:
-        _gate_agent(name, args)
+        _gate_agent(name, args, getattr(_CALL, "who", None))
         # long waits must not hold the engine lock: they wait for another thread (a simulation, the window) that needs it.
         # call_tool runs another tool, so it counts as the tool it runs (holding the lock there deadlocked the engine).
         inner = (args or {}).get("name") if name == "call_tool" and isinstance(args, dict) else None
@@ -1896,7 +1903,11 @@ def mcp_handle(msg):
         return None
     ok = lambda r: {"jsonrpc": "2.0", "id": mid, "result": r}
     if method == "initialize":
-        v = params.get("protocolVersion")
+        v, who, info = params.get("protocolVersion"), getattr(_CALL, "who", None) or {}, params.get("clientInfo")
+        if who.get("pid") and isinstance(info, dict):       # the name this app gives itself, for the question in the window
+            if len(permissions.NAMES) > 200:
+                permissions.NAMES.clear()
+            permissions.NAMES[who["pid"]] = str(info.get("title") or info.get("name") or "")[:60]
         return ok({"protocolVersion": v if v in MCP_VERSIONS else MCP_VERSIONS[0],
                    "capabilities": {"tools": {"listChanged": True}},
                    "serverInfo": {"name": "groma-cad", "version": "0.8"},
@@ -1932,6 +1943,8 @@ MCP_INSTRUCTIONS = (
     "(tab, camera, exploded view, section), select highlights, set_visibility hides and shows, play_motion moves mechanisms. "
     "If Groma has no tool for a shape (airfoils, gears, lattices), add one with create_custom_feature: a general feature with inputs, "
     "not one fixed shape (get_feature_language first). If a tool named in the guide is missing from your list, run it with call_tool. "
+    "The user decides what you may change without asking: a call can wait for their answer in the window. When they say no, don't "
+    "retry or work around it; ask them. You can't change these settings. "
     "Read /llms-full.txt on the server for the full guide.")
 
 MIME = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml",
@@ -2234,6 +2247,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.plugin_route("GET", u, q)
             if u.path.startswith("/plugins/"):  # a loaded plugin's UI, icons and guides
                 return self.plugin_file(u.path)
+            if u.path == "/api/agent/permissions":     # what AI agents may do without asking (permissions.py)
+                if not remote.is_local(self):
+                    return self.send_json({"error": "These settings are in the GromaCAD window on the computer it runs on."}, 403)
+                return self.send_json(permissions.view(remote.ENABLED))
             if u.path == "/api/agent/tools":
                 return self.send_json({"tools": agent.tool_list()})
             if u.path in ("/llms.txt", "/llms-full.txt"):
@@ -2419,6 +2436,13 @@ class Handler(BaseHTTPRequestHandler):
                 if not MOCK and engine.mesh_import({"type": "import", "file": up.get("file")}):
                     meshjobs.warm_up()
                 return self.send_json(up)
+            if u.path == "/api/agent/permissions":
+                no = None if remote.is_local(self) else "These settings are in the GromaCAD window on the computer it runs on."
+                no = no or _user_only(self)
+                if no:
+                    return self.send_json({"error": no}, 403)
+                permissions.change(self.read_json())
+                return self.send_json(permissions.view(remote.ENABLED))
             if u.path == "/api/agent/install":
                 cid = (q.get("client") or [""])[0]
                 return self.send_json({"clients": ai_clients(install=cid)})
@@ -2743,6 +2767,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json({"error": str(e)}, 400)
             if u.path == "/api/agent/call":
                 req = self.read_json()
+                _CALL.who = _who(self)
                 good, res = agent_call(req.get("tool") or req.get("name"), req.get("arguments") or req.get("args") or {})
                 if good:
                     return self.send_json({"ok": True, "result": json_result(res)})
@@ -2782,6 +2807,12 @@ class Handler(BaseHTTPRequestHandler):
                 if req.get("closed"):
                     windows.closed(req["closed"])
                     return self.send_json({"ok": True})
+                asked = windows.question(req.get("id"))
+                if asked is not None:             # an answer for the user has to come from the user's window
+                    no = _user_only(self, asked.get("asker"))
+                    if no:
+                        windows.answer(req.get("id"), {"result": {"ok": False}, "error": None})
+                        return self.send_json({"error": no}, 403)
                 windows.answer(req.get("id"), {"result": req.get("result"), "error": req.get("error")})
                 return self.send_json({"ok": True})
             if u.path == "/api/comments/sign":      # the user wrote (or approved) these words in this computer's window
@@ -2829,6 +2860,7 @@ class Handler(BaseHTTPRequestHandler):
             msg = self.read_json()
         except ValueError:
             return self.send_json({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}, 400)
+        _CALL.who = _who(self)
         out = [r for r in (mcp_handle(m) for m in msg) if r] if isinstance(msg, list) else mcp_handle(msg)
         if not out:
             self.send_response(202)

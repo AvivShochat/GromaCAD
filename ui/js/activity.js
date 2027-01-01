@@ -36,6 +36,7 @@ export const WAITS = {
   '/api/sim/openfoam/setup': 'Starting the OpenFOAM setup',
   '/api/agent/setup': 'Looking for AI apps',
   '/api/agent/clients': 'Looking for AI apps',
+  '/api/agent/permissions': 'Saving what AI agents may do',
   '/api/agent/install': 'Adding Groma to the AI app',
   '/api/agent/call': 'Building',
   '/api/plugins': 'Reading the plugins',

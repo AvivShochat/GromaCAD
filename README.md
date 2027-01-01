@@ -129,6 +129,7 @@ python tests/dxf_test.py            # DXF drawings into sketches
 python tests/agent_parity_test.py   # every button, shortcut and menu entry has an AI agent tool
 python tests/agent_security_test.py # downloads stay on the public internet; expert simulation settings stay plain text
 python tests/remote_keys_test.py    # server mode: each agent's own key works and can be removed on its own
+python tests/caller_test.py        # which program sent a request, on this system
 python tests/agent_gate_test.py     # a new agent and risky actions need a real Allow; no answer or no window never counts as yes
 python tests/plugin_contract_test.py # plugin API: names, SDK, a third-party plugin, what bundled plugins may import
 python tests/plugin_updates_test.py # official plugin updates: signatures, install, rollback, a core update that breaks a plugin
@@ -136,6 +137,9 @@ python tests/codex_setup_test.py    # adding Groma to AI apps: their settings fi
 python tests/closed_window_test.py # closing the window mid-answer is not an engine error
 python tests/own_page_only_test.py # other web sites can't use the engine; the window, AI apps and server mode can
 ```
+
+(These call agent tools with a window open, so the window asks about a new AI app: put `{"ask_new": false}` in `agents.json` in the
+test computer's settings folder, or click Allow once.)
 
 With `python engine/server.py --mock` running: `tests/math_smoke.py`, `tests/agent_smoke.py`, `tests/agent_view_smoke.py`, `tests/sim_smoke.py`,
 and the Playwright UI tests (`tests/ui_smoke.py` first, then `asm_smoke.py`, `features_smoke.py`, `derived_smoke.py`,
