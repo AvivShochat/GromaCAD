@@ -504,12 +504,13 @@ class AdvancedShapes:
             raise FeatureError("That makes %d copies: the limit is %d" % (len(place) * len(src), MAX_INSTANCES))
         if kind == "part":
             per = (max(i for i, _ in mats) - 1) if mirror is None else 1
-            copies, ks = [], []
+            copies, ks, of = [], [], []
             for a, p in enumerate(src):
                 for g, k in progress.each(zip(place, nth), "copy"):
                     copies.append(g(self.parts[p]))
                     ks.append(a * per + k)
-            self.apply_copies(f, src, copies, ks)
+                    of.append(p)
+            self.apply_copies(f, src, copies, ks, of)
             return
         done = []
         for op, tools, merge, targets in src:
