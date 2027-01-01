@@ -32,8 +32,8 @@ export function initProjects(h, names) {
 
 /** open a project, or go to it, with the tab and view it was left with */
 export async function goTo(name, { agent = false } = {}) {
+  if (!agent) unfollow();                // also when it is the open one: the user wants to stay here
   if (name === app.docName) return;
-  if (!agent) unfollow();
   hooks.leave();
   if (agent) moving++;
   try {

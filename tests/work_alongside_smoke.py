@@ -191,6 +191,8 @@ with sync_playwright() as pw:
     still = pg.evaluate("""async (to) => { const p = await import('/js/projects.js'), a = { ...groma.app.agents.find((x) => x.id === groma.app.following.id), doc: to, tab: null };
         await Promise.all([p.agentsAt([a]), p.agentsAt([a])]); return !!groma.app.following && groma.app.docName === to; }""", TWO)
     check("and it goes on following on a slow computer", still)
+    here = pg.evaluate("""async () => { const p = await import('/js/projects.js'), f = groma.app.following; p.goTo(groma.app.docName); const off = !groma.app.following; groma.app.following = f; return off; }""")
+    check("a click on the open project's own tab ends it", here)
     pg.locator(f'[data-project="{TWO}"]').click(position={"x": 15, "y": 12})
     meanwhile(lambda: box(one, 15, document=MINE, part_studio="Lid"))
     pg.wait_for_timeout(1500)
