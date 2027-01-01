@@ -75,6 +75,20 @@ References are geometric signatures, resolved to the nearest entity on every reg
 `{kind:'region', sketch, c}`, `{kind:'face', part, c, n}`, `{kind:'edge', part, c}`.
 Part ids are `<creating feature id>.<n>`, so they survive edits.
 
+### Comments
+
+`doc.comments` holds what people and AI agents pinned to the model:
+`{id, n, tab, text, by: 'user'|'agent', sig, time, edited, changed, status: 'open'|'done', anchors: [...], view, picture, replies: [...]}`.
+They are outside the undo history and are not stored in versions, so undoing a change keeps the comment and its answer.
+
+- Window: ui/js/comments.js (pins, panel, picture), ui/js/commentmath.js (pure: following a face, edge or corner through a
+  rebuild, merging two sets of comments by id; tests/comments.test.mjs).
+- Engine: engine/comments.py (pictures in `documents/_files/`, signatures), engine/commenttools.py (agent tools).
+- The window and the engine can both change comments at the same time. Neither sends "the whole list wins": saves are merged
+  by comment id, so an agent's answer is never lost to a window that saves a moment later.
+- `sig` is made with a key that stays on this computer. A comment without a valid one came in a file from somewhere else;
+  agents are told to ask the user before acting on it.
+
 ## Sketches (ui/js/solver.js, ui/js/sketch.js)
 
 Points + curves + constraints, solved in the browser by a minimum-change Newton solver
