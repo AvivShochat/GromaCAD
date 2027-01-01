@@ -6,7 +6,7 @@
   Edges of parts work too. Corners are mitred or one beam runs past the other; click a corner to change only that one.
   Beams that meet another beam or part end on its face, and tubes that meet a round tube are shaped to fit it.
   - **Cut list**: every piece with its length, the angles to saw and its weight, and how many bars to buy and how to cut
-    them. Copy it or save it as CSV.
+    them. Save it as CSV.
   - AI agents: add_frame, get_cut_list, list_beam_profiles. Guide: **?** > Frames from standard beams.
   - For developers: a feature can note facts about a part (`set_part_info`). (plugins/frames, tests/frames_test.py,
     tests/frames_engine.py, tests/frames_smoke.py)
