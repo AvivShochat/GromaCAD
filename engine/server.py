@@ -816,9 +816,11 @@ def _user_only(handler, asking=None):
     if not remote.own_page(handler):
         return "Only the user can do this, in the GromaCAD window."
     who = _who(handler)
-    if who["program"] and not caller.BROWSERS.search(caller.base(who["program"])):
+    if not who["program"]:         # it may have sent this and ended at once, so that nobody can tell what it was
+        return "GromaCAD could not tell which program sent this. Do it in the GromaCAD window on this computer and try again."
+    if not caller.BROWSERS.search(caller.base(who["program"])):
         return "Only the user can do this, in the GromaCAD window in a browser such as Chrome or Edge. This came from %s." % who["name"]
-    if who["id"] == asking or (who["program"] and permissions.known(who["id"])):
+    if who["id"] == asking or permissions.known(who["id"]):
         return "Do this in the GromaCAD window itself, not in a window inside %s." % who["name"]
     return None
 

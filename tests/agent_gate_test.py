@@ -183,6 +183,7 @@ for p in (CHROME, r"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedg
     check("the window in %s may" % P.caller.base(p), user_only(p))
 for p in ("/usr/bin/curl", "/usr/bin/python3.11", "/tmp/evil", "/usr/bin/node", "/opt/Claude/claude"):
     check("%s posing as the window may not" % P.caller.base(p), not user_only(p))
+check("a program nobody can tell may not", not user_only(None))
 check("a browser without the page's headers may not", not user_only(CHROME, own_page=False))
 check("the program that asks may not answer", not user_only(CHROME, asking=P.app_of(CHROME)["id"]))
 check("the question about a new app says who asks", call("get_view", NO)[2].get("asker") == APP["id"])
