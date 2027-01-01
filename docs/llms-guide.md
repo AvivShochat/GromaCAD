@@ -167,6 +167,12 @@ Changing a part without its history (imports): move_face offsets, slides or turn
 neighbours follow; on a hole's wall it resizes or moves the hole. wrap raises or engraves a sketch on a
 round face. thread cuts a real metric thread into a rod or hole; add threads last, they are slow.
 
+Photos and logos: add_photo puts a picture file (path, url or data_base64 + filename) on a face. look "relief" makes
+shades into heights for 3D printing (depth = full height, lowest = the lowest shade), "cut" a sharp logo with straight
+walls, "picture" only shows it. engrave sinks it in. Width in mm; x, y, angle place it from the middle of the face. On
+cylinders and cones it rolls around (style "wrap"), or "project" puts it on straight. For a lithophane use a thin plate,
+invert true, depth 2.5 to 3, lowest 0.6 to 0.8. Change it later with update_feature.
+
 Springs and threads: helix around a sketch circle ({sketch, curve}) or a plane (with radius), two of
 pitch/height/turns; then a profile sketch on a plane through the axis, at the helix start (for a
 helix around Top at radius R: a circle or triangle at x = R on "Front"), and sweep with
@@ -313,6 +319,24 @@ expression over them.
 Typical sequence for "design an efficient 10 inch propeller for 8 N at 15 m/s, 8000 rpm":
 design_propeller {"diameter": 254, "rpm": 8000, "speed": 15, "thrust": 8, "blades": 2} ->
 build_propeller {"stations": <stations>, "min_chord": 5, "bore": 5} -> screenshot.
+
+## Features Groma doesn't have (custom features)
+
+When no built-in tool makes what the user needs (gear teeth, airfoils, lattices, knurls), add the feature
+instead of approximating it or importing a finished shape. First look at list_custom_features: the user's saved
+features and the examples (Airfoil wing, Coil spring, Bolt circle) may already do it. Otherwise:
+
+1. get_feature_language: Groma Script, every function, and a full example.
+2. create_custom_feature {"code": "...", "description": "..."}: checks and adds it. It appears in the user's
+   toolbar, in every document, with a dialog and its code in a tab.
+3. add_custom_feature {"feature": "Name", "values": {...}}: uses it in the Part Design.
+
+Make a tool, not the one shape you need now. The user asked for a wing: write an airfoil generator with chord,
+thickness, camber, span and twist as inputs, which they can use again, and then use it with the values for this wing.
+Every size, count, angle and option a person could want to change is an input. Compute the shape from the inputs.
+Split the build into step("Name", what was made) calls, so that people can look at each stage of it.
+create_custom_feature refuses features without inputs or steps, with inputs that change nothing, or with long tables
+of fixed numbers. get_custom_feature {"feature": "Airfoil wing 1", "step": 1} shows what one step makes.
 
 ## Simulation
 
@@ -475,13 +499,13 @@ is reported there.
   too: if a revolute cannot hold ("off by ... mm" in flags), use cylindrical or ball for one of them. Set one mate's value
   (edit_assembly) and the whole loop follows; a note says when the loop cannot reach it.
 - pattern_instance {instance, type "linear"|"circular", axis, count, step} repeats a part; the copies follow it. Give
-  pattern (its name) to change count, step or axis, or with delete: true to remove the copies.
+  pattern (its name) to change count, step or axis, with delete: true to remove the copies, or restore_copies: true to bring back single deleted ones.
 - add_mate_relation {type "gear"|"rack", driver, driven, ratio, reverse} ties two mates: gear = driven turns
   ratio times per driver turn (reverse for meshing gears); rack = one pinion turn slides the rack ratio mm
   (pi x pitch diameter). Nothing jumps when it is added; get_assembly lists relations and marks driven motions.
 - Fix only ONE part per assembly (the first instance is fixed for you). Never set fixed on more than one
   part: hold the others in place with mates (fastened, revolute, slider) to the fixed part instead.
-- create_tab, edit_tab (rename, duplicate, delete), versions (list, create, restore, delete).
+- create_tab, edit_tab (rename, duplicate, delete, move), rename_document, versions (list, create, restore, delete).
 - Tab folders (bottom bar) keep big documents tidy: create_tab {folder} or edit_tab {action "move_to_folder",
   folder} (the folder is created if needed; "" takes the tab out); rename_folder / delete_folder (its tabs
   stay). get_document lists each tab's folder. Group related tabs, e.g. a folder per subassembly with
@@ -504,6 +528,28 @@ is reported there.
 - Every free motion of a mate takes min / max too. In the app, Animate plays every joint and limited mate
   motion through its range together; check_design with "overlaps": true moves each one through its range looking for collisions
   (motions a relation drives follow their driver).
+
+## Showing things in the user's window
+
+The user watches the GromaCAD window. You can look at it and work it (the window has to be open):
+
+- get_view: open document and tab, camera, section, exploded view, hidden things, open dialog, and the user's SELECTION. Each
+  selected thing has a `selector` you can pass on: for "make this hole bigger", read it there instead of asking which hole.
+- set_view, any combination: {tab, view "iso"|"top"|...}, {direction [1,1,-1]}, {turn [30, 0]} degrees, {zoom 2},
+  {zoom_to {"part": "Lid", "face": "top"}} or a list, or "selection", {normal_to {"plane": "Front"}}, {fit true},
+  {explode 60} pulls an assembly apart (0 puts it together), {section {"plane": "Front", "offset": 5}} cuts it open ("off" ends it),
+  {result {...}} picks what a simulation shows. It stays that way for the user.
+- select {items [{"part": "Bracket", "edge": "top"}]} highlights things and returns the Measure panel's readings. An empty list clears.
+- set_visibility {hide [...], show [...], only [...] (isolate), show_all}: parts, instances, sketches, "planes". Needs no window.
+- play_motion {drivers [{"mate": "Hinge", "from": 0, "to": 90}]} moves a mechanism on screen; action "show" with position
+  holds it, "stop" puts it back, "keep" saves the pose.
+- run_window_command {command "undo"}: any toolbar button, menu or shortcut; {command "edit", item {"feature": "Fillet 1"}} opens a
+  dialog for the user to finish. list_window_commands lists them.
+- If the user has a dialog or sketch open, calls that would close it fail and say so. Ask the user, don't press escape on their work.
+- screenshot {"view": "current"} gives you the picture the user has.
+
+"Show me how it fits together": set_view {tab "Assembly 1", view "iso", explode 70}. "Where is the weak spot?":
+set_view {tab "Simulation 1", zoom_to {...}}.
 
 ## Good habits
 

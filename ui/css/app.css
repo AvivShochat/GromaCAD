@@ -410,6 +410,7 @@ input, select { font: inherit; color: var(--text); }
 #helpPanel .hp-btn { border: 0; background: none; font-size: 18px; width: 28px; height: 28px; border-radius: 4px; cursor: pointer; color: var(--text-muted, #555); }
 #helpPanel .hp-btn:hover { background: var(--bg-hover); }
 #helpPanel .hp-body { flex: 1; overflow: auto; padding: 8px 14px 24px; font-size: 13px; line-height: 1.5; }
+#helpPanel pre.code { background: var(--bg-chrome); border: 1px solid var(--border); border-radius: 4px; padding: 8px 10px; overflow-x: auto; font: 11.5px/1.45 ui-monospace, Consolas, monospace; }
 #helpPanel .hp-group { margin: 14px 0 4px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-faint, #888); }
 #helpPanel .hp-item { display: block; width: 100%; text-align: left; border: 1px solid var(--border); background: #fff; border-radius: 5px; padding: 8px 10px; margin: 5px 0; cursor: pointer; }
 #helpPanel .hp-item:hover { border-color: var(--accent, #2f6fd6); background: #f5f8fe; }

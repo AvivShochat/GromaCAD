@@ -175,6 +175,7 @@ export function refreshSimViewport(t) {
 }
 
 // an agent's screenshot asked for a particular view of the result
+export const simView = () => ({ field: ui.field, ...ui.flow });
 export function setSimView(v) {
   if (!v) return;
   if (v.field) ui.field = v.field;

@@ -17,6 +17,14 @@ export function initRebuildLine() {
   });
 }
 
+/** stop what is being built for the open tab; false when nothing is */
+export function stopBuild() {
+  const p = progress[activeTab().id];
+  if (!busy || !p?.key) return false;
+  stop(p.key);
+  return true;
+}
+
 /** the features a rebuild is about: a dialog's preview has its own list (the edited one in it) */
 const featuresOf = (t, p) => p?.features || t.features || [];
 

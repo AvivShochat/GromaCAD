@@ -895,9 +895,20 @@ def _uses(expr, names):
     return any(re.search(r"(?<![A-Za-z0-9_])%s(?![A-Za-z0-9_])" % re.escape(n), expr) for n in names)
 
 
+def _custom_kind(f, k):
+    """the kind of a custom feature's own field: its script says so"""
+    if f.get("type") != "custom" or not k.startswith("p_"):
+        return None
+    import featlang
+    return featlang.param_kind(f, k)
+
+
 def _field(f, k, v, env):
+    kind = _custom_kind(f, k)
+    if kind in ("text", "choice"):
+        return v
     val = evaluate_q(v, env)
-    val = field_number(val, field_kind(k), k)
+    val = field_number(val, field_kind(k) if kind is None else kind if kind in ("length", "angle") else "number", k)
     return int(round(val)) if k == "count" else float(val)
 
 
@@ -950,7 +961,7 @@ def resolve_env(features):
                 g["__exprError"] = "Suppress when: %s" % e
         links = f.get("links") if isinstance(f.get("links"), dict) else {}
         for k, v in f.items():
-            if isinstance(v, str) and v.startswith("=") and k not in _SKIP_FIELDS:
+            if isinstance(v, str) and v.startswith("=") and k not in _SKIP_FIELDS and not (k == "code" and f.get("type") == "custom"):
                 if g is None:
                     g = dict(f)
                 if links and _uses(v, links):       # measured on the model when this feature rebuilds

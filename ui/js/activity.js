@@ -42,7 +42,10 @@ export const WAITS = {
   '/api/slicers': 'Looking for slicers',
   '/api/fonts': 'Reading the fonts',
   '/api/text': 'Drawing the text',
-  '/api/custom/describe': 'Reading the script',
+  '/api/p/custom-features/describe': 'Reading the script',
+  '/api/p/custom-features/saved': 'Reading your features',
+  '/api/p/custom-features/save': 'Saving the feature',
+  '/api/p/custom-features/remove': 'Removing the feature',
   '/api/report': 'Collecting the log',
   '/api/report/open': 'Opening the browser',
   '/api/remote': 'Reading the addresses',
@@ -57,7 +60,7 @@ export const WAITS = {
 export const ELSEWHERE = new Set([
   '/api/regen', '/api/regen/progress', '/api/regen/look', '/api/regen/warm', '/api/regen/again', '/api/regen/drop', '/api/mesh/live', '/api/regen/outline', '/api/progress', '/api/stop',
   '/api/project/open', '/api/project/save', '/api/project/unlink', '/api/project/results/export', '/api/project/results/import',
-  '/api/ui/poll', '/api/ui/log', '/api/ui/shot', '/api/status', '/api/ping', '/api/engine/restart', '/api/update/status',
+  '/api/ui/poll', '/api/ui/answer', '/api/ui/log', '/api/ui/shot', '/api/status', '/api/ping', '/api/engine/restart', '/api/update/status',
   '/api/sim/job', '/api/sim/cancel', '/api/sim/open_folder', '/api/gen/result', '/api/gen/preview',
 ]);
 

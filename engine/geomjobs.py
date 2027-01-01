@@ -126,7 +126,11 @@ def write_shape(shape, fmt, path):
         shape.exportStep(path)
     else:
         import MeshPart
-        mesh = MeshPart.meshFromShape(Shape=shape, LinearDeflection=0.05, AngularDeflection=0.2)
+        import gridmesh
+        fast = gridmesh.solid_mesh(shape)       # a photo relief: its fine face would take the mesher a minute
+        if fast:
+            return gridmesh.stl(*fast, path)
+        mesh = MeshPart.meshFromShape(Shape=shape, LinearDeflection=0.05, AngularDeflection=gridmesh.angle(shape))
         mesh.write(path)
 
 

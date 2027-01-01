@@ -123,6 +123,21 @@ export function fit(t = activeTab()) {
   applyView(t);
 }
 
+// get_view / set_view of an AI agent: zoom and centre of the sheet, and what is selected on it
+export function sheetView(t, spec) {
+  if (spec?.fit) fit(t);
+  const v = dw.view[t.id], { h } = parts();
+  if (!v) return { note: 'the sheet is still being drawn' };
+  const bw = h.clientWidth, bh = h.clientHeight, mid = () => [(bw / 2 - v.x) / v.z, (bh / 2 - v.y) / v.z];
+  if (spec?.zoom || spec?.center) {
+    const c = spec.center || mid();
+    v.z = Math.min(Math.max(v.z * (spec.zoom || 1), 0.05), 60);
+    v.x = bw / 2 - c[0] * v.z; v.y = bh / 2 - c[1] * v.z;
+    applyView(t);
+  }
+  return { sheet: [v.W, v.H], center: mid().map((x) => +x.toFixed(1)), mm_top_to_bottom: +(bh / v.z).toFixed(1), selected: dw.sel || null };
+}
+
 function applyView(t) {
   const v = dw.view[t.id];
   if (!v) return;
