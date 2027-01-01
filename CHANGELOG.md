@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (develop), for 0.36 Experimental
+## v0.36-dev, "0.36 Experimental" — 2027-01-01
 - **More ways to point in Comments.**
   - An × on each selected item takes it out of the selection.
   - **Brush** over an area of a part, for example where a seam should go, or draw a **Line** on it. It goes round edges and over
@@ -26,10 +26,8 @@
 - Sketches with thousands of lines stay quick to drag and draw in.
   - (engine/dxf.py, engine/splinemath.py, engine/agentsketch.py, ui/js/sketchdxf.js, ui/js/sketchpicture.js, ui/js/solver.js,
     tests/dxf_test.py, sketch_trace_smoke.py, sketch_trace_agent.py, sketch_dxf_engine.py)
-- Hardening: a download for import or tracing stays on the address it was checked at and won't follow a redirect off
-  the public internet, and importing a DXF or a picture to trace from a file on this computer reads it through the same
-  guard as other file imports, so GromaCAD's own folders stay off limits. (engine/safeurl.py, engine/agentsketch.py,
-  tests/agent_security_test.py)
+- Files and downloads that AI agents ask for are checked more strictly, also for DXF drawings and pictures to trace.
+  (engine/safeurl.py, engine/agentsketch.py, tests/agent_security_test.py)
 - **Edit a part inside its assembly.** Right-click a part in an assembly and choose **Edit in place**. The rest of the assembly
   stays around it, see-through, and you can use its faces, edges and corners: sketch on a neighbour's face, copy its hole
   with Use, extrude up to it, take a plane, direction or axis from it.
