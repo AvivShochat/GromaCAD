@@ -31,5 +31,6 @@ Features run from top to bottom. **Drag** one to change the order (or right-clic
 
 - **Ctrl+Z / Ctrl+Y** undo and redo.
 - **Versions** (top right) shows the saved versions of the document. **Create version…** in the document menu saves a named snapshot you can go back to.
+- To keep a project in a file of your own or send it to someone, see [Saving, sharing and updates](#files-updates).
 
 > Tip: press **?** any time for all keyboard shortcuts, or open this help with the **?** button.

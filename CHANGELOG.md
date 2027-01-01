@@ -8,6 +8,10 @@
   empty, "Dark is high" makes a lithophane. The picture is saved in the project file. AI agents use add_photo.
   - A picture rolled all the way round leaves a small gap at the back. Patterned or mirrored copies keep the relief, not the colors.
   - (plugins/photos, engine/gridmesh.py, ui/js/pictures.js, plugin API 1.2.0, tests/photos_engine.py, photos_smoke.py, photos_agent.py)
+- **Help covers the new tools.** New guides under **?**: Holes, ribs and drafted walls; Put parts together; Mechanisms that move;
+  Measure and look inside; One part, several versions; Saving, sharing and updates. The guides for importing models and for
+  AI agents now describe Find faces, ChatGPT and Codex. (ui/guides)
+  - Tables in the guides show all their rows; most were left out, such as the mouse buttons in Getting around Groma.
 - **Importing a mesh never holds you up.** The mesh shows right away, and the faces found in it light up as they come: blue
   for flat, green for round. A card below says what happens now and how much of the surface is found. Other Part Designs keep
   updating meanwhile. "Keep triangles" on the card ends the search at any moment, and closing the dialog stops it.
