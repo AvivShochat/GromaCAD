@@ -196,6 +196,12 @@ def main():
     traced_mods = {r.split("/")[1] for r in rels if r.startswith("Mod/") and r.count("/") >= 2}
     for m in BASE_MODS:
         rt.keep_tree("Mod/" + m)
+    # FreeCAD's material cards: it reads them from its share folder. Without them a coloured STEP file comes in grey
+    # ("Material not found").
+    cards = "share/Mod/Material/Resources"
+    if not os.path.isdir(os.path.join(src, cards, "Materials")):
+        raise SystemExit("No material cards in %s/%s" % (src, cards))
+    rt.keep_tree(cards)
     for m in sorted(traced_mods - set(BASE_MODS)):
         for init in ("Init.py", "__init__.py"):
             rt.keep("Mod/%s/%s" % (m, init))
