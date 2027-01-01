@@ -24,11 +24,10 @@ let cur = null;   // { tab, flags, meshes, sig, stale, focus, group, root, list,
 // [{ label, drivers: [{ key, from, to }] }])
 export async function runCheck(t, opts = {}) {
   if (!t) return;
-  toast('Checking…', 30000);
   let flags = [], meshes = [];
   try {
     ({ flags, meshes } = t.type === 'assembly' ? await checkAssembly(t) : await checkStudio(t));
-  } catch (e) { toast('Check failed: ' + e.message, 4000); return; }
+  } catch (e) { if (!e.stopped) toast('Check failed: ' + e.message, 4000); return; }
   const moving = canMove(t);
   toast(flags.length ? `${flags.length} finding${flags.length > 1 ? 's' : ''}` : moving ? 'No problems at rest' : 'No problems found', 1500);
   app.checkFlags = { tab: t.id, flags };
@@ -71,7 +70,7 @@ async function runMotion(t, mine) {
   } catch (e) {
     if (cur !== mine) return;
     mine.motion.state = 'failed';
-    mine.motion.error = e.message;
+    mine.motion.error = e.stopped ? 'stopped' : e.message;
     renderList();
     return;
   }

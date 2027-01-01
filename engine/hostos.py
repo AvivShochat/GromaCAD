@@ -39,6 +39,37 @@ def give_way():
         pass
 
 
+def end_with_parent():
+    """Called by a helper process: end when the engine ends, also in the middle of a long kernel operation."""
+    if LINUX:
+        try:
+            import ctypes
+            ctypes.CDLL(None).prctl(1, 9)        # PR_SET_PDEATHSIG, SIGKILL
+        except Exception:
+            pass
+
+
+_job = [None]
+
+
+def end_with_me(p):
+    """The same on Windows, where the engine says it: the helper belongs to a job that ends with this process."""
+    if not WINDOWS:
+        return
+    try:
+        import ctypes
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.CreateJobObjectW.restype = ctypes.c_void_p
+        if _job[0] is None:
+            _job[0] = k.CreateJobObjectW(None, None)
+            info = (ctypes.c_byte * (144 if ctypes.sizeof(ctypes.c_void_p) == 8 else 112))()     # JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+            ctypes.c_uint32.from_buffer(info, 16).value = 0x2000                                 # ...KILL_ON_JOB_CLOSE
+            k.SetInformationJobObject(ctypes.c_void_p(_job[0]), 9, ctypes.byref(info), len(info))
+        k.AssignProcessToJobObject(ctypes.c_void_p(_job[0]), ctypes.c_void_p(int(p._handle)))
+    except Exception:
+        pass
+
+
 def cores():
     """Processor cores this process may use."""
     try:

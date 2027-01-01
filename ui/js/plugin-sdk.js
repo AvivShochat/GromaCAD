@@ -6,7 +6,7 @@
 // the document and its rebuilt results
 export { activeTab, app, commit, displayResult, engineFeatures, partName, regenStudio, rollbackIndex, tabById } from './state.js';
 // building the interface
-export { api, contextMenu, el, ico, modal, prompt, toast, uid } from './util.js';
+export { api, contextMenu, el, engineFetch, ico, modal, prompt, toast, uid } from './util.js';
 export { icons } from './icons.js';
 // features and picking
 export { refFromHit, startFeature, uploadModel } from './dialogs.js';

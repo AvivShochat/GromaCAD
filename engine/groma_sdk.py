@@ -13,6 +13,7 @@ NAMES = {
     # problems the user should see
     "FeatureError": "plugins",          # in a feature build: the feature turns red with the message
     "UserError": "usererror",           # anywhere else: a plain message, no error report
+    "report_progress": "progress",      # report_progress(done, total, "view"): real progress of the present work; also where Stop ends it
     # geometry (FreeCAD only)
     "V": "regen", "vec": "regen", "is_planar": "regen", "plane_frame_from_face": "regen", "set_face_colours": "regen",
     # agent tools: fn(host, args)
@@ -27,4 +28,4 @@ __all__ = sorted(NAMES)
 def __getattr__(name):
     if name not in NAMES:
         raise AttributeError("groma_sdk has no %r (docs/PLUGINS.md lists what plugins can use)" % name)
-    return getattr(importlib.import_module(NAMES[name]), name)
+    return getattr(importlib.import_module(NAMES[name]), {"report_progress": "report"}.get(name, name))
