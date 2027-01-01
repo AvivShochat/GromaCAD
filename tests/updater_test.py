@@ -102,7 +102,7 @@ def release(build, assets, prerelease=False):
     rel = {"tag_name": build, "prerelease": prerelease, "draft": False, "assets": []}
     for name, data in assets.items():
         FILES[name] = data
-        rel["assets"].append({"name": name, "url": "%s/assets/%s" % (updater.API, name)})
+        rel["assets"].append({"name": name, "url": "%s/assets/%s" % (updater.API, name), "size": len(data)})
     RELEASES.insert(0, rel)
 
 
