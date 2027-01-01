@@ -5,7 +5,7 @@ You can bring in parts made in other programs or downloaded from the web.
 ## Which files work
 
 - **STEP (.step, .stp), IGES (.iges, .igs), BREP** keep exact faces and edges. You can sketch on their faces, fillet their edges, shell them and cut holes, just like parts you made in Groma. Use STEP when you have the choice.
-- **STL, OBJ, 3MF, PLY** are meshes made of triangles. They become solid parts you can move, cut with Boolean, put in assemblies and simulate. Rounded faces are made of many small flat faces, so fillets and sketches on them don't work well.
+- **STL, OBJ, 3MF, PLY** are meshes made of triangles. Groma finds the flat and round faces in them, so you can sketch on them, extrude, fillet and move their faces like on any other part.
 
 ## How to import
 
@@ -17,6 +17,21 @@ You can bring in parts made in other programs or downloaded from the web.
    - **Centered**: its middle at the origin.
    - **As in file**: where the other program put it.
 5. Move or rotate it with **Move X Y Z** and **Rotate X Y Z** if needed, then press the green check.
+
+## Meshes: turning triangles into faces
+
+The mesh shows right away, and the faces light up as they are found: **blue** is flat, **green** is round. A card below shows how far it is.
+
+- In a hurry, or importing a sculpted figure? Click **Keep triangles** on the card. You can still move, cut and print the part.
+- **Color what was found** in the dialog shows the result on the part. Orange areas are still triangles.
+- For a 3D scan or a rough mesh, raise **Tolerance** a little to find more faces.
+- To change the size of a hole or push a wall, use **Move face**. See [Curves, patterns and shaping](#advanced-shapes).
+
+Finely sculpted areas and screw threads stay triangles. Most parts take a few seconds to half a minute; a very detailed one can take a couple of minutes.
+
+> Imported a mesh in an older version? Double-click it in the feature list and choose **Find faces**.
+
+## Files with several bodies
 
 Each body in the file becomes its own part, named after the file. Files with many bodies, like a circuit board with all its chips and pins, come in as one part; change **Bodies** to **Separate parts** to split them. Hover over the Import row in the feature list to see notes, for example if a large mesh was reduced.
 
