@@ -67,6 +67,8 @@ jobs:
         run: python tests/agent_security_test.py
       - name: Per-agent keys in server mode
         run: python tests/remote_keys_test.py
+      - name: Agent approval gate (allow once, refuse on no answer)
+        run: GROMA_MOCK=1 python tests/agent_gate_test.py
       - name: Groma Script language
         run: python tests/custom_features_smoke.py
       - name: Plugin host (manifests, versions, loading, missing plugins)
