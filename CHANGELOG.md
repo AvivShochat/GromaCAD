@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased (develop)
+- **STEP files keep their colors on Linux.** The Linux version lacked FreeCAD's material cards, so colored STEP parts came in
+  grey. This needs the next release with a new Linux runtime. (scripts/packaging/build_runtime_posix.py, tests/step_colours_engine.py)
 - **Selecting a plane no longer breaks the Measure panel.** Picking Top, Front, Right or a plane of your own raised an error,
   so the panel stayed as it was. With a face or point picked too, it shows the distance to the plane again.
 - **Something to see while parts are built.** An assembly shows a box in place of every part right away, and each real part
