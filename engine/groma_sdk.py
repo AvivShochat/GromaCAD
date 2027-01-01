@@ -14,7 +14,7 @@ NAMES = {
     "FeatureError": "plugins",          # in a feature build: the feature turns red with the message
     "UserError": "usererror",           # anywhere else: a plain message, no error report
     # geometry (FreeCAD only)
-    "V": "regen", "vec": "regen", "is_planar": "regen", "plane_frame_from_face": "regen", "set_face_colours": "regen",
+    "V": "regen", "vec": "regen", "is_planar": "regen", "plane_frame_from_face": "regen", "set_face_colours": "regen", "files_dir": "regen",
     # agent tools: fn(host, args)
     "AgentError": "agent", "Session": "agent", "uid": "agent", "next_name": "agent", "find_tab": "agent",
     "studio_by_id": "agent", "library_items": "agent", "curve_refs": "agent", "describe_load": "agent",

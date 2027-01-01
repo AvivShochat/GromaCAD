@@ -9,8 +9,10 @@ export { activeTab, app, commit, displayResult, engineFeatures, partName, regenS
 export { api, contextMenu, el, ico, modal, prompt, toast, uid } from './util.js';
 export { icons } from './icons.js';
 // features and picking
-export { refFromHit, startFeature, uploadModel } from './dialogs.js';
+export { linearManip, refFromHit, startFeature, uploadModel } from './dialogs.js';
 export { exportPart } from './actions.js';
 export { openGuide } from './help.js';
 // the 3D view: vp.setStudio(result, options), vp.setPlanesVisible({Top, Front, Right}), vp.fit()
 export { vp } from './viewport.js';
+// pictures on parts (1.2): result.parts[].pictures says where one lies
+export { fromPicturePlane, pictureMesh, pictureUrl, toPicturePlane } from './pictures.js';

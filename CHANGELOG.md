@@ -1,6 +1,13 @@
 # Changelog
 
 ## Unreleased (develop)
+- **Photos and logos on parts.** The new Photo tool puts a PNG, JPG, WebP or SVG on a face: as a relief for 3D printing
+  (shades become heights), as a sharp cut-out for logos and line art, or just as a picture on the surface. Raise it or engrave
+  it. It rolls around cylinders and cones or goes on straight, on free-form faces too. Drag it on the model to move it, pull a
+  corner to resize it, turn it with the orange dot. Drop a picture on the window to start. See-through parts of a PNG stay
+  empty, "Dark is high" makes a lithophane. The picture is saved in the project file. AI agents use add_photo.
+  - A picture rolled all the way round leaves a small gap at the back. Patterned or mirrored copies keep the relief, not the colors.
+  - (plugins/photos, engine/gridmesh.py, ui/js/pictures.js, plugin API 1.2.0, tests/photos_engine.py, photos_smoke.py, photos_agent.py)
 - **Selecting a plane no longer breaks the Measure panel.** Picking Top, Front, Right or a plane of your own raised an error,
   so the panel stayed as it was. With a face or point picked too, it shows the distance to the plane again.
 - **Something to see while parts are built.** An assembly shows a box in place of every part right away, and each real part

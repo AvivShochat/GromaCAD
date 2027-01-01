@@ -1042,6 +1042,14 @@ class AdvancedShapes:
         self.set_part_result(pid, res)
         self.note_tool(dict(f, targets=[pid], mergeAll=False), "remove" if cut else "add", tools)
 
+    def wrap_region(self, region, n, face, h, cut):
+        """A flat region (normal n) rolled onto a cylinder or cone without stretching, or put straight onto any other face,
+        as solids h thick. Part of the plugin API (ctx.wrap_region)."""
+        srf = face.Surface
+        if srf.TypeId in ("Part::GeomCylinder", "Part::GeomCone"):
+            return self._wrapped(region, n, srf, face, h, cut)
+        return self._projected(region, n, face, h, cut)
+
     @staticmethod
     def _wrapped(region, n, srf, face, h, cut):
         """The region rolled onto a cylinder or cone without stretching, as a solid h thick."""

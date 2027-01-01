@@ -113,7 +113,7 @@ import buildpool  # noqa: E402   several Part Designs built at once when a docum
 import savedmodels  # noqa: E402   built models kept on disk, so opening a document doesn't rebuild them
 import plugins  # noqa: E402   plugin host (engine/plugins.py, docs/PLUGINS.md)
 plugins.ENGINE_LOCK = ENGINE_LOCK
-plugins.ENGINE_INFO.update(mock=MOCK, name=ENGINE_NAME)
+plugins.ENGINE_INFO.update(mock=MOCK, name=ENGINE_NAME, files=os.path.join(DOC_DIR, "_files"))
 
 # ---------------------------------------------------------------- documents, live sync, agent host
 DOC_REV = {}          # name -> {"rev": n, "writer": client id}
@@ -685,7 +685,11 @@ def write_shape(shape, fmt, path):
         shape.exportStep(path)
     else:
         import MeshPart
-        mesh = MeshPart.meshFromShape(Shape=shape, LinearDeflection=0.05, AngularDeflection=0.2)
+        import gridmesh
+        fast = gridmesh.solid_mesh(shape)       # a photo relief: its fine face would take the mesher a minute
+        if fast:
+            return gridmesh.stl(*fast, path)
+        mesh = MeshPart.meshFromShape(Shape=shape, LinearDeflection=0.05, AngularDeflection=gridmesh.angle(shape))
         mesh.write(path)
 
 
@@ -746,6 +750,7 @@ def json_result(res):
 
 
 IMPORT_EXTS = {"step", "stp", "iges", "igs", "brep", "brp", "stl", "obj", "3mf", "ply", "off", "amf"}
+PICTURE_EXTS = {"png"}        # the Photos plugin turns every other picture format into PNG first
 
 
 def store_import(name, data):
@@ -753,7 +758,7 @@ def store_import(name, data):
     file is stored once. Returns the name a feature refers to."""
     import hashlib
     ext = os.path.splitext(name)[1].lower()
-    if ext.lstrip(".") not in IMPORT_EXTS:
+    if ext.lstrip(".") not in IMPORT_EXTS | PICTURE_EXTS:
         raise BadInput("Can't import %s files. Use STEP, IGES, BREP, STL, OBJ, 3MF or PLY." % (ext or "these"))
     if len(data) > 300 * 1024 * 1024:
         raise BadInput("That file is over 300 MB")
@@ -1739,7 +1744,7 @@ def check_bodies(bodies, col_major=True, meshes=None):
             sh = cache[key].parts.get(b.get("part"))
             if sh is None:
                 continue
-            if not any(f.get("type") in ("derived", "import") for f in b.get("features", [])):    # those read files too
+            if not any(f.get("type") in ("derived", "import", "photo") for f in b.get("features", [])):    # those read files too
                 poses[b.get("id")] = (hashlib.sha1((key + "|" + str(b.get("part"))).encode()).hexdigest(), _matrix(b.get("matrix"), col_major))
             if b.get("matrix"):
                 sh = _mat(sh, b["matrix"], col_major)

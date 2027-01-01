@@ -16,6 +16,7 @@ import Part
 
 import mathx
 import plugins
+import gridmesh
 import textoutline
 from elementnames import drop_names
 
@@ -630,6 +631,9 @@ def import_files_dir():
     return os.path.join(DOC_DIR, "_files") if DOC_DIR else None
 
 
+files_dir = import_files_dir      # its name for plugins (groma_sdk)
+
+
 SEPARATE_MAX = 12
 
 
@@ -888,6 +892,21 @@ _MESH = collections.OrderedDict()      # id(shape) -> (shape, tessellation) for 
 _FACE_COLOURS = collections.OrderedDict()   # id(shape) -> (shape, [0xRRGGBB or None per face]) from imported files
 
 
+def move_picture(pic, move):
+    """A picture on a part (Studio.pictures) after move(shape), which shifts or turns shapes in place."""
+    e = Part.makeLine(V(0, 0, 0), V(1, 0, 0)), Part.makeLine(V(0, 0, 0), V(0, 1, 0)), Part.makeLine(V(0, 0, 0), V(0, 0, 1))
+    for s in e:
+        move(s)
+    o = e[0].valueAt(0)
+    ax = [s.valueAt(1) - o for s in e]
+    out = dict(pic)
+    for k in ("o", "tip", "x", "y", "n", "axis", "r0"):
+        if k in pic:
+            p = pic[k]
+            out[k] = arr(ax[0] * p[0] + ax[1] * p[1] + ax[2] * p[2] + (o if k in ("o", "tip") else V(0, 0, 0)), 6)
+    return out
+
+
 def set_face_colours(shape, cols):
     _FACE_COLOURS[id(shape)] = (shape, cols)
     while len(_FACE_COLOURS) > 64:
@@ -1123,6 +1142,7 @@ class Studio(AdvancedShapes):
         self.datums = {}       # featureId -> frame (construction planes)
         self.tools = {}        # featureId -> what it added or removed (advanced.py note_tool), for patterns of features
         self.sheets = {}       # partId -> sheet metal model (plugins/sheetmetal) of sheet metal / foam board parts
+        self.pictures = {}     # featureId -> a picture shown on a part (plugins/photos), for the 3D view
         self.errors = {}
         self.notes = {}       # warnings that do not stop a feature (shown as a tooltip)
         self.custom_logs = {}
@@ -1135,16 +1155,17 @@ class Studio(AdvancedShapes):
     def snapshot(self):
         return (dict.copy(self.parts), list.copy(self.part_order), self.part_counter, dict.copy(self.part_default_names),
                 dict.copy(self.sketches), dict.copy(self.datums), dict.copy(self.errors), dict.copy(self.notes),
-                dict.copy(self.custom_logs), dict.copy(self.sheets), dict.copy(self.tools))
+                dict.copy(self.custom_logs), dict.copy(self.sheets), dict.copy(self.tools), dict.copy(self.pictures))
 
     def restore(self, snap):
-        (parts, order, counter, names, sketches, datums, errors, notes, logs, sheets, tools) = snap
+        (parts, order, counter, names, sketches, datums, errors, notes, logs, sheets, tools, pictures) = snap
         self.parts, self.part_order, self.part_counter = _TDict(self, "parts", parts), _TList(self, "order", order), counter
         self.part_default_names = _TDict(self, "names", names)
         self.sketches, self.datums = _TDict(self, "sketches", sketches), _TDict(self, "datums", datums)
         self.sheets = _TDict(self, "sheets", sheets)
         self.tools = _TDict(self, "tools", tools)
         self.errors, self.notes, self.custom_logs = dict(errors), dict(notes), dict(logs)
+        self.pictures = dict(pictures)
 
     # -- part bookkeeping
     def add_part(self, pid, shape):
@@ -1327,7 +1348,7 @@ class Studio(AdvancedShapes):
     def _state(self):
         return {"parts": dict.copy(self.parts), "names": dict.copy(self.part_default_names),
                 "sketches": dict.copy(self.sketches), "datums": dict.copy(self.datums), "sheets": dict.copy(self.sheets), "tools": dict.copy(self.tools), "errors": dict(self.errors),
-                "notes": dict(self.notes), "logs": dict(self.custom_logs)}
+                "notes": dict(self.notes), "logs": dict(self.custom_logs), "pictures": dict(self.pictures)}
 
     def _feature_key(self, f):
         if not FEATURE_CACHE or f.get("type") in ("derived", "variable", "configuration") or f.get("suppressed"):
@@ -1423,7 +1444,8 @@ class Studio(AdvancedShapes):
     def _replay(self, entry):
         reads, delta, added, dc = entry
         cont = {"parts": self.parts, "names": self.part_default_names, "sketches": self.sketches, "datums": self.datums,
-                "sheets": self.sheets, "tools": self.tools, "errors": self.errors, "notes": self.notes, "logs": self.custom_logs}
+                "sheets": self.sheets, "tools": self.tools, "errors": self.errors, "notes": self.notes, "logs": self.custom_logs,
+                "pictures": self.pictures}
         c0 = self.part_counter
         for name, (sets, dels) in delta.items():
             d = cont[name]
@@ -2151,6 +2173,9 @@ class Studio(AdvancedShapes):
         else:       # moved in place: the parts keep their ids, so later references still resolve
             for p, s in zip(pids, moved):
                 self.parts[p] = s
+            for k, pic in list(self.pictures.items()):        # a picture on the part goes along
+                if pic["part"] in pids:
+                    self.pictures[k] = move_picture(pic, move)
 
     def apply_copies(self, f, pids, copies, ks=None):
         """New parts for copies, or joined to the parts they touch. ks: a stable number for each copy's part id."""
@@ -3061,6 +3086,10 @@ def tessellate_part(shape, level="fine"):
         n = face_normal(face)
         planar = is_planar(face)
         a = ang
+        grid = None if planar else gridmesh.face_mesh(face, level)
+        if grid:
+            meshed.append((fi, face, n, planar, *grid[:3], None))
+            continue
         while True:
             pts = tris = None
             if _MeshPart is not None:
@@ -3240,6 +3269,9 @@ def regenerate(features, rollback=None, detail="fine", on_step=None):
             d["faceColors"] = fc
         d["id"] = pid
         d["defaultName"] = st.part_default_names[pid]
+        pics = [dict(p, id=k) for k, p in st.pictures.items() if pid == p["part"] or pid.startswith(p["part"] + "~")]
+        if pics:
+            d["pictures"] = pics
         if is_surface(shape):
             d["surface"] = True
             d["volume"] = 0.0

@@ -1,6 +1,7 @@
 // 3D viewport: three.js scene, mouse navigation, picking, highlighting.
 import * as THREE from 'three';
 import { app } from './state.js';
+import { pictureMesh } from './pictures.js';
 
 export const THEME = {
   part: 0xd3d9df,
@@ -462,9 +463,15 @@ class Viewport {
       l.renderOrder = 2;
       g.add(l);
     });
+    this.addPictures(g, p, all);
     if (matrix) { g.matrixAutoUpdate = false; g.matrix.copy(matrix); }
     g.userData = { kind: 'partGroup', ...ident, fullGeo: all, capColor: color ?? (p.faceColors?.find((x) => x != null) ?? THEME.part) };
     return g;
+  }
+
+  // pictures put on the part (Photos plugin), and a side light on photo reliefs, which are too shallow to see head-on
+  addPictures(g, p, geo) {
+    for (const pic of p.pictures || []) if (pic.shown || pic.shade) g.add(pictureMesh(geo, pic, () => this.requestRender()));
   }
 
   // A part with thousands of faces (an imported circuit board) drawn as one mesh with per-face colours and
@@ -482,6 +489,7 @@ class Viewport {
     lines.userData = { kind: 'bigEdges', ...ident, segEdge };
     lines.renderOrder = 2;
     g.add(lines);
+    this.addPictures(g, p, geo);
     if (matrix) { g.matrixAutoUpdate = false; g.matrix.copy(matrix); }
     g.userData = { kind: 'partGroup', ...ident, fullGeo: geo, capColor: color ?? (p.faceColors?.find((x) => x != null) ?? THEME.part),
       big: { p, posAttr, nrmAttr, Idx, faceCol: new Map(faceCol), byFace, proxies: new Map(), mesh } };

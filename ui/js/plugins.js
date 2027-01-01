@@ -8,7 +8,7 @@ import { TOOLSETS } from './toolbar.js';
 import { icons, pluginFeatureIcons } from './icons.js';
 import { api, contextMenu, el, modal, toast } from './util.js';
 
-export const PLUGIN_API_VERSION = '1.1.0';
+export const PLUGIN_API_VERSION = '1.2.0';
 
 // tab type -> { label, icon, toolset, create(doc) -> tab, refresh(tab), panel(tab, container), action(id, tab, event),
 //               actionPrefix, refreshOn: ['results', ...], plugin }
@@ -19,6 +19,7 @@ export const CORE_TAB_TYPES = ['partStudio', 'assembly', 'simulation'];
 export const MENU_ITEMS = { engine: [], newTab: [], part: [] };
 // actions of plugins (groma.addAction): id -> fn(tab, event), run by toolbar buttons and shortcuts
 export const PLUGIN_ACTIONS = {};
+export const FILE_DROPS = [];     // { exts, drop(tab, file) }: files dropped on the window that a plugin takes
 // guides of plugins for the Help panel: { id, group, title, summary, url, base }
 export const PLUGIN_GUIDES = [];
 
@@ -136,6 +137,8 @@ function makeGroma(p, undo) {
       }
       put(undo, 'Tab type', TAB_KINDS, type, s);
     },
+    // files dropped on the window (1.2): exts like ['png', 'jpg'], fn(tab, file); return false when it does not apply
+    addFileDrop(exts, fn) { append(undo, FILE_DROPS, { exts, drop: guarded(p, fn) }); },
     addMenuItem(menu, item) {
       append(undo, (MENU_ITEMS[menu] ||= []), { ...item, action: guarded(p, item.action), when: guarded(p, item.when), plugin: p.id });
     },
