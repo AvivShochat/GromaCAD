@@ -12,10 +12,22 @@
     "summary": "Sketch a shape, dimension it and extrude it."
   },
   {
+    "id": "files-updates",
+    "group": "Basics",
+    "title": "Saving, sharing and updates",
+    "summary": "Project files, sending a copy, new versions, and opening Groma from another computer or phone."
+  },
+  {
     "id": "sketch-text-corners",
     "group": "Modelling",
     "title": "Text and corners in sketches",
     "summary": "Letters to raise, engrave or cut through; rounded and chamfered sketch corners."
+  },
+  {
+    "id": "holes-ribs",
+    "group": "Modelling",
+    "title": "Holes, ribs and drafted walls",
+    "summary": "Counterbore, countersink and tapped holes; where an extrude stops; draft, ribs and changing fillets."
   },
   {
     "id": "tube-sweep",
@@ -45,7 +57,13 @@
     "id": "import-model",
     "group": "Modelling",
     "title": "Import a 3D model",
-    "summary": "Bring in STEP, IGES, STL, OBJ or 3MF files from other programs."
+    "summary": "Bring in STEP, IGES, STL, OBJ or 3MF files, and turn meshes into faces you can edit."
+  },
+  {
+    "id": "configurations",
+    "group": "Modelling",
+    "title": "One part, several versions",
+    "summary": "Sizes and options you can switch, and a different one for each copy in an assembly."
   },
   {
     "id": "library",
@@ -54,10 +72,28 @@
     "summary": "Standard parts and reusable models with sizes you can change."
   },
   {
+    "id": "assembly",
+    "group": "Assemblies",
+    "title": "Put parts together",
+    "summary": "Insert parts, mate them, repeat them, and pull them apart to see inside."
+  },
+  {
+    "id": "mechanisms",
+    "group": "Assemblies",
+    "title": "Mechanisms that move",
+    "summary": "Hinges, linkages, cams, gears and sliders, and how to play the motion."
+  },
+  {
     "id": "check-design",
     "group": "Modelling",
     "title": "Check your design",
     "summary": "Find overlapping parts, failed features and mate problems."
+  },
+  {
+    "id": "measure-section",
+    "group": "Modelling",
+    "title": "Measure and look inside",
+    "summary": "Click to measure distances, angles and sizes; cut the view open."
   },
   {
     "id": "drawings",
@@ -111,6 +147,6 @@
     "id": "ai-agents",
     "group": "More",
     "title": "Let an AI work in Groma",
-    "summary": "Connect Claude or another AI agent to model and simulate for you."
+    "summary": "Connect Claude, ChatGPT, Codex or another AI agent to model and simulate for you."
   }
 ]
