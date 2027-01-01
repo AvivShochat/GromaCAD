@@ -519,6 +519,19 @@ details, dimensions, notes, balloons, a parts list and an ISO-style title block.
 Check `problems` in the results: a view that cannot be drawn, or a dimension that lost its point (after a big model change),
 is reported there.
 
+## A part that fits its neighbours (edit in place)
+
+edit_in_place {assembly, instance} says as which instance a Part Design is edited and lists the parts around it, as
+'around:<instance name>', in that Part Design's own coordinates. From then on every reference in this Part Design takes
+them: create_sketch {plane: {"part": "around:Wall", "face": "left"}}, extrude {end: "up_to_face", up_to: {"part":
+"around:Wall", "face": "left"}}, create_plane, axes and directions, and in a sketch {"type": "use", "part":
+"around:Wall", "edges": {"index": 7}} to project edges. get_part_geometry {part: "around:Wall"} gives its faces and edges.
+Prefer this to copying numbers: the part follows when the neighbour's SHAPE changes. Neighbours can't be changed from here
+(no fillet, boolean or hole in them), and two parts can't be fitted to each other.
+Where the neighbours SIT is remembered: moving the assembly never changes the part. moved_since in edit_in_place's answer
+marks those that sit elsewhere now; edit_in_place {instance, update_positions: true} refits the part to them.
+In the window: select the instance, run_window_command 'asm.editInPlace'; 'inPlace.done' goes back.
+
 ## Assemblies, tabs, versions, order
 
 - get_assembly; add_instance {part, part_studio, position, rotation, fixed}; transform_instance;

@@ -40,7 +40,7 @@ export function exitSection(t = activeTab()) {
 
 // A plane or planar face (from a viewport hit or a selection ref) as a world point + normal.
 export function frameOfHit(hit) {
-  const d = hit.data;
+  const d = hit.obj?.userData || hit.data;       // in the part's own coordinates
   if (d.kind === 'plane') return d.frame ? { o: d.frame.o, n: d.frame.n, label: d.label || d.name + ' plane' } : null;
   if (d.kind === 'face' && d.planar && d.c && d.n) {
     const M = hit.obj.matrixWorld;

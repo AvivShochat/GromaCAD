@@ -83,6 +83,7 @@
     "title": "Put parts together",
     "summary": "Insert parts, mate them, repeat them, and pull them apart to see inside."
   },
+  {"id": "edit-in-place", "group": "Assemblies", "title": "Edit a part inside its assembly", "summary": "Fit a part to its neighbours, with the rest of the assembly in view."},
   {
     "id": "mechanisms",
     "group": "Assemblies",

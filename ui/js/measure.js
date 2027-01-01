@@ -96,7 +96,7 @@ function partEntity(s, name) {
     tmp.updateWorldMatrix = () => {};
     const r = worldPts(tmp, geo.index);
     e.pts.push(...r.pts); e.tris.push(...r.tris);
-    const res = g.userData.inst ? app.results[g.userData.studio] : displayResult(activeTab().id);
+    const res = g.userData.inst ? app.results[g.userData.studio] : g.userData.around ? null : displayResult(activeTab().id);
     const p = res?.parts?.find((x) => x.id === g.userData.part);
     e.volume += p?.volume || 0;
     e.area += p?.faces?.every((f) => f.area != null) ? p.faces.reduce((t, f) => t + f.area, 0) : triArea(r.tris);
@@ -129,7 +129,8 @@ function engineRef(s) {
   const kind = s.sub?.kind || s.kind;
   const o = kind === 'vertex' ? findKey(s.edgeKey) : kind === 'part' || (kind === 'instance' && !s.sub) ? partGroups(s)[0] : findKey(s.key);
   if (!o) return null;
-  const ud = o.userData;
+  const near = (o.userData.kind === 'partGroup' ? o : o.parent).userData.around;      // a part of the assembly around the one that is edited
+  const ud = near ? { ...o.userData, inst: near.id, studio: near.studio, part: near.part } : o.userData;
   if (kind === 'instance' && !s.sub && partGroups(s).length !== 1) return null;   // a whole sub-assembly
   if (!['face', 'edge', 'vertex', 'part', 'instance'].includes(kind) || !ud.part) return null;
   const st = ud.inst ? tabById(ud.studio) : activeTab();
@@ -294,7 +295,8 @@ function drawOverlay(lines, list) {
 }
 
 // ------------------------------------------------------------ picking vertices
-// A click on an edge near one of its ends picks that end (a vertex). Returns {local, world} or null.
+// A click on an edge near one of its ends picks that end (a vertex). Returns {local, at} or null: in the part's own
+// coordinates, and in those of the open Part Design (they differ for a part of the assembly around it).
 export function vertexNear(hit, x, y, px = 9) {
   const o = hit?.obj;
   if (!o?.isLine || hit.data.kind !== 'edge') return null;
@@ -308,7 +310,7 @@ export function vertexNear(hit, x, y, px = 9) {
   for (const v of ends) {
     const s = vp.project(v.clone().applyMatrix4(o.matrixWorld));
     const d = Math.hypot(s.x + r.left - x, s.y + r.top - y);
-    if (d <= px && (!best || d < best.d)) best = { d, local: [v.x, v.y, v.z] };
+    if (d <= px && (!best || d < best.d)) best = { d, local: [v.x, v.y, v.z], at: o.parent?.userData.around ? v.clone().applyMatrix4(o.matrixWorld).toArray() : [v.x, v.y, v.z] };
   }
   return best;
 }

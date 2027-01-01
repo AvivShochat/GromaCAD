@@ -6,6 +6,7 @@ import { upload } from './activity.js';
 import { icons } from './icons.js';
 import { vp } from './viewport.js';
 import { vertexNear } from './measure.js';
+import { aroundPart, isAround, takesAround, whyNot } from './fits.js';
 import { emptySketch } from './solver.js';
 import { evaluate, evaluateQ, fieldKind, fieldText, fieldValue, isExpr, kindOfUnit, linkEnv, parseField, parseValue, variablesBefore } from './mathx.js';
 
@@ -51,7 +52,7 @@ export class FeatureDialog {
 
   // Is this face / edge / part there before this feature? (A feature can't be built on its own result.)
   existedBefore(ref) {
-    if (!ref || !['face', 'edge', 'part'].includes(ref.kind)) return true;
+    if (!ref || !['face', 'edge', 'part'].includes(ref.kind) || isAround(ref.part)) return true;
     if (ref.part && String(ref.part).startsWith(this.f.id + '.')) return false;
     const base = this.beforeResult || (this.isNew && this.index >= rollbackIndex(this.studio) ? this.baseResult : null);
     if (!base) return true;
@@ -142,7 +143,7 @@ export class FeatureDialog {
   // [length, radius|null] of a picked edge on the model as it is before this feature (null when not found)
   liveEdge(ref) {
     const base = this.beforeResult || this.baseResult;
-    const part = (base?.parts || []).find((p) => p.id === ref.part);
+    const part = aroundPart(ref.part) || (base?.parts || []).find((p) => p.id === ref.part);
     if (!part) return null;
     let best = null, bd = 1e18;
     for (const e of part.edges || []) {
@@ -311,10 +312,15 @@ export class FeatureDialog {
   // Viewport pick while dialog open. Returns true if consumed.
   acceptPick(hit, e) {
     if (!hit) return false;
+    if (isAround(hit.data.part)) {       // a neighbour in the assembly (fits.js)
+      const why = whyNot(hit.data.part, this.studio) || (!this.numField && this.activeField && !takesAround(this.f.type, this.activeField.key)
+        && `${partName(this.studio, hit.data.part)} is another part of the assembly. This field needs the part you are editing`);
+      if (why) { toast(why, 4000); return true; }
+    }
     if (this.numField && this.linkEdge(hit)) return true;
     // a field that takes vertices: a click near an edge's end picks that end
     const vx = e && this.activeField?.kinds.includes('vertex') && vertexNear(hit, e.clientX, e.clientY);
-    const ref = vx ? { kind: 'vertex', part: hit.data.part, p: vx.local, key: `v|${hit.data.part}|${vx.local.map((v) => v.toFixed(4)).join(',')}`,
+    const ref = vx ? { kind: 'vertex', part: hit.data.part, p: vx.at, key: `v|${hit.data.part}|${vx.at.map((v) => v.toFixed(4)).join(',')}`,
       label: `Vertex of ${partName(this.studio, hit.data.part)}` } : refFromHit(hit, this.studio);
     const asPart = ref && this.activeField?.asPart && (ref.kind === 'face' || ref.kind === 'edge') ? { kind: 'part', part: ref.part } : ref;
     if (!this.existedBefore(asPart)) {
@@ -352,7 +358,8 @@ export class FeatureDialog {
   prefill() {
     for (const picked of app.selection) {
       let s = picked;
-      const field = this.fields.find((f) => f.kinds.includes(s.kind) && (!f.filter || f.filter(s)));
+      if (isAround(s.part) && whyNot(s.part, this.studio)) { toast(whyNot(s.part, this.studio), 4000); continue; }
+      const field = this.fields.find((f) => f.kinds.includes(s.kind) && (!f.filter || f.filter(s)) && (!isAround(s.part) || takesAround(this.f.type, f.key)));
       if (field?.map) s = field.map(s);
       if (!field || !s) continue;
       if (field.single) { if (!this.f[field.key]) this.f[field.key] = s; }
@@ -775,7 +782,7 @@ export function lineOf(ref, res) {
     const F = sk.frame, W = (p) => [0, 1, 2].map((i) => F.o[i] + F.x[i] * p[0] + F.y[i] * p[1]);
     a = W(ref.a); b = W(ref.b);
   } else {
-    const pe = res?.parts?.find((q) => q.id === ref.part);
+    const pe = aroundPart(ref.part) || res?.parts?.find((q) => q.id === ref.part);
     const e = pe?.edges?.[+String(ref.key || '').split('|')[2]];
     if (e?.kind !== 'line') return null;
     a = e.a; b = e.b;
@@ -918,7 +925,7 @@ FEATURES.shell = {
 const unitV = (v) => { const L = Math.hypot(...v) || 1; return v.map((x) => x / L); };
 // a part's edge or face record (from a regeneration result) for a picked edge/face reference
 export const pickedGeom = (ref, res) => {
-  const pe = res?.parts?.find((q) => q.id === ref?.part);
+  const pe = aroundPart(ref?.part) || res?.parts?.find((q) => q.id === ref?.part);
   const i = +String(ref?.key || '').split('|')[2];
   return ref?.kind === 'edge' ? pe?.edges?.[i] : ref?.kind === 'face' ? pe?.faces?.[i] : null;
 };

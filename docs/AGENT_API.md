@@ -101,7 +101,7 @@ Configurations: set_configuration_inputs (List / Number / Checkbox inputs of a P
 assembly), set_configuration (pick the values), get_configurations. Features, instances and mates
 take a "Suppress when" expression; instances pick a configuration or bind it to the assembly's inputs.
 
-Assemblies and document: get_assembly, add_instance, pattern_instance, transform_instance, add_mate, add_mate_relation,
+Assemblies and document: get_assembly, edit_in_place, add_instance, pattern_instance, transform_instance, add_mate, add_mate_relation,
 edit_assembly, add_joint, edit_joint, set_joint_value, create_tab, edit_tab, rename_document, versions, open_in_slicer.
 
 Project files (docs/PROJECT_FORMAT.md): project_file_status, save_project_file, open_project_file, stop_project_file,

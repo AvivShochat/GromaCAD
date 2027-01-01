@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (develop)
+## Unreleased (develop), for 0.35 Preview
 - **DXF drawings in sketches.** Import DXF in the sketch toolbar, or a DXF dropped on the window, brings a 2D drawing in as
   lines, arcs, circles and curves you can dimension, trim and extrude. Choose its layers and units, place and turn it, and see
   it before it is added. Small gaps are closed, double lines dropped, dashed lines become construction lines, and ends that
@@ -11,6 +11,14 @@
 - Sketches with thousands of lines stay quick to drag and draw in.
   - (engine/dxf.py, engine/splinemath.py, engine/agentsketch.py, ui/js/sketchdxf.js, ui/js/sketchpicture.js, ui/js/solver.js,
     tests/dxf_test.py, sketch_trace_smoke.py, sketch_trace_agent.py, sketch_dxf_engine.py)
+- **Edit a part inside its assembly.** Right-click a part in an assembly and choose **Edit in place**. The rest of the assembly
+  stays around it, see-through, and you can use its faces, edges and corners: sketch on a neighbour's face, copy its hole
+  with Use, extrude up to it, take a plane, direction or axis from it.
+  - The part follows when the **shape** of a neighbour changes. When the assembly **moves**, the part keeps its shape; the panel
+    says which neighbour moved and **Update positions** refits it.
+  - Two parts can't be fitted to each other; the app says so when you try.
+  - AI agents: edit_in_place, then 'around:<instance>' wherever a tool takes a part. Guide under **?**.
+  - (engine/incontext.py, ui/js/fits.js, ui/js/fitmath.js, tests/fits_engine.py, fits_fields_engine.py, fits_smoke.py, fits_twin.test.mjs)
 
 ## v0.33-dev, "0.33 Preview" — 2027-01-01
 - **Parts lists for assemblies.** The new **Parts list** button opens a table under the model: every different part with its

@@ -94,6 +94,7 @@ import windows  # noqa: E402
 import comments  # noqa: E402   comments pinned to the model (doc["comments"])
 import codexconfig  # noqa: E402   Groma in ~/.codex/config.toml
 import hostos  # noqa: E402
+import incontext  # noqa: E402   parts fitted to their neighbours in an assembly
 from usererror import BadInput, UserError  # noqa: E402   problems the user fixes: plain notices
 import report  # noqa: E402   error reports for GitHub issues (scrubbed logs)
 import remote  # noqa: E402   server mode (--remote): other computers on the network, behind an access code
@@ -212,8 +213,8 @@ FOLLOW = {"doc": None, "t": 0}   # document the agent is working in; open window
 
 
 def to_engine(features):
-    return [dict(f, entities=engine.sketch_to_entities(f["sketch"])) if f.get("type") == "sketch" and "sketch" in f else f
-            for f in features]
+    """stored features as the engine wants them: plain sketch curves, and the parts they are fitted to"""
+    return incontext.expand(engine.sketches_to_entities(features), engine.sketches_to_entities)
 
 
 def meshes_ready(features, rollback=None, stale=None, key=None):

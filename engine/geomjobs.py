@@ -10,6 +10,7 @@ import FreeCAD
 
 import agent
 import analysis
+import incontext
 import plugins
 import progress
 import regen as engine
@@ -155,7 +156,7 @@ def check_bodies(bodies, col_major=True, meshes=None):
         sh = cache[key].parts.get(b.get("part"))
         if sh is None:
             continue
-        if not any(f.get("type") in ("derived", "import") for f in b.get("features", [])):    # those read files too
+        if not any(f.get("type") in ("derived", "import") for f in incontext.all_features(b.get("features", []))):    # those read files too
             poses[b.get("id")] = (hashlib.sha1((key + "|" + str(b.get("part"))).encode()).hexdigest(), matrix(b.get("matrix"), col_major))
         if b.get("matrix"):
             sh = placed(sh, b["matrix"], col_major)
@@ -281,9 +282,9 @@ def check_moving(req):
 
 
 def plain(features):
-    """features as a document saves them (sketches as constraint models) -> as the rebuild reads them"""
-    return [dict(f, entities=engine.sketch_to_entities(f["sketch"])) if f.get("type") == "sketch" and "sketch" in f else f
-            for f in features]
+    """features as a document saves them (sketches as constraint models) -> as the rebuild reads them, with the parts they
+    are fitted to (incontext.py)"""
+    return incontext.expand(engine.sketches_to_entities(features), engine.sketches_to_entities)
 
 
 class ModelHost:

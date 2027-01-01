@@ -2,6 +2,7 @@
 import { api, clone, debounce, uid } from './util.js';
 import { log, setLogClient } from './log.js';
 import { solve, toEngineEntities } from './solver.js';
+import { expand, isAround, sourceOf } from './fitmath.js';
 import { mergeComments } from './commentmath.js';
 import { configEnv, evaluateAny, refreshDimValues, variablesBefore } from './mathx.js';
 
@@ -170,6 +171,7 @@ export function nextName(st, base) {
 }
 
 export function partName(st, pid, result) {
+  if (isAround(pid)) return sourceOf(app.doc, pid, app.inPlace?.fit)?.name || 'a part of the assembly';
   if (st.partNames[pid]) return st.partNames[pid];
   const p = (result || app.results[st.id])?.parts?.find((x) => x.id === pid);
   return p ? p.defaultName : pid;
@@ -194,6 +196,7 @@ export function commit(mutate, { regen = true } = {}) {
   if (app.undoStack.length > 200) app.undoStack.shift();
   app.redoStack = [];
   mutate(app.doc);
+  app.keepFit?.();        // a part edited in place (fits.js)
   for (const t of app.doc.tabs) if (t.type === 'assembly') applyAsmConfig(t);
   afterChange(regen);
 }
@@ -227,7 +230,7 @@ function afterChange(regen) {
 export const CURVE_FEATURES = new Set(['helix', 'curvePoints', 'projectCurve', 'intersectCurve']);
 
 export function engineFeatures(features) {
-  return features.map((f, i) => {
+  return expand(features.map((f, i) => {
     if (f.type !== 'sketch' || !f.sketch) return f;
     const { sketch, ...rest } = f;
     if (!(sketch.cons || []).some((k) => k.expr)) return { ...rest, entities: toEngineEntities(sketch) };
@@ -237,7 +240,7 @@ export function engineFeatures(features) {
     const changed = sk.cons.some((k, n) => k.expr && Math.abs(k.value - sketch.cons[n].value) > 1e-9);
     if (changed && !solve(sk).ok) return { ...rest, entities: toEngineEntities(sketch), __exprError: 'The sketch can\'t be solved with the variables\' values' };
     return { ...rest, entities: toEngineEntities(changed ? sk : sketch), ...(err ? { __exprError: `Sketch dimension ${err}` } : {}) };
-  });
+  }), { doc: app.doc, pending: app.inPlace?.fit, studio: tabById, engine: engineFeatures });      // with the parts they are fitted to
 }
 
 let seq = 0;
@@ -295,7 +298,7 @@ if (typeof addEventListener === 'function') {
 
 /** ids of the Part Designs the open tab shows */
 export function neededIds() {
-  const t = activeTab(), as = t.type === 'assembly' ? t : t.assembly && tabById(t.assembly);
+  const t = activeTab(), as = t.type === 'assembly' ? t : t.assembly ? tabById(t.assembly) : app.inPlace?.tab === t.id && tabById(app.inPlace.asm);
   return new Set([t.id, ...(as ? (as.instances || []).map((i) => i.studio) : t.studio ? [t.studio] : [])]);
 }
 let pumpDue = false;       // once all jobs of this moment are in the line, so it can be put in order

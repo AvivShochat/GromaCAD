@@ -174,7 +174,7 @@ Overview of a Part Design: features in order (with errors), parts with volume an
 ### get_part_geometry
 Faces and edges of one part (centres, normals, kinds, lengths) so you can pick precise selectors.
 
-- `part`: Part id, part name, index, or 'last'. Default 'last'.
+- `part`: Part id, part name, index, or 'last'. Default 'last'. For a reference only (sketch plane, up to face, axis, edges to project): 'around:<instance name>' is a neighbour in the assembly, see edit_in_place.
 
 ### get_feature
 Raw JSON of one feature (same format the app stores). Useful before update_feature.
@@ -185,7 +185,7 @@ Raw JSON of one feature (same format the app stores). Useful before update_featu
 Create a sketch from simple shapes. The sketch gets real constraints and editable dimensions, exactly like one drawn by hand. Returns the closed regions you can extrude.
 
 - `plane`*: 'Top' (XY) | 'Front' (XZ) | 'Right' (YZ) | a plane feature name | {'part': ..., 'face': face selector}.
-- `entities`*: (array of object) List of shapes in sketch coordinates (mm). Types: {type:'rect', x, y, w, h} (corner) or {type:'rect', cx, cy, w, h} (centred); {type:'circle', cx, cy, r} (or d); {type:'line', x1, y1, x2, y2}; {type:'polyline', points:[[x,y],...], closed:true}; {type:'arc', cx, cy, r, start, end} (degrees, counter-clockwise); {type:'polygon', cx, cy, r, sides, rotation}; {type:'slot', x1, y1, x2, y2, width}; {type:'ellipse', cx, cy, rx, ry, angle}; {type:'spline', points:[[x,y],...], closed}; {type:'point', x, y} (e.g. a hole position); {type:'text', text, x, y (start of the baseline), height (of a capital letter), font:'Heebo|Regular' (also 'Heebo|Bold', 'Allerta Stencil|Regular' or any TrueType font of the computer as 'Family|Style'), angle, align:'left'|'center'}: the whole text is one region. Corner cuts, listed after the shape they change: {type:'fillet', at:[x,y] or [[x,y],...], r} rounds corners of straight lines, {type:'chamfer', at, d} (or d1, d2) cuts them off; other sizes stay corner to corner. Math curves: {type:'airfoil', naca:'2412' (4-digit) or coords:[[x,y],...] (any .dat order), chord, x, y (pivot position), angle (deg, CCW), pivot (fraction of chord, default 0.25), mirror (leading edge toward +x; default it points to -x)}; {type:'parametric', fx:'expr of t', fy:'expr of t', t0, t1, samples, closed}; {type:'function', f:'expr of x', x0, x1, samples}. Math curves become splines held by a Fix constraint. Any number may be an expression string over document variables and the call's 'vars', e.g. 'r/2' or 'cosd(30)*L'. Add construction:true for construction geometry. Nested closed shapes make holes (a circle inside a rect = plate with a hole).
+- `entities`*: (array of object) List of shapes in sketch coordinates (mm). Types: {type:'rect', x, y, w, h} (corner) or {type:'rect', cx, cy, w, h} (centred); {type:'circle', cx, cy, r} (or d); {type:'line', x1, y1, x2, y2}; {type:'polyline', points:[[x,y],...], closed:true}; {type:'arc', cx, cy, r, start, end} (degrees, counter-clockwise); {type:'polygon', cx, cy, r, sides, rotation}; {type:'slot', x1, y1, x2, y2, width}; {type:'ellipse', cx, cy, rx, ry, angle}; {type:'spline', points:[[x,y],...], closed}; {type:'point', x, y} (e.g. a hole position); {type:'text', text, x, y (start of the baseline), height (of a capital letter), font:'Heebo|Regular' (also 'Heebo|Bold', 'Allerta Stencil|Regular' or any TrueType font of the computer as 'Family|Style'), angle, align:'left'|'center'}: the whole text is one region. Corner cuts, listed after the shape they change: {type:'fillet', at:[x,y] or [[x,y],...], r} rounds corners of straight lines, {type:'chamfer', at, d} (or d1, d2) cuts them off; other sizes stay corner to corner. Math curves: {type:'airfoil', naca:'2412' (4-digit) or coords:[[x,y],...] (any .dat order), chord, x, y (pivot position), angle (deg, CCW), pivot (fraction of chord, default 0.25), mirror (leading edge toward +x; default it points to -x)}; {type:'parametric', fx:'expr of t', fy:'expr of t', t0, t1, samples, closed}; {type:'function', f:'expr of x', x0, x1, samples}. Math curves become splines held by a Fix constraint. Any number may be an expression string over document variables and the call's 'vars', e.g. 'r/2' or 'cosd(30)*L'. {type:'use', part, edges: edge selector} projects edges of a part into the sketch as fixed curves; with a part 'around:<instance>' (edit_in_place) they follow that part when it changes. Add construction:true for construction geometry. Nested closed shapes make holes (a circle inside a rect = plate with a hole).
 - `vars`: (object) Extra named numbers for expressions in this call only, e.g. {'r': 12}.
 - `name`: (string)
 
@@ -193,7 +193,7 @@ Create a sketch from simple shapes. The sketch gets real constraints and editabl
 Replace a sketch's shapes (keeps its plane). Features built on it update automatically.
 
 - `sketch`*: (string)
-- `entities`*: (array of object) List of shapes in sketch coordinates (mm). Types: {type:'rect', x, y, w, h} (corner) or {type:'rect', cx, cy, w, h} (centred); {type:'circle', cx, cy, r} (or d); {type:'line', x1, y1, x2, y2}; {type:'polyline', points:[[x,y],...], closed:true}; {type:'arc', cx, cy, r, start, end} (degrees, counter-clockwise); {type:'polygon', cx, cy, r, sides, rotation}; {type:'slot', x1, y1, x2, y2, width}; {type:'ellipse', cx, cy, rx, ry, angle}; {type:'spline', points:[[x,y],...], closed}; {type:'point', x, y} (e.g. a hole position); {type:'text', text, x, y (start of the baseline), height (of a capital letter), font:'Heebo|Regular' (also 'Heebo|Bold', 'Allerta Stencil|Regular' or any TrueType font of the computer as 'Family|Style'), angle, align:'left'|'center'}: the whole text is one region. Corner cuts, listed after the shape they change: {type:'fillet', at:[x,y] or [[x,y],...], r} rounds corners of straight lines, {type:'chamfer', at, d} (or d1, d2) cuts them off; other sizes stay corner to corner. Math curves: {type:'airfoil', naca:'2412' (4-digit) or coords:[[x,y],...] (any .dat order), chord, x, y (pivot position), angle (deg, CCW), pivot (fraction of chord, default 0.25), mirror (leading edge toward +x; default it points to -x)}; {type:'parametric', fx:'expr of t', fy:'expr of t', t0, t1, samples, closed}; {type:'function', f:'expr of x', x0, x1, samples}. Math curves become splines held by a Fix constraint. Any number may be an expression string over document variables and the call's 'vars', e.g. 'r/2' or 'cosd(30)*L'. Add construction:true for construction geometry. Nested closed shapes make holes (a circle inside a rect = plate with a hole).
+- `entities`*: (array of object) List of shapes in sketch coordinates (mm). Types: {type:'rect', x, y, w, h} (corner) or {type:'rect', cx, cy, w, h} (centred); {type:'circle', cx, cy, r} (or d); {type:'line', x1, y1, x2, y2}; {type:'polyline', points:[[x,y],...], closed:true}; {type:'arc', cx, cy, r, start, end} (degrees, counter-clockwise); {type:'polygon', cx, cy, r, sides, rotation}; {type:'slot', x1, y1, x2, y2, width}; {type:'ellipse', cx, cy, rx, ry, angle}; {type:'spline', points:[[x,y],...], closed}; {type:'point', x, y} (e.g. a hole position); {type:'text', text, x, y (start of the baseline), height (of a capital letter), font:'Heebo|Regular' (also 'Heebo|Bold', 'Allerta Stencil|Regular' or any TrueType font of the computer as 'Family|Style'), angle, align:'left'|'center'}: the whole text is one region. Corner cuts, listed after the shape they change: {type:'fillet', at:[x,y] or [[x,y],...], r} rounds corners of straight lines, {type:'chamfer', at, d} (or d1, d2) cuts them off; other sizes stay corner to corner. Math curves: {type:'airfoil', naca:'2412' (4-digit) or coords:[[x,y],...] (any .dat order), chord, x, y (pivot position), angle (deg, CCW), pivot (fraction of chord, default 0.25), mirror (leading edge toward +x; default it points to -x)}; {type:'parametric', fx:'expr of t', fy:'expr of t', t0, t1, samples, closed}; {type:'function', f:'expr of x', x0, x1, samples}. Math curves become splines held by a Fix constraint. Any number may be an expression string over document variables and the call's 'vars', e.g. 'r/2' or 'cosd(30)*L'. {type:'use', part, edges: edge selector} projects edges of a part into the sketch as fixed curves; with a part 'around:<instance>' (edit_in_place) they follow that part when it changes. Add construction:true for construction geometry. Nested closed shapes make holes (a circle inside a rect = plate with a hole).
 - `vars`: (object) Extra named numbers for expressions in this call only, e.g. {'r': 12}.
 
 ### extrude
@@ -251,7 +251,7 @@ Drill holes into the parts: simple, counterbore or countersink, for a metric scr
 ### draft
 Lean side faces of a part by an angle (so it comes out of a mould). The faces turn about the neutral plane, where the part keeps its size, and lean in along that plane's normal; reverse leans them the other way. Faces joined by round corners lean together. Draft before adding other fillets.
 
-- `part`: Part id, part name, index, or 'last'. Default 'last'.
+- `part`: Part id, part name, index, or 'last'. Default 'last'. For a reference only (sketch plane, up to face, axis, edges to project): 'around:<instance name>' is a neighbour in the assembly, see edit_in_place.
 - `faces`*: Face selector: 'top'|'bottom'|'front'|'back'|'left'|'right' (outermost planar face facing that way) | 'largest' | [x,y,z] nearest face centre | {'index': n} | a list of these.
 - `neutral`*: 'Top' (XY) | 'Front' (XZ) | 'Right' (YZ) | a plane feature name | {'part': ..., 'face': face selector}.
 - `angle`*: (number) Degrees
@@ -271,7 +271,7 @@ A thin wall from an open sketch line or curve that runs on until it meets the pa
 ### fillet
 Round edges of a part. end_radius makes the radius change evenly along each edge, from radius at its left, front or lower end (the end with the smaller X, Y or Z) to end_radius at the other; reverse swaps the ends.
 
-- `part`: Part id, part name, index, or 'last'. Default 'last'.
+- `part`: Part id, part name, index, or 'last'. Default 'last'. For a reference only (sketch plane, up to face, axis, edges to project): 'around:<instance name>' is a neighbour in the assembly, see edit_in_place.
 - `edges`*: Edge selector: 'all' | 'vertical' | 'horizontal' | 'circular' | a face name ('top','bottom','front','back','left','right') meaning that face's edges | [x,y,z] nearest edge midpoint | {'index': n} | a list of these.
 - `radius`*: Size in mm, or 'max' for the largest size that still builds on these edges (found by bisection on the kernel).
 - `end_radius`: (number)
@@ -281,7 +281,7 @@ Round edges of a part. end_radius makes the radius change evenly along each edge
 ### chamfer
 Bevel edges of a part. chamfer_type 'equal' (default), 'two_distance' (distance along one face, distance2 along the other) or 'distance_angle' (distance along one face, angle in degrees from it). The first distance runs along a selected face, or along one face of each picked edge; flip: true swaps sides. distance 'max' picks the largest first distance that builds.
 
-- `part`: Part id, part name, index, or 'last'. Default 'last'.
+- `part`: Part id, part name, index, or 'last'. Default 'last'. For a reference only (sketch plane, up to face, axis, edges to project): 'around:<instance name>' is a neighbour in the assembly, see edit_in_place.
 - `edges`*: Edge selector: 'all' | 'vertical' | 'horizontal' | 'circular' | a face name ('top','bottom','front','back','left','right') meaning that face's edges | [x,y,z] nearest edge midpoint | {'index': n} | a list of these.
 - `distance`*: Size in mm, or 'max' for the largest size that still builds on these edges (found by bisection on the kernel).
 - `chamfer_type`: (string, one of "equal" | "two_distance" | "distance_angle")
@@ -298,7 +298,7 @@ Largest radius (fillet) or distance (chamfer) that still builds for an existing 
 ### shell
 Hollow a part, removing the selected faces.
 
-- `part`: Part id, part name, index, or 'last'. Default 'last'.
+- `part`: Part id, part name, index, or 'last'. Default 'last'. For a reference only (sketch plane, up to face, axis, edges to project): 'around:<instance name>' is a neighbour in the assembly, see edit_in_place.
 - `faces`*: Face selector: 'top'|'bottom'|'front'|'back'|'left'|'right' (outermost planar face facing that way) | 'largest' | [x,y,z] nearest face centre | {'index': n} | a list of these.
 - `thickness`*: (number)
 - `outward`: (boolean)
@@ -506,7 +506,7 @@ A 3D curve through points, to sweep along, guide a loft, or place copies on. sta
 Put curves onto faces of a part (curves + faces), or combine two sketches seen from two sides into one 3D curve (curves + curves2, no faces). The result can be swept along or used as a loft guide.
 
 - `curves`*: Curves: a sketch, helix or 3D curve feature name (all its curves), {'sketch':..., 'curves': [curve ids]}, {'part':..., 'edges': edge selector}, or a list of these.
-- `part`: Part id, part name, index, or 'last'. Default 'last'.
+- `part`: Part id, part name, index, or 'last'. Default 'last'. For a reference only (sketch plane, up to face, axis, edges to project): 'around:<instance name>' is a neighbour in the assembly, see edit_in_place.
 - `faces`: Face selector: 'top'|'bottom'|'front'|'back'|'left'|'right' (outermost planar face facing that way) | 'largest' | [x,y,z] nearest face centre | {'index': n} | a list of these.
 - `curves2`: Curves: a sketch, helix or 3D curve feature name (all its curves), {'sketch':..., 'curves': [curve ids]}, {'part':..., 'edges': edge selector}, or a list of these.
 - `direction`: Default: square to the curves' sketch. 'x'|'-z'..., {'direction':[x,y,z]} or {'part','edge'}
@@ -523,7 +523,7 @@ The curve where two things cross. a and b: a part name (all its faces), {'part':
 ### move_face
 Push, pull, move or turn faces of a part, imported models included; the faces around them follow. type 'offset' (default): distance along the outward normal (negative = inward; on a hole's wall it changes the radius), 'translate': distance along direction (a hole's wall moves the hole), 'rotate': angle about axis.
 
-- `part`: Part id, part name, index, or 'last'. Default 'last'.
+- `part`: Part id, part name, index, or 'last'. Default 'last'. For a reference only (sketch plane, up to face, axis, edges to project): 'around:<instance name>' is a neighbour in the assembly, see edit_in_place.
 - `faces`*: Face selector: 'top'|'bottom'|'front'|'back'|'left'|'right' (outermost planar face facing that way) | 'largest' | [x,y,z] nearest face centre | {'index': n} | a list of these.
 - `type`: (string, one of "offset" | "translate" | "rotate")
 - `distance`: (number)
@@ -535,7 +535,7 @@ Push, pull, move or turn faces of a part, imported models included; the faces ar
 ### reverse_fillet
 Take fillets off: the faces beside a rounded edge run on until they meet in a sharp corner again. Mainly meant for STEP imports and other exact models; on parts from triangle meshes (STL, OBJ, 3MF, PLY) the result is approximate and some corners may not work. Give one face of each fillet: the whole rounded edge comes off, and a smaller fillet around it is put back. connected: also every fillet they connect to. Not for holes (delete_face) or the rounded ends of slots. What can't come off is left as it was and reported.
 
-- `part`: Part id, part name, index, or 'last'. Default 'last'.
+- `part`: Part id, part name, index, or 'last'. Default 'last'. For a reference only (sketch plane, up to face, axis, edges to project): 'around:<instance name>' is a neighbour in the assembly, see edit_in_place.
 - `faces`*: Face selector: 'top'|'bottom'|'front'|'back'|'left'|'right' (outermost planar face facing that way) | 'largest' | [x,y,z] nearest face centre | {'index': n} | a list of these.
 - `connected`: (boolean)
 - `name`: (string)
@@ -543,7 +543,7 @@ Take fillets off: the faces beside a rounded edge run on until they meet in a sh
 ### thread
 Cut a real metric thread into a round rod or hole (for 3D printing). The rod's diameter is the thread's outside diameter; a hole is opened to its thread's core. Threads take seconds to rebuild, so add them last. Printed pairs need about 0.1-0.2 mm clearance on both.
 
-- `part`: Part id, part name, index, or 'last'. Default 'last'.
+- `part`: Part id, part name, index, or 'last'. Default 'last'. For a reference only (sketch plane, up to face, axis, edges to project): 'around:<instance name>' is a neighbour in the assembly, see edit_in_place.
 - `face`*: Face selector: 'top'|'bottom'|'front'|'back'|'left'|'right' (outermost planar face facing that way) | 'largest' | [x,y,z] nearest face centre | {'index': n} | a list of these.
 - `size`: (string) 'auto' (nearest coarse size, default), 'M8' ... or 'custom' with pitch
 - `pitch`: (number)
@@ -558,7 +558,7 @@ Raise or engrave sketch regions on a face (labels, grips, grooves). style 'wrap'
 
 - `sketch`*: (string)
 - `regions`: 'all' | 'largest' | region index | [x,y] point inside the region (sketch coordinates) | a list of these. A point inside a hole selects the hole.
-- `part`: Part id, part name, index, or 'last'. Default 'last'.
+- `part`: Part id, part name, index, or 'last'. Default 'last'. For a reference only (sketch plane, up to face, axis, edges to project): 'around:<instance name>' is a neighbour in the assembly, see edit_in_place.
 - `face`*: Face selector: 'top'|'bottom'|'front'|'back'|'left'|'right' (outermost planar face facing that way) | 'largest' | [x,y,z] nearest face centre | {'index': n} | a list of these.
 - `depth`*: (number) Height or depth, mm
 - `engrave`: (boolean)
@@ -602,7 +602,7 @@ Join surface bodies along shared edges (gaps up to tolerance mm). If they close 
 ### delete_face
 Remove faces from a part. heal (default true) closes the gap from the neighbouring faces so the part stays solid (removes holes, fillets, bosses); heal false leaves an open surface body.
 
-- `part`: Part id, part name, index, or 'last'. Default 'last'.
+- `part`: Part id, part name, index, or 'last'. Default 'last'. For a reference only (sketch plane, up to face, axis, edges to project): 'around:<instance name>' is a neighbour in the assembly, see edit_in_place.
 - `faces`*: Face selector: 'top'|'bottom'|'front'|'back'|'left'|'right' (outermost planar face facing that way) | 'largest' | [x,y,z] nearest face centre | {'index': n} | a list of these.
 - `heal`: (boolean)
 - `name`: (string)
@@ -629,14 +629,14 @@ Delete a feature. Features that depended on it may then show errors (reported in
 ### set_part_properties
 Rename a part and/or set its colour (hex like '#d9706a').
 
-- `part`: Part id, part name, index, or 'last'. Default 'last'.
+- `part`: Part id, part name, index, or 'last'. Default 'last'. For a reference only (sketch plane, up to face, axis, edges to project): 'around:<instance name>' is a neighbour in the assembly, see edit_in_place.
 - `name`: (string)
 - `color`: (string)
 
 ### export_part
 Export a part as STEP or STL into the Groma 'exports' folder; returns the file path.
 
-- `part`: Part id, part name, index, or 'last'. Default 'last'.
+- `part`: Part id, part name, index, or 'last'. Default 'last'. For a reference only (sketch plane, up to face, axis, edges to project): 'around:<instance name>' is a neighbour in the assembly, see edit_in_place.
 - `format`*: (string, one of "step" | "stl")
 
 ### screenshot
@@ -668,7 +668,7 @@ Add a support or load to a structural simulation. type fixed (faces held in plac
 
 - `simulation`: (string) Simulation tab name or id. Default: the last one.
 - `type`*: (string, one of "fixed" | "force" | "pressure" | "gravity")
-- `part`: Part id, part name, index, or 'last'. Default 'last'.
+- `part`: Part id, part name, index, or 'last'. Default 'last'. For a reference only (sketch plane, up to face, axis, edges to project): 'around:<instance name>' is a neighbour in the assembly, see edit_in_place.
 - `faces`: Face selector: 'top'|'bottom'|'front'|'back'|'left'|'right' (outermost planar face facing that way) | 'largest' | [x,y,z] nearest face centre | {'index': n} | a list of these.
 - `value`: (number)
 - `direction`: (string) force: 'normal' (push, default) | '-normal' (pull) | 'x'|'-x'|'y'|'-y'|'z'|'-z'. gravity: default '-z'.
@@ -679,7 +679,7 @@ Add a support or load to a structural simulation. type fixed (faces held in plac
 Flow inside a part (pipes, ducts, nozzles, manifolds): switch a fluid simulation to flow inside and set where the fluid enters and leaves. Pick the end faces of a hollow part (ring faces: Groma closes the holes with lids and fills the inside) or faces of a solid that is the fluid volume. Every opening must be an inlet or an outlet; all other faces are walls. inlet_speed in m/s or flow_rate in L/min (total over the inlet faces), outlet_pressure in Pa gauge (default 0 = open to the air). Results: pressure drop, flow rate, Reynolds number, loss coefficient, and the 3D flow inside.
 
 - `simulation`: (string) Simulation tab name or id. Default: the last one.
-- `part`: Part id, part name, index, or 'last'. Default 'last'.
+- `part`: Part id, part name, index, or 'last'. Default 'last'. For a reference only (sketch plane, up to face, axis, edges to project): 'around:<instance name>' is a neighbour in the assembly, see edit_in_place.
 - `inlet_faces`: Face selector: 'top'|'bottom'|'front'|'back'|'left'|'right' (outermost planar face facing that way) | 'largest' | [x,y,z] nearest face centre | {'index': n} | a list of these.
 - `outlet_faces`: Face selector: 'top'|'bottom'|'front'|'back'|'left'|'right' (outermost planar face facing that way) | 'largest' | [x,y,z] nearest face centre | {'index': n} | a list of these.
 - `inlet_speed`: (number)
@@ -692,7 +692,7 @@ Flow inside a part (pipes, ducts, nozzles, manifolds): switch a fluid simulation
 Make one part spin in a flow simulation (a propeller on an aircraft, a fan in a duct) while the rest stays still. The axis comes from a mate connector on that part: connector {'edge': selector} (a circular edge gives its centre and axis, a straight edge its midpoint and direction) or {'face': selector} (centre and normal), or {'origin': [x,y,z] mm, 'axis': [x,y,z]}. flip reverses the axis. rpm > 0 turns counter-clockwise looking from the axis tip (right-hand rule). Results then give the propeller's thrust, torque, power and efficiency, and the lift and drag of the still parts (airframe) separately. part null with the whole model spinning: give part 'all'. rpm 0 or off true removes the rotation.
 
 - `simulation`: (string) Simulation tab name or id. Default: the last one.
-- `part`: Part id, part name, index, or 'last'. Default 'last'.
+- `part`: Part id, part name, index, or 'last'. Default 'last'. For a reference only (sketch plane, up to face, axis, edges to project): 'around:<instance name>' is a neighbour in the assembly, see edit_in_place.
 - `connector`: (object)
 - `rpm`: (number)
 - `flip`: (boolean)
@@ -829,11 +829,18 @@ Instances (part, studio, solved world position/rotation, fixed), mates and their
 
 - `assembly`: (string) Assembly tab name or id. Default: the active one, else the first.
 
+### edit_in_place
+Edit a part inside an assembly: fit it to the parts around it. Says as which instance of which assembly the Part Design is edited and lists the neighbours, in the part's own coordinates. After this, every tool that takes a reference in this Part Design accepts 'around:<instance name>' as the part: a sketch plane {'part':'around:Plate <1>','face':'top'}, extrude up_to, create_plane, axes, {type:'use', part, edges} in a sketch, and get_part_geometry to see a neighbour's faces and edges. The part then follows the SHAPE of that neighbour. Where the neighbour SITS is remembered from now on: moving the assembly or playing a mechanism never changes the part. moved_since marks neighbours that sit elsewhere now; update_positions: true takes the new positions.
+
+- `assembly`: (string) Assembly tab name or id. Default: the active one, else the first.
+- `instance`*: (string) Instance name or id of the part to edit.
+- `update_positions`: (boolean) Refit the part to where its neighbours are now.
+
 ### add_instance
 Insert a part into an assembly, or a Library model (screw, nut, ESP32...) with library_item + parameters. Part coordinates are those of its Part Design. The first instance is fixed. Fix only one part per assembly: never set fixed on a second part; attach the others with mates instead.
 
 - `assembly`: (string) Assembly tab name or id. Default: the active one, else the first.
-- `part`: Part id, part name, index, or 'last'. Default 'last'.
+- `part`: Part id, part name, index, or 'last'. Default 'last'. For a reference only (sketch plane, up to face, axis, edges to project): 'around:<instance name>' is a neighbour in the assembly, see edit_in_place.
 - `position`: (array of number) [x,y,z] mm (default: placed beside the others)
 - `rotation`: (array of number) [rx,ry,rz] degrees, applied X then Y then Z
 - `fixed`: (boolean) Only for the one part that anchors the assembly (the first is fixed already). Never fix more than one part.
@@ -953,7 +960,7 @@ Change, suppress or delete one load/support of a structural simulation (by index
 - `simulation`: (string) Simulation tab name or id. Default: the last one.
 - `load`*: Index, id or name (see get_simulation)
 - `changes`: (object)
-- `part`: Part id, part name, index, or 'last'. Default 'last'.
+- `part`: Part id, part name, index, or 'last'. Default 'last'. For a reference only (sketch plane, up to face, axis, edges to project): 'around:<instance name>' is a neighbour in the assembly, see edit_in_place.
 - `instance`: (string)
 - `delete`: (boolean)
 
@@ -1427,7 +1434,7 @@ Add a support or load to a Generative Part (faces of its own parts, usually the 
 
 - `generative_part`: (string) Generative Part tab name or id. Default: the last one.
 - `type`*: (string, one of "fixed" | "force" | "pressure" | "gravity" | "clear")
-- `part`: Part id, part name, index, or 'last'. Default 'last'.
+- `part`: Part id, part name, index, or 'last'. Default 'last'. For a reference only (sketch plane, up to face, axis, edges to project): 'around:<instance name>' is a neighbour in the assembly, see edit_in_place.
 - `faces`: Face selector: 'top'|'bottom'|'front'|'back'|'left'|'right' (outermost planar face facing that way) | 'largest' | [x,y,z] nearest face centre | {'index': n} | a list of these.
 - `value`: (number)
 - `direction`: (string) force: 'normal' (push, default) | '-normal' (pull) | 'x'|'-x'|'y'|'-y'|'z'|'-z'. gravity: default '-z'.
@@ -1499,7 +1506,7 @@ Put a picture (photo, logo) on a face of a part. look: 'relief' (default: shades
 - `url`: (string)
 - `data_base64`: (string)
 - `filename`: (string)
-- `part`: Part id, part name, index, or 'last'. Default 'last'.
+- `part`: Part id, part name, index, or 'last'. Default 'last'. For a reference only (sketch plane, up to face, axis, edges to project): 'around:<instance name>' is a neighbour in the assembly, see edit_in_place.
 - `face`*: Face selector: 'top'|'bottom'|'front'|'back'|'left'|'right' (outermost planar face facing that way) | 'largest' | [x,y,z] nearest face centre | {'index': n} | a list of these.
 - `look`: (string, one of "relief" | "cut" | "picture")
 - `engrave`: (boolean)
@@ -1538,7 +1545,7 @@ Start a sheet metal or foam board part (a base flange): a closed sketch region b
 ### edge_flange
 Bend a flange up from straight edges of a sheet metal / foam board part. An edge on the sheet's top face bends up (towards the top), on the bottom face down; reverse flips it. length is to the outside corner (length_type 'tangent': from the end of the bend). position 'flush' keeps the outside of the flange flush with the old edge (shortens the sheet).
 
-- `part`: Part id, part name, index, or 'last'. Default 'last'.
+- `part`: Part id, part name, index, or 'last'. Default 'last'. For a reference only (sketch plane, up to face, axis, edges to project): 'around:<instance name>' is a neighbour in the assembly, see edit_in_place.
 - `edges`*: Edge selector: 'all' | 'vertical' | 'horizontal' | 'circular' | a face name ('top','bottom','front','back','left','right') meaning that face's edges | [x,y,z] nearest edge midpoint | {'index': n} | a list of these.
 - `length`*: (number)
 - `angle`: (number) deg, default 90
@@ -1577,7 +1584,7 @@ Add a Flat pattern feature: show sheet metal / foam board parts unfolded (all of
 ### export_flat_pattern
 The flat pattern (cutting template) of a sheet metal / foam board part. format 'dxf' (layers CUT, BEND, FOAMCUT, BEVEL, SCORE, FOLD, GROOVE; *_BACK = on the back face) or 'svg' (1:1 in mm with a legend, printable) is written into the exports folder and the path returned; 'json' returns the drawing (cut outline, fold marks, grooves, flat size, bends).
 
-- `part`: Part id, part name, index, or 'last'. Default 'last'.
+- `part`: Part id, part name, index, or 'last'. Default 'last'. For a reference only (sketch plane, up to face, axis, edges to project): 'around:<instance name>' is a neighbour in the assembly, see edit_in_place.
 - `format`*: (string, one of "dxf" | "svg" | "json")
 
 
@@ -1978,6 +1985,19 @@ details, dimensions, notes, balloons, a parts list and an ISO-style title block.
 
 Check `problems` in the results: a view that cannot be drawn, or a dimension that lost its point (after a big model change),
 is reported there.
+
+## A part that fits its neighbours (edit in place)
+
+edit_in_place {assembly, instance} says as which instance a Part Design is edited and lists the parts around it, as
+'around:<instance name>', in that Part Design's own coordinates. From then on every reference in this Part Design takes
+them: create_sketch {plane: {"part": "around:Wall", "face": "left"}}, extrude {end: "up_to_face", up_to: {"part":
+"around:Wall", "face": "left"}}, create_plane, axes and directions, and in a sketch {"type": "use", "part":
+"around:Wall", "edges": {"index": 7}} to project edges. get_part_geometry {part: "around:Wall"} gives its faces and edges.
+Prefer this to copying numbers: the part follows when the neighbour's SHAPE changes. Neighbours can't be changed from here
+(no fillet, boolean or hole in them), and two parts can't be fitted to each other.
+Where the neighbours SIT is remembered: moving the assembly never changes the part. moved_since in edit_in_place's answer
+marks those that sit elsewhere now; edit_in_place {instance, update_positions: true} refits the part to them.
+In the window: select the instance, run_window_command 'asm.editInPlace'; 'inPlace.done' goes back.
 
 ## Assemblies, tabs, versions, order
 

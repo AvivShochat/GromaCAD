@@ -17,6 +17,7 @@ import re
 import uuid
 
 import connectors
+import incontext
 import matesolver
 import mathx
 
@@ -586,6 +587,7 @@ class Session:
         self.doc = host.load_document(name)
         if self.doc is None:
             raise AgentError("Document %r not found. Call list_documents or create_document." % name)
+        incontext.use_doc(self.doc)
         self.studio = self.pick_studio(args.get("part_studio"))
         self._res = None
 
@@ -616,7 +618,13 @@ class Session:
     # -- regeneration
     def result(self, refresh=False):
         if self._res is None or refresh:
+            self.waiting = []
+            fitted = any(incontext.used_ids(f) for f in self.studio["features"])
+            if fitted:
+                follow_fits(self, self.studio)
             self._res = self.host.regen(self.studio["features"], self.studio.get("rollback"))
+            if fitted and follow_fits(self, self.studio, self._res):
+                self._res = self.host.regen(self.studio["features"], self.studio.get("rollback"))
         return self._res
 
     def save(self):
@@ -642,12 +650,16 @@ class Session:
 
     # -- lookups
     def part_name(self, pid):
+        if incontext.is_around(pid):
+            return (incontext.source(self.doc, pid) or {}).get("name") or "a part of the assembly"
         if pid in self.studio.get("partNames", {}):
             return self.studio["partNames"][pid]
         p = next((p for p in self.result()["parts"] if p["id"] == pid), None)
         return p["defaultName"] if p else pid
 
     def find_part(self, sel):
+        if isinstance(sel, str) and (sel.lower().startswith("around:") or incontext.is_around(sel)):
+            return around_part(self, sel)
         parts = self.result()["parts"]
         if not parts:
             raise AgentError("There are no parts yet")
@@ -668,6 +680,8 @@ class Session:
 
     def part_ref(self, sel):
         p = self.find_part(sel)
+        if incontext.is_around(p["id"]):
+            raise AgentError("%s is another part of the assembly: use its faces and edges, it can't be changed or merged from here" % self.part_name(p["id"]))
         return {"kind": "part", "part": p["id"], "key": "P|" + p["id"], "label": self.part_name(p["id"])}
 
     def parts_refs(self, sels):
@@ -860,6 +874,8 @@ class Session:
         out["parts"] = [{"id": p["id"], "name": self.part_name(p["id"]), "volume_mm3": round(p.get("volume", 0), 3),
                          "bbox_min": r3(p["bbox"][:3]) if p.get("bbox") else None, "bbox_max": r3(p["bbox"][3:]) if p.get("bbox") else None}
                         for p in res["parts"]]
+        if getattr(self, "waiting", None):
+            out["waiting_for_window"] = "%s: an edge they were projected from moved, and they have dimensions or constraints on it. They catch up when the document is open in a Groma window." % ", ".join(self.waiting)
         errs = res.get("errors", {})
         bad = [{"feature": f["name"], "error": errs[f["id"]]} for f in self.studio["features"] if f["id"] in errs]
         if bad:
@@ -1113,6 +1129,7 @@ def configure(features, values):
 
 def studio_by_id(doc, sid):
     """a Part Design tab, a Library item, or a configured one ('<id>@k=v;...')"""
+    incontext.use_doc(doc)        # whatever is built from it may be fitted to other parts of this document
     if sid is None:
         return None
     t = next((x for x in doc.get("tabs", []) if x["id"] == sid), None)
@@ -1128,6 +1145,9 @@ def studio_by_id(doc, sid):
     v = dict(it)
     v.update(id=sid, features=configure(it.get("features", []), parse_config(cfg)), virtual=True)
     return v
+
+
+incontext.STUDIO = studio_by_id
 
 
 # ======================================================================== tools
@@ -1152,7 +1172,8 @@ COMMON = {
 }
 OP = {"type": "string", "enum": ["new", "add", "remove", "intersect"],
       "description": "new = separate part, add = merge into touching parts, remove = cut, intersect = keep overlap. Default new (add when sketching on a part face)."}
-PART = {"description": "Part id, part name, index, or 'last'. Default 'last'."}
+PART = {"description": "Part id, part name, index, or 'last'. Default 'last'. For a reference only (sketch plane, up to face, axis, edges to project): "
+                       "'around:<instance name>' is a neighbour in the assembly, see edit_in_place."}
 PARTS = {"description": "List of parts (ids/names), or 'all'."}
 EDGES = {"description": "Edge selector: 'all' | 'vertical' | 'horizontal' | 'circular' | a face name ('top','bottom','front','back','left','right') meaning that face's edges | [x,y,z] nearest edge midpoint | {'index': n} | a list of these."}
 FACES = {"description": "Face selector: 'top'|'bottom'|'front'|'back'|'left'|'right' (outermost planar face facing that way) | 'largest' | [x,y,z] nearest face centre | {'index': n} | a list of these."}
@@ -1330,6 +1351,8 @@ SKETCH_ENTITY_DOC = (
     "{type:'parametric', fx:'expr of t', fy:'expr of t', t0, t1, samples, closed}; {type:'function', f:'expr of x', x0, x1, samples}. "
     "Math curves become splines held by a Fix constraint. Any number may be an expression string over document variables "
     "and the call's 'vars', e.g. 'r/2' or 'cosd(30)*L'. "
+    "{type:'use', part, edges: edge selector} projects edges of a part into the sketch as fixed curves; with a part 'around:<instance>' "
+    "(edit_in_place) they follow that part when it changes. "
     "Add construction:true for construction geometry. Nested closed shapes make holes (a circle inside a rect = plate with a hole).")
 VARS = {"type": "object", "description": "Extra named numbers for expressions in this call only, e.g. {'r': 12}."}
 
@@ -1342,9 +1365,11 @@ def t_sketch(host, a):
     plane, ref = s.plane_ref(a["plane"])
     b = SketchBuilder(env=s.env(a))
     for e in a["entities"]:
-        b.add(e)
+        if e.get("type") != "use":
+            b.add(e)
     f = {"id": uid("F"), "type": "sketch", "name": a.get("name") or next_name(s.studio, "Sketch"), "plane": plane,
          "sketch": b.result(), "visible": True}
+    use_edges(s, f, a["entities"])
     out = s.add_feature(f)
     _, regs = s.sketch_regions(f["id"])
     out["regions"] = [{k: v for k, v in r.items() if k != "_r"} for r in regs]
@@ -1362,11 +1387,13 @@ def t_upsketch(host, a):
         raise AgentError("%r is not a sketch" % a["sketch"])
     b = SketchBuilder(env=s.env(a))
     for e in a["entities"]:
-        b.add(e)
+        if e.get("type") != "use":
+            b.add(e)
     old = f["sketch"]
     new = b.result()
     if old.get("pictures"):
         new["pictures"] = old["pictures"]
+    use_edges(s, dict(f, sketch=new), a["entities"])
     # keep construction lines other features use (e.g. a revolve axis), with their own constraints
     used = set()
     for g in s.studio["features"]:
@@ -3180,6 +3207,7 @@ def t_edittab(host, a):
         if t["type"] != "partStudio":
             raise AgentError("Only Part Designs can be duplicated")
         c = copy.deepcopy(t)
+        c = incontext.renamed(c, lambda: uid("A"))
         c["id"] = uid("T")
         c["name"] = a.get("name") or t["name"] + " (copy)"
         s.doc["tabs"].insert(s.doc["tabs"].index(t) + 1, c)
@@ -3739,6 +3767,10 @@ def m_inv_full(M):
 
 def find_asm(s, sel):
     asm = _find_asm(s, sel)
+    for sid in {str(i.get("studio")).split("@")[0] for i in asm.get("instances", [])}:
+        st = studio_by_id(s.doc, sid)
+        if st is not None and st is not s.studio and st.get("fits"):
+            follow_fits(s, st)
     follow_connectors(s, asm)
     return asm
 
@@ -3901,6 +3933,209 @@ def quick_asm_flags(host, s, asm):
         return [f["message"] for f in asm_flags(s, asm) if f["severity"] != "info"]
     except Exception:
         return []
+
+
+# ---------------------------------------------------------------- a part edited in place, fitted to its neighbours
+def full_features(doc, st):
+    """a Part Design's features up to its rollback bar, with the parts they are fitted to (incontext.expand)"""
+    from mock_engine import sketches_to_entities     # plain Python, no FreeCAD needed
+    rb = st.get("rollback")
+    feats = st.get("features", [])
+    return incontext.expand(feats if rb is None else feats[:rb], sketches_to_entities, doc)
+
+
+def sketch_frame(s, plane):
+    """{o, x, y, n} of a sketch plane, before the sketch is built (regen.py resolve_frame)"""
+    from mock_engine import PLANES
+    if isinstance(plane, str):
+        return dict(zip("oxyn", PLANES[plane]))
+    if plane.get("kind") == "datum":
+        fr = next((p["frame"] for p in s.result().get("planes", []) if p["id"] == plane["id"]), None)
+        if fr is None:
+            raise AgentError("That plane is not built")
+        return fr
+    n = [x / norm(plane["n"]) for x in plane["n"]]
+    ref = [1, 0, 0] if abs(n[0]) < 0.9 else [0, 1, 0]
+    x = [r - dot(ref, n) * v for r, v in zip(ref, n)]
+    x = [v / norm(x) for v in x]
+    return {"o": [v * dot(plane["c"], n) for v in n], "x": x, "y": [n[1] * x[2] - n[2] * x[1], n[2] * x[0] - n[0] * x[2], n[0] * x[1] - n[1] * x[0]], "n": n}
+
+
+def use_edges(s, f, entities):
+    """the {type:'use', part, edges} entries of create_sketch / update_sketch"""
+    frame = None
+    for e in entities:
+        if e.get("type") != "use":
+            continue
+        frame = frame or sketch_frame(s, f["plane"])
+        p = s.find_part(e.get("part"))
+        for r in s.edge_refs(p["id"], e.get("edges", e.get("edge", "all"))):
+            rec = p["edges"][int(r["key"].rsplit("|", 1)[1])]
+            n0 = len(f["sketch"]["curves"])
+            if not incontext.project(f["sketch"], p["id"], p.get("_edges", p["edges"])[p["edges"].index(rec)], p.get("_m") or [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0], frame, uid):
+                raise AgentError("The edge at %s can't be projected into this sketch (a circle must be parallel to it)" % r3(rec["c"]))
+            for c in f["sketch"]["curves"][n0:]:
+                if e.get("construction"):
+                    c["construction"] = True
+                if not incontext.is_around(p["id"]):
+                    c.pop("src", None)
+
+
+def _poses(s, asm, iid):
+    """where every part of an assembly is now, seen from the instance that is edited: {flat instance id: 12 numbers}"""
+    mats = solve_assembly(asm, s.doc)
+    inv = m_inv(mats[iid])
+    return {i["id"]: incontext.rows(m_mul(inv, mats[i["id"]])) for i in flat_instances(s.host, s, asm) if node_of(i["id"]) != iid}
+
+
+def _fit_of(s, asm=None, inst=None):
+    """The fit of this Part Design to use: for one instance of an assembly when given, else the last one chosen; made when new."""
+    st = s.studio
+    if inst is None:
+        fits = [f for f in st.get("fits") or [] if any(t["id"] == f["asm"] and any(i["id"] == f["inst"] for i in t["instances"]) for t in s.doc["tabs"] if t["type"] == "assembly")]
+        if fits:
+            return fits[-1]
+        at = [(t, i) for t in s.doc["tabs"] if t["type"] == "assembly" for i in t.get("instances", []) if str(i.get("studio")).split("@")[0] == st["id"]]
+        if len(at) != 1:
+            raise AgentError("%s is %s: call edit_in_place first to say as which instance it is edited" % (st["name"], "used %d times in assemblies" % len(at) if at else "in no assembly"))
+        asm, inst = at[0]
+    fits = st.setdefault("fits", [])
+    fit = next((f for f in fits if f["asm"] == asm["id"] and f["inst"] == inst["id"]), None)
+    if fit is None:
+        fit = {"id": uid("A"), "asm": asm["id"], "inst": inst["id"], "poses": _poses(s, asm, inst["id"]), "parts": {}}
+    else:
+        fits.remove(fit)
+        if not any(incontext.split(p)[0] == fit["id"] for f in st["features"] for p in incontext.used_ids(f)):
+            fit["poses"] = _poses(s, asm, inst["id"])        # nothing depends on the old places yet
+    fits.append(fit)
+    return fit
+
+
+def around_part(s, sel):
+    """A neighbour of the part that is edited in place, as a part record in this Part Design's coordinates."""
+    fit = incontext.find_fit(s.doc, incontext.split(sel)[0]) if incontext.is_around(sel) else _fit_of(s)
+    asm = next((t for t in s.doc["tabs"] if t["id"] == (fit or {}).get("asm")), None)
+    if asm is None:
+        raise AgentError("The assembly this part was fitted in is gone")
+    want = incontext.split(sel)[1] if incontext.is_around(sel) else sel.split(":", 1)[1].strip()
+    flat = [i for i in flat_instances(s.host, s, asm) if node_of(i["id"]) != fit["inst"]]
+    i = next((i for i in flat if want in (i["id"], i["name"])), None)
+    if i is None:
+        raise AgentError("No part %r around it. There are: %s" % (want, ", ".join(x["name"] for x in flat)))
+    if incontext.depends_on(s.doc, i["studio"], s.studio["id"]):
+        raise AgentError("%s is made in this Part Design, or is itself fitted to it, so this part can't be fitted to it" % i["name"])
+    if i["id"] not in fit["poses"]:           # inserted after the part was first edited in place
+        fit["poses"][i["id"]] = _poses(s, asm, fit["inst"])[i["id"]]
+    fit.setdefault("parts", {})[i["id"]] = {"studio": i["studio"], "part": i["part"], "name": i["name"]}
+    st, m = studio_by_id(s.doc, i["studio"]), fit["poses"][i["id"]]
+    p = next((p for p in studio_parts(s.host, st) if p["id"] == i["part"]), None) if st else None
+    if p is None:
+        raise AgentError("%s does not build" % i["name"])
+    b = p.get("bbox") or [0, 0, 0, 0, 0, 0]
+    c = [incontext.point(m, [b[x], b[y], b[z]]) for x in (0, 3) for y in (1, 4) for z in (2, 5)]
+    return dict(p, id=fit["id"] + incontext.SEP + i["id"], faces=[incontext.moved_record(x, m) for x in p["faces"]],
+                edges=[incontext.moved_record(x, m) for x in p["edges"]], bbox=[f(q[k] for q in c) for f in (min, max) for k in range(3)], _edges=p["edges"], _m=m)
+
+
+def follow_fits(s, st, res=None):
+    """Keep a Part Design's references on the faces and edges of its neighbours when those changed, as the window does
+    (ui/js/fits.js). With its own result also the edges projected into its sketches. True when something changed."""
+    got, changed = {}, False
+
+    def part(pid):
+        if pid not in got:
+            q = incontext.source(s.doc, pid)
+            src = studio_by_id(s.doc, q["studio"]) if q else None
+            p = None
+            if src is not None:
+                r = s.host.regen(src["features"], src.get("rollback"))
+                p = next((p for p in r.get("parts", []) if p["id"] == q["part"]), None) if not r.get("errors") else None
+            got[pid] = (p, q["m"]) if p else None
+        return got[pid]
+    for f in st.get("features", []):
+        if f.get("suppressed"):
+            continue
+        if res is None:
+            for r in incontext.refs(f):
+                hit = part(r["part"])
+                changed = bool(hit and incontext.follow_ref(r, *hit)) or changed
+            continue
+        used = incontext.used_edges(f)
+        frame = next((k["frame"] for k in res.get("sketches", []) if k["id"] == f["id"]), None) if used else None
+        if not frame:
+            continue
+        sk, moved = copy.deepcopy(f["sketch"]), set()
+        for c in incontext.used_edges(dict(f, sketch=sk)):
+            hit = part(c["src"]["part"])
+            if hit:
+                moved |= incontext.follow_curve(sk, c, hit[0], hit[1], frame)
+        if not moved:
+            continue
+        held = {v for k in sk.get("cons", []) for v in [*k.values(), *(k.get("pts") or [])] if isinstance(v, str)}
+        loose = {p for c in sk["curves"] if not c.get("src") for p in c.values() if isinstance(p, str)}
+        if moved & (held | loose) or any(c["id"] in held for c in incontext.used_edges(dict(f, sketch=sk))):
+            s.waiting = getattr(s, "waiting", []) + [f["name"]]      # needs the sketch solver, which is in the window
+            continue
+        f["sketch"], changed = sk, True
+    return changed
+
+
+def _around_list(s, fit, asm):
+    now = _poses(s, asm, fit["inst"])
+    used = {p for f in s.studio["features"] for p in incontext.used_ids(f)}
+    out = []
+    for i in flat_instances(s.host, s, asm):
+        if node_of(i["id"]) == fit["inst"] or i.get("suppressed"):
+            continue
+        d = {"part": "around:" + i["name"], "fitted_to_it": fit["id"] + incontext.SEP + i["id"] in used}
+        if incontext.depends_on(s.doc, i["studio"], s.studio["id"]):
+            d = {"part": i["name"], "not_usable": "made in this Part Design or fitted to it"}
+        else:
+            p = around_part(s, fit["id"] + incontext.SEP + i["id"])
+            d.update(bbox_min=r3(p["bbox"][:3]), bbox_max=r3(p["bbox"][3:]))
+            if incontext.moved(fit["poses"][i["id"]], now[i["id"]]):
+                d["moved_since"] = True
+        out.append(d)
+    return out
+
+
+@tool("edit_in_place", "Edit a part inside an assembly: fit it to the parts around it. Says as which instance of which assembly the Part Design is "
+      "edited and lists the neighbours, in the part's own coordinates. After this, every tool that takes a reference in this Part Design accepts "
+      "'around:<instance name>' as the part: a sketch plane {'part':'around:Plate <1>','face':'top'}, extrude up_to, create_plane, axes, "
+      "{type:'use', part, edges} in a sketch, and get_part_geometry to see a neighbour's faces and edges. The part then follows the SHAPE of that "
+      "neighbour. Where the neighbour SITS is remembered from now on: moving the assembly or playing a mechanism never changes the part. "
+      "moved_since marks neighbours that sit elsewhere now; update_positions: true takes the new positions.",
+      {"assembly": ASM, "instance": {"type": "string", "description": "Instance name or id of the part to edit."},
+       "update_positions": {"type": "boolean", "description": "Refit the part to where its neighbours are now."}}, ["instance"])
+def t_edit_in_place(host, a):
+    s = Session(host, a)
+    asm = find_asm(s, a.get("assembly"))
+    inst = find_inst(asm, a["instance"])
+    st = studio_by_id(s.doc, str(inst["studio"]).split("@")[0])
+    if st is None or st.get("type") != "partStudio":
+        raise AgentError("%s comes from a Library: only parts of a Part Design can be edited in place" % inst["name"])
+    s.studio, s._res = st, None
+    fit = _fit_of(s, asm, inst)
+    out = {}
+    if a.get("update_positions"):
+        now, n = _poses(s, asm, inst["id"]), 0
+        for k, m in now.items():
+            old = fit["poses"].get(k)
+            if old and incontext.moved(old, m):
+                n += 1
+                for f in st["features"]:
+                    incontext.retarget(f, fit["id"] + incontext.SEP + k, incontext.times(m, incontext.inverse(old)))
+        fit["poses"].update(now)
+        out["positions_updated"] = n
+        s.result(refresh=True)
+        errs = s._res.get("errors") or {}
+        if errs:
+            out["feature_errors"] = [{"feature": f["name"], "error": errs[f["id"]]} for f in st["features"] if f["id"] in errs]
+        if s.waiting:
+            out["waiting_for_window"] = s.waiting
+    around = _around_list(s, fit, asm)
+    s.save()
+    return dict({"part_studio": st["name"], "assembly": asm["name"], "instance": inst["name"], "around": around}, **out)
 
 
 @tool("add_instance", "Insert a part into an assembly, or a Library model (screw, nut, ESP32...) with library_item + parameters. "
@@ -5300,7 +5535,7 @@ READ_TOOLS = {"project_file_status", "get_part_geometry", "max_edge_size", "scre
               "simulation_status", "check_design", "check_surfaces", "measure", "read_log"}
 EDIT_TOOLS = {   # ordinary edits of the open document: visible in the window and undone with Ctrl+Z
     "create_document", "create_sketch", "update_sketch", "extrude", "revolve", "hole", "draft", "rib", "fillet", "chamfer", "shell",
-    "create_plane",
+    "create_plane", "edit_in_place",
     "linear_pattern", "circular_pattern", "transform", "mirror", "boolean", "split", "sweep", "loft", "helix", "thicken",
     "offset_surface", "fill_surface", "knit", "delete_face", "trim_surface", "curve_through_points", "project_curve",
     "intersection_curve", "curve_pattern", "sketch_pattern", "fill_pattern", "move_face", "reverse_fillet", "thread", "wrap", "update_feature", "move_feature", "set_rollback",

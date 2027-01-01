@@ -128,6 +128,7 @@ export const TOOLSETS = {
     ] },
     '|',
     ['asm.transform', 'transform', 'Transform', 'T'],
+    ['asm.editInPlace', 'inPlace', 'Edit in place: change the selected part with the rest of the assembly around it'],
     { group: [
       ['asm.pattern', 'pattern', 'Linear pattern: repeat the selected part in a row'],
       ['asm.patternCircular', 'circularPattern', 'Circular pattern: repeat the selected part round an axis'],

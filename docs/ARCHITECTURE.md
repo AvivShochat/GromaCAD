@@ -60,6 +60,22 @@ more: standard (Libraries), sheetBase, sheetFlange, sheetBend, flatPattern (Shee
 photo (Photos, plugins/photos: see "Photos on parts"), beamFrame (Frames, plugins/frames: see "Frames"). The fields of each are easiest to read from its
 `defaults()` in dialogs.js.
 
+### Parts fitted to their neighbours (Edit in place)
+
+A Part Design can be edited as one instance of an assembly, and its features can refer to faces, edges and corners of the
+other instances. engine/incontext.py (twin: ui/js/fitmath.js) describes the format; ui/js/fits.js is the window's side.
+
+- Such a reference is like any other, in the coordinates of the edited Part Design, with `part: "<fit>^<instance>"`. The fit
+  (`tab.fits`) holds where each neighbour was, seen from the edited part. It is not recomputed when the assembly moves, or a
+  turning mechanism would rebuild and bend its parts; "Update positions" takes the new places and moves the references along.
+- The neighbour's shape is never copied into the document. The engine is stateless, so whoever sends features adds the
+  neighbours' features first (`expand`: `__around`, `__src`); they are part of the feature's hash, so all caches stay right.
+- `Studio.ref_shape` gives the neighbour's shape where it sits. Only code that looks at a shape uses it; `self.parts[...]`
+  refuses a neighbour with a clear message, so a feature can't change one.
+- After a neighbour was rebuilt, references are put back on their face or edge and curves projected with Use (`src` on the
+  curve) move with their edge (followFits in the window, follow_fits for agents). Cycles are refused when picking.
+- A new dialog field that only looks at geometry goes into FIELDS in ui/js/fits.js and a case in tests/fits_fields_engine.py.
+
 ### Frames
 
 The plugin plugins/frames builds a part per beam along sketch lines and edges. plan.py (plain Python) decides how the beams stand and

@@ -7,6 +7,7 @@ import { activeTab, app, displayResult, loadDoc, neededIds, partName, scheduleSa
 import { api } from './util.js';
 import { sleep } from './ticker.js';
 import { vp } from './viewport.js';
+import { isAround } from './fitmath.js';
 import { sketch, sketchState, sketchTool } from './sketch.js';
 import { activeDialog, editFeature } from './dialogs.js';
 import { activeMateDialog, nodeOf, startMate, subPart } from './assembly.js';
@@ -119,7 +120,7 @@ function described(s, t = activeTab()) {
     sel.instance = as?.instances.find((i) => i.id === s.inst)?.name;
     const sub = d && subPart(d.inst);
     if (sub) sel.part = partName(tabById(d.studio), sub);
-  } else if (s.part) sel.part = partName(t.type === 'simulation' ? tabById(t.studio) : t, s.part);
+  } else if (s.part) sel.part = (isAround(s.part) ? 'around:' : '') + partName(t.type === 'simulation' ? tabById(t.studio) : t, s.part);
   if (kind === 'face' || kind === 'edge') {
     sel[kind] = r3(d?.c || s.c || []);
     if (d?.surf || d?.planar) out.shape = d.surf || 'plane';
@@ -146,6 +147,8 @@ function state(extra = {}) {
   const t = activeTab(), sec = sectionOf(t.id), ss = sketchState(), kind = TAB_KINDS[t.type];
   const out = { window: app.clientId, document: app.docName, tab: { name: t.name, type: t.type, id: t.id } };
   if (!kind?.ownsView) out.camera = camera();
+  const at = app.inPlace && tabById(app.inPlace.asm);
+  if (at) out.edited_in_place = { assembly: at.name, instance: at.instances.find((i) => i.id === app.inPlace.inst)?.name, others_hidden: app.inPlace.hide };
   if (sec) out.section = { plane: sec.label, origin: r3(sec.o), normal: r3(sec.n), offset: sec.offset, flip: sec.flip };
   if (explodeNow() != null) out.exploded_percent = explodeNow();
   const m = motionNow();
@@ -184,7 +187,7 @@ function hitsOf(ref) {
   }
   if (ref.kind === 'part' || ref.kind === 'instance') {
     const gs = ref.kind === 'instance' ? partGroups({ kind: 'instance', inst: ref.inst })
-      : [...vp.parts.children, ...vp.asm.children].filter((g) => g.userData.kind === 'partGroup' && (g.userData.inst || g.userData.part) === ref.owner);
+      : [...vp.parts.children, ...vp.asm.children, ...vp.around.children].filter((g) => g.userData.kind === 'partGroup' && (g.userData.inst || g.userData.part) === ref.owner);
     if (!gs.length) throw gone(ref.label || 'That part');
     return gs;
   }
@@ -206,12 +209,14 @@ function hitsOf(ref) {
 // the end of an edge nearest to a point (in the part's own coordinates)
 function cornerNear(ref) {
   const studio = ref.owner === ref.part ? displayResult(activeTab().type === 'simulation' ? activeTab().studio : activeTab().id) : null;
-  const g = [...vp.parts.children, ...vp.asm.children].find((x) => (x.userData.inst || x.userData.part) === ref.owner);
-  const p = (studio || app.results[g?.userData.studio])?.parts?.find((x) => x.id === ref.part);
+  const g = [...vp.parts.children, ...vp.asm.children, ...vp.around.children].find((x) => (x.userData.inst || x.userData.part) === ref.owner);
+  const near = g?.userData.around;         // a part of the assembly around the one that is edited in place
+  const p = near ? app.results[near.studio]?.parts?.find((x) => x.id === near.part) : (studio || app.results[g?.userData.studio])?.parts?.find((x) => x.id === ref.part);
+  const at = (q) => (near ? new THREE.Vector3(...q).applyMatrix4(g.userData.at).toArray() : q);
   let best = null;
   (p?.edges || []).forEach((e, i) => {
     for (const q of [e.p.slice(0, 3), e.p.slice(-3)]) {
-      const d = Math.hypot(q[0] - ref.p[0], q[1] - ref.p[1], q[2] - ref.p[2]);
+      const w = at(q), d = Math.hypot(w[0] - ref.p[0], w[1] - ref.p[1], w[2] - ref.p[2]);
       if (!best || d < best.d) best = { d, i, local: q };
     }
   });
@@ -349,7 +354,7 @@ export async function select(a) {
       const c = cornerNear(r), key = `v|${r.owner}|${c.local.map((v) => v.toFixed(4)).join(',')}`, base = { key, edgeKey: c.obj.userData.key, local: c.local };
       list.push({ obj: c.obj, item: t.type === 'assembly' ? { ...base, kind: 'instance', inst: nodeOf(r.owner), sub: { kind: 'vertex' }, label: `Vertex of ${r.label}` }
         : { ...base, kind: 'vertex', part: r.part, label: `Vertex of ${partName(t, r.part)}` } });
-    } else for (const obj of hitsOf(r)) list.push({ obj, item: h.itemOf({ obj, data: obj.userData }, t) });
+    } else for (const obj of hitsOf(r)) list.push({ obj, item: h.itemOf(vp.hitOf(obj), t) });
   }
   if (dlg && !dlg.includes('sketch')) {
     // like clicks while the dialog is open: into its active field
@@ -360,7 +365,7 @@ export async function select(a) {
       if (!o) throw new Error(`${item?.label || 'That'} cannot be picked into the open dialog`);
       o.updateWorldMatrix(true, false);
       const c = o.userData.c, point = c ? new THREE.Vector3(...c).applyMatrix4(o.matrixWorld) : new THREE.Box3().setFromObject(o).getCenter(new THREE.Vector3());
-      h.onPick({ clientX: -1e6, clientY: -1e6, shiftKey: false, ctrlKey: false }, { obj: o, data: o.userData, point });
+      h.onPick({ clientX: -1e6, clientY: -1e6, shiftKey: false, ctrlKey: false }, vp.hitOf(o, point));
     }
     return state();
   }
@@ -400,7 +405,7 @@ async function motion(a) {
 }
 
 // ------------------------------------------------------------ toolbar buttons, menus and shortcuts
-const EXTRA = { 'build.stop': 'Stop what is being built for this tab', 'build.again': 'Build a feature again that was stopped', 'panel.versions': 'Open / close the Versions panel', edit: 'Open the dialog of a feature, mate or load (give item)' };
+const EXTRA = { 'inPlace.done': 'Back to the assembly from a part that is edited in place',  'build.stop': 'Stop what is being built for this tab', 'build.again': 'Build a feature again that was stopped', 'panel.versions': 'Open / close the Versions panel', edit: 'Open the dialog of a feature, mate or load (give item)' };
 async function command(a) {
   const c = a.command;
   if (a.tab) await showTab(a.tab);
