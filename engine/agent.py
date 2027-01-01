@@ -5247,7 +5247,7 @@ EDIT_TOOLS = {   # ordinary edits of the open document: visible in the window an
     # comments (engine/commenttools.py)
     "answer_comment", "add_comment", "edit_comment", "show_comment",
     # bundled plugins
-    "sheet_metal_base", "edge_flange", "fold", "flat_pattern", "create_drawing", "set_drawing_sheet", "add_drawing_view",
+    "add_frame", "sheet_metal_base", "edge_flange", "fold", "flat_pattern", "create_drawing", "set_drawing_sheet", "add_drawing_view",
     "add_drawing_dimension", "add_drawing_note", "add_balloons", "move_drawing_item", "create_generative_part",
     "set_generative_part", "add_generative_load", "run_generative_part", "create_custom_feature", "add_custom_feature",
     "set_parts_list", "set_part_details"}

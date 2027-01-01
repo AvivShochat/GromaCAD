@@ -1320,6 +1320,42 @@ Save a drawing as PDF (default), DXF (AutoCAD R12, mm, layers per line type) or 
 - `drawing`: (string)
 - `format`: (string, one of "pdf" | "dxf" | "svg")
 
+### list_beam_profiles
+Standard beam profiles for add_frame: kinds, their sizes, and the fields of a custom size. With kind and size: outline box and weight per metre.
+
+- `kind`: (string, one of "shs" | "rhs" | "chs" | "angle" | "channel" | "ibeam" | "tslot" | "flat" | "round" | "square" | "timber")
+- `size`: (string)
+
+### add_frame
+Build a frame from standard beams: every sketch line or edge becomes a beam with the chosen profile, its own part, with the ends trimmed where beams meet. Draw the lines along the MIDDLE of the beams (or set anchor), sharing end points at corners; a line that ends on another line ends on that beam's face. Lines and arcs that run smoothly into each other become one bent beam. Use several sketches for a 3D frame. Sizes: list_beam_profiles. Lengths and bars to buy: get_cut_list. Change it later with update_feature.
+
+- `path`*: Sketch names (all their lines), {'sketch': name, 'curves': [ids]}, {'part': name, 'edges': edge selector}, or a list of these.
+- `kind`: (string, one of "shs" | "rhs" | "chs" | "angle" | "channel" | "ibeam" | "tslot" | "flat" | "round" | "square" | "timber" | "sketch") shs square tube, rhs rectangular tube, chs round tube, angle, channel (UPE, UPN), ibeam (IPE, HEA, HEB), tslot aluminium slot profile, flat / round / square bar, timber (also lumber such as 2x4), sketch (own profile)
+- `size`: (string) e.g. '40x40x3', '42.4x3', 'IPE 100', '40x40 slot 8', '2x4'; 'custom' with dims
+- `dims`: (object) Custom size in mm: {b, h, t, d, tw, tf, r} as listed by list_beam_profiles
+- `profile_sketch`: (string) kind 'sketch': the sketch whose region is the profile
+- `profile_region`: kind 'sketch': 'largest' (default), an index or a point [x, y]
+- `profile_name`: (string) kind 'sketch': its name in the cut list
+- `material`: (string, one of "STEEL" | "SS304" | "AL6061" | "WOOD") For the weights; default: the usual one of the profile
+- `corner`: (string, one of "miter" | "butt" | "buttAlt" | "none") How two beams meet: miter (both cut at half the angle, default), butt (one runs past, the other ends on it), buttAlt (the other way round), none (both cut square at the point)
+- `three_beams`: (string, one of "level" | "upright") Where three or more meet: level = the two flattest are joined and the others end on them (default), upright = the steepest runs through and the others end on it
+- `corners`: (array of object) Corners that differ: [{'at': [x,y,z], 'type': 'miter' | 'none' | 'run', 'direction': [x,y,z] of the beam that runs through, pointing away from the corner (type run)}]
+- `fit`: (string, one of "auto" | "flat" | "shaped") Ends on another beam: flat cut, or shaped to its outside. auto: shaped on round tubes, else flat
+- `gap`: (number) Gap left between beams, e.g. for welding (mm)
+- `anchor`: (string, one of "tl" | "tc" | "tr" | "ml" | "mc" | "mr" | "bl" | "bc" | "br") Which point of the profile lies on the line: t/m/b + l/c/r. Default mc, the middle
+- `angle`: (number) Turn the profile about the line, deg
+- `mirror`: (boolean)
+- `join_straight`: (boolean) Lines that carry straight on become one beam (default false)
+- `trim_to`: Parts made before (other frames, plates) that these beams should end on
+- `name`: (string)
+
+### get_cut_list
+The cut list of the beams in a Part Design or an assembly: equal pieces counted together with length, end angles and weight, the total per profile, and how to cut them from stock bars (bars to buy, leftover). Includes the list as CSV text.
+
+- `assembly`: (string) An assembly's name, to count every copy in it (instead of the Part Design)
+- `stock_length`: (number) Bar length you buy, mm (default 6000, timber 4800)
+- `saw_cut`: (number) What a saw cut takes away, mm (default 3)
+
 ### create_generative_part
 Add a Generative Part tab: Groma grows the lightest stiff shape inside a design space (topology optimisation) and returns a smooth, printable body. The tab has its own Part Design (parts_tab in the result): build the design space and the bits to keep there with the usual tools (part_studio = parts_tab), or bring parts in from another Part Design with from_part_design (+ parts). Then set_generative_part (roles, goal), add_generative_load, run_generative_part.
 
@@ -1573,6 +1609,12 @@ them into solids with thicken (thickness, side one/both, operation) or knit (joi
 ones become a solid). Also: offset_surface, fill_surface (closed loop of edges/curves, tangent
 option), trim_surface (keep one side of a plane, face or solid), delete_face (heal: true removes a
 hole/fillet/boss and keeps the part solid; false leaves an open surface).
+
+Frames from standard beams (tubes, angles, channels, I-beams, aluminium slot profiles, bars, timber): sketch the lines along
+the middle of the beams, with shared end points at the corners, then add_frame with path = the sketch (several sketches or
+part edges for a 3D frame), kind and size (list_beam_profiles has them). Every line becomes a part. corner: miter, butt,
+buttAlt or none, and corners for single ones; a line that ends on another beam is cut to its face; trim_to ends the beams on
+parts that were there before. get_cut_list gives every piece with its length and the angles to saw, and the bars to buy.
 
 Sheet metal and foam board: sheet_metal_base from a sketch region (flat sheet) or line ids (curves:
 a bent profile, extruded by depth; lines are one face, bends added at corners). material "foam" =

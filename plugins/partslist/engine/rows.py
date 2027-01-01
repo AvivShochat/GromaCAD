@@ -100,6 +100,8 @@ def one(s, pid):
         out["name"] = given
     elif s.std and p:
         out["name"] = p.get("defaultName") or s.st.get("name")
+    elif info.get("profile"):
+        out["name"] = info["profile"]                        # not "(1)": equal beams are one item
     elif len(s.shown()) <= 1:
         out["name"] = s.st.get("name") or pid
     else:

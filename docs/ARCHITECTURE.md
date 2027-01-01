@@ -57,8 +57,16 @@ ui/js/partTools.js; hole sizes: ui/data/hole_sizes.json), shell, plane, mirror, 
 curvePattern, sketchPattern, fillPattern, curvePoints, projectCurve, intersectCurve, moveFace, reverseFillet, thread, wrap, transform,
 boolean, split, derived, import, custom, plus variable and configuration (resolved before the rebuild). Plugins add
 more: standard (Libraries), sheetBase, sheetFlange, sheetBend, flatPattern (Sheet metal, plugins/sheetmetal),
-photo (Photos, plugins/photos: see "Photos on parts"). The fields of each are easiest to read from its
+photo (Photos, plugins/photos: see "Photos on parts"), beamFrame (Frames, plugins/frames: see "Frames"). The fields of each are easiest to read from its
 `defaults()` in dialogs.js.
+
+### Frames
+
+The plugin plugins/frames builds a part per beam along sketch lines and edges. plan.py (plain Python) decides how the beams stand and
+where each end is cut, build.py makes the solids with the kernel, profiles.py holds the sizes of the standard profiles and
+cutlist.py counts equal pieces and places them on stock bars. Each beam's part has `info.beam` (set with
+`ctx.set_part_info`): profile, material, length, angles of the saw, weight. The cut list and the parts list of an assembly
+read it from there. A beam's part id comes from its sketch line, so it stays the same when other lines are removed.
 
 ### Photos on parts
 

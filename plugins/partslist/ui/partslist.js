@@ -241,17 +241,23 @@ export function mark() {
 
 // ------------------------------------------------------------ menus
 const refs = (rows) => rows.flatMap((r) => r.refs);
+/** the rows in the order the document has now: a fast second click comes before the engine has answered the first */
+function rowsNow() {
+  const at = new Map((assembly()?.bom?.order || []).map((ref, i) => [ref, i])), pos = (r) => Math.min(...r.refs.map((x) => at.get(x) ?? Infinity));
+  return at.size ? [...state.data.rows].sort((a, b) => pos(a) - pos(b) || 0) : [...state.data.rows];
+}
 function sortBy(c) {
   const d = state.data, num = c.kind !== 'text';
   const val = (r) => (num ? r[c.key] ?? Infinity : shown(r, c));
   const cmp = (a, b) => (num ? val(a) - val(b) || 0 : val(a).localeCompare(val(b), undefined, { numeric: true }));
-  let rows = c.key === 'item' ? null : [...d.rows].sort(cmp);
-  if (rows && rows.every((r, i) => r.ref === d.rows[i].ref)) rows = [...d.rows].sort((a, b) => cmp(b, a));       // already so: the other way round
+  const now = rowsNow();
+  let rows = c.key === 'item' ? null : [...now].sort(cmp);
+  if (rows && rows.every((r, i) => r.ref === now[i].ref)) rows = [...now].sort((a, b) => cmp(b, a));       // already so: the other way round
   setBom((b) => { if (rows) b.order = refs([...rows, ...d.left_out]); else delete b.order; });
 }
 function rowMenu(e, r) {
   const d = state.data, i = d.rows.findIndex((x) => x.ref === r.ref);
-  const move = (to) => { const rows = [...d.rows]; rows.splice(to, 0, ...rows.splice(i, 1)); setBom((b) => { b.order = refs([...rows, ...d.left_out]); }); };
+  const move = (to) => { const rows = rowsNow(); rows.splice(to, 0, ...rows.splice(rows.findIndex((x) => x.ref === r.ref), 1)); setBom((b) => { b.order = refs([...rows, ...d.left_out]); }); };
   const c = d.rows.length;
   contextMenu(e.clientX, e.clientY, [
     { header: r.name },

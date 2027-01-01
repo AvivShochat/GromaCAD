@@ -73,7 +73,7 @@ with sync_playwright() as p:
     # the toolbar group is between the part tools and Boolean: Delete face, |, the sheet metal group, |, Boolean
     seq = pg.evaluate("""import('/js/toolbar.js').then(m => m.TOOLSETS.partStudio.map(t => t === '|' ? '|' : t.group ? t.group.map(g => g[0]) : t[0]))""")
     i = seq.index("tool.deleteFace")
-    check("sheet metal toolbar group between Delete face and Boolean", i >= 0 and seq[i + 1:i + 5] == ["|", SHEET_TOOLS, "|", "tool.boolean"], seq[i:i + 5])
+    check("sheet metal toolbar group between Delete face and Boolean", i >= 0 and [t for t in seq[i + 1:i + 6] if "tool.beamFrame" not in t] == ["|", SHEET_TOOLS, "|", "tool.boolean"], seq[i:i + 6])
     check("the group's button shows", pg.locator('#toolbar [data-tool="tool.sheetBase"]').count() == 1)
 
     pg.locator('#toolbar [data-tool="tool.sheetBase"]').click()

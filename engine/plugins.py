@@ -71,6 +71,7 @@ OFFICIAL_CATALOG = {      # plugin id -> {"name": ..., "features": [...], "tabs"
                              "get_generative_part", "export_generative_part"]},
     "sheetmetal": {"name": "Sheet metal", "features": ["sheetBase", "sheetFlange", "sheetBend", "flatPattern"], "tabs": [],
                    "tools": ["sheet_metal_base", "edge_flange", "fold", "flat_pattern", "export_flat_pattern"]},
+    "frames": {"name": "Frames", "features": ["beamFrame"], "tabs": [], "tools": ["add_frame", "get_cut_list", "list_beam_profiles"]},
     "photos": {"name": "Photos", "features": ["photo"], "tabs": [], "tools": ["add_photo"]},
     "partslist": {"name": "Parts lists", "features": [], "tabs": [],
                   "tools": ["get_parts_list", "set_parts_list", "set_part_details", "export_parts_list"]},

@@ -1,0 +1,14 @@
+{
+  "id": "frames",
+  "name": "Frames",
+  "version": "1.0.0",
+  "api": "^1.2",
+  "description": "Frames from standard beams (tubes, angles, channels, I-beams, aluminium slot profiles, timber) along sketch lines and edges, with trimmed corners and a cut list.",
+  "provides": {
+    "features": ["beamFrame"],
+    "toolbar": ["partStudio", "assembly"],
+    "routes": ["catalog", "section", "cutlist"],
+    "agent_tools": ["add_frame", "get_cut_list", "list_beam_profiles"]
+  },
+  "permissions": []
+}

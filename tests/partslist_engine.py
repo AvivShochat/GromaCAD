@@ -71,6 +71,7 @@ def build():
 
 
 REAL = json.load(urllib.request.urlopen(URL + "api/status"))["engine"] == "freecad"
+ENGINE = REAL
 N = 7 if REAL else 2          # the mock engine has no standard parts and no sizes
 build()
 d = tool("get_parts_list", materials=True)
@@ -169,6 +170,21 @@ if REAL:
     tool("export_drawing", format="pdf")
     r = tool("create_drawing", model="Knob", parts_list=True, name="Knob drawing")
     check("a drawing of a Part Design lists its parts", len(r["parts_list"]) == 2 and not r["problems"], r["parts_list"])
+
+if ENGINE:                                # beams from the Frames plugin: profile, length, steel, equal ones are one item
+    tool("create_tab", type="part_studio", name="Rack")
+    tool("create_sketch", part_studio="Rack", plane="Front", name="Legs", entities=[{"type": "line", "x1": x, "y1": 0, "x2": x, "y2": 600} for x in (0, 800)])
+    b = tool("add_frame", part_studio="Rack", path="Legs", kind="shs", size="40x40x3")
+    tool("create_tab", type="assembly", name="Rack assembly")
+    for i in range(2):
+        tool("add_instance", assembly="Rack assembly", part_studio="Rack", part=i, position=[i * 100, 0, 0])
+    d = tool("get_parts_list", assembly="Rack assembly")
+    row = d["items"][0]
+    check("equal beams are one item with profile, length, material and mass", len(d["items"]) == 1 and row["qty"] == 2 and "600" in row["size"] and "40" in row["size"]
+          and "teel" in row["material"] and near(row["mass_g"], 2 * 1982, 0.01) and row["part"] == "Square tube 40 x 40 x 3", (row, b["beams"]))
+    if REAL:
+        r = tool("create_drawing", model="Rack assembly", name="Rack drawing")
+        check("a drawing shows the same beams", [(p["qty"], p.get("size")) for p in r["parts_list"]] == [(2, row["size"])], r["parts_list"])
 
 print("\n%d failed: %s" % (len(fails), fails) if fails else "\nall passed")
 sys.exit(1 if fails else 0)

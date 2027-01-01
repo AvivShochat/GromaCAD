@@ -1,0 +1,25 @@
+.frame-section { display: flex; gap: 10px; align-items: center; min-height: 96px; }
+.frame-section svg { width: 96px; height: 96px; flex: 0 0 auto; }
+.frame-section .shape { fill: var(--text-dim); opacity: .55; }
+.frame-section .shape.own { fill: none; stroke: var(--text-dim); stroke-dasharray: 2 2; vector-effect: non-scaling-stroke; }
+.frame-section .pt { fill: var(--bg); stroke: var(--accent); stroke-width: 1.2; vector-effect: non-scaling-stroke; cursor: pointer; }
+.frame-section .pt:hover, .frame-section .pt.on { fill: var(--accent); }
+.frame-facts { display: flex; flex-direction: column; gap: 2px; font-size: 11px; }
+.frame-facts .muted, .cut-list .muted { color: var(--text-dim); font-size: 11px; }
+.frame-all { align-self: flex-start; }
+.modal:has(.cut-list) { width: 660px; max-width: 94vw; }
+.cut-list { max-height: 65vh; overflow: auto; }
+.cut-list table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.cut-list th { text-align: left; font-weight: 600; }
+.cut-list th, .cut-list td { padding: 4px 6px; border-bottom: 1px solid var(--border); vertical-align: top; }
+.cut-list .n { white-space: nowrap; }
+.cut-list h4 { margin: 14px 0 6px; }
+.cl-opts { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; font-size: 12px; }
+.cl-opts input { width: 70px; height: 24px; border: 1px solid var(--border); background: var(--bg); color: var(--text); padding: 0 6px; }
+.cl-opts .muted + label { margin-left: 14px; }
+.cl-total { font-size: 12px; margin: 8px 0 4px; }
+.cl-bar { display: flex; align-items: center; gap: 6px; font-size: 11px; margin: 3px 0; }
+.cl-n { width: 28px; text-align: right; }
+.cl-left { width: 62px; }
+.cl-track { flex: 1; display: flex; gap: 1px; height: 18px; background: var(--border); border-radius: 2px; overflow: hidden; }
+.cl-track span { background: var(--accent); color: #fff; overflow: hidden; white-space: nowrap; text-align: center; line-height: 18px; }
