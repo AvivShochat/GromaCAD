@@ -24,6 +24,7 @@ import { engineCrashed, engineErrors } from './report.js';
 import { exitSection, sectionDialog, sectionFromSpec, sectionOf, startSection, syncSection } from './section.js';
 import { adoptSimJobs, setSimView, loadSimCatalog, newSimTab, refreshSimViewport, simAction, simHover } from './simulation.js';
 import { followConnectors } from './connectors.js';
+import { watchMesh } from './meshlive.js';
 import { findLooks, forgetLooks, lookOf, progress, standinsFor, watchBuild } from './standins.js';
 import { removeInstances, startExplode, startPattern } from './asmpattern.js';
 import { activeMateDialog, assemblyHandlers, bakePlacements, drawConnectors, pickConnector, flatInstances, nodeOf, solveAssembly, startMate, startRelation, studioPoseMats } from './assembly.js';
@@ -1136,6 +1137,7 @@ async function boot() {
     paintBusy();
   });
   app.watchBuild = watchBuild;
+  app.watchMesh = watchMesh;
   const backChip = document.getElementById('backChip');
   app.on('background', (n) => { backChip.hidden = !n; backChip.textContent = `Preparing ${n} other tab${n === 1 ? '' : 's'}`; });
   // while a big assembly opens, its Part Designs arrive one after another: redraw a few times a second, not for each

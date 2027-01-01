@@ -779,6 +779,7 @@ def _mesh_as_triangles(path, max_triangles, watch=None):
                 pass
         if not shapes:          # triangles that overlap or cross: each on its own
             P, T = _mesh_arrays(m)
+            watch.pieces(P, [T])
             shapes = [meshfaces.loose_triangles(P, T)]
             notes.append("This mesh is damaged (triangles overlap or cross), so it came in as loose triangles")
     else:
@@ -908,8 +909,11 @@ def _find_mesh_faces(path, scale, tol, max_triangles, watch=None):
     say = "Found %d flat and %d round faces" % (flat, rnd)
     if left:
         say += " (%s of the surface); %d small free-form triangles stay as they are" % ("%d%%" % min(99, int(area * 100)), left)
+    sculpted = any(x[2]["sculpture"] for x in found)
+    if sculpted and not flat + rnd:
+        say = "This is a sculpted shape with next to no flat or round faces, so it stays triangles"
     notes.append(say)
-    if any(x[2]["sculpture"] for x in found):
+    if sculpted and flat + rnd:
         notes.append("Most of it is a sculpted surface, so the search stopped early")
     if flat + rnd:
         gap = max(x[2]["gap"] for x in found)
@@ -2913,12 +2917,16 @@ MESH_LEVELS = {"coarse": (2.0, 0.8), "fine": (1.0, 0.4)}   # (size factor, angle
 EDGE_ANGLE = {"coarse": 0.2, "fine": 0.1}    # radians: largest turn between two segments of a drawn edge
 
 
-def _triangle_data(shape, count):
+def _triangle_data(faces):
     """Corners (n x 3 x 3), centres, normals and areas of triangle faces, all at once: face by face takes ten times longer."""
-    pts, tris = shape.tessellate(1.0)
-    if len(tris) != count:          # not all of them are triangles
-        return None
-    X = _np.array([(p.x, p.y, p.z) for p in pts])[_np.array(tris, dtype=_np.int64)]
+    X = []
+    for i in range(0, len(faces), 6000):        # in parts: during one call to the kernel this process answers nobody
+        pts, tris = Part.makeCompound(faces[i:i + 6000]).tessellate(1.0)
+        if len(tris) != len(faces[i:i + 6000]):          # not all of them are triangles
+            return None
+        X.append(_np.array([(p.x, p.y, p.z) for p in pts])[_np.array(tris, dtype=_np.int64)])
+        _time.sleep(0.002)
+    X = _np.concatenate(X)
     n = _np.cross(X[:, 1] - X[:, 0], X[:, 2] - X[:, 0])
     L = _np.linalg.norm(n, axis=1)
     if not (L > 1e-14).all():
@@ -2926,10 +2934,10 @@ def _triangle_data(shape, count):
     return X, X.mean(1), n / L[:, None], L / 2
 
 
-def tessellate_triangles(shape, count):
+def tessellate_triangles(shape, faces):
     """Display data for a shape made of thousands of triangle faces (an imported mesh): each face is already a
     triangle, so take its corners instead of meshing face by face; edges are left out (there are too many)."""
-    d = _triangle_data(shape, count)
+    d = _triangle_data(faces)
     if d is None:
         return None
     X, c, n, a = d
@@ -3125,7 +3133,7 @@ def tessellate_part(shape, level="fine"):
     some = None         # a mesh with found faces: its triangles {face number: row}, and their data
     if len(every) > 3000:
         if all(len(f.Vertexes) == 3 for f in every[:5] + every[::max(1, len(every) // 100)]):     # (found faces come first)
-            d = tessellate_triangles(shape, len(every))
+            d = tessellate_triangles(shape, every)
             if d is not None:
                 return d
         if _MIXED and _MIXED[0] is shape:       # the other level of detail, a moment ago
@@ -3133,7 +3141,7 @@ def tessellate_part(shape, level="fine"):
         else:
             small = [i for i, f in enumerate(every) if len(f.Vertexes) == 3 and f.Surface.TypeId == "Part::GeomPlane"]
             if len(small) > 2000:
-                d = _triangle_data(Part.makeCompound([every[i] for i in small]), len(small))
+                d = _triangle_data([every[i] for i in small])
                 if d is not None:
                     some = {i: k for k, i in enumerate(small)}, d
                     _MIXED[:] = [shape, some]

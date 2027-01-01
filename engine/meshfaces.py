@@ -2779,6 +2779,48 @@ def convert(P, T, tol=0.0, most=None, watch=None):
         WATCH[0] = Watch()
 
 
+def plain(P, t, sh, merge):
+    """One piece made of its triangles."""
+    net = Net(P, t)
+    if not (net.area > 1e-14).all():
+        raise MeshProblem("some triangles have no area")
+    closed = bool((net.twin >= 0).all())
+    polys = []
+    if merge:
+        h, g = net.pairs[:, 0], net.pairs[:, 1]
+        a, b = h // 3, g // 3
+        opp = P[t[b, (g % 3 + 2) % 3]]
+        flat = (np.abs(((opp - P[net.org[h]]) * net.N[a]).sum(1)) < 1e-7) & ((net.N[a] * net.N[b]).sum(1) > 1 - 1e-10)
+        lab = groups_of(len(t), a[flat], b[flat])
+        rows = Rows(int(lab.max()) + 1, lab, np.arange(len(t)))
+        groups = [rows[i] for i in range(int(lab.max()) + 1)]
+    else:
+        groups = np.arange(len(t))[:, None]
+    tl, shl = t.tolist(), sh.tolist()
+    joined = []             # of each polygon: its triangles
+    for q in groups:
+        f = int(q[0])
+        if len(q) > 1:
+            c, n = P[tl[f][0]], net.N[q[np.argmax(net.area[q])]]
+            X = P[np.unique(t[q])]
+            rim = np.concatenate([t[q][:, [0, 1]], t[q][:, [1, 2]], t[q][:, [2, 0]]])
+            both = {(x, y) for x, y in rim.tolist()}
+            starts = [x for x, y in both if (y, x) not in both]
+            if np.abs((X - c) @ n).max() < 2e-7 and len(starts) == len(set(starts)):     # (no corner where its border touches itself)
+                polys.append((shl[f], outline(t[q]), c, n))
+                joined.append(q)
+                continue
+        polys += [(shl[x], [tl[x]], P[tl[x][0]], net.N[x]) for x in q.tolist()]
+        joined += [None] * len(q)
+    shape = with_triangles(None, P, polys, [], closed)
+    order = sorted(range(len(polys)), key=lambda i: polys[i][0])          # faces come shell by shell
+    wrong = {i for i, f in zip(order, shape.Faces) if joined[i] is not None and not f.isValid()}
+    if wrong:               # a border that runs back over itself, say: those stay triangles
+        more = [(shl[x], [tl[x]], P[tl[x][0]], net.N[x]) for i in sorted(wrong) for x in joined[i].tolist()]
+        shape = with_triangles(None, P, [q for i, q in enumerate(polys) if i not in wrong] + more, [], closed)
+    return shape.Solids[0] if closed and len(shape.Solids) == 1 else shape
+
+
 def triangles(P, T, merge=True, watch=None):
     """[shape] for the pieces of a mesh, made of its triangles. merge: those in one plane become one face."""
     WATCH[0] = watch or Watch()
@@ -2787,44 +2829,7 @@ def triangles(P, T, merge=True, watch=None):
         WATCH[0].pieces(P, [t for t, _ in pieces])
         out = []
         for t, sh in pieces:
-            net = Net(P, t)
-            if not (net.area > 1e-14).all():
-                raise MeshProblem("some triangles have no area")
-            closed = bool((net.twin >= 0).all())
-            polys = []
-            if merge:
-                h, g = net.pairs[:, 0], net.pairs[:, 1]
-                a, b = h // 3, g // 3
-                opp = P[t[b, (g % 3 + 2) % 3]]
-                flat = (np.abs(((opp - P[net.org[h]]) * net.N[a]).sum(1)) < 1e-7) & ((net.N[a] * net.N[b]).sum(1) > 1 - 1e-10)
-                lab = groups_of(len(t), a[flat], b[flat])
-                rows = Rows(int(lab.max()) + 1, lab, np.arange(len(t)))
-                groups = [rows[i] for i in range(int(lab.max()) + 1)]
-            else:
-                groups = np.arange(len(t))[:, None]
-            tl, shl = t.tolist(), sh.tolist()
-            joined = []             # of each polygon: its triangles
-            for q in groups:
-                f = int(q[0])
-                if len(q) > 1:
-                    c, n = P[tl[f][0]], net.N[q[np.argmax(net.area[q])]]
-                    X = P[np.unique(t[q])]
-                    rim = np.concatenate([t[q][:, [0, 1]], t[q][:, [1, 2]], t[q][:, [2, 0]]])
-                    both = {(x, y) for x, y in rim.tolist()}
-                    starts = [x for x, y in both if (y, x) not in both]
-                    if np.abs((X - c) @ n).max() < 2e-7 and len(starts) == len(set(starts)):     # (no corner where its border touches itself)
-                        polys.append((shl[f], outline(t[q]), c, n))
-                        joined.append(q)
-                        continue
-                polys += [(shl[x], [tl[x]], P[tl[x][0]], net.N[x]) for x in q.tolist()]
-                joined += [None] * len(q)
-            shape = with_triangles(None, P, polys, [], closed)
-            order = sorted(range(len(polys)), key=lambda i: polys[i][0])          # faces come shell by shell
-            wrong = {i for i, f in zip(order, shape.Faces) if joined[i] is not None and not f.isValid()}
-            if wrong:               # a border that runs back over itself, say: those stay triangles
-                more = [(shl[x], [tl[x]], P[tl[x][0]], net.N[x]) for i in sorted(wrong) for x in joined[i].tolist()]
-                shape = with_triangles(None, P, [q for i, q in enumerate(polys) if i not in wrong] + more, [], closed)
-            out.append(shape.Solids[0] if closed and len(shape.Solids) == 1 else shape)
+            out.append(plain(P, t, sh, merge))
         return out
     finally:
         WATCH[0] = Watch()
@@ -2852,6 +2857,12 @@ def convert_piece(P, T, shell_of, tol, eps, most=None, piece=0):
     find = Finder(net, t, tight, eps, lambda f: watch.finding(piece, f), auto=not tol, most=most)
     t = find.tol
     closed = bool((net.twin >= 0).all())
+    if find.sculpture:       # a few small faces on a sculpture are no help, and triangles alone are much quicker to work with
+        found = (find.region >= 0) | (find.farea > 0.002 * find.farea.sum())
+        if find.farea[found].sum() < 0.03 * find.farea.sum():
+            shape = plain(P, T, shell_of, False)
+            n = len(shape.Faces)
+            return shape, ["mesh"] * n, {"flat": 0, "round": 0, "mesh": n, "gap": 0.0, "closed": closed, "area": 0.0, "size": float(net.area.sum()), "sculpture": True}
     drop, leave = set(), set()       # round faces to do without, and flat ones that stay triangles
     fine = set()                     # names of the regions the kernel took
     full = tries = undone = 0

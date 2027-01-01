@@ -2405,7 +2405,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/regen/drop":          # a dialog was closed: nobody waits for its preview any more
                 req = self.read_json()
                 with REGEN_LOCK:
-                    REGEN_LATEST[req.get("key")] = max(REGEN_LATEST.get(req.get("key"), -1), int(req.get("seq") or 0))
+                    REGEN_LATEST[req.get("key")] = max(REGEN_LATEST.get(req.get("key"), -1), float(req.get("seq") or 0))
                 return self.send_json({"ok": True})
             if u.path == "/api/regen/look":
                 # the model an earlier version of GromaCAD built of these features, to show until the new one is ready

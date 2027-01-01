@@ -122,7 +122,7 @@ try:
         time.sleep(0.1)
     stages = {j["stage"] for j in seen}
     check("a mesh of %d triangles comes in" % (2 * 500 * 499), a.res["parts"] and not a.res["errors"], a.res["errors"])
-    check("its steps were told", {"simplify", "build"} <= stages and len(seen) > 10, stages)
+    check("its steps were told", {"simplify", "find", "write"} <= stages and len(seen) > 10, stages)
     check("another Part Design was rebuilt meanwhile", other is not None and other.res and other.res["parts"] and other.took < 6 and other.took < a.took / 2,
           other and (getattr(other, "took", None), a.took))
     check("nobody else sees it", not live("w|b"))
@@ -152,7 +152,7 @@ try:
     f = Ask("w|f:p", 7, imported("ball.stl", maxTriangles=58000))
     while not live("w|f") and f.is_alive():
         time.sleep(0.05)
-    post("/api/regen/drop", {"key": "w|f:p", "seq": 8})
+    post("/api/regen/drop", {"key": "w|f:p", "seq": 7.7})
     f.join(20)
     check("closing the dialog ends it", f.res and f.res.get("stale") and not live("w|f"))
     with open(os.path.join(FILES, "none.stl"), "wb") as fh:

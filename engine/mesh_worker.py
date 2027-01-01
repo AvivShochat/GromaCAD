@@ -68,6 +68,8 @@ class Live(meshfaces.Watch):
         answer(**self.now)
 
     def pieces(self, P, tris):
+        if not tris:
+            return
         T = np.concatenate(tris)
         self.n += 1
         self.at = np.cumsum([0] + [len(t) for t in tris])
@@ -96,7 +98,7 @@ class Live(meshfaces.Watch):
             return
         plane = np.array([s.kind == "plane" for s in find.surfs] + [False])
         reg = find.region
-        big = (reg < 0) & ((find.ntri > 2) | (find.farea > 0.002 * find.farea.sum()))      # several triangles in one plane
+        big = (reg < 0) & ((find.ntri > 8) | (find.farea > 0.002 * find.farea.sum()))      # many triangles in one plane, or a large one
         kind = np.where(big | ((reg >= 0) & plane[reg]), 1, np.where(reg >= 0, 2, 0))
         on = np.unique(reg[reg >= 0])
         flat = int(big.sum() + plane[on].sum())
