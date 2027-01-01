@@ -47,7 +47,7 @@ CASES = [
     ("linearPattern", "direction2", dict(pat, direction=long_edge, second=True, direction2=edge(N, [-20, -10, 45]), distance2=20, count2=2)),
     ("circularPattern", "axis", dict(pat, axis=bore, angle=360, count=4)),
     ("curvePattern", "path", dict(pat, path=[long_edge], spacing="equal", orient="follow")),
-    ("fillPattern", "area", dict(pat, area=under, layout="hex", distance=25, margin=0, angle=0)),
+    ("fillPattern", "area", dict(pat, what="feature", parts=[], features=[{"kind": "feature", "id": "C"}], area=under, layout="square", distance=12, margin=0, angle=0)),
     ("transform", "direction", {"transformType": "translate", "parts": [mine], "direction": long_edge, "distance": 5}),
     ("transform", "axis", {"transformType": "rotate", "parts": [mine], "axis": bore, "angle": 30}),
     ("draft", "neutral", {"neutral": under, "faces": [own_side], "angle": 3}),

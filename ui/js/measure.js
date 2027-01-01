@@ -15,7 +15,7 @@ const V = (a) => [a.x, a.y, a.z];
 const nodeId = (p) => String(p).split('/')[0];
 
 // ------------------------------------------------------------ selection -> entities (world coordinates)
-function findKey(key) {
+export function findKey(key) {
   let found = vp.objByKey(key);
   if (found) return found;
   for (const g of [vp.planes, vp.datums]) g.traverse((o) => { if (!found && o.userData?.key === key) found = o; });
@@ -74,7 +74,7 @@ function faceEntity(o, name) {
   return e;
 }
 
-function partGroups(s) {
+export function partGroups(s) {
   const out = [];
   for (const g of [...vp.parts.children, ...vp.asm.children]) {
     const u = g.userData;

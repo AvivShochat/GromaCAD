@@ -97,7 +97,7 @@ def key(features, rollback, files_dir=None):
         t = f.get("type")
         if t == "derived":
             return None
-        if t == "import" and f.get("file") and files_dir:
+        if t in ("import", "photo") and f.get("file") and files_dir:
             try:
                 s = os.stat(os.path.join(files_dir, os.path.basename(f["file"])))
                 files.append([f["file"], s.st_size, s.st_mtime_ns])

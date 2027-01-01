@@ -34,4 +34,6 @@ The copies are held to the first part and move with it. The pattern is one row i
 
 Click **Exploded view** and drag the slider. Parts move out along the mates that hold them. Only the picture changes, and closing it puts everything back.
 
+To shape a part so that it fits the others, see [Edit a part inside its assembly](#edit-in-place).
+
 > Finished? [Check your design](#check-design) finds parts that run into each other.

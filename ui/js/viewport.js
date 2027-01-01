@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { movedRecord } from './fitmath.js';
 import { app } from './state.js';
+import { pictureMesh } from './pictures.js';
 
 export const THEME = {
   part: 0xd3d9df,
@@ -491,9 +492,15 @@ class Viewport {
       l.renderOrder = 2;
       g.add(l);
     });
+    this.addPictures(g, p, all);
     if (matrix) { g.matrixAutoUpdate = false; g.matrix.copy(matrix); }
     g.userData = { kind: 'partGroup', ...ident, fullGeo: all, capColor: color ?? (p.faceColors?.find((x) => x != null) ?? THEME.part) };
     return g;
+  }
+
+  // pictures put on the part (Photos plugin), and a side light on photo reliefs, which are too shallow to see head-on
+  addPictures(g, p, geo) {
+    for (const pic of p.pictures || []) if (pic.shown || pic.shade) g.add(pictureMesh(geo, pic, () => this.requestRender()));
   }
 
   // A part with thousands of faces (an imported circuit board) drawn as one mesh with per-face colours and
@@ -511,6 +518,7 @@ class Viewport {
     lines.userData = { kind: 'bigEdges', ...ident, segEdge };
     lines.renderOrder = 2;
     g.add(lines);
+    this.addPictures(g, p, geo);
     if (matrix) { g.matrixAutoUpdate = false; g.matrix.copy(matrix); }
     g.userData = { kind: 'partGroup', ...ident, fullGeo: geo, capColor: color ?? (p.faceColors?.find((x) => x != null) ?? THEME.part),
       big: { p, posAttr, nrmAttr, Idx, faceCol: new Map(faceCol), byFace, proxies: new Map(), mesh } };
@@ -890,6 +898,13 @@ class Viewport {
     return this.frontHit(hits, accept, wpp);
   }
 
+  /** what a click on this object means. A part of the assembly around the one that is edited: its data in the coordinates of
+   *  the open Part Design */
+  hitOf(obj, point) {
+    const at = obj.parent?.userData.around && obj.parent.userData.at.elements;
+    return { obj, data: at ? movedRecord(obj.userData, [0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14].map((i) => at[i])) : obj.userData, point };
+  }
+
   frontHit(hits, accept, wpp) {
     const ok = (h) => !accept || accept.includes(h.object.userData.kind);
     const front = hits.find((h) => h.object.isMesh && h.object.userData.kind !== 'plane' && h.object.userData.kind !== 'region');
@@ -900,9 +915,7 @@ class Viewport {
     for (const tier of tiers) {
       const h = hits.find((h) => tier.includes(h.object.userData.kind) && ok(h) &&
         (onTop.includes(h.object.userData.kind) || h.distance <= frontDist + tol + 1e-6));
-      // (a part of the assembly around the one that is edited: its data in the coordinates of the open Part Design)
-      const at = h?.object.parent?.userData.around && h.object.parent.userData.at;
-      if (h) return { obj: h.object, data: at ? movedRecord(h.object.userData, [0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14].map((i) => at.elements[i])) : h.object.userData, point: h.point };
+      if (h) return this.hitOf(h.object, h.point);
     }
     return null;
   }
@@ -1054,10 +1067,11 @@ class Viewport {
     step();
   }
 
-  fit(animate = true) {
+  // only: fit just these objects
+  fit(animate = true, only = null) {
     if (!this.canvas.clientWidth || !this.canvas.clientHeight) return;   // hidden window: a fit now would set zoom to 0
     const box = new THREE.Box3();
-    for (const g of [this.parts, this.sketches, this.asm, this.overlay, this.standins, this.meshLive]) if (g?.children.length) box.expandByObject(g);
+    for (const g of only || [this.parts, this.sketches, this.asm, this.overlay, this.standins, this.meshLive]) if (only || g?.children.length) box.expandByObject(g);
     if (box.isEmpty() && this.around.children.length) box.expandByObject(this.around);
     if (box.isEmpty()) box.setFromCenterAndSize(new THREE.Vector3(), new THREE.Vector3(PLANE_SIZE, PLANE_SIZE, PLANE_SIZE));
     const center = box.getCenter(new THREE.Vector3());

@@ -218,6 +218,10 @@ class MockContext:
             self.counter[0] += 1
         self.parts[pid] = dict(mesh, id=pid, defaultName=mesh.get("defaultName") or "Part %d" % self.counter[0])
 
+    def add_picture(self, fid, pid, pic):
+        """a picture shown on a part (plugins/photos)"""
+        self.parts[pid] = dict(self.parts[pid], pictures=[q for q in self.parts[pid].get("pictures", []) if q["id"] != fid] + [dict(pic, id=fid)])
+
     def add_box(self, pid, lo, hi):
         loop = [(lo[0], lo[1], lo[2]), (hi[0], lo[1], lo[2]), (hi[0], hi[1], lo[2]), (lo[0], hi[1], lo[2])]
         verts, idx, groups, faces, edges = prism(loop, (0, 0, hi[2] - lo[2]))

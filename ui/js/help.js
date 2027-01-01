@@ -35,6 +35,12 @@ export function renderMarkdown(md) {
     if (!L.trim()) { i++; continue; }
     let m;
     if ((m = L.match(/^(#{1,3})\s+(.*)/))) { html += `<h${m[1].length}>${inline(m[2])}</h${m[1].length}>`; i++; continue; }
+    if (L.startsWith('```')) {        // code, shown as it is
+      const code = [];
+      for (i++; i < lines.length && !lines[i].startsWith('```'); i++) code.push(lines[i]);
+      i++;
+      html += `<pre class="code">${esc(code.join('\n'))}</pre>`; continue;
+    }
     if (L.startsWith('>')) {
       let q = '';
       while (i < lines.length && lines[i].startsWith('>')) q += lines[i++].replace(/^>\s?/, '') + ' ';

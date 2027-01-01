@@ -19,6 +19,7 @@ export const CORE_TAB_TYPES = ['partStudio', 'assembly', 'simulation'];
 export const MENU_ITEMS = { engine: [], newTab: [], part: [] };
 // actions of plugins (groma.addAction): id -> fn(tab, event), run by toolbar buttons and shortcuts
 export const PLUGIN_ACTIONS = {};
+export const FILE_DROPS = [];     // { exts, drop(tab, file) }: files dropped on the window that a plugin takes
 // guides of plugins for the Help panel: { id, group, title, summary, url, base }
 export const PLUGIN_GUIDES = [];
 
@@ -131,11 +132,13 @@ function makeGroma(p, undo) {
       own('Tab type', type);
       if (CORE_TAB_TYPES.includes(type)) throw new Error(`Tab type “${type}” belongs to the core`);
       const s = { ...spec, plugin: p.id };
-      for (const k of ['refresh', 'hide', 'panel', 'activeTools', 'handle', 'action', 'pickRef', 'contextMenu', 'hover', 'adoptJob']) {
+      for (const k of ['refresh', 'hide', 'panel', 'activeTools', 'handle', 'action', 'pickRef', 'contextMenu', 'hover', 'adoptJob', 'agentView']) {
         if (s[k]) s[k] = guarded(p, s[k]);
       }
       put(undo, 'Tab type', TAB_KINDS, type, s);
     },
+    // files dropped on the window (1.2): exts like ['png', 'jpg'], fn(tab, file); return false when it does not apply
+    addFileDrop(exts, fn) { append(undo, FILE_DROPS, { exts, drop: guarded(p, fn) }); },
     addMenuItem(menu, item) {
       append(undo, (MENU_ITEMS[menu] ||= []), { ...item, action: guarded(p, item.action), when: guarded(p, item.when), plugin: p.id });
     },

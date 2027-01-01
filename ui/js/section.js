@@ -26,6 +26,12 @@ export function syncSection(t = activeTab(), { rebuild = false } = {}) {
   renderChip(t);
 }
 
+/** put this cut on a tab (null takes it off), as the dialog's OK would */
+export function setSection(t, sec) {
+  if (sec) sections.set(t.id, sec); else sections.delete(t.id);
+  if (t.id === activeTab().id) syncSection(t);
+}
+
 export function exitSection(t = activeTab()) {
   if (dlg) dlg.close();
   sections.delete(t.id);
@@ -33,8 +39,8 @@ export function exitSection(t = activeTab()) {
 }
 
 // A plane or planar face (from a viewport hit or a selection ref) as a world point + normal.
-function frameOfHit(hit) {
-  const d = hit.data;
+export function frameOfHit(hit) {
+  const d = hit.obj?.userData || hit.data;       // in the part's own coordinates
   if (d.kind === 'plane') return d.frame ? { o: d.frame.o, n: d.frame.n, label: d.label || d.name + ' plane' } : null;
   if (d.kind === 'face' && d.planar && d.c && d.n) {
     const M = hit.obj.matrixWorld;
