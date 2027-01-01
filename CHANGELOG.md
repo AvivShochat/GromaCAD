@@ -16,6 +16,8 @@
   (engine/volume.py, `part_volume` in groma_sdk, tests/volume_engine.py)
 - **Fixed: Use on a rounded edge drew a full circle** in a sketch on the same part. It now draws just the arc. A length field
   takes the radius of a picked rounded edge, as it was meant to, instead of the diameter. (tests/arc_edges_smoke.py)
+- **Fixed: black lines all over an imported mesh** after cutting a hole through it. Only the edges of the hole are drawn now.
+  (tests/mesh_faces_engine.py)
 - **Check surfaces: see in colour what is too thin, too steep or not smooth.** A new button beside Check design. **Thickness**
   marks every wall thinner than you allow in red (0.8 mm to start with, for 3D printing) and lists the thin places; **Draft**
   shows faces that would stick in a mould; **Smoothness** shows zebra stripes or how tightly the surface bends, and finds edges

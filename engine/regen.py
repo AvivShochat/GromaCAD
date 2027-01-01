@@ -3298,6 +3298,15 @@ def _show_faces(shape, meshed, first):
 _MIXED = []
 
 
+def _straight(face):
+    """Three straight sides? Where a hole goes through a mesh, some triangles keep three corners but get a curved side."""
+    edges = face.Edges
+    try:
+        return len(edges) == 3 and all(e.Curve.TypeId in ("Part::GeomLine", "Part::GeomLineSegment") for e in edges)
+    except Exception:
+        return False
+
+
 def tessellate_part(shape, level="fine"):
     every = shape.Faces
     some = None         # a mesh with found faces: its triangles {face number: row}, and their data
@@ -3309,7 +3318,7 @@ def tessellate_part(shape, level="fine"):
         if _MIXED and _MIXED[0] is shape:       # the other level of detail, a moment ago
             some = _MIXED[1]
         else:
-            small = [i for i, f in enumerate(every) if len(f.Vertexes) == 3 and f.Surface.TypeId == "Part::GeomPlane"]
+            small = [i for i, f in enumerate(every) if len(f.Vertexes) == 3 and f.Surface.TypeId == "Part::GeomPlane" and _straight(f)]
             if len(small) > 2000:
                 d = _triangle_data([every[i] for i in small])
                 if d is not None:
@@ -3419,8 +3428,12 @@ def tessellate_part(shape, level="fine"):
     lines = shape.Edges
     if some:        # those between two triangles are left out: there are too many, and nobody builds on one
         seen, lines = set(), []
+        cut = set()          # what a hole left of triangles counts as one too, when the part is nearly all triangles
+        if len(some[0]) > 0.9 * len(every):
+            most = float(some[1][3].max()) * (1 + 1e-6)
+            cut = {fi for fi, face in enumerate(every) if fi not in some[0] and face.Surface.TypeId == "Part::GeomPlane" and face.Area <= most}
         for fi, face in enumerate(every):
-            if fi not in some[0]:
+            if fi not in some[0] and fi not in cut:
                 for e in face.Edges:
                     if e.hashCode() not in seen:
                         seen.add(e.hashCode())
