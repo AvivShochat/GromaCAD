@@ -761,7 +761,7 @@ input, select { font: inherit; color: var(--text); }
 .cm-pin.look, .cm-card.look .cm-num { background: #7048e8; }
 .cm-pin.look.on { background: var(--accent); }
 .cm-look { display: flex; gap: 8px; align-items: center; justify-content: space-between; font-size: 11px; color: #5f3dc4; font-weight: 600; }
-.cm-look .btn { height: 24px; padding: 0 9px; font-size: 11px; }
+.cm-look .btn { flex: none; white-space: nowrap; height: 24px; padding: 0 9px; font-size: 11px; }
 .modal.ink { width: auto; max-width: 92vw; max-height: 94vh; }
 .ink-bar { display: flex; gap: 5px; align-items: center; padding: 8px 14px; border-bottom: 1px solid var(--border-soft); }
 .ink-bar .btn { height: 26px; padding: 0 9px; }
