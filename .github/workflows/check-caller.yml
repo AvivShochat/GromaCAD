@@ -3,7 +3,7 @@ on: { push: { branches: ["check/caller"] } }
 permissions: { contents: read }
 jobs:
   t:
-    strategy: { fail-fast: false, matrix: { os: [macos-latest, macos-14] } }
+    strategy: { fail-fast: false, matrix: { os: [windows-latest, macos-latest] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
