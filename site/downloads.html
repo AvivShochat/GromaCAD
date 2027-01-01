@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>GromaCAD downloads</title>
+<link rel="icon" href="groma.png">
+<style>
+@font-face { font-family: Inter; src: url(inter-latin-wght-normal.woff2) format("woff2"); font-weight: 100 900; }
+@font-face { font-family: "Inter Tight"; src: url(inter-tight-latin-600-normal.woff2) format("woff2"); font-weight: 600; }
+* { box-sizing: border-box; }
+body { margin: 0; background: #fff; color: #0d1420; font: 16px/1.5 Inter, sans-serif; }
+main { max-width: 760px; margin: 0 auto; padding: 40px 20px 64px; }
+a { color: #1d56d8; }
+h1, .n { font-family: "Inter Tight", Inter, sans-serif; font-weight: 600; letter-spacing: -.02em; }
+h1 { font-size: 30px; line-height: 1.2; margin: 24px 0 0; }
+.n { font-size: 84px; line-height: 1; margin: 22px 0 6px; font-variant-numeric: tabular-nums; }
+.dim { color: #4f5b70; margin: 0; }
+.scroll { overflow-x: auto; margin: 32px 0; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { padding: 10px 8px; text-align: right; border-bottom: 1px solid #dde4ee; white-space: nowrap; }
+th { font-size: 14px; font-weight: 600; color: #4f5b70; }
+th:first-child, td:first-child { text-align: left; padding-left: 0; }
+tr.sum td { font-weight: 600; border-bottom: 2px solid #0d1420; }
+td small { color: #4f5b70; margin-left: 8px; }
+</style>
+</head>
+<body>
+<main>
+  <a href="./">GromaCAD</a>
+  <h1>Downloads</h1>
+  <p class="n" id="n">…</p>
+  <p class="dim" id="say">Reading the counts from GitHub</p>
+  <div class="scroll"><table id="t" hidden><thead><tr><th>Version</th><th>Windows</th><th>macOS</th><th>Linux</th><th>Total</th></tr></thead><tbody></tbody></table></div>
+  <p class="dim">This counts downloads, not people: someone who downloads twice counts twice, and so do our own tests and the programs that scan GitHub. Updates from inside GromaCAD are not counted. It starts with version 0.30, the first one on this website.</p>
+</main>
+<script src="downloads.js?v=1"></script>
+<script>
+{
+  const $ = (id) => document.getElementById(id);
+  fetch('https://api.github.com/repos/AvivShochat/GromaCAD/releases?per_page=100').then((r) => { if (!r.ok) throw r.status; return r.json(); }).then((all) => {
+    const d = gromaDownloads(all), body = $('t').tBodies[0];
+    $('n').textContent = d.total.toLocaleString('en');
+    $('say').textContent = 'since 31 December 2026';
+    const row = (name, when, v) => {
+      const tr = body.insertRow(), first = tr.insertCell();
+      first.textContent = name;
+      if (when) { const s = document.createElement('small'); s.textContent = new Date(when).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }); first.append(s); }
+      for (const k of ['windows', 'macos', 'linux', 'total']) tr.insertCell().textContent = v[k].toLocaleString('en');
+      return tr;
+    };
+    row('All versions', null, d).className = 'sum';
+    for (const v of d.versions) row(v.name, v.date, v);
+    $('t').hidden = false;
+  }).catch(() => { $('n').textContent = '–'; $('say').textContent = "GitHub didn't answer. It allows 60 looks an hour from one network, so try again later."; });
+}
+</script>
+</body>
+</html>

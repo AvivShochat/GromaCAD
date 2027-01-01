@@ -18,3 +18,7 @@ through the 3D flow of an OpenFOAM result (10 m/s, ground on, no plumb lines). B
 
 GitHub lets browsers keep `index.html` for ten minutes, so the page checks for a newer copy when it opens. It compares the
 `?v=` number of `part.js`: raise it with every change to the page, and the `?v=` of a data file when that file changes.
+
+Downloads are counted by GitHub, per release file; `downloads.js` adds up the files someone fetches to install GromaCAD and
+says what is left out. `downloads.html` (not linked from the page) shows the numbers by version and system. The page itself
+shows the total once it reaches `COUNT_FROM` in `index.html`.
