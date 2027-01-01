@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (develop), for 0.35 Preview
+## Unreleased (develop), for 0.36 Preview
 - **DXF drawings in sketches.** Import DXF in the sketch toolbar, or a DXF dropped on the window, brings a 2D drawing in as
   lines, arcs, circles and curves you can dimension, trim and extrude. Choose its layers and units, place and turn it, and see
   it before it is added. Small gaps are closed, double lines dropped, dashed lines become construction lines, and ends that
