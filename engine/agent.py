@@ -3943,6 +3943,8 @@ def _fit_of(s, asm=None, inst=None):
         fit = {"id": uid("A"), "asm": asm["id"], "inst": inst["id"], "poses": _poses(s, asm, inst["id"]), "parts": {}}
     else:
         fits.remove(fit)
+        if not any(incontext.split(p)[0] == fit["id"] for f in st["features"] for p in incontext.used_ids(f)):
+            fit["poses"] = _poses(s, asm, inst["id"])        # nothing depends on the old places yet
     fits.append(fit)
     return fit
 

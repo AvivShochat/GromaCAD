@@ -24,6 +24,8 @@ import { engineCrashed, engineErrors } from './report.js';
 import { exitSection, sectionDialog, sectionFromSpec, sectionOf, startSection, syncSection } from './section.js';
 import { adoptSimJobs, setSimView, loadSimCatalog, newSimTab, refreshSimViewport, simAction, simHover } from './simulation.js';
 import { followConnectors } from './connectors.js';
+import { aroundView, followFits, initFits, startInPlace } from './fits.js';
+import { renamed } from './fitmath.js';
 import { watchMesh } from './meshlive.js';
 import { findLooks, forgetLooks, ghostsOf, lookOf, standinsFor, watchBuild } from './standins.js';
 import { initRebuildLine } from './rebuildline.js';
@@ -55,8 +57,11 @@ function refreshToolbar() {
 // ------------------------------------------------------------ viewport sync
 // the view fits what is shown after a tab was opened, and again as more of it arrives, until the user takes the camera
 let firstFit = true;
+let keepCamera = false;      // while a tab is opened that shows the same parts from the same side (Edit in place)
 function refreshViewport() {
   const t = activeTab();
+  const around = aroundView(t);      // the rest of the assembly, when this part is edited in place
+  vp.setAround(around.list);
   const kind = TAB_KINDS[t.type];
   if (kind?.ownsView) { kind.refresh(t); return; }     // a plugin tab with a view of its own (a drawing sheet)
   for (const k of Object.values(TAB_KINDS)) if (k !== kind) k.hide?.();
@@ -86,19 +91,19 @@ function refreshViewport() {
   const datumNames = {};
   for (const f of t.features) if (f.type === 'plane') datumNames[f.id] = { name: f.name, hidden: f.visible === false };
   const jd = activeJointDialog();
-  vp.setStudio(res, { colors: t.partColors, hidden: t.hidden, sketches, datumNames,
+  vp.setStudio(res, { colors: t.partColors, hidden: { ...t.hidden, ...around.elsewhere }, sketches, datumNames,
     matrices: studioPoseMats(jd && jd.st.id === t.id ? jd.previewStudio() : t, res?.parts, jd && jd.st.id === t.id ? jd.previewValues() : null) });
   const hp = t.hiddenPlanes || {};
   vp.setPlanesVisible({ Top: !hp.Top, Front: !hp.Front, Right: !hp.Right });
   const look = lookOf(t.id);
-  showStandins(t);
+  showStandins(t, around.standins);
   if (firstFit && (res || look)) { if (res) firstFit = false; if ((res || look).parts?.length) vp.fit(false); }
 }
 
 /** what is being built, beside or instead of the model of this Part Design */
-function showStandins(t) {
+function showStandins(t, others = aroundView(t).standins) {
   const show = sketch.active ? [] : [...(lookOf(t.id)?.parts || []), ...ghostsOf(t.id)];
-  vp.setStandins(show.filter((p) => !t.hidden?.[p.id]).map((data) => ({ id: data.id, data })));
+  vp.setStandins([...show.filter((p) => !t.hidden?.[p.id]).map((data) => ({ id: data.id, data })), ...others]);
 }
 
 let asmHandlers = null;
@@ -193,7 +198,7 @@ function tabMenu(e, t) {
   contextMenu(e.clientX, e.clientY, [
     { label: 'Rename', icon: 'rename', action: () => renameTab(t) },
     { label: 'Duplicate', icon: 'insert', disabled: t.type !== 'partStudio', action: () => commit((d) => {
-      const c = clone(t); c.id = uid('T'); c.name = t.name + ' (copy)'; d.tabs.splice(d.tabs.indexOf(tabById(t.id)) + 1, 0, c);
+      const c = renamed(t); c.id = uid('T'); c.name = t.name + ' (copy)'; d.tabs.splice(d.tabs.indexOf(tabById(t.id)) + 1, 0, c);
     }) },
     '-',
     { header: 'Move to folder' },
@@ -328,19 +333,22 @@ async function renameTab(t) {
   if (n) commit(() => { tabById(t.id).name = n; }, { regen: false });
 }
 
-function switchTab(id) {
-  if (id === app.activeTabId) return;
+function switchTab(id, { keepView = false, before = null } = {}) {
+  if (id === app.activeTabId && !before) return;
   const cur = tabById(app.activeTabId);
   if (cur?.genOf && id === cur.genOf && activeDialog()) activeDialog().ok();   // back from editing a Generative Part's parts: keep the edit
   activeDialog()?.cancel();
   app.miniDialog?.cancel?.();
   sectionDialog()?.ok();
+  before?.();
   app.activeTabId = id;
   app.doc.activeTab = id;
   app.libEdit = null;
   app.selection = [];
   scheduleSave();
+  keepCamera = keepView;
   app.emit('tab');
+  keepCamera = false;
 }
 
 function addTabMenu(e) {
@@ -623,6 +631,12 @@ function run(action, e) {
     case 'asm.gear': case 'asm.rack':
       if (t.type !== 'assembly') return false;
       startRelation(t, action.slice(4)); return true;
+    case 'asm.editInPlace': {
+      if (t.type !== 'assembly') return false;
+      const s = app.selection.find((x) => x.kind === 'instance');
+      if (s) startInPlace(t, s.inst); else toast('Select the part to edit first');
+      return true;
+    }
     case 'asm.transform': {
       if (t.type !== 'assembly') return false;
       const s = app.selection.find((x) => x.kind === 'instance');
@@ -1111,14 +1125,15 @@ async function boot() {
   });
   vp.init();
   initViewCube();
+  initFits();
   setupTopbar();
   vp.onPick = onPick;
   vp.onContext = onContext;
   bindShortcuts(contexts, run);
   setCoreHooks({ renderPanel, refreshToolbar, refreshViewport, refreshAll });
 
-  app.on('doc', () => { followConnectors(); refreshAll(); });
-  app.on('tab', () => { firstFit = true; buildOpenTab(); warmActive(); refreshAll(); findLooks(); });
+  app.on('doc', () => { followConnectors(); followFits(); refreshAll(); });
+  app.on('tab', () => { firstFit = !keepCamera; buildOpenTab(); warmActive(); refreshAll(); findLooks(); });
   for (const e of ['pointerdown', 'wheel']) document.getElementById('viewport').addEventListener(e, () => { firstFit = false; }, { capture: true, passive: true });
   app.on('newdoc', forgetLooks);
   app.on('ghost', (id) => {
@@ -1145,6 +1160,7 @@ async function boot() {
     asmTimer = setTimeout(() => {
       asmTimer = 0;
       followConnectors();          // parts were rebuilt: mates stay on their faces and edges
+      followFits();                // and so does what is fitted to them
       const t0 = performance.now();
       if (shownArrived) { refreshViewport(); renderPanel(); scheduleMeasure(); redrawMs = performance.now() - t0; }
       shownArrived = false;
@@ -1158,7 +1174,7 @@ async function boot() {
       asmSoon();
       return;
     }
-    if (tabById(id)?.type !== 'assembly') followConnectors();
+    if (tabById(id)?.type !== 'assembly') { followConnectors(); followFits(); }
     if (id === t.id || t.type === 'assembly' || TAB_KINDS[t.type]?.refreshOn?.includes('results') || (t.type === 'simulation' && t.studio === id)) { refreshViewport(); renderPanel(); scheduleMeasure(); }
   });
   app.on('libchange', () => { renderPanel(); refreshViewport(); refreshToolbar(); });

@@ -1,5 +1,6 @@
 // Sketch mode: constraint sketching.
 // Geometry lives in feature.sketch = {points, curves, cons} and is solved by solver.js.
+import { isAround, useAroundEdge } from './fits.js';
 import * as THREE from 'three';
 import { app } from './state.js';
 import { icons } from './icons.js';
@@ -882,6 +883,12 @@ function useClick(e) {
   const hit = vp.pick(e.clientX, e.clientY, ['edge']);
   if (!hit) return;
   const d = hit.data;
+  if (isAround(d.part)) {        // an edge of a neighbour in the assembly: the curves follow it
+    snapshot();
+    const err = useAroundEdge(SK(), d, S().frame);
+    if (err) { S().undo.pop(); toast(err, 4000); } else changed();
+    return;
+  }
   const b = vp.frameBasis(S().frame);
   const to2 = (p3) => { const v = new THREE.Vector3(...p3).sub(b.o); return [v.dot(b.x), v.dot(b.y)]; };
   const sk = SK();

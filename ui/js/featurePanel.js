@@ -9,6 +9,7 @@ import { isQ, isSuppressed, variablesBefore } from './mathx.js';
 import { configNames, configPanel, editInputs, instanceConfig, instanceConfigLabel, isConfigurable, mateValueExpr, suppressWhen } from './configurations.js';
 import { applyPattern, deletePattern, duplicateInstance, removeInstances, startPattern } from './asmpattern.js';
 import { applyRelations, bakePlacements, canMoveMate, JOINT_TYPES, jointLimits, jointValue, liveJoints, MATE_TYPES, nodeOf, RELATION_TYPES, solveAssembly, startMate, startRelation } from './assembly.js';
+import { canEditInPlace, fitBanner, startInPlace } from './fits.js';
 import { motionSection, startAnimate } from './motion.js';
 import { doneEditing, editItem, isLibraryInstance } from './libitems.js';
 import { buildAgain, canBuildAgain } from './rebuildline.js';
@@ -44,6 +45,7 @@ export function renderPanel() {
 }
 
 function renderStudio(st, p) {
+  p.append(...fitBanner(st));
   const res = displayResult(st.id) || {};
   const errors = res.errors || {};
   const notes = res.notes || {};
@@ -493,6 +495,7 @@ export function instanceMenu(e, as, inst) {
         editItem(lib, lib.items.find((i) => i.id === base));
       } }]
       : [isConfigurable(inst) ? { label: 'Change configuration…', icon: 'configuration', action: () => instanceConfig(as, inst) } : null,
+        canEditInPlace(inst) ? { label: 'Edit in place', icon: 'inPlace', action: () => startInPlace(tabById(as.id), inst.id) } : null,
         { label: 'Open in Part Design', icon: 'partStudio', action: () => { app.activeTabId = inst.studio.split('@')[0]; app.emit('tab'); } }]),
     ...(() => {
       const mats = solveAssembly(tabById(as.id)).mats;

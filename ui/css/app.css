@@ -465,6 +465,11 @@ input, select { font: inherit; color: var(--text); }
 .lib-banner { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px; background: color-mix(in srgb, var(--accent) 10%, transparent); border-bottom: 1px solid var(--border); font-size: 12px; }
 .lib-banner span { display: inline-flex; align-items: center; gap: 4px; }
 .lib-banner .btn { height: 24px; padding: 0 12px; }
+.lib-banner.inplace { flex-wrap: wrap; }
+.inplace-btns { gap: 6px !important; margin-left: auto; }
+.fit-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px; border-bottom: 1px solid var(--border); font-size: 12px; color: var(--text-dim); }
+.fit-row .btn { height: 22px; padding: 0 8px; flex: none; }
+.fit-row.moved { background: color-mix(in srgb, #e0a030 14%, transparent); color: inherit; }
 .lib-sub { margin-left: auto; color: var(--text-faint); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 45%; padding-left: 6px; }
 .lib-filter { margin: 6px 8px; height: 24px; border: 1px solid var(--border); padding: 0 6px; user-select: text; }
 .lib-list { flex: 1; min-height: 80px; }

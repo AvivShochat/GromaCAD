@@ -157,6 +157,7 @@ export const icons = {
   normal: wrap(`<rect x="5" y="5" width="14" height="14" fill="${F}"/><path d="M12 12v0" stroke-width="3" stroke="${A}"/>`),
   fit: wrap(`<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/><rect x="8" y="8" width="8" height="8" stroke="${A}"/>`),
   color: wrap(`<circle cx="12" cy="12" r="8" fill="${F}"/><circle cx="9" cy="10" r="1.4" fill="#d4443b" stroke="none"/><circle cx="14" cy="9" r="1.4" fill="#3aa346" stroke="none"/><circle cx="15" cy="14" r="1.4" fill="${A}" stroke="none"/>`),
+  inPlace: wrap(`<path d="M3 20V4h6v5M21 20V4h-6v5M3 20h18" stroke-dasharray="2 2"/><rect x="8" y="10" width="8" height="7" fill="${F}" stroke="${A}"/>`),
   isolate: wrap(`<path d="M4 8l8-4 8 4v8l-8 4-8-4z" stroke-dasharray="2 2"/><path d="M8 10l4-2 4 2v4l-4 2-4-2z" fill="${F}" stroke="${A}"/>`),
   joint: wrap(`<rect x="3" y="13" width="12" height="7" rx="1" fill="${F}"/><circle cx="12" cy="13" r="2.2" stroke="${A}"/><path d="M12 13l7-7" stroke="${A}" stroke-width="2"/><path d="M16 3.5a7 7 0 0 1 4.5 4.5" stroke="${A}"/>`),
   animate: wrap(`<circle cx="12" cy="12" r="8" fill="${F}"/><path d="M10 8.5v7l6-3.5z" fill="${A}" stroke="${A}"/><path d="M4 12h1.5M18.5 12H20" />`),
