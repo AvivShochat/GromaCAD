@@ -6,7 +6,7 @@ name: windows-setup
 on:
   workflow_dispatch:
   push:
-    paths: [scripts/packaging/GromaCAD.iss, Groma.vbs, .github/workflows/windows-setup.yml]
+    paths: [scripts/packaging/GromaCAD.iss, Groma.vbs, scripts/show-window.ps1, .github/workflows/windows-setup.yml]
 
 permissions:
   contents: read
@@ -17,7 +17,7 @@ env:
 jobs:
   setup:
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     defaults:
       run:
         shell: pwsh
@@ -123,6 +123,66 @@ jobs:
           Start-Process wscript.exe -ArgumentList "`"$dest\Groma.vbs`""
           Start-Sleep 6
           Check 'opening it again keeps its own engine' ((Engine).ProcessId -eq $mine)
+          # an update while a window is open (from this version or an older one): that window goes on in the new version,
+          # no second one opens, and other browser windows are left alone
+          Add-Type -Namespace T -Name W -MemberDefinition @'
+          public delegate bool P(IntPtr h, IntPtr l);
+          [DllImport("user32.dll")] static extern bool EnumWindows(P p, IntPtr l);
+          [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+          [DllImport("user32.dll")] static extern int GetWindowTextLength(IntPtr h);
+          [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+          [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int how);
+          [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+          public static IntPtr[] Of(uint id) {
+            var r = new System.Collections.Generic.List<IntPtr>();
+            EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p); if (p == id && IsWindowVisible(h) && GetWindowTextLength(h) > 0) r.Add(h); return true; }, IntPtr.Zero);
+            return r.ToArray();
+          }
+          '@
+          $profileDir = "$env:LOCALAPPDATA\Groma\window"
+          function Browser($dir) {
+            Get-CimInstance Win32_Process -Filter "Name='chrome.exe' OR Name='msedge.exe'" |
+              Where-Object { $_.CommandLine -like "*$dir*" -and $_.CommandLine -notlike '*--type=*' } | Select-Object -First 1
+          }
+          function Windows($dir) { $b = Browser $dir; if ($b) { [T.W]::Of([uint32]$b.ProcessId) } }
+          function CloseWindows() { $b = Browser $profileDir; if ($b) { Stop-Process -Id $b.ProcessId -Force; Start-Sleep 3 } }
+          function Connected() { try { (Invoke-RestMethod http://127.0.0.1:8765/api/status -TimeoutSec 3).windows } catch { 0 } }
+          # answered only by a window that runs this version's or a recent page: 0.31's page can't
+          function Answers() {
+            for ($i = 0; $i -lt 20; $i++) {
+              try { $r = Invoke-RestMethod http://127.0.0.1:8765/api/agent/call -Method Post -ContentType 'application/json' -Body '{"tool": "get_view", "arguments": {}}' -TimeoutSec 60; if ($r.ok) { return $true } } catch { }
+              Start-Sleep 2
+            }
+            "      get_view: $($r | ConvertTo-Json -Depth 3 -Compress)" | Out-Host; $false
+          }
+          New-Item -ItemType Directory -Force "$env:APPDATA\GromaCAD" | Out-Null
+          '{"ask_new": false}' | Set-Content "$env:APPDATA\GromaCAD\agents.json"
+          $chrome = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe').'(default)'
+          Start-Process $chrome -ArgumentList "--user-data-dir=$t\other", '--no-first-run', '--no-default-browser-check', 'about:blank'
+          foreach ($from in 'v0.31', 'v0.35-dev', 'v0.36-dev', 'v0.36-dev minimized', 'v0.36-dev closed') {
+            CloseWindows; StopEngine
+            $tag = $from.Split(' ')[0]
+            git fetch -q --depth 1 origin "refs/tags/${tag}:refs/tags/$tag"
+            foreach ($d in 'engine', 'ui', 'plugins') { Remove-Item "$dest\$d" -Recurse -Force }
+            git archive -o "$t\old.tar" $tag engine ui plugins; tar -xf "$t\old.tar" -C $dest
+            Start-Process wscript.exe -ArgumentList "`"$dest\Groma.vbs`""
+            for ($i = 0; $i -lt 90 -and @(Windows $profileDir).Count -eq 0; $i++) { Start-Sleep 1 }
+            Start-Sleep 12
+            $b = Browser $profileDir; $w = @(Windows $profileDir)
+            Check "${from}: one window to start with ($($w.Count))" ($w.Count -eq 1)
+            if ($from -like '*minimized') { [void][T.W]::ShowWindow($w[0], 6) }
+            if ($from -like '*closed') { CloseWindows }
+            $code = Setup 'window.log'
+            Start-Process wscript.exe -ArgumentList "`"$dest\Groma.vbs`"" -Wait
+            Start-Sleep 10
+            $now = @(Windows $profileDir)
+            Check "${from}: one window after the update ($($now.Count), Setup exit code $code)" (($now.Count -eq 1) -and ($code -eq 0))
+            if ($from -notlike '*closed') { Check "${from}: it is the same window" (($now[0] -eq $w[0]) -and -not [T.W]::IsIconic($now[0])) }
+            Check "${from}: it is connected to the new engine" ((Connected) -ge 1)
+            Check "${from}: and runs the new version's page" (Answers)
+          }
+          Check 'another browser window is left alone' (@(Windows "$t\other").Count -eq 1)
+          CloseWindows
           New-Item -ItemType File -Force "$dest\documents\keep-me.json" | Out-Null
           $code = (Start-Process "$dest\unins000.exe" -Wait -PassThru -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART').ExitCode
           Start-Sleep 3

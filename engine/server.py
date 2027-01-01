@@ -2144,6 +2144,7 @@ class Handler(BaseHTTPRequestHandler):
                                        "busy": (ENGINE_LOCK.what or ENGINE_LOCK.owner or (work and work[0]) or "the engine") if since else None,
                                        "busy_s": round(time.time() - since, 1) if since else 0,
                                        "simulations": sum(1 for j in list(sim.JOBS.values()) if j.state == "running"),
+                                       "windows": sum(1 for c in list(UI_CLIENTS.values()) if time.time() - c.get("seen", 0) < 5),     # Groma.vbs
                                        "remote": remote.ENABLED, "errors": logs.error_count(),
                                        "build": {"front": 3, "back": 1} if MOCK else buildpool.slots(),
                                        "crashed": report.previous_crashed(ROOT)})
