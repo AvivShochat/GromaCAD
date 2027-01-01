@@ -192,7 +192,8 @@ by about what a corner of that radius holds.
   "build" carries neighbours on as they are; "lean" carries a curved one on straight, along its tangent, because a round
   the fillet runs into often never reaches the corner; "stub" also ends flat in front of a round end.
 - `fill_corner`: the gap between the fillet itself and its neighbours.
-- the kernel's own defeaturing, last: it follows free-form neighbours, but can hang.
+- the kernel's own defeaturing, last and only next to free-form faces: it can follow those, but often hangs, so it gets
+  `KERNEL_PATIENCE` seconds. On 53 test fillets that nothing else took off it managed 2, both within 2 seconds.
 
 `_tidy` joins the pieces afterwards, also when removeSplitter gives up on an awkward edge elsewhere on the part. `plausible`
 looks at size and tolerances before that, which is where a failed try would spend most of its time. Boolean tries change

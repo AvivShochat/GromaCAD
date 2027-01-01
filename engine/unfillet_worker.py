@@ -1,6 +1,7 @@
 """Takes fillets off in a FreeCAD Python of its own, for engine/unfillet.py, which stops it when the kernel gets stuck.
 Reads JSON lines: {"in": brep path, "out": brep path, "points": [[number, surface type, [x, y, z]]], "everything": bool}.
-Answers "@@" + JSON: {"at": number} when it starts on a point, {"k": number, "ok": ...} when that one is settled, {"done": true}."""
+Answers "@@" + JSON: {"at": number} when it starts on a point, {"k": number, "ok": ...} when that one is settled,
+{"limit": seconds} before a step that often gets stuck, {"done": true}."""
 import json
 import os
 import sys
@@ -21,6 +22,7 @@ import hostos  # noqa: E402
 import unfillet  # noqa: E402
 
 hostos.end_with_parent()
+unfillet.may_hang = lambda seconds: answer(limit=seconds)
 
 
 def answer(**obj):

@@ -862,8 +862,16 @@ def _near(bb, p):
 
 
 # The number is how far apart things may be and still count as touching: models differ in how exact they are.
-QUICK = ("build 1e-5", "build 1e-3", "lean 1e-4", "lean 1e-3")
+QUICK = ("build 1e-5", "lean 1e-4", "build 1e-3", "lean 1e-3")
 WAYS = QUICK + ("stub 1e-4", "swap 0.1", "build 0", "fill", "kernel")       # quickest first; the kernel's own way can run on for minutes
+
+
+KNOWN = ("Part::GeomPlane", "Part::GeomCylinder", "Part::GeomCone", "Part::GeomToroid", "Part::GeomSphere")
+KERNEL_PATIENCE = 5.0     # seconds: when the kernel's own way works, it does so within about two
+
+
+def may_hang(seconds):
+    """Called before a step that often gets stuck. The helper process passes it on, so that it is stopped sooner."""
 
 
 def attempt(fl, ids, way):
@@ -872,6 +880,9 @@ def attempt(fl, ids, way):
         fl._clean = fl.shape.copy()
     try:
         if way == "kernel":
+            if all(fl.faces[j].Surface.TypeId in KNOWN for i in ids for j in [i, *(k for _, k, _ in fl.sides[i])]):
+                return None           # only ever gets further than the others next to free-form faces
+            may_hang(KERNEL_PATIENCE)
             res = fl.shape.defeaturing([fl.faces[i] for i in ids])
         elif way.startswith("swap"):
             res = swap_corner(fl, ids, float(way[5:]))
@@ -888,7 +899,6 @@ def attempt(fl, ids, way):
     return None
 
 
-KNOWN = ("Part::GeomPlane", "Part::GeomCylinder", "Part::GeomCone", "Part::GeomToroid", "Part::GeomSphere")
 
 
 def why_not(fl, face):
@@ -907,11 +917,14 @@ def why_not(fl, face):
 
 
 def _take(fl, ids, ways=WAYS, until=None):
-    ids = sorted(set(ids) | set(fl.mates(ids)))
-    for way in ways:
+    both = sorted(set(ids) | set(fl.mates(ids)))
+    tries = [(both, w) for w in ways]
+    if len(both) > len(set(ids)):           # or the chamfer stays round at the end
+        tries += [(sorted(set(ids)), w) for w in ways if w.startswith(("stub", "fill"))]
+    for which, way in tries:
         if until and time.time() > until:
             return None
-        res = attempt(fl, ids, way)
+        res = attempt(fl, which, way)
         if res is not None:
             return drop_names(res)
     return None
@@ -997,7 +1010,7 @@ def _near_point(fl, i, j):
     return next(_mid(e) for e, k, _ in fl.sides[i] if k == j)
 
 
-BUDGET = 8.0            # seconds to look for the clean way when other fillets run into this one
+BUDGET = 10.0           # seconds for the quick ways, and again for the slow ones
 
 
 def remove_one(shape, marks, everything=False, fl=None, quick=False, keep=None, tried=False):
@@ -1012,13 +1025,13 @@ def remove_one(shape, marks, everything=False, fl=None, quick=False, keep=None, 
     info = {"r": fl.blends[first[0]].r, "faces": len(ids), "lost": 0, "flat": False}
     others = [] if everything else fl.joined(ids)
     if not others:
-        new = _in_turns(fl, ids, QUICK[:1] if quick and len(first) > 1 else QUICK if quick else WAYS[len(QUICK):] if tried else WAYS, split=not quick)
+        new = _in_turns(fl, ids, QUICK[::2] if quick and len(first) > 1 else QUICK if quick else WAYS[len(QUICK):] if tried else WAYS, time.time() + BUDGET, split=not quick)
         return new and new.shape, info
     res = None if tried else _with_others(fl, ids, others, info, time.time() + BUDGET, keep)
     if res is None and not quick:
         # the sharp corner can at least run up to where the others begin
         info["lost"] = 0
-        res = _take(fl, ids, QUICK + ("stub 1e-4",))
+        res = _take(fl, ids, ("stub 1e-4",) if tried else QUICK + ("stub 1e-4",), time.time() + BUDGET)
         info["flat"] = res is not None
         if res is None:
             res = _take(fl, sorted(set(ids) | set(others)), ("fill", "kernel"))
@@ -1048,7 +1061,7 @@ def _in_turns(fl, ids, ways, until=None, split=True):
     touch = any(j in ids and abs(fl.blends[j].r - fl.blends[i].r) > SAME_SIZE * fl.blends[i].r for i in ids for _, j, _ in fl.sides[i])
     alone = sum(len(cs) for _, cs in sizes) == 1
     if not touch:
-        res = _take(fl, ids, ways if alone else ways[:2], until)
+        res = _take(fl, ids, ways if alone else ways[::2][:2], until)
         if res is not None or alone or not split and len(sizes) == 1:
             return None if res is None else Fillets(res, fl)
     todo, cur = [(_marks(fl, [i for c in cs for i in c]), [_marks(fl, c) for c in cs]) for _, cs in sizes], fl
@@ -1058,7 +1071,7 @@ def _in_turns(fl, ids, ways, until=None, split=True):
             now = _again(cur, marks)
             if not now:
                 continue
-            res = _take(cur, now, ways if marks is not together or one_go else ways[:2], until)
+            res = _take(cur, now, ways if marks is not together or one_go else ways[::2][:2], until)
             if res is not None:
                 cur = Fillets(res, cur)
             elif marks is not together or one_go:
@@ -1193,10 +1206,10 @@ def _ask(src, out, points, answers, everything):
     except OSError:
         pass                # it is gone: the listener says so
     threading.Thread(target=_listen_one, args=(p, lines), daemon=True).start()
-    at, file, spare = left[0], None, None
+    at, file, spare, limit = left[0], None, None, None
     while True:
         a, since = {"stop": "slow"}, time.time()
-        while time.time() - since < PATIENCE:
+        while time.time() - since < (limit or PATIENCE):
             progress.report(len(answers), len(points), "fillet")       # Stop takes effect here
             try:
                 a = lines.get(timeout=0.1)
@@ -1205,12 +1218,15 @@ def _ask(src, out, points, answers, everything):
                 pass
         if a is None or "stop" in a:
             _end()
-            answers[at] = spare or {"ok": False, "r": 0, "faces": 0, "lost": 0, "flat": False, "why": "slow" if a else "crash"}
+            answers[at] = spare or {"ok": False, "r": 0, "faces": 0, "lost": 0, "flat": False, "why": "corner" if limit else "slow" if a else "crash"}
             return spare["file"] if spare else file
         if "done" in a:
             for k in left:          # never ask for the same again and again
                 answers.setdefault(k, {"ok": False, "r": 0, "faces": 0, "lost": 0, "flat": False, "why": "crash"})
             return file
+        limit = a.get("limit")
+        if limit:
+            continue
         if "at" in a:
             at, spare = a["at"], None
         elif a.get("spare"):
