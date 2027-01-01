@@ -16,6 +16,8 @@ STARTERS = re.compile(r"^(explorer|systemd|init|launchd|services|svchost|sihost|
                       r"gnome-shell|gnome-session.*|plasmashell|kwin.*|windowsterminal|openconsole|gnome-terminal.*|konsole|xterm|"
                       r"kitty|alacritty|terminal|iterm2?|wt|docker-init|tini|containerd-shim.*)$", re.I)
 INTERPRETERS = re.compile(r"^(python[\d.]*w?|node|deno|bun|java|ruby|curl|wget|bash|sh|zsh|powershell|pwsh|cmd)$")
+BROWSERS = re.compile(r"chrom|edge|firefox|safari|webkit|brave|opera|vivaldi|librewolf|waterfox|floorp|epiphany|headless[-_]shell|"
+                      r"^(arc|zen|zen-bin|dia|comet|orion|thorium|duckduckgo)$", re.I)
 _CHAINS, _LOCK = {}, threading.Lock()      # pid -> (time, [(pid, program path)])
 
 

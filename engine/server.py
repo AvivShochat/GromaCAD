@@ -810,10 +810,14 @@ def _who(handler):
 
 def _user_only(handler, asking=None):
     """Why this request can't answer for the user or change what AI agents may do, or None. It has to come from
-    GromaCAD's own window, and not from one that an AI app runs."""
+    GromaCAD's own window, which a browser shows, and not from one that an AI app runs. Headers alone are easy to copy
+    and so would be a secret in the page, so it also looks at the program that really sent the request. This stops an
+    agent with a shell; a program made to cheat can still start a browser of its own."""
     if not remote.own_page(handler):
         return "Only the user can do this, in the GromaCAD window."
     who = _who(handler)
+    if who["program"] and not caller.BROWSERS.search(caller.base(who["program"])):
+        return "Only the user can do this, in the GromaCAD window in a browser such as Chrome or Edge. This came from %s." % who["name"]
     if who["id"] == asking or (who["program"] and permissions.known(who["id"])):
         return "Do this in the GromaCAD window itself, not in a window inside %s." % who["name"]
     return None
@@ -839,7 +843,7 @@ def _gate_agent(name, args, who=None):
                 d = "allow" if permissions.known(who["id"]) else _ask_window_approve(
                     "%s wants to use GromaCAD" % who["name"],
                     "This AI app on your computer asks to see, build and change your designs. Allow it?",
-                    program=who.get("program") or "GromaCAD could not tell which program is asking.", claimed=who.get("claimed"))
+                    program=who.get("program") or "GromaCAD could not tell which program is asking.", claimed=who.get("claimed"), asker=who["id"])
                 if d == "deny":
                     raise agent.AgentError("%s is not allowed to use GromaCAD yet. The user can allow it when the GromaCAD "
                                            "window asks. Don't try again until they say so." % who["name"])
