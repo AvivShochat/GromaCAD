@@ -676,43 +676,7 @@ def load_model(path, max_triangles=60000):
             out = [("Surface", Part.makeCompound(shape.Faces), None)]
             notes.append("The file has surfaces but no closed solids; it came in as a surface body")
     else:
-        import Mesh
-        m = Mesh.Mesh(path)
-        n0 = m.CountFacets
-        if n0 == 0:
-            raise FeatureError("The file has no triangles")
-        if n0 > max_triangles:
-            try:
-                try:
-                    m.decimate(int(max_triangles))                       # target triangle count
-                except TypeError:
-                    m.decimate(0.1, max(0.0, min(0.99, 1.0 - float(max_triangles) / n0)))
-                notes.append("Simplified from %d to %d triangles" % (n0, m.CountFacets))
-            except Exception:
-                notes.append("%d triangles: heavy, consider simplifying it first" % n0)
-        comps = m.getSeparateComponents() if m.CountFacets < 400000 else [m]
-        for k, cm in enumerate(comps):
-            if cm.CountFacets < 4:
-                continue
-            sh = Part.Shape()
-            sh.makeShapeFromMesh(cm.Topology, 0.01, True)
-            if cm.CountFacets <= 20000:
-                try:      # merge flat triangles into real faces (a meshed box becomes 6 faces again)
-                    sh = sh.removeSplitter()
-                except Exception:
-                    pass
-            body = sh
-            try:
-                shell = Part.Shell(sh.Faces)
-                if shell.isClosed():
-                    body = Part.Solid(shell)
-                    if body.Volume < 0:
-                        body.reverse()
-            except Exception:
-                pass
-            out.append(("Mesh %d" % (k + 1), body, None))
-        if out and not any(b[1].ShapeType == "Solid" for b in out):
-            notes.append("The mesh is not closed (watertight), so it came in as a surface body")
+        return load_mesh_triangles(path, max_triangles)
     if not out:
         raise FeatureError("Nothing to import in that file")
     _import_cache[key] = (out, notes)
@@ -723,21 +687,122 @@ MATCH_COLOURS = {"plane": 0x6FA8DC, "round": 0x7CC48D, "mesh": 0xE69F45}     # f
 MESH_SEARCH_MAX = 400000        # triangles looked at for faces; a denser mesh is simplified to this first
 
 
-def load_mesh_faces(path, scale=1.0, tol=0.0, max_triangles=60000):
-    """load_model for a mesh whose flat and round faces are found again (engine/meshfaces.py), in mm. Returns
-    ([(name, shape, None)], notes, [kind of each face] per shape). Kept in memory and, as it can take a while, on disk."""
+def mesh_import(f):
+    """What decides how the mesh file of an Import feature is converted: (file, scale, tolerance, most triangles, find faces),
+    or None for a feature without one. The server converts it beforehand, outside the rebuild (engine/meshjobs.py)."""
+    import os
+    name = f.get("file")
+    if f.get("type") != "import" or not name or IMPORT_FORMATS.get(os.path.splitext(name)[1].lower().lstrip(".")) != "mesh":
+        return None
+    scale = UNITS_MM.get(f.get("units") or "mm", 1.0)
+    try:
+        most = int(f.get("maxTriangles") or 60000)
+        if f.get("meshFaces") == "find":
+            return os.path.basename(name), scale, max(0.0, float(f.get("meshTolerance") or 0)), most, True
+        return os.path.basename(name), 1.0, 0.0, most, False
+    except (TypeError, ValueError):
+        return None
+
+
+def mesh_import_key(path, scale, tol, most, find):
     import os
     st = os.stat(path)
-    key = (path, st.st_mtime_ns, st.st_size, "faces", scale, tol, max_triangles)
+    return (path, st.st_mtime_ns, st.st_size, "faces" if find else "triangles", scale, tol, most)
+
+
+def _load_converted(key, make):
+    """What make() gives: ([(name, shape, None)], notes, [kind of each face] per shape). Kept in memory and on disk."""
     if key in _import_cache:
         return _import_cache[key]
     kept = _mesh_faces_file(key)
     got = _read_mesh_faces(kept)
     if got is None:
-        got = _find_mesh_faces(path, scale, tol, max_triangles)
+        got = make()
         _write_mesh_faces(kept, got)
     _import_cache[key] = got
     return got
+
+
+def load_mesh_faces(path, scale=1.0, tol=0.0, max_triangles=60000, watch=None):
+    """load_model for a mesh whose flat and round faces are found again (engine/meshfaces.py), in mm. Returns
+    ([(name, shape, None)], notes, [kind of each face] per shape). Kept in memory and, as it can take a while, on disk."""
+    return _load_converted(mesh_import_key(path, scale, tol, max_triangles, True), lambda: _find_mesh_faces(path, scale, tol, max_triangles, watch))
+
+
+def load_mesh_triangles(path, max_triangles=60000, watch=None):
+    """load_model for a mesh that stays as it is: ([(name, shape, None)], notes)"""
+    return _load_converted(mesh_import_key(path, 1.0, 0.0, max_triangles, False), lambda: _mesh_as_triangles(path, max_triangles, watch) + ([],))[:2]
+
+
+def _mesh_arrays(m, scale=1.0):
+    P, T = m.Topology
+    P = _np.array([(p.x, p.y, p.z) for p in P]) * scale
+    T = _np.array(T, dtype=int).reshape(-1, 3)
+    return P, T[(T[:, 0] != T[:, 1]) & (T[:, 1] != T[:, 2]) & (T[:, 2] != T[:, 0])]
+
+
+def _mesh_as_triangles(path, max_triangles, watch=None):
+    import Mesh
+    import meshfaces
+    notes, out = [], []
+    m = Mesh.Mesh(path)
+    n0 = m.CountFacets
+    if n0 == 0:
+        raise FeatureError("The file has no triangles")
+    if n0 > max_triangles:
+        try:
+            try:
+                m.decimate(int(max_triangles))                       # target triangle count
+            except TypeError:
+                m.decimate(0.1, max(0.0, min(0.99, 1.0 - float(max_triangles) / n0)))
+            notes.append("Simplified from %d to %d triangles" % (n0, m.CountFacets))
+        except Exception:
+            notes.append("%d triangles: heavy, consider simplifying it first" % n0)
+    shapes = None
+    if m.CountFacets > 6000:        # the kernel's own way takes minutes for big ones, and does not end for some
+        for fix in ((), ("removeDuplicatedPoints", "removeDuplicatedFacets", "fixDegenerations", "removeNonManifolds", "harmonizeNormals")):
+            for name in fix:
+                try:
+                    getattr(m, name)()
+                except Exception:
+                    pass
+            try:
+                P, T = _mesh_arrays(m)
+                shapes = meshfaces.triangles(P, T, len(T) <= 20000, watch)
+                break
+            except meshfaces.MeshProblem:
+                pass
+        if not shapes:          # triangles that overlap or cross: each on its own
+            P, T = _mesh_arrays(m)
+            shapes = [meshfaces.loose_triangles(P, T)]
+            notes.append("This mesh is damaged (triangles overlap or cross), so it came in as loose triangles")
+    else:
+        shapes = []
+        for cm in m.getSeparateComponents():
+            if cm.CountFacets < 4:
+                continue
+            sh = Part.Shape()
+            sh.makeShapeFromMesh(cm.Topology, 0.01, True)
+            try:      # merge flat triangles into real faces (a meshed box becomes 6 faces again)
+                sh = sh.removeSplitter()
+            except Exception:
+                pass
+            body = sh
+            try:
+                shell = Part.Shell(sh.Faces)
+                if shell.isClosed():
+                    body = Part.Solid(shell)
+                    if body.Volume < 0:
+                        body.reverse()
+            except Exception:
+                pass
+            shapes.append(body)
+    out = [("Mesh %d" % (k + 1), body, None) for k, body in enumerate(shapes)]
+    if not out:
+        raise FeatureError("Nothing to import in that file")
+    if not any(b[1].ShapeType == "Solid" for b in out):
+        notes.append("The mesh is not closed (watertight), so it came in as a surface body")
+    return out, notes
 
 
 def _mesh_faces_file(key):
@@ -785,7 +850,7 @@ def _write_mesh_faces(path, got):
         pass                # only a shortcut for next time
 
 
-def _find_mesh_faces(path, scale, tol, max_triangles):
+def _find_mesh_faces(path, scale, tol, max_triangles, watch=None):
     import Mesh
     import meshfaces
     m = Mesh.Mesh(path)
@@ -798,19 +863,12 @@ def _find_mesh_faces(path, scale, tol, max_triangles):
         m.decimate(int(target))
         notes[:] = ["Simplified from %d to %d triangles" % (n0, m.CountFacets)]
 
-    def arrays():
-        P, T = m.Topology
-        P = _np.array([(p.x, p.y, p.z) for p in P]) * scale
-        T = _np.array(T, dtype=int).reshape(-1, 3)
-        T = T[(T[:, 0] != T[:, 1]) & (T[:, 1] != T[:, 2]) & (T[:, 2] != T[:, 0])]
-        return P, T
-
     if n0 > MESH_SEARCH_MAX:
         simplify(MESH_SEARCH_MAX)
     found = None
     for turn in range(3):
         try:
-            found = meshfaces.convert(*arrays(), tol=tol, most=max_triangles)
+            found = meshfaces.convert(*_mesh_arrays(m, scale), tol=tol, most=max_triangles, watch=watch)
             break
         except meshfaces.TooMany:
             simplify(max_triangles)
@@ -834,11 +892,13 @@ def _find_mesh_faces(path, scale, tol, max_triangles):
         return out, list(more) + ["This mesh is damaged (triangles overlap or cross), so its faces could not be found: it stays triangles"], [["mesh"] * len(b[1].Faces) for b in out]
     tot = lambda k: sum(r[2][k] for r in found)
     flat, rnd, left = tot("flat"), tot("round"), tot("mesh")
-    area = sum(r[2]["area"] * r[1].Area for r in ((x[0], x[0], x[2]) for x in found)) / max(sum(x[0].Area for x in found), 1e-30)
+    area = sum(x[2]["area"] * x[2]["size"] for x in found) / max(sum(x[2]["size"] for x in found), 1e-30)
     say = "Found %d flat and %d round faces" % (flat, rnd)
     if left:
         say += " (%s of the surface); %d small free-form triangles stay as they are" % ("%d%%" % min(99, int(area * 100)), left)
     notes.append(say)
+    if any(x[2]["sculpture"] for x in found):
+        notes.append("Most of it is a sculpted surface, so the search stopped early")
     if flat + rnd:
         gap = max(x[2]["gap"] for x in found)
         notes.append("The faces are within %s mm of the mesh's points" % ("%.3f" % gap if gap >= 0.0005 else "0.001"))
@@ -2841,33 +2901,31 @@ MESH_LEVELS = {"coarse": (2.0, 0.8), "fine": (1.0, 0.4)}   # (size factor, angle
 EDGE_ANGLE = {"coarse": 0.2, "fine": 0.1}    # radians: largest turn between two segments of a drawn edge
 
 
-def tessellate_triangles(shape):
+def _triangle_data(shape, count):
+    """Corners (n x 3 x 3), centres, normals and areas of triangle faces, all at once: face by face takes ten times longer."""
+    pts, tris = shape.tessellate(1.0)
+    if len(tris) != count:          # not all of them are triangles
+        return None
+    X = _np.array([(p.x, p.y, p.z) for p in pts])[_np.array(tris, dtype=_np.int64)]
+    n = _np.cross(X[:, 1] - X[:, 0], X[:, 2] - X[:, 0])
+    L = _np.linalg.norm(n, axis=1)
+    if not (L > 1e-14).all():
+        return None
+    return X, X.mean(1), n / L[:, None], L / 2
+
+
+def tessellate_triangles(shape, count):
     """Display data for a shape made of thousands of triangle faces (an imported mesh): each face is already a
     triangle, so take its corners instead of meshing face by face; edges are left out (there are too many)."""
-    verts, idx, groups, faces = [], [], [], []
-    for fi, face in enumerate(shape.Faces):
-        vs = face.Vertexes
-        if len(vs) != 3:
-            continue
-        a, b, c = (v.Point for v in vs)
-        n = (b - a).cross(c - a)
-        L = n.Length
-        if L < 1e-12:
-            continue
-        n = n * (1.0 / L)
-        fn = face_normal(face)
-        base = len(verts) // 3
-        for p in (a, b, c):
-            verts.extend((round(p.x, 4), round(p.y, 4), round(p.z, 4)))
-        if n.dot(fn) < 0:
-            idx.extend((base, base + 2, base + 1))
-        else:
-            idx.extend((base, base + 1, base + 2))
-        groups.append([len(idx) // 3 - 1, 1, fi])
-        cen = (a + b + c) * (1.0 / 3)
-        faces.append({"c": arr(cen), "n": arr(fn, 4), "planar": True, "area": round(L / 2, 4)})
+    d = _triangle_data(shape, count)
+    if d is None:
+        return None
+    X, c, n, a = d
+    k = len(X)
     bb = shape.BoundBox
-    return {"verts": verts, "idx": idx, "groups": groups, "faces": faces, "edges": [], "volume": round(shape.Volume, 4) if shape.Solids else 0.0,
+    return {"verts": X.ravel().round(4).tolist(), "idx": list(range(3 * k)), "groups": [[i, 1, i] for i in range(k)],
+            "faces": [{"c": p, "n": q, "planar": True, "area": w} for p, q, w in zip(c.round(4).tolist(), n.round(4).tolist(), a.round(4).tolist())],
+            "edges": [], "volume": round(float((X[:, 0] * _np.cross(X[:, 1], X[:, 2])).sum() / 6), 4) if shape.Solids else 0.0,
             "bbox": [bb.XMin, bb.YMin, bb.ZMin, bb.XMax, bb.YMax, bb.ZMax]}
 
 
@@ -3048,16 +3106,28 @@ def _move_points(P, moves):
 
 
 def tessellate_part(shape, level="fine"):
+    some = None         # a mesh with found faces: its triangles {face number: row}, and their data
     if len(shape.Faces) > 3000:
-        tri = sum(1 for f in shape.Faces[:200] if len(f.Vertexes) == 3)
-        if tri > 180 and all(len(f.Vertexes) == 3 and f.Surface.TypeId == "Part::GeomPlane" for f in shape.Faces):
-            return tessellate_triangles(shape)
+        every = shape.Faces
+        d = tessellate_triangles(shape, len(every)) if sum(len(f.Vertexes) == 3 for f in every[::max(1, len(every) // 200)]) > 180 else None
+        if d is not None:
+            return d
+        small = [i for i, f in enumerate(every) if len(f.Vertexes) == 3 and f.Surface.TypeId == "Part::GeomPlane"]
+        if len(small) > 2000:
+            d = _triangle_data(Part.makeCompound([every[i] for i in small]), len(small))
+            if d is not None:
+                some = {i: k for k, i in enumerate(small)}, d
     diag = max(shape.BoundBox.DiagonalLength, 1.0)
     k, ang = MESH_LEVELS.get(level, MESH_LEVELS["fine"])
     tol = max(0.01, diag * 0.0015) * k
     groups, faces = [], []
     meshed = []        # per face: index, face, normal, planar, points, point normals, triangles, hollow moves
     for fi, face in enumerate(shape.Faces):
+        if some and fi in some[0]:
+            k = some[0][fi]
+            nk = some[1][2][k]
+            meshed.append((fi, face, V(*nk.tolist()), True, some[1][0][k], _np.tile(nk.round(4), (3, 1)), _np.array([[0, 1, 2]]), None))
+            continue
         n = face_normal(face)
         planar = is_planar(face)
         a = ang
@@ -3103,6 +3173,10 @@ def tessellate_part(shape, level="fine"):
     for (fi, face, n, planar, _, _, tris, _) in meshed:
         groups.append([start, len(tris), fi])
         start += len(tris)
+        if some and fi in some[0]:
+            k = some[0][fi]
+            faces.append({"c": some[1][1][k].round(4).tolist(), "n": some[1][2][k].round(5).tolist(), "planar": True, "area": round(float(some[1][3][k]), 4)})
+            continue
         frec = {"c": arr(face_center(face)), "n": arr(n, 5), "planar": planar, "area": round(face.Area, 4)}
         try:      # round faces carry their axis (a mate connector on a cylinder or cone sits on it)
             srf = face.Surface
@@ -3130,7 +3204,16 @@ def tessellate_part(shape, level="fine"):
     # outlines: a chord-height limit alone left a small hole as an 8-sided polygon at the part's tolerance, so
     # also limit the turn between segments (about 64 per full circle when fine); a straight edge stays 2 points
     edge_ang = EDGE_ANGLE.get(level, EDGE_ANGLE["fine"])
-    for e in shape.Edges:
+    lines = shape.Edges
+    if some:        # those between two triangles are left out: there are too many, and nobody builds on one
+        seen, lines = set(), []
+        for fi, face in enumerate(shape.Faces):
+            if fi not in some[0]:
+                for e in face.Edges:
+                    if e.hashCode() not in seen:
+                        seen.add(e.hashCode())
+                        lines.append(e)
+    for e in lines:
         try:
             pts = e.discretize(Angular=edge_ang, Curvature=tol, Minimum=2)
         except Exception:
@@ -3176,7 +3259,11 @@ def cached_mesh(shape, level="fine"):
     if hit is not None and hit[0] is shape:
         _MESH.move_to_end(k)
         return hit[1]
-    d = tessellate_part(shape, level)
+    other = _MESH.get((id(shape), "coarse" if level == "fine" else "fine"))
+    if other is not None and other[0] is shape and len(shape.Faces) > 3000 and not other[1].get("norms"):
+        d = other[1]            # nothing but triangles: no finer than they are
+    else:
+        d = tessellate_part(shape, level)
     _MESH[k] = (shape, d)
     while len(_MESH) > _MESH_MAX:
         _MESH.popitem(last=False)

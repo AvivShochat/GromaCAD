@@ -592,19 +592,60 @@ def precision_of(P):
     return eps
 
 
+class Watch:
+    """Told how a search goes, often: someone may be looking (engine/mesh_worker.py). This one ignores it all."""
+
+    def pieces(self, P, tris):
+        """tris: the triangles of each piece, the order in which the rest speaks of them"""
+
+    def finding(self, piece, find):
+        """find.region grows"""
+
+    def building(self, piece, body, good, of):
+        """good: how many of its faces the kernel took so far"""
+
+    def working(self, what, i, n):
+        """inside a long step: i of n things done"""
+
+
+WATCH = [Watch()]        # the one of the conversion that runs
+
+
+def watched(what, things):
+    """Goes through things, telling the watcher now and then."""
+    n = len(things)
+    for i, x in enumerate(things):
+        if i % 64 == 0:
+            WATCH[0].working(what, i, n)
+        yield x
+
+
 class Finder:
     """Groups the triangles of a Net into regions, one per surface."""
 
-    def __init__(self, net, tol, tight, eps, tick=None, auto=False):
+    def __init__(self, net, tol, tight, eps, tick=None, auto=False, most=None):
         # tol: the most any corner may miss its surface; tight: what most corners of a surface must reach
         self.net, self.tol, self.tight, self.eps = net, tol, tight, eps
-        self.tick = tick or (lambda: None)
+        self.tick = (lambda: tick(self)) if tick else (lambda: None)
         self.size = float(np.linalg.norm(np.ptp(net.P, axis=0)))
         self.flats()
         self.links()
         self.region = np.full(self.nf, -1)      # facet -> index in self.surfs
         self.surfs = []
         self.planed = {}                        # facet -> its plane and width, kept by Body from one try to the next
+        self.turn = 0                           # how many times it went over the mesh
+        self.parts = {}
+        self.tick()
+        self.sculpture = auto and self.sculpted()
+        if self.sculpture:      # only what can be found at a glance
+            if most and int(self.ntri[self.free()].sum()) > 1.1 * most:
+                raise TooMany("too many triangles left")
+            self.turn = 1
+            self.fail_most = 60
+            self.exact()
+            self.absorb()
+            self.prune()
+            return
         # exact finds first; then once or twice looser on what is left, since many programs round off their points
         for loose in (0, 1e-5, 3e-5) if auto else (0,):
             if loose:
@@ -612,6 +653,7 @@ class Finder:
                     break
                 self.tight = max(tight, loose * self.size)
                 self.tol = max(tol, 2.5 * self.tight)
+            self.turn += 1
             self.rounds()
             self.absorb()
             if not auto:
@@ -890,10 +932,48 @@ class Finder:
                 self.fails = max(0, self.fails - 40)
                 return True
         self.fails += 1
-        return self.fails < 300
+        self.tick()
+        return self.fails < self.fail_most
+
+    fail_most = 300
 
     # -- round surfaces
     def rounds(self):
+        self.exact()
+        self.patches()
+
+    def sculpted(self):
+        """Is most of it a free-form surface? Then a search takes minutes and finds next to nothing. Looks at some places
+        spread over the surface: on a part made of cylinders, balls and fillets most of them lie on one."""
+        if self.nf < 3000:
+            return False
+        free = self.free()
+        whole = float(self.farea.sum())
+        if self.farea[free].sum() < 0.6 * whole:
+            return False
+        at = np.nonzero(free)[0]
+        cum = np.cumsum(self.farea[at])
+        picks = at[np.searchsorted(cum, (np.arange(60) + 0.5) / 60 * cum[-1])]
+        hits = 0
+        for n, f in enumerate(picks.tolist(), start=1):
+            self.tick()
+            seen = np.array([f])
+            for _ in range(3):
+                q = distinct(np.concatenate((seen, self.nb.take(seen)[0])))
+                seen = q[free[q] & (self.farea[q] < 30 * self.farea[f])]
+                if len(seen) > 40:
+                    break
+            if len(seen) >= 6:
+                g = self.patch(seen)
+                # any smooth area looks like a torus from close by: only a find that goes on well past the patch counts
+                hits += bool(g and len(g[1]) > 3 * len(seen))
+            else:
+                hits += 1           # nothing smooth around it after all
+            if hits > 6:
+                return False
+        return True
+
+    def exact(self):
         if not len(self.la):
             return
         self.spheres()
@@ -904,7 +984,6 @@ class Finder:
         self.fails = 0
         self.cones()
         self.tick()
-        self.patches()
 
     def absorb(self):
         """Neighbouring finds that are one surface become one; facets left at a border join the surface they lie on."""
@@ -1515,6 +1594,7 @@ class Finder:
             tried[f] = True
             if len(seen) < 6:
                 continue
+            self.tick()
             g = self.patch(seen)
             if g:
                 self.accept(*g)
@@ -2050,7 +2130,7 @@ class Body:
             es = ",".join("#%d" % step.add("ORIENTED_EDGE('',*,*,#%d,.%s.)" % (e, "T" if s else "F")) for e, s in loop)
             faces.setdefault(r, []).append(step.add("EDGE_LOOP('',(%s))" % es))
         shells, self.written = {}, {}
-        for r in np.nonzero(wanted)[0].tolist():
+        for r in watched("faces", np.nonzero(wanted)[0].tolist()):
             s = self.surfs[r]
             loops = faces.get(r)
             if not loops:        # a whole sphere or torus has no border
@@ -2266,7 +2346,7 @@ def with_triangles(old, P, polys, shell_of_old, closed):
     if old:
         for f, sh in zip(old.faces, shell_of_old):
             shells.setdefault(sh, []).append(list(f))
-    for sh, loops, c, n in polys:
+    for sh, loops, c, n in watched("triangles", polys):
         wires = []
         for lp in loops:
             es = [side(lp[i], lp[(i + 1) % len(lp)]) for i in range(len(lp))]
@@ -2365,7 +2445,7 @@ def loosen(shape, whole=True):
     if whole and shape.isValid():
         return []
     bad = []
-    for i, f in enumerate(shape.Faces):
+    for i, f in enumerate(watched("checks", shape.Faces)):
         if f.isValid():
             continue
         room = {}
@@ -2678,18 +2758,84 @@ class TooMany(MeshProblem):
     """More free-form triangles than asked for."""
 
 
-def convert(P, T, tol=0.0, most=None, tick=None):
+def convert(P, T, tol=0.0, most=None, watch=None):
     """[(shape, kinds, report)] for the pieces of a mesh. tol: how far a corner may be from its face, 0 = by the file's
-    own precision. most: raise TooMany when a piece would keep more triangles than this. report: {flat, round, mesh (kept triangles), gap (largest distance corner to face), closed}."""
+    own precision. most: raise TooMany when a piece would keep more triangles than this. watch: a Watch. report: {flat,
+    round, mesh (kept triangles), gap (largest distance corner to face), closed, sculpture, size (surface of the mesh)}."""
     eps = precision_of(P)
-    out = []
-    for t, sh in bodies_of(P, T):
-        used, t = np.unique(t, return_inverse=True)
-        out.append(convert_piece(P[used], t.reshape(-1, 3), sh, tol, eps, most, tick))
-    return out
+    WATCH[0] = watch or Watch()
+    try:
+        pieces = bodies_of(P, T)
+        WATCH[0].pieces(P, [t for t, _ in pieces])
+        out = []
+        for k, (t, sh) in enumerate(pieces):
+            used, t = np.unique(t, return_inverse=True)
+            out.append(convert_piece(P[used], t.reshape(-1, 3), sh, tol, eps, most, k))
+        return out
+    finally:
+        WATCH[0] = Watch()
 
 
-def convert_piece(P, T, shell_of, tol, eps, most=None, tick=None):
+def triangles(P, T, merge=True, watch=None):
+    """[shape] for the pieces of a mesh, made of its triangles. merge: those in one plane become one face."""
+    WATCH[0] = watch or Watch()
+    try:
+        pieces = bodies_of(P, T)
+        WATCH[0].pieces(P, [t for t, _ in pieces])
+        out = []
+        for t, sh in pieces:
+            net = Net(P, t)
+            if not (net.area > 1e-14).all():
+                raise MeshProblem("some triangles have no area")
+            closed = bool((net.twin >= 0).all())
+            polys = []
+            if merge:
+                h, g = net.pairs[:, 0], net.pairs[:, 1]
+                a, b = h // 3, g // 3
+                opp = P[t[b, (g % 3 + 2) % 3]]
+                flat = (np.abs(((opp - P[net.org[h]]) * net.N[a]).sum(1)) < 1e-7) & ((net.N[a] * net.N[b]).sum(1) > 1 - 1e-10)
+                lab = groups_of(len(t), a[flat], b[flat])
+                rows = Rows(int(lab.max()) + 1, lab, np.arange(len(t)))
+                groups = [rows[i] for i in range(int(lab.max()) + 1)]
+            else:
+                groups = np.arange(len(t))[:, None]
+            tl, shl = t.tolist(), sh.tolist()
+            joined = []             # of each polygon: its triangles
+            for q in groups:
+                f = int(q[0])
+                if len(q) > 1:
+                    c, n = P[tl[f][0]], net.N[q[np.argmax(net.area[q])]]
+                    X = P[np.unique(t[q])]
+                    rim = np.concatenate([t[q][:, [0, 1]], t[q][:, [1, 2]], t[q][:, [2, 0]]])
+                    both = {(x, y) for x, y in rim.tolist()}
+                    starts = [x for x, y in both if (y, x) not in both]
+                    if np.abs((X - c) @ n).max() < 2e-7 and len(starts) == len(set(starts)):     # (no corner where its border touches itself)
+                        polys.append((shl[f], outline(t[q]), c, n))
+                        joined.append(q)
+                        continue
+                polys += [(shl[x], [tl[x]], P[tl[x][0]], net.N[x]) for x in q.tolist()]
+                joined += [None] * len(q)
+            shape = with_triangles(None, P, polys, [], closed)
+            order = sorted(range(len(polys)), key=lambda i: polys[i][0])          # faces come shell by shell
+            wrong = {i for i, f in zip(order, shape.Faces) if joined[i] is not None and not f.isValid()}
+            if wrong:               # a border that runs back over itself, say: those stay triangles
+                more = [(shl[x], [tl[x]], P[tl[x][0]], net.N[x]) for i in sorted(wrong) for x in joined[i].tolist()]
+                shape = with_triangles(None, P, [q for i, q in enumerate(polys) if i not in wrong] + more, [], closed)
+            out.append(shape.Solids[0] if closed and len(shape.Solids) == 1 else shape)
+        return out
+    finally:
+        WATCH[0] = Watch()
+
+
+def loose_triangles(P, T):
+    """A damaged mesh: its triangles side by side, sharing nothing."""
+    T = T[np.linalg.norm(np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]]), axis=1) > 1e-12]
+    n = unit(np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]]))
+    return with_triangles(None, P[T].reshape(-1, 3), [(0, [[3 * i, 3 * i + 1, 3 * i + 2]], P[c[0]], n[i]) for i, c in enumerate(T.tolist())], [], False)
+
+
+def convert_piece(P, T, shell_of, tol, eps, most=None, piece=0):
+    watch = WATCH[0]
     net = Net(P, T)
     ok = net.area > 1e-14
     if not ok.all():
@@ -2700,7 +2846,7 @@ def convert_piece(P, T, shell_of, tol, eps, most=None, tick=None):
     else:
         tight = max(6 * eps, 1e-6 * size)
         t = max(2e-5 * size, tight)
-    find = Finder(net, t, tight, eps, tick, auto=not tol)
+    find = Finder(net, t, tight, eps, lambda f: watch.finding(piece, f), auto=not tol, most=most)
     t = find.tol
     closed = bool((net.twin >= 0).all())
     drop, leave = set(), set()       # round faces to do without, and flat ones that stay triangles
@@ -2713,6 +2859,7 @@ def convert_piece(P, T, shell_of, tol, eps, most=None, tick=None):
             raise TooMany("too many triangles left")
         names = body.names()
         only = None
+        watch.building(piece, body, sum(x in fine for x in names.values()), len(names))
         try:
             if full and fine and tries < 24:     # first see if what changed is right now, then build it all again
                 only = [r for r, x in names.items() if x not in fine]
@@ -2757,14 +2904,12 @@ def convert_piece(P, T, shell_of, tol, eps, most=None, tick=None):
                 if full >= 8 or len(drop) >= len(find.surfs) and full > 1:
                     raise
                 drop = set(range(len(find.surfs)))
-        if tick:
-            tick()
     regs = np.nonzero(~body.keep)[0]
     gap = 0.0
     for r in regs.tolist():
         gap = max(gap, float(np.abs(body.surfs[r].dist(P[body.rows[r]])).max()))
     report = {"flat": kinds.count("plane"), "round": kinds.count("round"), "mesh": kinds.count("mesh"), "gap": gap, "closed": closed,
-              "area": float(body.area[regs].sum() / max(body.area.sum(), 1e-30))}
+              "area": float(body.area[regs].sum() / max(body.area.sum(), 1e-30)), "size": float(body.area.sum()), "sculpture": find.sculpture}
     return shape, kinds, report
 
 
