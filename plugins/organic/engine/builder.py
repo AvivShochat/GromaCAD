@@ -342,20 +342,23 @@ def _link(p, q):
 
 
 # ------------------------------------------------------------------ into the solid
-def _triangles(face):
-    # of a copy: a coarse mesh left on the face itself would make its bounding box rough
-    return face.copy().tessellate(max(face.BoundBox.DiagonalLength / 200.0, 1e-4))
-
-
 def _pieces(face, edges, tol):
     """The face split by edges."""
     _, m = face.generalFuse(edges, tol)
-    return [x for p in m[0] for x in p.Faces if _triangles(x)[1]] if m else []
+    return [x for p in m[0] for x in p.Faces if _inner(x)] if m else []
 
 
 def _inner(piece):
-    """A point well inside a piece of a face: the middle of its biggest triangle."""
-    pts, tri = _triangles(piece)
+    """A point well inside a piece of a face, None for a speck: the middle of its parameter range or, where that is outside
+    or near the outline, the middle of its biggest triangle (slow on a detailed sculpt)."""
+    a, b, c, d = piece.ParameterRange
+    at = [(a + (b - a) * x, c + (d - c) * y) for x, y in ((0.5, 0.5), (0.47, 0.5), (0.53, 0.5), (0.5, 0.47), (0.5, 0.53))]
+    if all(piece.isPartOfDomain(*q) for q in at):
+        return piece.valueAt(*at[0])
+    # of a copy: a coarse mesh left on the face itself would make its bounding box rough
+    pts, tri = piece.copy().tessellate(max(piece.BoundBox.DiagonalLength / 200.0, 1e-4))
+    if not tri:
+        return None
     best = max(tri, key=lambda t: (pts[t[1]] - pts[t[0]]).cross(pts[t[2]] - pts[t[0]]).Length)
     return (pts[best[0]] + pts[best[1]] + pts[best[2]]) * (1 / 3.0)
 
@@ -534,9 +537,9 @@ def check(solid, was=None, patches=()):
         box.enlarge(1e-3)
     for f in solid.Faces:            # a broken solid can pass for a valid one, but it has no inside next to its faces
         if f.Surface.TypeId == "Part::GeomBSplineSurface" and f.BoundBox.intersect(box):
-            if not _triangles(f)[1]:         # a speck of an imported part
-                continue
             at = _inner(f)
+            if at is None:                   # a speck of an imported part
+                continue
             n = f.normalAt(*f.Surface.parameter(at)) * 2e-3
             at = f.Surface.value(*f.Surface.parameter(at))
             if solid.isInside(at + n, 1e-6, False) == solid.isInside(at - n, 1e-6, False):
