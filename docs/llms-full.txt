@@ -1356,6 +1356,34 @@ Use the result of a Generative Part: to 'file' (STL or 3MF in the exports folder
 - `slicer`: (string)
 - `name`: (string)
 
+### add_photo
+Put a picture (photo, logo) on a face of a part. look: 'relief' (default: shades become heights, for 3D printing), 'cut' (a sharp shape from the dark part, for logos and line art) or 'picture' (only shown on the surface, the shape stays as it is). engrave sinks it in instead of raising it. Bright is high (or deep) in a relief; invert swaps that, e.g. for a lithophane, where dark must be thick. style 'wrap' (default) rolls it around a cylinder or cone, 'project' puts it straight onto any face, also several at once. Width is in mm, the height follows the picture; x, y move it from the middle of the face, angle turns it. Transparent parts of a PNG stay empty. The file: path (on this computer), url, or data_base64 + filename. Check the result with screenshot.
+
+- `path`: (string)
+- `url`: (string)
+- `data_base64`: (string)
+- `filename`: (string)
+- `part`: Part id, part name, index, or 'last'. Default 'last'.
+- `face`*: Face selector: 'top'|'bottom'|'front'|'back'|'left'|'right' (outermost planar face facing that way) | 'largest' | [x,y,z] nearest face centre | {'index': n} | a list of these.
+- `look`: (string, one of "relief" | "cut" | "picture")
+- `engrave`: (boolean)
+- `style`: (string, one of "wrap" | "project")
+- `width`: (number)
+- `x`: (number)
+- `y`: (number)
+- `angle`: (number)
+- `mirror`: (boolean)
+- `depth`: (number) Full height or depth, mm (default 1)
+- `lowest`: (number) Relief: height or depth of the lowest shade, mm (default 0.2)
+- `invert`: (boolean)
+- `smooth`: (number) Smooth out details smaller than this, mm
+- `detail`: (integer) Relief: points along the longer side, 0 = automatic, up to 320
+- `oval`: (boolean) Cut the picture to an oval
+- `threshold`: (number) Cut: what counts as dark, 0..100 (default 50)
+- `show_colours`: (boolean) Also show the picture's colours on a relief
+- `at`: (array of number) A point [x,y,z] on a curved face to put it at
+- `name`: (string)
+
 ### sheet_metal_base
 Start a sheet metal or foam board part (a base flange): a closed sketch region becomes a flat sheet; a chain of sketch lines (curves) becomes a bent profile (lines are one face of the sheet, bends added at the corners) extruded by depth along the sketch normal. material 'foam' = paper-faced foam board for RC models: thickness 5, sharp folds, fold_style bfold. Then add edge_flange / fold, cut holes with extrude remove (they unfold), and get the cutting template with export_flat_pattern.
 
@@ -1475,6 +1503,12 @@ intersection_curve make curves to sweep along (path_sketch = its name), guide a 
 Changing a part without its history (imports): move_face offsets, slides or turns faces and the
 neighbours follow; on a hole's wall it resizes or moves the hole. wrap raises or engraves a sketch on a
 round face. thread cuts a real metric thread into a rod or hole; add threads last, they are slow.
+
+Photos and logos: add_photo puts a picture file (path, url or data_base64 + filename) on a face. look "relief" makes
+shades into heights for 3D printing (depth = full height, lowest = the lowest shade), "cut" a sharp logo with straight
+walls, "picture" only shows it. engrave sinks it in. Width in mm; x, y, angle place it from the middle of the face. On
+cylinders and cones it rolls around (style "wrap"), or "project" puts it on straight. For a lithophane use a thin plate,
+invert true, depth 2.5 to 3, lowest 0.6 to 0.8. Change it later with update_feature.
 
 Springs and threads: helix around a sketch circle ({sketch, curve}) or a plane (with radius), two of
 pitch/height/turns; then a profile sketch on a plane through the axis, at the helix start (for a

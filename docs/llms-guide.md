@@ -180,6 +180,12 @@ Changing a part without its history (imports): move_face offsets, slides or turn
 neighbours follow; on a hole's wall it resizes or moves the hole. wrap raises or engraves a sketch on a
 round face. thread cuts a real metric thread into a rod or hole; add threads last, they are slow.
 
+Photos and logos: add_photo puts a picture file (path, url or data_base64 + filename) on a face. look "relief" makes
+shades into heights for 3D printing (depth = full height, lowest = the lowest shade), "cut" a sharp logo with straight
+walls, "picture" only shows it. engrave sinks it in. Width in mm; x, y, angle place it from the middle of the face. On
+cylinders and cones it rolls around (style "wrap"), or "project" puts it on straight. For a lithophane use a thin plate,
+invert true, depth 2.5 to 3, lowest 0.6 to 0.8. Change it later with update_feature.
+
 Springs and threads: helix around a sketch circle ({sketch, curve}) or a plane (with radius), two of
 pitch/height/turns; then a profile sketch on a plane through the axis, at the helix start (for a
 helix around Top at radius R: a circle or triangle at x = R on "Front"), and sweep with

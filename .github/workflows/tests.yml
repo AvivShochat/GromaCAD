@@ -129,6 +129,8 @@ jobs:
         run: python tests/comments_smoke.py shots
       - name: UI - advanced shape dialogs (3D curves, patterns, move face, thread, wrap)
         run: python tests/advanced_shapes_smoke.py shots && python tests/advanced_shapes_agent.py
+      - name: UI - photos on parts
+        run: python tests/photos_smoke.py shots && python tests/photos_agent.py
       - name: UI - closed-loop mechanism (four-bar linkage)
         run: python tests/mechanism_smoke.py shots
       - name: UI - part patterns, duplicate and exploded view
@@ -220,6 +222,8 @@ jobs:
         run: $PY tests/surface_features_engine.py
       - name: 3D curves, guided lofts, twisted sweeps, patterns, move face, threads and wrap
         run: $PY tests/advanced_shapes_engine.py
+      - name: Photos on parts
+        run: $PY tests/photos_engine.py
       - name: Imported meshes get real faces
         run: $PY tests/mesh_faces_engine.py
       - name: Meshes are converted beside the engine
