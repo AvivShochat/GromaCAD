@@ -210,7 +210,7 @@ Main endpoints:
 
 The HTTP server is threaded, but all geometry work runs under one lock (`ENGINE_LOCK`), because OpenCASCADE is
 not thread-safe. When a document opens with several Part Designs that were never built,
-helper processes build them side by side (engine/buildpool.py). The open tab is built first, by the builder process, so it can be edited at once; tabs nobody looks at follow one or a few at a time in helpers at low priority (ui/js/state.js "what is built when"). An open assembly gets its parts quickest first, and only quick ones from the builder. Until a part is ready the window draws a stand-in that can't be picked (ui/js/standins.js): a box, the model an earlier version built (`/api/regen/look`), or the open Part Design as far as it is built (`/api/regen/progress`). Built models are kept in `documents/_built` under a hash of the features and of the code that builds shapes: regen.py and what it imports, so a new module that shapes depend on must be imported from there (engine/savedmodels.py). Document saves carry a revision number, so a window never overwrites a newer agent edit.
+helper processes build them side by side (engine/buildpool.py). The open tab is built first, by the builder process, so it can be edited at once; tabs nobody looks at follow one or a few at a time in helpers at low priority (ui/js/state.js "what is built when"). An open assembly gets its parts quickest first, and only quick ones from the builder. Until a part is ready the window draws a stand-in that can't be picked (ui/js/standins.js): a box, the model an earlier version built (`/api/regen/look`), or the open Part Design as far as it is built (`/api/regen/progress`). Built models are kept in `documents/_built` under a hash of the features and of the code that builds shapes: regen.py and what it imports, so a new module that shapes depend on must be imported from there (engine/savedmodels.py). Document saves carry a revision number, and a save on top of a newer agent edit is merged with it (engine/docmerge.py). The open projects are tabs in the top bar (ui/js/projects.js); state.js keeps the undo steps, tab, view and built models of the ones not shown.
 Server mode (engine/remote.py) lets other computers use the engine with an access code (docs/REMOTE.md).
 What an AI agent does in an open window (view, selection, motion, commands) goes through engine/windows.py and ui/js/agentview.js (docs/AGENT_API.md).
 Operating-system differences live in engine/hostos.py, self-update in engine/updater.py, logs in engine/logs.py.
@@ -221,7 +221,9 @@ The rule (CLAUDE.md) in practice. Add to these instead of inventing another spin
 
 **Nothing blocks.** One call into the kernel can take a minute, and no thread of that process runs meanwhile. So the engine
 never builds: engine/builder.py hands every rebuild, check, export and measurement to one process of its own
-(engine/builder_process.py, geometry jobs in engine/geomjobs.py), passes its messages on and always answers. Imported meshes
+(engine/builder_process.py, geometry jobs in engine/geomjobs.py), passes its messages on and always answers.
+That process does one job at a time; work on another model goes to a spare one (`Lane`, at most two, started when needed, ended after five idle minutes, none on
+one core or under 1 GB of free memory), so an agent's long step in one project holds up nobody in another. Imported meshes
 are converted in engine/meshjobs.py. Stop asks first and ends the process when it stays inside the kernel; checkpoints
 (engine/shapestore.py) keep what was built before, and a stopped or crashed feature is not tried again until something changes
 or the user picks Build again. Stopped while the 3D view is made (no feature is at fault), the answer says `stopped`, and the window

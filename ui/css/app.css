@@ -67,7 +67,7 @@ input, select { font: inherit; color: var(--text); }
 .follow-chip[hidden] { display: none; }
 .follow-chip button { border: 0; border-radius: 8px; padding: 1px 8px; background: var(--bg); cursor: pointer; }
 iframe.agent-view { position: fixed; left: 0; top: 0; width: 1280px; height: 800px; border: 0; z-index: -1; opacity: 0; pointer-events: none; }
-.save-state { color: var(--text-faint); font-size: 11px; }
+.save-state { color: var(--text-faint); font-size: 11px; margin-right: 10px; }
 .engine-pill { font-size: 11px; padding: 2px 8px; border-radius: 10px; background: var(--bg-chrome); color: var(--text-dim); border: 1px solid var(--border-soft); }
 .engine-pill.ok { color: #2d7a36; background: #eaf6ec; border-color: #cfe9d3; }
 .engine-pill.mock { color: #8a5a00; background: #fdf3e0; border-color: #f3dcb0; }
