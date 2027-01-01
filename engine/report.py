@@ -129,7 +129,7 @@ def scrub(text, root=None):
 def crash_dump(root, n=80):
     """The previous engine's native crash dump from logs/crash.log: [] when it left none (it stopped cleanly, was
     killed, or the computer shut down). Each engine writes a "started" marker; faulthandler writes a dump below it."""
-    p = os.path.join(root, "logs", "crash.log")
+    p = os.path.join(logs._state.get("dir") or os.path.join(root, "logs"), "crash.log")
     try:
         with open(p, "r", encoding="utf-8", errors="replace") as fh:
             lines = fh.read().splitlines()[-3000:]

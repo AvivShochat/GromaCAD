@@ -20,6 +20,45 @@ DETACHED_PROCESS = 0x00000008
 CREATE_NEW_PROCESS_GROUP = 0x00000200
 
 
+# ---------------------------------------------------------------- the Microsoft Store copy
+# scripts/packaging/store/make_msix.ps1 puts store.json in the package. Windows then starts GromaCAD from a folder that
+# can't be written, and redirects new files in AppData to a private folder that uninstalling deletes and that other
+# programs don't see. So that copy keeps everything it writes, designs first, in <user>\\GromaCAD, and uses its own
+# port: a normal copy on the same computer and this one never answer for each other.
+_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+STORE = os.path.isfile(os.path.join(_ROOT, "store.json"))
+STORE_PORT = 8775
+DEFAULT_PORT = STORE_PORT if STORE else 8765
+AGENT_COMMAND = "gromacad-agent.exe"     # the command (app execution alias) that AI apps start
+
+
+def writable_root(root):
+    """The folder with documents, exports, sim-results and logs: the program folder, except in the Store copy."""
+    if not STORE:
+        return root
+    return os.environ.get("GROMA_STORE_HOME") or os.path.join(os.path.expanduser("~"), "GromaCAD")
+
+
+def agent_command():
+    """Full path of the command AI apps start in the Store copy. It stays the same when the Store updates the app;
+    the program folder's own path has the version in it."""
+    return os.path.join(os.environ.get("LOCALAPPDATA") or "", "Microsoft", "WindowsApps", AGENT_COMMAND)
+
+
+def _store_temp():
+    """Temporary files go where the programs GromaCAD starts (WSL with OpenFOAM, slicers) can see them too."""
+    d = os.path.join(writable_root(_ROOT), "temp")
+    try:
+        os.makedirs(d, exist_ok=True)
+        os.environ["TEMP"] = os.environ["TMP"] = d
+    except OSError:
+        pass
+
+
+if STORE:
+    _store_temp()
+
+
 def no_window():
     """Popen/run keyword arguments for a console tool that must not flash a window (Windows only)."""
     return {"creationflags": CREATE_NO_WINDOW} if WINDOWS else {}
@@ -139,6 +178,8 @@ def _home():
 def config_dir():
     """Settings (publish.json, update.json …): %APPDATA%\\GromaCAD, ~/.config/gromacad,
     ~/Library/Application Support/GromaCAD."""
+    if STORE:
+        return os.path.join(writable_root(_ROOT), "settings")
     if WINDOWS:
         return os.path.join(os.environ.get("APPDATA") or os.path.join(_home(), "AppData", "Roaming"), "GromaCAD")
     if MAC:
@@ -149,6 +190,8 @@ def config_dir():
 def data_dir():
     """Machine-local data (OpenFOAM choice, caches): %LOCALAPPDATA%\\GromaCAD (or ~\\GromaCAD when that
     variable is missing, as before), ~/.local/share/gromacad, ~/Library/Application Support/GromaCAD."""
+    if STORE:
+        return os.path.join(writable_root(_ROOT), "settings")
     if WINDOWS:
         return os.path.join(os.environ.get("LOCALAPPDATA") or _home(), "GromaCAD")
     if MAC:
@@ -159,6 +202,8 @@ def data_dir():
 def window_profile_dir():
     """Browser profile of the app window, kept apart from the user's own browser profile.
     Windows: %LOCALAPPDATA%\\Groma\\window, the folder Groma.vbs has always used."""
+    if STORE:        # the browser's own files: private to the app, gone when it is uninstalled
+        return os.path.join(os.environ.get("LOCALAPPDATA") or _home(), "GromaCAD-Store", "window")
     if WINDOWS:
         return os.path.join(os.environ.get("LOCALAPPDATA") or _home(), "Groma", "window")
     return os.path.join(data_dir(), "window")

@@ -284,6 +284,8 @@ def updatable(root):
         return "updates are off"
     if os.path.exists(os.path.join(root, ".git")):
         return "development checkout"
+    if hostos.STORE:
+        return "the Microsoft Store updates GromaCAD"
     if not os.path.exists(os.path.join(root, "update.json")):
         return "no update.json"
     return None

@@ -1,0 +1,66 @@
+# The Microsoft Store package (MSIX): build it with the FreeCAD runtime of a published release, sign it with a
+# certificate made here, install it the way Windows does, and check what differs from the normal copy: a program folder
+# that can't be written, redirected AppData, AI apps starting the bridge, updates, and a normal copy next to it.
+# Nothing is published. The Store's own certification kit runs at the end.
+name: store-package
+
+on:
+  workflow_dispatch:
+  push:
+    paths: [scripts/packaging/store/**, engine/storeapp.py, .github/workflows/store-package.yml, .github/scripts/store_check.ps1]
+
+permissions:
+  contents: read
+
+env:
+  RUNTIME_RELEASE: "v0.35-dev"
+
+jobs:
+  store:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build two versions of the package
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $t = $env:RUNNER_TEMP
+          gh release download $env:RUNTIME_RELEASE -R $env:GITHUB_REPOSITORY -p 'GromaCAD-runtime-fc-*.zip' -D "$t\rt"
+          tar -xf (Get-ChildItem "$t\rt\*.zip")[0].FullName -C "$t\rt"
+          New-Item -ItemType Directory "$t\app" | Out-Null
+          foreach ($d in 'engine', 'ui', 'plugins', 'mcp', 'scripts', 'docs', 'licenses') { Copy-Item $d "$t\app\$d" -Recurse }
+          Copy-Item *.md, LICENSE, Groma.vbs "$t\app"
+          '{"build": "store-ci"}' | Set-Content "$t\app\version.json"
+          foreach ($v in '0.1.0.0', '0.2.0.0') {
+            ./scripts/packaging/store/make_msix.ps1 -App "$t\app" -Runtime "$t\rt\freecad" -Out "$t\GromaCAD-$v.msix" -Version $v -TestCert
+          }
+
+      - name: Install and check
+        run: ./.github/scripts/store_check.ps1 -Dir $env:RUNNER_TEMP
+
+      - name: Microsoft's certification kit
+        if: always()
+        run: |
+          $kit = "${env:ProgramFiles(x86)}\Windows Kits\10\App Certification Kit\appcert.exe"
+          if (-not (Test-Path $kit)) { 'The certification kit is not on this machine'; exit 0 }
+          $r = "$env:RUNNER_TEMP\wack.xml"
+          & $kit reset | Out-Null
+          & $kit test -appxpackagepath "$env:RUNNER_TEMP\GromaCAD-0.2.0.0.msix" -reportoutputpath $r | Select-Object -Last 15
+          if (-not (Test-Path $r)) { 'No report'; exit 0 }
+          $x = [xml](Get-Content $r -Raw)
+          "OVERALL: $($x.REPORT.OVERALL_RESULT)"
+          foreach ($q in $x.SelectNodes('//TEST')) {
+            "{0,-10} {1}{2}" -f $q.RESULT.InnerText, $q.NAME, $(if ($q.OPTIONAL -eq 'TRUE') { ' (optional)' })
+            if ($q.RESULT.InnerText -ne 'PASS') { $q.SelectNodes('.//MESSAGE') | Select-Object -First 12 | ForEach-Object { "             $($_.TEXT)" } }
+          }
+          exit 0

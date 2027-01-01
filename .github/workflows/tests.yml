@@ -75,6 +75,9 @@ jobs:
         run: GROMA_MOCK=1 python tests/agent_gate_test.py
       - name: Which program a request comes from
         run: python tests/caller_test.py
+
+      - name: Microsoft Store copy
+        run: python tests/store_mode_test.py
       - name: Groma Script language
         run: python tests/custom_features_smoke.py
       - name: Plugin host (manifests, versions, loading, missing plugins)

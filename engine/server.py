@@ -47,19 +47,22 @@ for _k, _v in list(os.environ.items()):
 
 ROOT = os.environ.get("GROMA_ROOT") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 UI_DIR = os.path.join(ROOT, "ui")
-DOC_DIR = os.path.join(ROOT, "documents")
-EXPORT_DIR = os.path.join(ROOT, "exports")
-SIM_DIR = os.path.join(ROOT, "sim-results")
-PORT = int(os.environ.get("GROMA_PORT", "8765"))
+sys.path.insert(0, os.path.join(ROOT, "engine"))
+import hostos  # noqa: E402
+
+HOME = hostos.writable_root(ROOT)        # the same folder, except in the Microsoft Store copy
+DOC_DIR = os.path.join(HOME, "documents")
+EXPORT_DIR = os.path.join(HOME, "exports")
+SIM_DIR = os.path.join(HOME, "sim-results")
+PORT = int(os.environ.get("GROMA_PORT") or hostos.DEFAULT_PORT)
 MOCK = "--mock" in sys.argv or os.environ.get("GROMA_MOCK") == "1"
 IDLE_EXIT = "--idle-exit" in sys.argv   # used by Groma.vbs: stop when no window has pinged for a while
                                         # (never in server mode, see main())
 IDLE_SECONDS = 75
 last_ping = [time.time()]
-sys.path.insert(0, os.path.join(ROOT, "engine"))
 import logs  # noqa: E402
 
-logs.setup(ROOT, PORT, "mock" if MOCK else None)
+logs.setup(HOME, PORT, "mock" if MOCK else None)
 # OCCT is not thread-safe: every geometry call and every agent edit runs under this lock,
 # while the HTTP server itself is threaded so a waiting screenshot never blocks the UI.
 # It logs long waits and long holds (logs/engine.log), so a stuck "Rebuilding..." names what holds it.
@@ -93,7 +96,6 @@ import agent  # noqa: E402
 import windows  # noqa: E402
 import comments  # noqa: E402   comments pinned to the model (doc["comments"])
 import codexconfig  # noqa: E402   Groma in ~/.codex/config.toml
-import hostos  # noqa: E402
 import incontext  # noqa: E402   parts fitted to their neighbours in an assembly
 from usererror import BadInput, UserError  # noqa: E402   problems the user fixes: plain notices
 import report  # noqa: E402   error reports for GitHub issues (scrubbed logs)
@@ -673,9 +675,9 @@ def spawn_dev_engine(port, replacing=False, idle=True):
             env.pop(k, None)
     name = "engine.log" if port == 8765 else "engine-test.log"
     try:
-        log = open(os.path.join(ROOT, name), "a")
+        log = open(os.path.join(HOME, name), "a")
     except OSError:      # the launcher keeps engine.log open while its engine runs
-        log = open(os.path.join(ROOT, name.replace(".log", "-%d.log" % (int(time.time()) % 100000))), "a")
+        log = open(os.path.join(HOME, name.replace(".log", "-%d.log" % (int(time.time()) % 100000))), "a")
     p = subprocess.Popen([sys.executable, os.path.abspath(__file__)] + (["--idle-exit"] if idle else []) + (["--mock"] if MOCK else []),
                          env=env, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                          close_fds=True, **hostos.detached())
@@ -1516,8 +1518,8 @@ def claude_extension():
             "entry_point": "server/groma_mcp.py",
             "mcp_config": {
                 "command": setup["python"],
-                "args": ["${__dirname}/server/groma_mcp.py"],
-                "env": {"GROMA_ROOT": ROOT, "GROMA_PORT": str(PORT)},
+                "args": [] if hostos.STORE else ["${__dirname}/server/groma_mcp.py"],
+                "env": {"GROMA_PORT": str(PORT)} if hostos.STORE else {"GROMA_ROOT": ROOT, "GROMA_PORT": str(PORT)},
             },
         },
         "tools_generated": True,
@@ -1573,7 +1575,7 @@ def ai_clients(install=None):
         present = [f for f in files if os.path.isdir(os.path.dirname(f))]
         if cid == "claude-code":
             present = [f for f in files if os.path.exists(f)]
-        entry = {"command": setup["python"], "args": [setup["bridge"]]}
+        entry = {"command": setup["python"], "args": setup["args"]}
         if style == "typed":
             entry = dict(type="stdio", **entry)
         status = {"id": cid, "name": name, "installed": bool(present), "added": False, "files": present, "error": None}
@@ -1607,9 +1609,11 @@ def codex_entry(setup):
     env = {}
     if os.environ.get("FREECAD_DIR"):
         env["FREECAD_DIR"] = os.environ["FREECAD_DIR"]
-    if PORT != 8765:
+    if PORT != hostos.DEFAULT_PORT:
         env["GROMA_PORT"] = str(PORT)
-    return dict({"command": setup["python"], "args": [setup["bridge"]]}, **({"env": env} if env else {}))
+    if hostos.STORE:                  # the command finds its own FreeCAD, whose folder changes with every version
+        env.pop("FREECAD_DIR", None)
+    return dict({"command": setup["python"], "args": setup["args"]}, **({"env": env} if env else {}))
 
 
 def agent_setup():
@@ -1618,19 +1622,22 @@ def agent_setup():
     if os.name == "nt" and py.lower().endswith("pythonw.exe"):
         py = py[:-5] + ".exe"
     bridge = os.path.join(ROOT, "mcp", "groma_mcp.py")
+    args = [bridge]
+    if hostos.STORE:                  # other programs can't start files in the package, only its registered command
+        py, bridge, args = hostos.agent_command(), "", []
     url = "http://127.0.0.1:%d/mcp" % PORT
-    stdio = {"command": py, "args": [bridge]}
+    stdio = {"command": py, "args": args}
     j = lambda o: json.dumps(o, indent=2)
     q = lambda x: '"%s"' % x
     return {
-        "python": py, "bridge": bridge, "url": url, "engine": ENGINE_NAME,
+        "python": py, "bridge": bridge, "args": args, "url": url, "engine": ENGINE_NAME,
         "clients": [
             {"name": "Claude Desktop", "where": "Settings > Developer > Edit Config (claude_desktop_config.json), then restart Claude",
              "text": j({"mcpServers": {"groma": stdio}})},
             {"name": "Claude Code", "where": "Run in a terminal",
-             "text": "claude mcp add groma --scope user -- %s %s" % (q(py), q(bridge))},
+             "text": "claude mcp add groma --scope user -- %s" % " ".join(q(x) for x in [py] + args)},
             {"name": "ChatGPT desktop app and Codex", "where": "Add to ~/.codex/config.toml (the desktop app, Codex CLI and IDE extension share it), then restart the app",
-             "text": codexconfig.table(dict(codex_entry({"python": py, "bridge": bridge}), **codexconfig.TIMEOUTS))},
+             "text": codexconfig.table(dict(codex_entry({"python": py, "args": args}), **codexconfig.TIMEOUTS))},
             {"name": "Cursor", "where": "Settings > MCP > Add new MCP server (or ~/.cursor/mcp.json)",
              "text": j({"mcpServers": {"groma": stdio}})},
             {"name": "Gemini CLI", "where": "~/.gemini/settings.json",

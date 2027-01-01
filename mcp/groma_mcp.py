@@ -29,7 +29,14 @@ for _k, _v in list(os.environ.items()):
     if _k.startswith("STRATA_"):
         os.environ.setdefault("GROMA_" + _k[7:], _v)
 
-PORT = int(os.environ.get("GROMA_PORT", "8765"))
+ROOT = os.environ.get("GROMA_ROOT") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # set when run from a Claude extension
+sys.path.insert(0, os.path.join(ROOT, "engine"))
+try:
+    import hostos  # noqa: E402  (engine/hostos.py: OS differences, standard library only)
+except ImportError:    # the bridge alone, for GromaCAD on another computer
+    hostos = None
+PORT = int(os.environ.get("GROMA_PORT") or getattr(hostos, "DEFAULT_PORT", 8765))
+HOME = hostos.writable_root(ROOT) if hasattr(hostos, "writable_root") else ROOT     # where logs go
 REMOTE_URL = (os.environ.get("GROMA_URL") or "").strip().rstrip("/")
 if REMOTE_URL.endswith("/mcp"):
     REMOTE_URL = REMOTE_URL[:-4]
@@ -40,12 +47,6 @@ CTX = None
 if URL.startswith("https:"):
     import ssl
     CTX = ssl.create_default_context(cafile=os.path.expanduser(os.environ["GROMA_CA"]) if os.environ.get("GROMA_CA") else None)
-ROOT = os.environ.get("GROMA_ROOT") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # set when run from a Claude extension
-sys.path.insert(0, os.path.join(ROOT, "engine"))
-try:
-    import hostos  # noqa: E402  (engine/hostos.py: OS differences, standard library only)
-except ImportError:    # the bridge alone, for GromaCAD on another computer
-    hostos = None
 
 
 def get(path, timeout):
@@ -60,7 +61,7 @@ def log(*a):
     if REMOTE_URL:     # the bridge alone on another computer: the AI app's MCP log is enough
         return
     try:
-        d = os.path.join(ROOT, "logs")
+        d = os.path.join(HOME, "logs")
         os.makedirs(d, exist_ok=True)
         p = os.path.join(d, "mcp.log")
         if os.path.exists(p) and os.path.getsize(p) > 1024 * 1024:
@@ -98,7 +99,7 @@ def start_engine():
     if py is None:
         log("FreeCAD not found; starting the approximate mock engine. Install FreeCAD 1.1 for real geometry.")
         args.append("--mock")
-    logf = open(os.path.join(ROOT, "engine.log"), "ab")
+    logf = open(os.path.join(HOME, "engine.log"), "ab")
     subprocess.Popen(args, cwd=os.path.join(ROOT, "engine"), stdout=logf, stderr=logf, stdin=subprocess.DEVNULL,
                      close_fds=True, **hostos.no_window())
     for _ in range(60):
