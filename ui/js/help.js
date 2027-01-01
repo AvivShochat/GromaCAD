@@ -1,5 +1,5 @@
 // Help: step-by-step guides in a side panel (Markdown files in ui/guides), plus the keyboard shortcuts.
-import { el } from './util.js';
+import { el, soon } from './util.js';
 import { SHORTCUT_HELP } from './shortcuts.js';
 import { PLUGIN_GUIDES } from './plugins.js';
 import { aiConnected, availableDemos, demoFor, startDemo } from './demos.js';
@@ -8,11 +8,15 @@ let index = null;
 let panel = null;
 const history = [];
 
-async function loadIndex() {
-  if (!index) index = await fetch('guides/index.json').then((r) => r.json()).catch(() => []);
+let asked = null;
+/** the list of guides; main.js asks for it when the window opens, so help has it whatever the engine is doing */
+export async function loadIndex() {
+  index ||= await (asked ||= fetch('guides/index.json').then((r) => r.json()).catch(() => { asked = null; return null; }));
+  if (!index) return PLUGIN_GUIDES;
   return [...index, ...PLUGIN_GUIDES];
 }
 
+let turn = 0;                // what was asked for last: a page that arrives after help was closed, or another was opened, is dropped
 let imgBase = 'guides/';     // where the guide being shown keeps its pictures (a plugin's guide: its own folder)
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
@@ -101,13 +105,16 @@ function frame(title, body, back) {
 }
 
 export async function openHelp() {
+  const my = ++turn;
   history.length = 0;
   const list = await loadIndex();
   const body = el('div', { class: 'hp-body' });
   // live demos: the app shows each one itself, step by step
   body.append(el('div', { class: 'hp-group' }, 'Live demos'),
     el('div', { class: 'hp-note' }, 'Watch Groma do it: the demo clicks the real buttons, highlighted, in a separate demo document.'));
-  for (const d of await availableDemos()) {
+  const demos = await availableDemos();
+  if (my !== turn) return;
+  for (const d of demos) {
     body.append(el('button', { class: 'hp-item hp-demo' + (d.ai ? ' ai' : ''), onclick: () => { closeHelp(); startDemo(d.id); } },
       el('b', {}, '▶ ', d.title, d.ai ? el('span', { class: 'hp-tag' }, 'AI') : ''), el('span', {}, d.summary)));
   }
@@ -125,22 +132,25 @@ export async function openHelp() {
 
 export async function openGuide(id) {
   const list = await loadIndex();
-  const g = list.find((x) => x.id === id);
-  const md = await fetch(g?.url || `guides/${id}.md`).then((r) => (r.ok ? r.text() : Promise.reject(new Error(r.status)))).catch(() => null);
+  const my = ++turn, g = list.find((x) => x.id === id);
+  const text = fetch(g?.url || `guides/${id}.md`).then((r) => (r.ok ? r.text() : Promise.reject(new Error(r.status)))).catch(() => null);
+  if (await soon(text, undefined) === undefined && my === turn) frame(g?.title || 'Help', el('div', { class: 'hp-body' }, el('div', { class: 'hp-note' }, 'Loading the guide…')), () => openHelp());
+  const md = await text;
   const body = el('div', { class: 'hp-body hp-doc' });
   imgBase = g?.base || 'guides/';
   body.innerHTML = md ? renderMarkdown(md) : '<p>This guide could not be loaded.</p>';
   const h1 = body.querySelector('h1');
   if (h1) h1.remove();
   const demo = demoFor(id);
-  if (demo && (!demo.ai || await aiConnected())) {
+  if (demo && (!demo.ai || await soon(aiConnected(), false))) {
     body.prepend(el('button', { class: 'btn primary hp-showme', title: 'The app does it step by step, in a separate demo document',
       onclick: () => { closeHelp(); startDemo(demo.id); } }, '▶ Show me in the app'));
   }
-  frame(g?.title || 'Help', body, () => openHelp());
+  if (my === turn) frame(g?.title || 'Help', body, () => openHelp());
 }
 
 function openShortcuts() {
+  turn++;
   const tbl = el('table', { class: 'kbd-table' });
   for (const [group, rows] of SHORTCUT_HELP) {
     tbl.append(el('tr', { class: 'h' }, el('td', { colspan: 2 }, group)));
@@ -149,5 +159,5 @@ function openShortcuts() {
   frame('Keyboard and mouse', el('div', { class: 'hp-body' }, tbl), () => openHelp());
 }
 
-export function closeHelp() { panel?.classList.remove('open'); }
+export function closeHelp() { turn++; panel?.classList.remove('open'); }
 export const helpOpen = () => !!panel?.classList.contains('open');

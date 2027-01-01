@@ -118,6 +118,18 @@ try:
     res = ask("/api/regen", {"features": bare, "detail": "coarse", "key": "w|v", "seq": 2})
     check("and it is built when asked again", len(res["parts"]) == 1 and not res["errors"], res["errors"])
 
+    # another document opens: what the one before asked for ends (ui/js/later.js, leaveBuilds)
+    other = json.loads(json.dumps(F))
+    other[2]["radius"] = 0.65
+    got = []
+    th = threading.Thread(target=lambda: got.append(ask("/api/regen", {"features": other, "detail": "coarse", "key": "w|l", "seq": 1}, {"X-Later": "win0-7"}, raw=True)))
+    th.start()
+    time.sleep(1.2)
+    ask("/api/bye?ids=win0-7,win0-8", {})
+    t0 = time.time()
+    quick = ask("/api/regen", {"features": bare[:1], "detail": "coarse", "key": "w|m", "seq": 1})
+    check("a document that was left doesn't hold up the next one", got[0][0] == 202 and time.time() - t0 < 3.5 and not quick["errors"], "%.1f s" % (time.time() - t0))
+
     # an answer that takes long holds no connection
     slowF[2]["radius"] = 0.6
     t0 = time.time()

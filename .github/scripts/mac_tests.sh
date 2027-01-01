@@ -16,6 +16,9 @@ PYPATH=${PYPATH:-$FC/lib}   # Windows: "$FC/bin;$FC/lib"
 # In Git Bash $PWD is /d/a/..., which Windows Python can't open (no plugins, no docs): give it D:/a/... instead
 ROOT=$PWD; command -v cygpath > /dev/null && ROOT=$(cygpath -m "$PWD")
 export FREECAD_DIR="$FC" GROMA_ROOT="$ROOT" GROMA_PORT="$PORT" GROMA_URL="http://127.0.0.1:$PORT/"
+# CI only: the exerciser drives the engine with no GromaCAD window, and import_model reaches a local file; let that
+# through here. A normal install never sets this, so a hijacked agent with no window open is still refused.
+export GROMA_ALLOW_AGENT_ACTIONS_WITHOUT_WINDOW=1
 if [ "$TRACE" = 1 ]; then
   "$PY" scripts/trace_runtime.py "$OUTD/trace-engine.json" > "$OUTD/engine.log" 2>&1 &
 else

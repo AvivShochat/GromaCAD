@@ -1,5 +1,6 @@
 // 3D viewport: three.js scene, mouse navigation, picking, highlighting.
 import * as THREE from 'three';
+import { movedRecord } from './fitmath.js';
 import { app } from './state.js';
 import { pictureMesh } from './pictures.js';
 
@@ -26,6 +27,8 @@ export const MOUSE = {
 };
 
 const PLANE_SIZE = 60;
+
+const AROUND_OPACITY = 0.32;    // the rest of the assembly around a part that is edited in place
 
 const BIG_PART_FACES = 400;   // above this a part is drawn merged (buildBigPart)
 const MANY_PARTS = 60;         // an assembly with more instances than this draws every part that way: far less to draw, picking is the same
@@ -147,6 +150,7 @@ class Viewport {
     this.parts = new THREE.Group();
     this.sketches = new THREE.Group();
     this.overlay = new THREE.Group();
+    this.backdrop = new THREE.Group();      // pictures behind a sketch (sketchpicture.js)
     this.measureGroup = new THREE.Group();   // Measure: the min distance line and picked vertices
     this.asm = new THREE.Group();
     this.origin = new THREE.Group();
@@ -157,7 +161,8 @@ class Viewport {
     this.simGlyphs = new THREE.Group();
     this.sectionCaps = new THREE.Group();
     this.standins = new THREE.Group();
-    this.scene.add(this.datums, this.planes, this.parts, this.sketches, this.asm, this.overlay, this.measureGroup, this.origin, this.manipGroup, this.sim, this.simGlyphs, this.sectionCaps, this.standins);
+    this.around = new THREE.Group();      // Edit in place: the parts around the one that is edited (fits.js)
+    this.scene.add(this.around, this.datums, this.planes, this.parts, this.sketches, this.asm, this.backdrop, this.overlay, this.measureGroup, this.origin, this.manipGroup, this.sim, this.simGlyphs, this.sectionCaps, this.standins);
     this.buildPlanes();
     this.buildOrigin();
 
@@ -283,6 +288,28 @@ class Viewport {
       this.standins.add(new THREE.LineSegments(geo, M.line));
     }
     this.requestRender();
+  }
+
+  /** The rest of an assembly, faded, around the Part Design that is edited in place.
+   *  list: [{ id (what a reference calls it), data, m: Matrix4, color, studio, part }] */
+  setAround(list) {
+    const had = this.around.children;
+    if (had.length === list.length && list.every((s, i) => { const u = had[i].userData; return u.part === s.id && u.data === s.data && u.color === s.color && u.at.equals(s.m); })) return;
+    this.clearGroup(this.around);
+    for (const s of list) {
+      const g = this.buildPart(s.data, s.color, { part: s.id }, s.m, list.length > MANY_PARTS);
+      Object.assign(g.userData, { around: { id: s.id, studio: s.studio, part: s.part }, data: s.data, color: s.color, at: s.m });
+      g.traverse((o) => {
+        if (!o.material) return;
+        o.material.transparent = true;
+        o.material.opacity = AROUND_OPACITY;
+        if (o.isLine) o.material.depthWrite = false;
+      });
+      this.around.add(g);
+    }
+    this.applySection();
+    this.rebuildPickables();
+    this.applyHighlight();
   }
 
   setStudio(result, opts = {}) {
@@ -737,7 +764,7 @@ class Viewport {
     this.clearGroup(this.sectionCaps);
     const clip = this.clipList();
     const groups = [...this.parts.children, ...this.asm.children];
-    for (const g of groups) {
+    for (const g of [...groups, ...this.around.children]) {
       for (const c of g.children.filter((o) => o.userData.sectionStencil)) { g.remove(c); c.material.dispose(); }
       g.traverse((o) => {
         if (!o.material || !(o.isMesh || o.isLine)) return;
@@ -840,7 +867,7 @@ class Viewport {
   rebuildPickables() {
     this.pickables = [];
     const visit = (o) => { if (o.userData?.kind && o.visible !== false && (o.isMesh || o.isLine || o.isPoints)) this.pickables.push(o); };
-    for (const g of [this.parts, this.sketches, this.asm, this.origin]) g.traverseVisible(visit);
+    for (const g of [this.parts, this.sketches, this.asm, this.around, this.origin]) g.traverseVisible(visit);
     for (const g of this.planes.children) if (g.visible) visit(g.children[0]);
     for (const g of this.datums.children) visit(g.children[0]);
   }
@@ -863,6 +890,24 @@ class Viewport {
     let hits = this.raycaster.intersectObjects(this.pickables, false);
     if (this.section) hits = this.sectionHits(hits);
     hits = hits.map((h) => this.resolveBigHit(h)).filter(Boolean);
+    if (this.around.children.length) {
+      const near = (h) => !!h.object.parent?.userData.around;
+      if (this.aroundFirst?.()) return this.frontHit(hits, accept, wpp);
+      // the part that is edited comes before what is around it, even where that is in front
+      return this.frontHit(hits.filter((h) => !near(h) && h.object.userData.kind !== 'plane'), accept, wpp) || this.frontHit(hits.filter((h) => near(h)), accept, wpp)
+        || this.frontHit(hits.filter((h) => !near(h)), accept, wpp);
+    }
+    return this.frontHit(hits, accept, wpp);
+  }
+
+  /** what a click on this object means. A part of the assembly around the one that is edited: its data in the coordinates of
+   *  the open Part Design */
+  hitOf(obj, point) {
+    const at = obj.parent?.userData.around && obj.parent.userData.at.elements;
+    return { obj, data: at ? movedRecord(obj.userData, [0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14].map((i) => at[i])) : obj.userData, point };
+  }
+
+  frontHit(hits, accept, wpp) {
     const ok = (h) => !accept || accept.includes(h.object.userData.kind);
     const front = hits.find((h) => h.object.isMesh && h.object.userData.kind !== 'plane' && h.object.userData.kind !== 'region');
     const frontDist = front ? front.distance : Infinity;
@@ -872,7 +917,7 @@ class Viewport {
     for (const tier of tiers) {
       const h = hits.find((h) => tier.includes(h.object.userData.kind) && ok(h) &&
         (onTop.includes(h.object.userData.kind) || h.distance <= frontDist + tol + 1e-6));
-      if (h) return { obj: h.object, data: h.object.userData, point: h.point };
+      if (h) return this.hitOf(h.object, h.point);
     }
     return null;
   }
@@ -898,13 +943,13 @@ class Viewport {
 
   objByKey(key) {
     let found = null;
-    for (const g of [this.parts, this.asm, this.sketches]) {
+    for (const g of [this.parts, this.asm, this.sketches, this.around]) {
       g.traverse((o) => { if (!found && o.userData?.key === key) found = o; });
       if (found) break;
     }
     const m = !found && /^([fe])\|(.+)\|(\d+)$/.exec(key || '');
     if (m) {
-      for (const grp of [...this.parts.children, ...this.asm.children]) {
+      for (const grp of [...this.parts.children, ...this.asm.children, ...this.around.children]) {
         const u = grp.userData;
         if (u?.big && (u.inst || u.part) === m[2]) { found = m[1] === 'f' ? this.faceProxy(grp, +m[3]) : this.edgeProxy(grp, +m[3]); break; }
       }
@@ -938,10 +983,11 @@ class Viewport {
       }
       if (c != null) o.material.color.setHex(c);
       if (op != null) o.material.opacity = op;
+      else if (o.parent?.userData.around) o.material.opacity = c === d.baseColor ? AROUND_OPACITY : 0.85;
       if (d.kind === 'edge') o.material.linewidth = 1;
       if (d.proxy) o.visible = !!d.keep || sel.has(d.key) || extra.has(d.key) || hk === d.key || !!this.workKeys?.has(d.key);
     };
-    for (const g of [this.parts, this.sketches, this.asm]) g.traverse(paint);
+    for (const g of [this.parts, this.sketches, this.asm, this.around]) g.traverse(paint);
     for (const g of [...this.planes.children, ...this.datums.children]) paint(g.children[0]);
     // whole-part selection (from parts list) tints every face
     // (an instance picked by one of its faces, edges or vertices shows only that piece: it carries .sub)
@@ -1027,7 +1073,8 @@ class Viewport {
   fit(animate = true, only = null) {
     if (!this.canvas.clientWidth || !this.canvas.clientHeight) return;   // hidden window: a fit now would set zoom to 0
     const box = new THREE.Box3();
-    for (const g of only || [this.parts, this.sketches, this.asm, this.overlay, this.standins, this.meshLive]) if (only || g?.children.length) box.expandByObject(g);
+    for (const g of only || [this.parts, this.sketches, this.asm, this.overlay, this.backdrop, this.standins, this.meshLive]) if (only || g?.children.length) box.expandByObject(g);
+    if (box.isEmpty() && this.around.children.length) box.expandByObject(this.around);
     if (box.isEmpty()) box.setFromCenterAndSize(new THREE.Vector3(), new THREE.Vector3(PLANE_SIZE, PLANE_SIZE, PLANE_SIZE));
     const center = box.getCenter(new THREE.Vector3());
     // projected extents in camera space

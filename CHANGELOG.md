@@ -23,6 +23,49 @@
   triangles come from the grid (engine/netmesh.py). Choosing a Detail before the first stroke no longer stops the brushes.
   Tests: tests/organic_gpu_smoke.py (and on a real card: .github/workflows/gpu-brushes.yml).
 
+## Unreleased (develop), for 0.36 Preview
+- **DXF drawings in sketches.** Import DXF in the sketch toolbar, or a DXF dropped on the window, brings a 2D drawing in as
+  lines, arcs, circles and curves you can dimension, trim and extrude. Choose its layers and units, place and turn it, and see
+  it before it is added. Small gaps are closed, double lines dropped, dashed lines become construction lines, and ends that
+  meet nothing are marked. Texts, dimensions and hatches are left out. DWG files are not read. AI agents use import_dxf.
+- **Trace a picture.** Picture in the sketch toolbar puts a photo, scan or drawing behind the sketch. Set its real size from a
+  known length, straighten it, move, turn and fade it. It shows while the sketch is open and is saved in the project file.
+  What a phone hides in its photos, such as where they were taken, is not kept. AI agents use trace_picture.
+- Sketches with thousands of lines stay quick to drag and draw in.
+  - (engine/dxf.py, engine/splinemath.py, engine/agentsketch.py, ui/js/sketchdxf.js, ui/js/sketchpicture.js, ui/js/solver.js,
+    tests/dxf_test.py, sketch_trace_smoke.py, sketch_trace_agent.py, sketch_dxf_engine.py)
+- **Edit a part inside its assembly.** Right-click a part in an assembly and choose **Edit in place**. The rest of the assembly
+  stays around it, see-through, and you can use its faces, edges and corners: sketch on a neighbour's face, copy its hole
+  with Use, extrude up to it, take a plane, direction or axis from it.
+  - The part follows when the **shape** of a neighbour changes. When the assembly **moves**, the part keeps its shape; the panel
+    says which neighbour moved and **Update positions** refits it.
+  - Two parts can't be fitted to each other; the app says so when you try.
+  - AI agents: edit_in_place, then 'around:<instance>' wherever a tool takes a part. Guide under **?**.
+  - (engine/incontext.py, ui/js/fits.js, ui/js/fitmath.js, tests/fits_engine.py, fits_fields_engine.py, fits_smoke.py, fits_twin.test.mjs)
+- **Nothing waits for a project that is still opening.** The menu and help open at once even when the engine is busy or the
+  computer is low on memory; recent documents are filled in when they arrive. Opening another document or a live demo stops
+  the builds of the one you left, so it starts right away. Very large assemblies stay easier to use while their parts arrive.
+  (ui/js/later.js, tests/opening_smoke.py)
+## v0.35-dev, "0.35 Preview" — 2027-01-01
+- **You decide which AI agents may use GromaCAD.** The window now asks before an AI agent may control GromaCAD on
+  this computer, and asks again before an agent does something outside your designs — saving a file on your
+  computer, opening your slicer, or reading a file you didn't give it. Normal modeling and viewing keep working.
+  If no GromaCAD window is open, those outside-your-designs actions are declined until you open one. In server
+  mode GromaCAD doesn't ask: it trusts whoever signs in with the access code or an agent key, and AI agents on the
+  server's own computer.
+- **Each AI agent can have its own key (server mode).** In **Connect an AI agent** you can give an agent its own
+  access key, shown once, and remove just that agent later without signing the others out. The shared access code
+  still works.
+- **AI agents and shared projects stay with safe content.** A download an agent asks for (importing a model, the
+  Photo tool) is limited to the public internet, and a simulation's expert settings are kept to plain settings, so
+  opening a project someone sent you can't do more than show and rebuild its model.
+
+## v0.34-dev, "0.34 Preview" — 2027-01-01
+- **Fixed: after installing on Windows, an older copy could open instead.** When another GromaCAD from a different folder was
+  still running in the background (an AI app connected to it keeps it running), the new one opened a window onto it. Setup
+  and the shortcut now ask, close the other copy, and bring its designs along if the new one has none. The originals stay where they are.
+  (Groma.vbs, scripts/packaging/GromaCAD.iss, tested by .github/workflows/windows-setup.yml)
+
 ## v0.33-dev, "0.33 Preview" — 2027-01-01
 - **Parts lists for assemblies.** The new **Parts list** button opens a table under the model: every different part with its
   number, count, size, material and mass, and the total mass. Type a material, part number or description right in the table,

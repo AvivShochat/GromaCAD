@@ -31,7 +31,7 @@ import progress
 
 CALLS = ("max_edge_size", "flat_pattern", "face_outline")      # functions of regen.py that answer with plain data
 ENABLED = os.environ.get("GROMA_BUILDER", "1") != "0"
-MIN_FREE_MB = 700
+MIN_FREE_MB = 200         # what the process itself needs; the model takes its memory wherever it is built
 SUPERSEDED_AFTER = 3.0       # a replaced build that reports nothing for so long is ended
 STOP_AFTER = 0.8             # the same after the user pressed Stop
 

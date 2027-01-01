@@ -47,6 +47,10 @@ def sketch_to_entities(sk):
     return out
 
 
+def sketches_to_entities(features):
+    return [dict(f, entities=sketch_to_entities(f["sketch"])) if f.get("type") == "sketch" and "sketch" in f else f for f in features]
+
+
 def load_studio_features(doc, tab):
     if not doc or not tab:
         return None
@@ -57,9 +61,9 @@ def load_studio_features(doc, tab):
         d = json.load(fh)
     for t in d.get("tabs", []):
         if t.get("id") == tab and t.get("type") == "partStudio":
-            return [dict(f, entities=sketch_to_entities(f["sketch"])) if f.get("type") == "sketch" and "sketch" in f else f
-                    for f in t.get("features", [])]
+            return sketches_to_entities(t.get("features", []))
     return None
+
 
 PLANES = {
     "Top": ((0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)),

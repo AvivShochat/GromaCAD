@@ -40,7 +40,8 @@ const QUIET = ['/api/ui/poll', '/api/regen/progress', '/api/progress', '/api/reg
 // opt.what: what the user is waiting for, when activity.js WAITS doesn't say it well enough
 export async function api(path, body, { what } = {}) {
   const opt = body === undefined ? {} :
-    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+    body instanceof Blob ? { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body }      // a file as it is
+      : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
   const t0 = performance.now();
   const short = String(path).split('?')[0];
   const slow = setTimeout(() => log('warn', `${short} still waiting for the engine after 15 s`), 15000);
@@ -72,6 +73,8 @@ export async function api(path, body, { what } = {}) {
 }
 
 /** POST to the engine for an answer that isn't JSON (a file): like fetch, with a line that says what is happening */
+/** what a promise gives, or `otherwise` when that takes longer than a moment: for menus and panels, which open at once */
+export const soon = (promise, otherwise, ms = 150) => Promise.race([promise, new Promise((r) => setTimeout(r, ms, otherwise))]);
 export const engineFetch = (path, body, what) => follow(path, (h) => send(path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...h }, body: JSON.stringify(body) }), what ? { what } : {});
 
 let toastT;

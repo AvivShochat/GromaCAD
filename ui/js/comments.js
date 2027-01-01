@@ -14,6 +14,7 @@ import { explodeNow, setExplode } from './asmpattern.js';
 import { nodeOf } from './assembly.js';
 import { select, showTab } from './agentview.js';
 import { TAB_KINDS } from './plugins.js';
+import { isAround } from './fitmath.js';
 
 const all = () => app.doc?.comments || [];
 const isOpen = (c) => c.status !== 'done';
@@ -26,6 +27,7 @@ const at = (part, k, i) => sigsOf({ [k === 'edge' ? 'edges' : 'faces']: [(k === 
 
 function anchorOf(s, t) {
   const label = s.label || s.kind, kind = s.sub?.kind || s.kind;
+  if (isAround(s.part)) return { kind: 'other', label };      // a neighbour of the part that is edited in place: named, no pin in this tab
   if (GEO.includes(kind)) {
     const u = findKey(kind === 'vertex' ? s.edgeKey : s.key)?.userData;
     const own = { part: u?.part ?? s.part, ...(u?.inst ? { inst: u.inst } : {}) };

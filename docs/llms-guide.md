@@ -196,6 +196,14 @@ smooth stroke, and look at a screenshot before you go on. Edges and holes hold s
 the full height matters. A rounded grip on a cylinder: inflate along a ring of points around it. Use feature to add strokes
 to the same sculpt instead of stacking new ones.
 
+Drawings and pictures in a sketch: import_dxf turns a DXF file (path, url or data_base64 + filename) into real sketch
+geometry, in an existing `sketch` or a new one on `plane`. Call it with look_only true first to see layers, units and
+size, then pick `layers` by name. This geometry keeps its shape but has no dimensions, so unlike your own sketches it is
+not fully defined. If `loose_ends` is more than 0 an outline is open: try a larger `join` (mm). trace_picture puts a PNG or
+JPG behind a sketch as a guide: give `known_length` {from: [px, py], to: [px, py], mm} (pixels from the top left) for its
+real size, and `pixel` + `x`, `y` to put one point of it in place. A pixel (u, v) then lies at top_left + u * mm_per_pixel
+along the picture's width and v * mm_per_pixel down its height. update_sketch replaces the shapes and keeps the picture.
+
 Springs and threads: helix around a sketch circle ({sketch, curve}) or a plane (with radius), two of
 pitch/height/turns; then a profile sketch on a plane through the axis, at the helix start (for a
 helix around Top at radius R: a circle or triangle at x = R on "Front"), and sweep with
@@ -517,6 +525,19 @@ details, dimensions, notes, balloons, a parts list and an ISO-style title block.
 
 Check `problems` in the results: a view that cannot be drawn, or a dimension that lost its point (after a big model change),
 is reported there.
+
+## A part that fits its neighbours (edit in place)
+
+edit_in_place {assembly, instance} says as which instance a Part Design is edited and lists the parts around it, as
+'around:<instance name>', in that Part Design's own coordinates. From then on every reference in this Part Design takes
+them: create_sketch {plane: {"part": "around:Wall", "face": "left"}}, extrude {end: "up_to_face", up_to: {"part":
+"around:Wall", "face": "left"}}, create_plane, axes and directions, and in a sketch {"type": "use", "part":
+"around:Wall", "edges": {"index": 7}} to project edges. get_part_geometry {part: "around:Wall"} gives its faces and edges.
+Prefer this to copying numbers: the part follows when the neighbour's SHAPE changes. Neighbours can't be changed from here
+(no fillet, boolean or hole in them), and two parts can't be fitted to each other.
+Where the neighbours SIT is remembered: moving the assembly never changes the part. moved_since in edit_in_place's answer
+marks those that sit elsewhere now; edit_in_place {instance, update_positions: true} refits the part to them.
+In the window: select the instance, run_window_command 'asm.editInPlace'; 'inPlace.done' goes back.
 
 ## Assemblies, tabs, versions, order
 

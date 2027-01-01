@@ -7,6 +7,7 @@
 
 const waiting = new Map();      // id -> { ok, no }
 const me = Math.random().toString(36).slice(2, 10);
+const builds = new Set();       // ids of the rebuilds that are on their way
 let nth = 0, asking = false, wait = 60, missed = 0;
 
 async function ask() {
@@ -38,6 +39,18 @@ window.addEventListener('pagehide', () => { if (waiting.size) navigator.sendBeac
 /** fetch() for a request to the engine that may take long */
 export async function send(path, opt) {
   const id = `${me}-${++nth}`;
+  if (!path.startsWith('/api/regen')) return follow(id, path, opt);
+  builds.add(id);
+  try { return await follow(id, path, opt); } finally { builds.delete(id); }
+}
+
+/** another document opens: the engine ends the rebuilds of the one that was open, so the new one doesn't wait for them */
+export function leaveBuilds() {
+  if (builds.size) fetch(`/api/bye?ids=${[...builds].join()}`, { method: 'POST', body: '{}' }).catch(() => {});
+  builds.clear();
+}
+
+async function follow(id, path, opt) {
   const r = await fetch(path, { ...opt, headers: { ...opt.headers, 'X-Later': id } });
   if (r.status !== 202) return r;
   return new Promise((ok, no) => { waiting.set(id, { ok, no }); wait = 60; ask(); });

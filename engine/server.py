@@ -94,6 +94,7 @@ import windows  # noqa: E402
 import comments  # noqa: E402   comments pinned to the model (doc["comments"])
 import codexconfig  # noqa: E402   Groma in ~/.codex/config.toml
 import hostos  # noqa: E402
+import incontext  # noqa: E402   parts fitted to their neighbours in an assembly
 from usererror import BadInput, UserError  # noqa: E402   problems the user fixes: plain notices
 import report  # noqa: E402   error reports for GitHub issues (scrubbed logs)
 import remote  # noqa: E402   server mode (--remote): other computers on the network, behind an access code
@@ -212,8 +213,8 @@ FOLLOW = {"doc": None, "t": 0}   # document the agent is working in; open window
 
 
 def to_engine(features):
-    return [dict(f, entities=engine.sketch_to_entities(f["sketch"])) if f.get("type") == "sketch" and "sketch" in f else f
-            for f in features]
+    """stored features as the engine wants them: plain sketch curves, and the parts they are fitted to"""
+    return incontext.expand(engine.sketches_to_entities(features), engine.sketches_to_entities)
 
 
 def meshes_ready(features, rollback=None, stale=None, key=None):
@@ -240,6 +241,19 @@ class Host:
 
     def store_import(self, name, data):
         return store_import(name, data)
+
+    def read_agent_file(self, path, limit=None):
+        """Read a file an agent named by path, for import_model / the Photo tool. Returns (abspath, bytes).
+        The path must be absolute and outside GromaCAD's own folders. Raises AgentError otherwise."""
+        return read_agent_file(path, limit)
+
+    def fetch_url(self, url, timeout=60, limit=None):
+        """Download a url for an agent, only if it points at the public internet (engine/safeurl.py)."""
+        import safeurl
+        try:
+            return safeurl.open_url(url, timeout=timeout, limit=limit)
+        except safeurl.UrlNotAllowed as e:
+            raise agent.AgentError("GromaCAD won't download that url: %s." % e)
 
     def open_in_app(self):
         return open_in_ui()
@@ -725,8 +739,112 @@ UNLOCKED_TOOLS = ("screenshot", "run_simulation", "build_propeller", "run_genera
                   "save_project_file", "open_project_file", "export_simulation_results", "import_simulation_results")  # (file dialogs)
 
 
+# ---- asking the window before agents act (engine/windows.py delivers the question to the open window) ----
+_AGENTS_ALLOWED = [None]       # None = not read yet; the user's once-only yes/no to AI agents on this computer
+
+# CI / automation only: let an agent's rare outside-the-design actions (save a file, open the slicer, import/photo
+# from a local path) run when there is NO GromaCAD window to ask. Read once from the environment at startup, so an
+# agent call can never set it and it lives in no saved setting. It must stay off in a normal install: the desktop app
+# keeps the engine running after its window closes, and then a hijacked agent must still be unable to touch files
+# without the window asking. Set only where the CI engine_exercise runs (.github/workflows, .github/scripts).
+_ALLOW_RISKY_WITHOUT_WINDOW = os.environ.get("GROMA_ALLOW_AGENT_ACTIONS_WITHOUT_WINDOW") == "1"
+
+
+def _agents_allowed():
+    if _AGENTS_ALLOWED[0] is None:
+        try:
+            with open(os.path.join(hostos.config_dir(), "agents.json")) as fh:
+                _AGENTS_ALLOWED[0] = bool(json.load(fh).get("allowed"))
+        except (OSError, ValueError):
+            _AGENTS_ALLOWED[0] = False
+    return _AGENTS_ALLOWED[0]
+
+
+def _set_agents_allowed(v):
+    _AGENTS_ALLOWED[0] = bool(v)
+    try:
+        p = os.path.join(hostos.config_dir(), "agents.json")
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as fh:
+            json.dump({"allowed": bool(v)}, fh)
+    except OSError:
+        pass
+
+
+def _ask_window_approve(title, detail):
+    """Ask the open window to allow something. Returns one of:
+        "allow"    - a window was asked and the user clicked Allow,
+        "deny"     - the user clicked Don't allow, a window was there but gave no answer, or the prompt errored,
+        "nowindow" - there was no window to ask at all (headless engine, CI, server with no UI).
+    A no-answer or an error is treated as "deny", never as a silent yes. The caller decides what "nowindow" may do,
+    but it must never be remembered."""
+    try:
+        have_window = bool(windows.listing())
+    except Exception as e:
+        logs.warn("could not check for a window to ask (%s); refusing", e)
+        return "deny"
+    if not have_window:
+        return "nowindow"
+    try:
+        r = windows.ask("approve", {"title": title, "detail": detail}, timeout=120)
+    except windows.NoWindow:                    # the window we saw closed or did not answer in time: treat as no
+        return "deny"
+    except Exception as e:                      # any prompt failure refuses, it never lets the action through
+        logs.warn("approval prompt failed (%s); refusing", e)
+        return "deny"
+    return "allow" if r.get("ok") else "deny"
+
+
+def _risky_reason(tool, a):
+    """A sentence for the window when a tool does something rare and outside the design, else None."""
+    a = a if isinstance(a, dict) else {}
+    if tool == "save_project_file":
+        return "Save this document as a file on your computer%s." % (" at %s" % a["path"] if a.get("path") else " (you choose where)")
+    if tool == "open_in_slicer":
+        return "Open the part in your slicer program."
+    if tool == "import_model" and a.get("path"):
+        return "Read a file from your computer to import: %s" % a["path"]
+    if tool == "add_photo" and a.get("path"):
+        return "Read an image file from your computer: %s" % a["path"]
+    return None
+
+
+def _gate_agent(name, args):
+    """Before an agent tool runs: let the user allow AI agents once (local app, no server mode), and approve rare
+    actions that reach outside a design. Raises agent.AgentError when the user says no. In server mode each agent
+    already has its own key the user made, so the one-time allow is skipped there."""
+    tool, targs = name, (args if isinstance(args, dict) else {})
+    if name == "call_tool" and isinstance(args, dict):
+        tool = args.get("name") or name
+        targs = args.get("arguments") or {}
+    if remote.ENABLED:
+        return          # server mode: the agent signed in with a per-agent key the user made and can revoke = approval;
+                        #              there is no window to ask, so both prompts below are for the local app only
+    if not _agents_allowed():
+        d = _ask_window_approve("An AI agent wants to use GromaCAD",
+                                "An AI app on this computer is asking to build and change your designs in GromaCAD. Allow AI agents?")
+        if d == "deny":
+            raise agent.AgentError("AI agents are not allowed yet. The user can allow them in the GromaCAD window "
+                                   "(menu > Connect an AI agent).")
+        if d == "allow":
+            _set_agents_allowed(True)           # only a real click on Allow is remembered
+        # d == "nowindow": let this ordinary call through (no window to ask), but do NOT remember it
+    why = _risky_reason(tool, targs)
+    if why:
+        d = _ask_window_approve("Allow this agent action?", why)
+        if d == "deny":
+            raise agent.AgentError("The user did not allow this action. %s needs a yes in the GromaCAD window." % tool)
+        if d == "nowindow" and not _ALLOW_RISKY_WITHOUT_WINDOW:
+            # no window to ask and this is a rare action that reaches outside the design: refuse rather than do it
+            # unseen. The engine may still be running after the window was closed, so this is a real user case.
+            raise agent.AgentError("%s reaches outside your designs and needs a yes in the GromaCAD window, but no "
+                                   "GromaCAD window is open. Open GromaCAD and try again." % tool)
+
+
 def _agent_call(name, args):
     try:
+        _gate_agent(name, args)
         # long waits must not hold the engine lock: they wait for another thread (a simulation, the window) that needs it.
         # call_tool runs another tool, so it counts as the tool it runs (holding the lock there deadlocked the engine).
         inner = (args or {}).get("name") if name == "call_tool" and isinstance(args, dict) else None
@@ -755,7 +873,7 @@ def json_result(res):
 
 
 IMPORT_EXTS = {"step", "stp", "iges", "igs", "brep", "brp", "stl", "obj", "3mf", "ply", "off", "amf"}
-PICTURE_EXTS = {"png"}        # the Photos plugin turns every other picture format into PNG first
+PICTURE_TYPES = {".png": "image/png", ".jpg": "image/jpeg"}        # the window and the Photos plugin turn every other picture format into one of these
 
 
 def store_import(name, data):
@@ -763,7 +881,7 @@ def store_import(name, data):
     file is stored once. Returns the name a feature refers to."""
     import hashlib
     ext = os.path.splitext(name)[1].lower()
-    if ext.lstrip(".") not in IMPORT_EXTS | PICTURE_EXTS:
+    if ext.lstrip(".") not in IMPORT_EXTS and ext not in PICTURE_TYPES:
         raise BadInput("Can't import %s files. Use STEP, IGES, BREP, STL, OBJ, 3MF or PLY." % (ext or "these"))
     if len(data) > 300 * 1024 * 1024:
         raise BadInput("That file is over 300 MB")
@@ -1247,6 +1365,35 @@ def dialog_start(name):
     if not start and read_recent():
         start = os.path.dirname(read_recent()[0]["path"])
     return start
+
+
+def _inside_app_folders(p):
+    """True if path p resolves into one of GromaCAD's own folders (documents, sim data, the install).
+    Uses realpath on both sides so a symlink pointing into an app folder can't slip past the check."""
+    rp = os.path.normcase(os.path.realpath(p))
+    for inside in (DOC_DIR, SIM_DIR, os.path.join(ROOT, "engine"), os.path.join(ROOT, "ui"), hostos.config_dir()):
+        base = os.path.normcase(os.path.realpath(inside))
+        if rp == base or rp.startswith(base + os.sep):
+            return True
+    return False
+
+
+def read_agent_file(path, limit=None):
+    """Read a file an agent named (import_model, the Photo tool). The path must be absolute and outside GromaCAD's
+    own folders, so an agent can't pull the app's documents, settings or the access code into a model. Returns
+    (abspath, bytes). Raises AgentError otherwise. The window-approval gate (risky tools) runs before this."""
+    if not path:
+        raise agent.AgentError("Give the file's path.")
+    p = os.path.abspath(os.path.expanduser(os.path.expandvars(str(path))))
+    if not os.path.isabs(str(os.path.expanduser(os.path.expandvars(str(path))))):
+        raise agent.AgentError("Give the full path to the file (%r is relative)." % path)
+    if not os.path.isfile(p):
+        raise agent.AgentError("No file at %s" % p)
+    if _inside_app_folders(p):
+        raise agent.AgentError("That path is inside GromaCAD's own folders; choose a file outside them.")
+    with open(p, "rb") as fh:
+        data = fh.read() if limit is None else fh.read(limit + 1)
+    return p, data
 
 
 def agent_file_path(path, kind, name=None, results=False, overwrite=False):
@@ -2010,6 +2157,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(update_status())
             if u.path == "/api/ui/poll":
                 return self.ui_poll(q)
+            if u.path == "/api/picture":       # a picture behind a sketch, by its name in documents/_files
+                name = os.path.basename((q.get("file") or [""])[0])
+                ext = os.path.splitext(name)[1].lower()
+                path = os.path.join(DOC_DIR, "_files", name)
+                if ext not in PICTURE_TYPES or not os.path.isfile(path):
+                    return self.send_json({"error": "No such picture"}, 404)
+                return self.serve_file(path, PICTURE_TYPES[ext])
             if u.path == "/api/fonts":         # fonts for sketch text
                 import textoutline
                 return self.send_json({"fonts": textoutline.fonts()})
@@ -2267,6 +2421,17 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/check/motion":
                 req = self.read_json()
                 return self.send_json(geometry("check_moving", req) if not MOCK else dict(MOCK_CHECK, stats=[], overlaps=[]))
+            if u.path == "/api/sketch/dxf":    # a DXF drawing for a sketch: the file itself -> {id, layers, units, ...}
+                import dxf
+                k, d = dxf.keep(self.read_body())
+                return self.send_json(dict(d.about(), id=k))
+            if u.path == "/api/sketch/dxf/lines":   # that drawing as sketch points, curves and constraints: {id, layers, units, ...}
+                import dxf
+                req = self.read_json()
+                d = dxf.kept(str(req.get("id")))
+                if d is None:
+                    return self.send_json({"gone": True})     # the engine restarted, or other drawings came since: send it again
+                return self.send_json(d.sketch(**{k: req[k] for k in dxf.OPTIONS if k in req}))
             if u.path == "/api/check/surface":     # wall thickness and smoothness of one part, to draw in colour
                 return self.send_json(geometry("check_surface", self.read_json()))
             if u.path == "/api/text":          # outline of a sketch text: {text, font} -> {w, h, c, font}
@@ -2355,8 +2520,8 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/regen/again":       # build features again that were stopped
                 builder.unhalt(self.read_json().get("features", []))
                 return self.send_json({"ok": True})
-            if u.path == "/api/bye":               # ?window=<first part of its X-Later ids>: it closed
-                later.bye((q.get("window") or [""])[0])
+            if u.path == "/api/bye":               # ?window=<first part of its X-Later ids>: it closed; ?ids=: it left a document
+                later.bye((q.get("window") or [""])[0], (q.get("ids") or [""])[0].split(","))
                 return self.send_json({"ok": True})
             if u.path == "/api/stop":              # ?id=<regen key or X-Progress id>
                 jid = (q.get("id") or [""])[0]
@@ -2434,6 +2599,16 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/engine/restart":
                 req = self.read_json()
                 return self.send_json(restart_engine(str(req.get("why") or "")[:200]))
+            if u.path in ("/api/remote/agent/add", "/api/remote/agent/remove"):
+                # managing per-agent keys is only for the window on this computer, never over the network
+                if not remote.is_local(self):
+                    return self.send_json({"error": "Only the GromaCAD window on this computer can manage agent keys."}, 403)
+                if not remote.ENABLED:
+                    return self.send_json({"error": "Agent keys are used in server mode. Turn on server mode first."}, 400)
+                req = self.read_json()
+                if u.path.endswith("add"):
+                    return self.send_json(remote.add_agent_key(req.get("name")))
+                return self.send_json({"removed": remote.remove_agent_key(req.get("id")), "agents": remote.agent_keys()})
             if u.path in ("/api/project/save", "/api/project/open"):
                 req = self.read_json()
                 saving = u.path.endswith("save")
@@ -2851,4 +3026,5 @@ def main():
     srv.server_close()
 
 
-main()
+if __name__ == "__main__":     # run as a script by the launchers; importing the module (e.g. from a test) must not start the engine
+    main()

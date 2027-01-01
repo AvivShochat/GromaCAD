@@ -88,8 +88,11 @@ class Feed(http.server.BaseHTTPRequestHandler):
 
 threading.Thread(target=http.server.ThreadingHTTPServer(("127.0.0.1", FEED), Feed).serve_forever, daemon=True).start()
 
+# GROMA_ALLOW_AGENT_ACTIONS_WITHOUT_WINDOW: CI only. engine_exercise.py below drives this engine with no GromaCAD
+# window and import_model reaches a local file; let that through here. A normal install never sets it.
 ENV = dict(os.environ, GROMA_UPDATE_API="http://127.0.0.1:%d" % FEED, GROMA_PORT=str(A.port), GROMA_ROOT=ROOT,
-           GROMA_PLUGIN_HOME=os.path.join(WORK, "config"), FREECAD_DIR=os.path.join(ROOT, "freecad"))
+           GROMA_PLUGIN_HOME=os.path.join(WORK, "config"), FREECAD_DIR=os.path.join(ROOT, "freecad"),
+           GROMA_ALLOW_AGENT_ACTIONS_WITHOUT_WINDOW="1")
 for k in ("PYTHONPATH", "PYTHONHOME", "GROMA_DEV"):
     ENV.pop(k, None)
 

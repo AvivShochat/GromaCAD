@@ -40,6 +40,7 @@ export const WAITS = {
   '/api/agent/call': 'Building',
   '/api/plugins': 'Reading the plugins',
   '/api/slicers': 'Looking for slicers',
+  '/api/sketch/dxf': 'Reading the drawing',
   '/api/fonts': 'Reading the fonts',
   '/api/text': 'Drawing the text',
   '/api/p/custom-features/describe': 'Reading the script',

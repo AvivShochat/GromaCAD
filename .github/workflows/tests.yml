@@ -35,6 +35,8 @@ jobs:
         run: node tests/solver.test.mjs
       - name: Sketch fillets, chamfers and text box
         run: node tests/sketch_corners.test.mjs
+      - name: DXF drawings into sketches
+        run: python tests/dxf_test.py
       - name: Sketches made by AI agents
         run: node tests/sketch_agent.test.mjs
       - name: Sculpting engine (Edit organically)
@@ -45,6 +47,8 @@ jobs:
         run: node tests/waits.test.mjs
       - name: Measure panel math
         run: node tests/measure.test.mjs
+      - name: Edit in place, window and engine twins
+        run: node tests/fits_twin.test.mjs
       - name: Comments (pins that follow the model, merging)
         run: node tests/comments.test.mjs
       - name: Mate solver, closed loops and contacts (JavaScript)
@@ -67,6 +71,12 @@ jobs:
         run: python tests/closed_window_test.py
       - name: Other web sites can't use the engine
         run: python tests/own_page_only_test.py
+      - name: Agent and simulation inputs stay safe
+        run: python tests/agent_security_test.py
+      - name: Per-agent keys in server mode
+        run: python tests/remote_keys_test.py
+      - name: Agent approval gate (allow once, refuse on no answer)
+        run: GROMA_MOCK=1 python tests/agent_gate_test.py
       - name: Groma Script language
         run: python tests/custom_features_smoke.py
       - name: Plugin host (manifests, versions, loading, missing plugins)
@@ -95,7 +105,7 @@ jobs:
         with:
           python-version: "3.11"
       - name: Install Playwright (drives the runner's Google Chrome)
-        run: pip install playwright
+        run: pip install playwright pillow
       - name: Start the mock engine
         run: |
           nohup python engine/server.py --mock > mock-engine.log 2>&1 &
@@ -113,6 +123,8 @@ jobs:
         run: python tests/open_tab_smoke.py shots
       - name: An imported mesh shows while it is converted
         run: python tests/mesh_live_smoke.py shots
+      - name: UI - menus and help open at once while a project opens
+        run: python tests/opening_smoke.py shots
       - name: UI - something to look at while parts are built, out of reach of the mouse
         run: python tests/standins_smoke.py shots
       - name: UI - simulation tab
@@ -125,6 +137,8 @@ jobs:
         run: python tests/part_tools_smoke.py shots
       - name: UI - sketch fillet, chamfer and text
         run: python tests/sketch_corners_smoke.py shots
+      - name: UI - DXF drawings and pictures to trace in sketches
+        run: python tests/sketch_trace_smoke.py shots && python tests/sketch_trace_agent.py shots
       - name: UI - an AI agent works the window
         run: python tests/agent_view_smoke.py shots
       - name: UI - measure the selection (Part Design and assembly)
@@ -228,6 +242,8 @@ jobs:
         run: $PY tests/transform_smoke.py
       - name: Sketch text
         run: $PY tests/sketch_text_engine.py
+      - name: DXF drawings as sketches, extruded
+        run: $PY tests/sketch_dxf_engine.py
       - name: Sheet metal and foam board
         run: $PY tests/sheetmetal_engine.py
       - name: Sculpted faces (Edit organically)
@@ -250,6 +266,8 @@ jobs:
         run: $PY tests/mesh_live_engine.py
       - name: Extrude end options, Hole, Draft, Rib and variable fillets
         run: $PY tests/part_tools_engine.py
+      - name: Edit in place, every field that takes a neighbour
+        run: $PY tests/fits_fields_engine.py
       - name: Outlines for tangent mates (cams, slots)
         run: $PY tests/outline_engine.py
       - name: The engine always answers, shows its progress and can be stopped
@@ -276,6 +294,7 @@ jobs:
           for i in $(seq 60); do curl -fsS http://127.0.0.1:8767/api/status >/dev/null && break; sleep 1; done
           python3 tests/measure_engine.py --port 8767
           python3 tests/tangent_engine.py --port 8767
+          python3 tests/fits_engine.py --port 8767
           GROMA_PORT=8767 python3 tests/custom_features_agent.py
           GROMA_PORT=8767 python3 tests/organic_agent.py
           GROMA_PORT=8767 python3 tests/partslist_engine.py

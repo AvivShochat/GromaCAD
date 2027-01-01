@@ -48,11 +48,12 @@ def state(ids):
         return [i for i in ids if i in _all and _all[i].at], [i for i in ids if i not in _all]
 
 
-def bye(window):
-    """A window closed or was reloaded: nobody waits for its answers, so its builds don't keep the next window waiting"""
+def bye(window="", ids=()):
+    """A window closed or was reloaded, or left a document (ids: what it asked for that one): nobody waits for these
+    answers, so their builds don't keep what comes next waiting"""
     with _lock:
         for k, v in _all.items():
-            if window and k.startswith(window + "-"):
+            if k in ids or window and k.startswith(window + "-"):
                 v.gone = True
 
 

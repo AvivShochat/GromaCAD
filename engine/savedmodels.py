@@ -21,6 +21,8 @@ import queue
 import threading
 import time
 
+import incontext
+
 LIMIT_MB = 300
 MAX_AGE_DAYS = 60
 ENABLED = os.environ.get("GROMA_SAVED_MODELS", "1") != "0"
@@ -90,7 +92,8 @@ def key(features, rollback, files_dir=None):
     if not ENABLED or DIR is None or not features:
         return None
     files = []
-    for f in features:
+    every = list(incontext.all_features(features))
+    for f in every:
         t = f.get("type")
         if t == "derived":
             return None
@@ -102,7 +105,7 @@ def key(features, rollback, files_dir=None):
                 return None
     n = len(features) if rollback is None else int(rollback)
     text = json.dumps([n, files, features], sort_keys=True, default=str)
-    code = _CODE + (_PLUGIN_CODE if any(_PLUGIN_FEATURE(f.get("type")) for f in features) else "")
+    code = _CODE + (_PLUGIN_CODE if any(_PLUGIN_FEATURE(f.get("type")) for f in every) else "")
     k = Key(hashlib.sha1((code + text).encode()).hexdigest())
     k.look = hashlib.sha1(text.encode()).hexdigest()
     return k

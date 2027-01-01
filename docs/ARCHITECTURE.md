@@ -60,6 +60,22 @@ more: standard (Libraries), sheetBase, sheetFlange, sheetBend, flatPattern (Shee
 photo (Photos, plugins/photos: see "Photos on parts"), beamFrame (Frames, plugins/frames: see "Frames"). The fields of each are easiest to read from its
 `defaults()` in dialogs.js.
 
+### Parts fitted to their neighbours (Edit in place)
+
+A Part Design can be edited as one instance of an assembly, and its features can refer to faces, edges and corners of the
+other instances. engine/incontext.py (twin: ui/js/fitmath.js) describes the format; ui/js/fits.js is the window's side.
+
+- Such a reference is like any other, in the coordinates of the edited Part Design, with `part: "<fit>^<instance>"`. The fit
+  (`tab.fits`) holds where each neighbour was, seen from the edited part. It is not recomputed when the assembly moves, or a
+  turning mechanism would rebuild and bend its parts; "Update positions" takes the new places and moves the references along.
+- The neighbour's shape is never copied into the document. The engine is stateless, so whoever sends features adds the
+  neighbours' features first (`expand`: `__around`, `__src`); they are part of the feature's hash, so all caches stay right.
+- `Studio.ref_shape` gives the neighbour's shape where it sits. Only code that looks at a shape uses it; `self.parts[...]`
+  refuses a neighbour with a clear message, so a feature can't change one.
+- After a neighbour was rebuilt, references are put back on their face or edge and curves projected with Use (`src` on the
+  curve) move with their edge (followFits in the window, follow_fits for agents). Cycles are refused when picking.
+- A new dialog field that only looks at geometry goes into FIELDS in ui/js/fits.js and a case in tests/fits_fields_engine.py.
+
 ### Frames
 
 The plugin plugins/frames builds a part per beam along sketch lines and edges. plan.py (plain Python) decides how the beams stand and
@@ -102,6 +118,18 @@ They are outside the undo history and are not stored in versions, so undoing a c
 Points + curves + constraints, solved in the browser by a minimum-change Newton solver
 (SolveSpace-style). A DOF analysis (RREF of the constraint Jacobian) colours each entity
 black (fully defined) or blue. The engine only ever sees plain curves (`toEngineEntities`).
+
+Parts of a sketch that share no point or constraint are solved on their own, and large ones with sparse matrices, so
+a sketch with thousands of imported lines still drags at full speed. sketch.js keeps each curve's drawn shape until it changes.
+
+**DXF** (engine/dxf.py, ui/js/sketchdxf.js). The file goes to the engine as it is (`/api/sketch/dxf`), which answers with its
+layers, units and size. `/api/sketch/dxf/lines` turns the chosen layers into sketch points, curves and constraints, again for
+every change in the dialog. Other splines are followed by the sketcher's own kind to 0.002% of their size. The file is
+untrusted: only text DXF is read, with limits on size, depth of blocks and number of curves. Agents use import_dxf.
+
+**Pictures to trace** (ui/js/sketchpicture.js). `sketch.pictures` holds where each one lies. The file is stored like an
+imported model, drawn again first so that nothing hidden in a photo is kept. They are shown only while their sketch is
+open and the engine never uses them. Agents use trace_picture (engine/agentsketch.py).
 
 ## Expressions (ui/js/mathx.js, engine/mathx.py)
 
@@ -232,9 +260,14 @@ never builds: engine/builder.py hands every rebuild, check, export and measureme
 are converted in engine/meshjobs.py. Stop asks first and ends the process when it stays inside the kernel; checkpoints
 (engine/shapestore.py) keep what was built before, and a stopped or crashed feature is not tried again until something changes
 or the user picks Build again. Stopped while the 3D view is made (no feature is at fault), the answer says `stopped`, and the window
-keeps what it shows with a "Build stopped" line and Build again (`app.stopped` in ui/js/state.js). Without room for the process (`GROMA_BUILDER=0`, little memory) the engine builds itself.
+keeps what it shows with a "Build stopped" line and Build again (`app.stopped` in ui/js/state.js). Without room for the process (`GROMA_BUILDER=0`, under 200 MB of free memory) the engine builds itself.
 A browser has six connections for all its windows, so a request that takes longer than half a second is answered with
-"later" and its answer fetched when it is ready (engine/later.py, ui/js/later.js). A window that closes stops its work.
+"later" and its answer fetched when it is ready (engine/later.py, ui/js/later.js). A window that closes stops its work, and
+opening another document ends the builds of the one before (`leaveBuilds`).
+
+**Menus and help never wait for an answer.** They open with what the window knows and fill in the rest when it arrives:
+`soon(promise, otherwise)` in ui/js/util.js gives up waiting after 150 ms. tests/opening_smoke.py clicks them like a person
+while a project opens and the engine is busy.
 
 **Real progress.** A loop that can take long calls `progress.report(done, total, "edge")` or runs over
 `progress.each(items, "edge")` (engine/progress.py); it costs nothing when nobody listens, and it is also where Stop takes

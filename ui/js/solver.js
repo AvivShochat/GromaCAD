@@ -7,9 +7,13 @@
 //   cons:    [{id, type, ...refs, value?, driven?}]   driven: a reference dimension; it shows a size and holds nothing
 // Solve = damped Gauss-Newton (Levenberg-Marquardt) on weighted residuals:
 //   constraints (weight 1) + weak "stay where you are" pulls + strong drag target pull.
+// Parts of a sketch that no constraint connects are solved on their own (islands), so an imported drawing with
+// thousands of lines stays as quick to edit as the outline that is being dragged.
 
 
-export function curveById(sk, id) { return sk.curves.find((c) => c.id === id); }
+export function curveById(sk, id) { return sk.byId ? sk.byId.get(id) : sk.curves.find((c) => c.id === id); }
+// the same sketch with its curves looked up by id: for one run of the solver, while none come or go
+const indexed = (sk) => ({ points: sk.points, curves: sk.curves, cons: sk.cons, byId: new Map(sk.curves.map((c) => [c.id, c])) });
 
 // ------------------------------------------------------------ variable layout
 function layout(sk) {
@@ -235,6 +239,54 @@ function solveSPD(A, b) {
   return x;
 }
 
+// (J W^-1 J^T + lambda I) y = b for many rows that each share variables with a few others: symmetric elimination that
+// takes the row with the fewest neighbours first, so little fills in
+function solveSparse(rows, wt, b) {
+  const m = b.length, at = new Map();
+  rows.forEach((row, a) => { for (const i of row.keys()) { if (!at.has(i)) at.set(i, []); at.get(i).push(a); } });
+  const A = rows.map((row, a) => {
+    const out = new Map([[a, 1e-9]]);
+    for (const [i, v] of row) for (const k of at.get(i)) out.set(k, (out.get(k) || 0) + v * rows[k].get(i) / wt[i]);
+    return out;
+  });
+  const y = Float64Array.from(b), left = new Set(A.keys()), order = [];
+  while (left.size) {
+    let p = -1, few = Infinity;
+    for (const k of left) if (A[k].size < few) { few = A[k].size; p = k; if (few <= 2) break; }
+    left.delete(p);
+    order.push(p);
+    const P = A[p], d = P.get(p), near = [...P].filter(([k]) => k !== p);
+    for (const [k, v] of near) {
+      const f = v / d, row = A[k];
+      for (const [j, w] of near) row.set(j, (row.get(j) || 0) - f * w);
+      row.delete(p);
+      y[k] -= f * y[p];
+    }
+  }
+  for (const p of order.reverse()) {
+    let v = y[p], d = 1;
+    for (const [k, a] of A[p]) if (k === p) d = a; else v -= a * y[k];
+    y[p] = v / d;
+  }
+  return y;
+}
+
+// The constraints in groups that share no variable: [{ cons, vars }]
+function islands(sk, L, cons) {
+  const up = L.vars.map((_, i) => i);
+  const top = (i) => { while (up[i] !== i) { up[i] = up[up[i]]; i = up[i]; } return i; };
+  const all = cons.map((k) => { const v = consVars(sk, L, k); for (let i = 1; i < v.length; i++) up[top(v[i])] = top(v[0]); return v; });
+  const out = new Map();
+  cons.forEach((k, n) => {
+    const key = all[n].length ? top(all[n][0]) : -1;      // -1: everything in it is fixed
+    if (!out.has(key)) out.set(key, { cons: [], vars: new Set() });
+    const g = out.get(key);
+    g.cons.push(k);
+    for (const i of all[n]) g.vars.add(i);
+  });
+  return [...out.values()].map((g) => ({ cons: g.cons, vars: [...g.vars] }));
+}
+
 // Build residual vector + sparse Jacobian rows for constraints
 function evalSystem(sk, L, X, cons) {
   const g = makeGetter(sk, L, X);
@@ -264,13 +316,13 @@ function evalSystem(sk, L, X, cons) {
  * rest of the sketch adapts around them.
  * Returns { ok, residual }.
  */
-export function solve(sk, opts = {}) {
+export function solve(model, opts = {}) {
+  const sk = indexed(model);
   const L = layout(sk);
   const n = L.vars.length;
   if (!n) return { ok: true, residual: 0 };
   const X = readVars(sk, L);
   const X0 = X.slice();
-  const cons = allConstraints(sk);
   const wt = new Float64Array(n).fill(1);   // larger = stiffer (moves less)
   const setT = (i, v) => { X[i] = v; wt[i] = 1e4; };
   const d = opts.drag;
@@ -278,78 +330,95 @@ export function solve(sk, opts = {}) {
   if (d?.points) for (const [pid, x, y] of d.points) { const ix = L.index[`p:${pid}:x`]; if (ix !== undefined) { setT(ix, x); setT(ix + 1, y); } }
   if (d?.radiusOf) { const i = L.index[`r:${d.radiusOf}`]; if (i !== undefined) setT(i, d.r); }
 
-  const norm = (r) => Math.sqrt(r.reduce((s, v) => s + v * v, 0));
-  let sys = evalSystem(sk, L, X, cons);
-  let res = norm(sys.r);
-  for (let it = 0; it < 50 && res > 1e-10; it++) {
-    const m = sys.r.length;
-    // A = J W^-1 J^T + lambda I  (m x m)
-    const A = Array.from({ length: m }, () => new Array(m).fill(0));
-    const rowsArr = sys.rows.map((row) => [...row]);
-    for (let a = 0; a < m; a++) {
-      for (let b = a; b < m; b++) {
-        let s = 0;
-        const ra = rowsArr[a], rb = sys.rows[b];
-        for (const [i, v] of ra) { const u = rb.get(i); if (u) s += v * u / wt[i]; }
-        A[a][b] = A[b][a] = s;
-      }
-      A[a][a] += 1e-9;
-    }
-    const y = solveSPD(A, sys.r.map((v) => -v));
-    const dx = new Float64Array(n);
-    rowsArr.forEach((row, j) => { for (const [i, v] of row) dx[i] += v * y[j] / wt[i]; });
-    // backtracking line search
-    let step = 1, improved = false;
-    for (let k = 0; k < 12; k++) {
-      const Xn = X.map((v, i) => v + step * dx[i]);
-      const sysN = evalSystem(sk, L, Xn, cons);
-      const rn = norm(sysN.r);
-      if (rn < res) { X.splice(0, n, ...Xn); sys = sysN; res = rn; improved = true; break; }
-      step /= 2;
-    }
-    if (!improved) break;
-  }
-  const scale = Math.max(1, ...X.map(Math.abs));
+  let sum = 0;
+  for (const g of islands(sk, L, allConstraints(sk))) { const r = solveIsland(sk, L, X, wt, g); sum += r * r; }
+  const res = Math.sqrt(sum);
+  const scale = Math.max(1, X.reduce((m, v) => Math.max(m, Math.abs(v)), 0));
   const ok = res < 1e-7 * scale;
   if (ok || d) writeVars(sk, L, X);
   else writeVars(sk, L, X0);
   return { ok, residual: res };
 }
 
+// moves the island's variables in X until its constraints hold; returns what is left of the error
+function solveIsland(sk, L, X, wt, { cons, vars }) {
+  const norm = (r) => Math.sqrt(r.reduce((s, v) => s + v * v, 0));
+  let sys = evalSystem(sk, L, X, cons);
+  let res = norm(sys.r);
+  for (let it = 0; it < 50 && res > 1e-10; it++) {
+    const m = sys.r.length;
+    const rowsArr = sys.rows.map((row) => [...row]);
+    let y;
+    if (m > 100) y = solveSparse(sys.rows, wt, sys.r.map((v) => -v));
+    else {
+      // A = J W^-1 J^T + lambda I  (m x m)
+      const A = Array.from({ length: m }, () => new Array(m).fill(0));
+      for (let a = 0; a < m; a++) {
+        for (let b = a; b < m; b++) {
+          let s = 0;
+          const ra = rowsArr[a], rb = sys.rows[b];
+          for (const [i, v] of ra) { const u = rb.get(i); if (u) s += v * u / wt[i]; }
+          A[a][b] = A[b][a] = s;
+        }
+        A[a][a] += 1e-9;
+      }
+      y = solveSPD(A, sys.r.map((v) => -v));
+    }
+    const dx = new Map(vars.map((i) => [i, 0]));
+    rowsArr.forEach((row, j) => { for (const [i, v] of row) dx.set(i, dx.get(i) + v * y[j] / wt[i]); });
+    // backtracking line search
+    const was = vars.map((i) => X[i]);
+    let step = 1, improved = false;
+    for (let k = 0; k < 12; k++) {
+      vars.forEach((i, j) => { X[i] = was[j] + step * dx.get(i); });
+      const sysN = evalSystem(sk, L, X, cons);
+      const rn = norm(sysN.r);
+      if (rn < res) { sys = sysN; res = rn; improved = true; break; }
+      step /= 2;
+    }
+    if (!improved) { vars.forEach((i, j) => { X[i] = was[j]; }); break; }
+  }
+  return res;
+}
+
 /**
  * Degrees-of-freedom analysis. Returns a Set of point ids and curve ids (radius) that are
  * fully determined by constraints (drawn black, the rest blue).
  */
-export function analyze(sk) {
+export function analyze(model) {
+  const sk = indexed(model);
   const L = layout(sk);
   const n = L.vars.length;
   const determined = new Set();
   const X = readVars(sk, L);
   const { rows } = evalSystem(sk, L, X, allConstraints(sk));
-  // RREF of Jacobian
-  const M = rows.map((row) => { const a = new Float64Array(n); for (const [i, v] of row) a[i] = v; return a; });
-  const pivots = [];
-  let r = 0;
-  for (let c = 0; c < n && r < M.length; c++) {
+  // RREF of the Jacobian. Its rows hold a few numbers each, so they stay sparse: at[c] = the rows with something in column c
+  const M = rows.map((row) => new Map(row));
+  const at = Array.from({ length: n }, () => new Set());
+  M.forEach((row, k) => { for (const i of row.keys()) at[i].add(k); });
+  const done = new Uint8Array(M.length), pivots = [];      // [column, row]
+  for (let c = 0; c < n; c++) {
     let piv = -1, best = 1e-8;
-    for (let k = r; k < M.length; k++) if (Math.abs(M[k][c]) > best) { best = Math.abs(M[k][c]); piv = k; }
+    for (const k of at[c]) { const v = Math.abs(M[k].get(c)); if (!done[k] && v > best) { best = v; piv = k; } }
     if (piv < 0) continue;
-    [M[r], M[piv]] = [M[piv], M[r]];
-    const pv = M[r][c];
-    for (let k = 0; k < n; k++) M[r][k] /= pv;
-    for (let k = 0; k < M.length; k++) {
-      if (k === r || !M[k][c]) continue;
-      const f = M[k][c];
-      for (let j = 0; j < n; j++) M[k][j] -= f * M[r][j];
+    const P = M[piv], pv = P.get(c);
+    for (const [j, v] of P) P.set(j, v / pv);
+    for (const k of [...at[c]]) {
+      if (k === piv) continue;
+      const row = M[k], f = row.get(c);
+      for (const [j, v] of P) {
+        const was = row.get(j), w = (was || 0) - f * v;
+        if (j === c || Math.abs(w) < 1e-13) { if (was !== undefined) { row.delete(j); at[j].delete(k); } } else { row.set(j, w); if (was === undefined) at[j].add(k); }
+      }
     }
-    pivots.push(c);
-    r++;
+    done[piv] = 1;
+    pivots.push([c, piv]);
   }
-  const pivotSet = new Set(pivots);
-  const free = [...Array(n).keys()].filter((c) => !pivotSet.has(c));
-  // variable c (pivot of row i) is determined iff row i has no entries on free columns
+  const pivotSet = new Set(pivots.map((p) => p[0]));
+  const dof = n - pivots.length;
+  // variable c (pivot of its row) is determined iff the row has no entries on free columns
   const det = new Array(n).fill(false);
-  pivots.forEach((c, i) => { det[c] = free.every((f) => Math.abs(M[i][f]) < 1e-7); });
+  for (const [c, k] of pivots) det[c] = [...M[k]].every(([j, v]) => pivotSet.has(j) || Math.abs(v) < 1e-7);
   const pts = {};
   L.vars.forEach((v, i) => {
     if (v.kind === 'r') { if (det[i]) determined.add(v.id); }
@@ -357,7 +426,7 @@ export function analyze(sk) {
   });
   for (const [id, d] of Object.entries(pts)) if (d.every(Boolean)) determined.add(id);
   for (const [id, p] of Object.entries(sk.points)) if (p.fixed || id === 'O') determined.add(id);
-  return { determined, dof: free.length, overdefined: rows.length > pivots.length && solveResidual(sk) > 1e-5 };
+  return { determined, dof, overdefined: rows.length > pivots.length && solveResidual(sk) > 1e-5 };
 }
 
 function solveResidual(sk) {

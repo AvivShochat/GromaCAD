@@ -76,6 +76,8 @@ export const TOOLSETS = {
     ['sk.polygon', 'polygon', 'Polygon (number keys set sides)'],
     ['sk.spline', 'spline', 'Spline (double-click to finish)'],
     ['sk.text', 'skText', 'Text: letters to extrude, engrave or cut', 'Shift+T'],
+    ['sk.dxf', 'skDxf', 'Import DXF: a 2D drawing as lines, arcs and curves you can edit. You can also drop the file on the window'],
+    ['sk.picture', 'skPicture', 'Picture: put a photo or scan behind the sketch and trace it'],
     '|',
     ['sk.fillet', 'skFillet', 'Sketch fillet: click a corner to round it', 'Shift+F'],
     ['sk.chamfer', 'skChamfer', 'Sketch chamfer: click a corner to cut it off', 'Shift+C'],
@@ -126,6 +128,7 @@ export const TOOLSETS = {
     ] },
     '|',
     ['asm.transform', 'transform', 'Transform', 'T'],
+    ['asm.editInPlace', 'inPlace', 'Edit in place: change the selected part with the rest of the assembly around it'],
     { group: [
       ['asm.pattern', 'pattern', 'Linear pattern: repeat the selected part in a row'],
       ['asm.patternCircular', 'circularPattern', 'Circular pattern: repeat the selected part round an axis'],

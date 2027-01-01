@@ -5,15 +5,15 @@ import './partTools.js';
 import { activeDialog, editFeature, FeatureDialog, refFromHit, startFeature, uploadModel } from './dialogs.js';
 import './advanced.js';      // registers the advanced feature dialogs
 import { deleteFeatures, instanceMenu, partMenu, renderPanel } from './featurePanel.js';
-import { dimensionRole, enterSketch, exitSketch, frameFromRef, migrateSketch, setDatumLookup, sketch, sketchState, sketchTool, toEngineEntities } from './sketch.js';
+import { acceptPlacing, dimensionRole, enterSketch, exitSketch, fileToSketch, finishPlacing, frameFromRef, migrateSketch, setDatumLookup, sketch, sketchState, sketchTool, toEngineEntities } from './sketch.js';
 import { renderToolbar, showSKey } from './toolbar.js';
 import { bindShortcuts } from './shortcuts.js';
-import { openHelp, closeHelp, helpOpen } from './help.js';
+import { openHelp, closeHelp, helpOpen, loadIndex } from './help.js';
 import { initViewCube } from './viewcube.js';
 import { vp } from './viewport.js';
 import { scheduleMeasure, vertexNear } from './measure.js';
 import { icons } from './icons.js';
-import { api, clone, contextMenu, el, ico, modal, prompt, toast, uid } from './util.js';
+import { api, clone, contextMenu, el, ico, modal, prompt, soon, toast, uid } from './util.js';
 import { loadSlicers, startInsert, startTransform } from './actions.js';
 import { clearFlow } from './flowviz.js';
 import { runCheck } from './checks.js';
@@ -25,6 +25,8 @@ import { engineCrashed, engineErrors } from './report.js';
 import { exitSection, sectionDialog, sectionFromSpec, sectionOf, startSection, syncSection } from './section.js';
 import { adoptSimJobs, setSimView, loadSimCatalog, newSimTab, refreshSimViewport, simAction, simHover } from './simulation.js';
 import { followConnectors } from './connectors.js';
+import { aroundView, followFits, initFits, startInPlace, stopInPlace } from './fits.js';
+import { isAround, renamed } from './fitmath.js';
 import { watchMesh } from './meshlive.js';
 import { findLooks, forgetLooks, ghostsOf, lookOf, standinsFor, watchBuild } from './standins.js';
 import { initRebuildLine } from './rebuildline.js';
@@ -45,7 +47,7 @@ function refreshToolbar() {
   const active = new Set();
   for (const k of Object.values(TAB_KINDS)) for (const id of k.activeTools?.() || []) active.add(id);   // e.g. the drawing tool in use
   const ss = sketchState();
-  if (ss?.tool) active.add('sk.' + ss.tool);
+  if (ss?.tool) active.add('sk.' + (ss.tool === 'dxfPlace' ? 'dxf' : ss.tool));
   if (ss?.construction) active.add('sk.construction');
   if (ss && !ss.constraintsHidden) active.add('sk.toggleConstraints');
   if (ss && !ss.dimensionsHidden) active.add('sk.toggleDimensions');
@@ -59,8 +61,11 @@ function refreshToolbar() {
 // ------------------------------------------------------------ viewport sync
 // the view fits what is shown after a tab was opened, and again as more of it arrives, until the user takes the camera
 let firstFit = true;
+let keepCamera = false;      // while a tab is opened that shows the same parts from the same side (Edit in place)
 function refreshViewport() {
   const t = activeTab();
+  const around = aroundView(t);      // the rest of the assembly, when this part is edited in place
+  vp.setAround(around.list);
   const kind = TAB_KINDS[t.type];
   if (kind?.ownsView) { kind.refresh(t); return; }     // a plugin tab with a view of its own (a drawing sheet)
   for (const k of Object.values(TAB_KINDS)) if (k !== kind) k.hide?.();
@@ -90,19 +95,19 @@ function refreshViewport() {
   const datumNames = {};
   for (const f of t.features) if (f.type === 'plane') datumNames[f.id] = { name: f.name, hidden: f.visible === false };
   const jd = activeJointDialog();
-  vp.setStudio(res, { colors: t.partColors, hidden: t.hidden, sketches, datumNames,
+  vp.setStudio(res, { colors: t.partColors, hidden: { ...t.hidden, ...around.elsewhere }, sketches, datumNames,
     matrices: studioPoseMats(jd && jd.st.id === t.id ? jd.previewStudio() : t, res?.parts, jd && jd.st.id === t.id ? jd.previewValues() : null) });
   const hp = t.hiddenPlanes || {};
   vp.setPlanesVisible({ Top: !hp.Top, Front: !hp.Front, Right: !hp.Right });
   const look = lookOf(t.id);
-  showStandins(t);
+  showStandins(t, around.standins);
   if (firstFit && (res || look)) { if (res) firstFit = false; if ((res || look).parts?.length) vp.fit(false); }
 }
 
 /** what is being built, beside or instead of the model of this Part Design */
-function showStandins(t) {
+function showStandins(t, others = aroundView(t).standins) {
   const show = sketch.active ? [] : [...(lookOf(t.id)?.parts || []), ...ghostsOf(t.id)];
-  vp.setStandins(show.filter((p) => !t.hidden?.[p.id]).map((data) => ({ id: data.id, data })));
+  vp.setStandins([...show.filter((p) => !t.hidden?.[p.id]).map((data) => ({ id: data.id, data })), ...others]);
 }
 
 let asmHandlers = null;
@@ -198,7 +203,7 @@ function tabMenu(e, t) {
   contextMenu(e.clientX, e.clientY, [
     { label: 'Rename', icon: 'rename', action: () => renameTab(t) },
     { label: 'Duplicate', icon: 'insert', disabled: t.type !== 'partStudio', action: () => commit((d) => {
-      const c = clone(t); c.id = uid('T'); c.name = t.name + ' (copy)'; d.tabs.splice(d.tabs.indexOf(tabById(t.id)) + 1, 0, c);
+      const c = renamed(t); c.id = uid('T'); c.name = t.name + ' (copy)'; d.tabs.splice(d.tabs.indexOf(tabById(t.id)) + 1, 0, c);
     }) },
     '-',
     { header: 'Move to folder' },
@@ -333,19 +338,22 @@ async function renameTab(t) {
   if (n) commit(() => { tabById(t.id).name = n; }, { regen: false });
 }
 
-function switchTab(id) {
-  if (id === app.activeTabId) return;
+function switchTab(id, { keepView = false, before = null } = {}) {
+  if (id === app.activeTabId && !before) return;
   const cur = tabById(app.activeTabId);
   if (cur?.genOf && id === cur.genOf && activeDialog()) activeDialog().ok();   // back from editing a Generative Part's parts: keep the edit
   activeDialog()?.cancel();
   app.miniDialog?.cancel?.();
   sectionDialog()?.ok();
+  before?.();
   app.activeTabId = id;
   app.doc.activeTab = id;
   app.libEdit = null;
   app.selection = [];
   scheduleSave();
+  keepCamera = keepView;
   app.emit('tab');
+  keepCamera = false;
 }
 
 function addTabMenu(e) {
@@ -390,7 +398,7 @@ function onPick(e, hit) {
   const md = activeMateDialog();
   if (md) { if (hit) md.acceptPick(hit); return; }
   const jd = activeJointDialog();
-  if (jd) { if (hit) jd.acceptPick(hit); return; }
+  if (jd) { if (hit && isAround(hit.data.part)) toast('A joint needs parts of this Part Design'); else if (hit) jd.acceptPick(hit); return; }
   const d = activeDialog();
   if (d) { if (hit) d.acceptPick(hit, e); return; }
   if (app.miniDialog) return;
@@ -480,23 +488,24 @@ function onContext(e, hit) {
   }
   const items = [];
   const ref = hit ? refFromHit(hit, t) : null;
+  const own = ref && !isAround(ref.part);      // not a neighbour around the part that is edited in place: those only lend their shape
   if (ref && (ref.kind === 'plane' || (ref.kind === 'face' && ref.planar))) {
     items.push({ label: 'New sketch', icon: 'sketch', action: () => { app.selection = [ref]; startFeature('sketch', t); } });
   }
   if (ref && (ref.kind === 'region' || (ref.kind === 'face' && ref.planar))) {
     items.push({ label: 'Extrude', icon: 'extrude', action: () => { app.selection = [ref]; startFeature('extrude', t); } });
   }
-  if (ref && (ref.kind === 'edge' || ref.kind === 'face')) {
+  if (own && (ref.kind === 'edge' || ref.kind === 'face')) {
     items.push({ label: 'Fillet', icon: 'fillet', action: () => { if (!app.selection.some((s) => s.key === ref.key)) app.selection = [ref]; startFeature('fillet', t); } });
   }
-  if (ref?.kind === 'face' && ref.planar === false) {
+  if (own && ref.kind === 'face' && ref.planar === false) {
     items.push({ label: 'Reverse fillet', icon: 'reverseFillet', action: () => { if (!app.selection.some((s) => s.key === ref.key)) app.selection = [ref]; startFeature('reverseFillet', t); } });
   }
   if (ref?.kind === 'region') {
     const i = t.features.findIndex((f) => f.id === ref.sketch);
     if (i >= 0) items.push({ label: 'Edit sketch', icon: 'edit', action: () => editFeature(t, i) });
   }
-  if (ref && (ref.kind === 'face' || ref.kind === 'edge')) {
+  if (own && (ref.kind === 'face' || ref.kind === 'edge')) {
     items.push('-', { header: partName(t, ref.part) });
     items.push({ label: 'Part options…', icon: 'part', action: () => partMenu(e, t, ref.part) });
     items.push({ label: 'Hide part', icon: 'eyeOff', action: () => commit(() => { tabById(t.id).hidden[ref.part] = true; }, { regen: false }) });
@@ -592,6 +601,7 @@ function run(action, e) {
       if (app.simDialog) { app.simDialog.cancel(); return true; }
       app.selection = []; app.emit('selection'); return true;
     case 'accept':
+      if (acceptPlacing()) return true;
       if (sketch.active?.placedRef) { sketch.active.placedRef = null; return true; } // Enter right after a reference dimension
       if (sketch.active?.tool === 'spline' && sketch.active.pts.length >= 2) { sketchTool('spline'); return true; } // Enter finishes a spline, like Esc
       if (sectionDialog()) { sectionDialog().ok(); return true; }
@@ -646,6 +656,13 @@ function run(action, e) {
     case 'asm.gear': case 'asm.rack':
       if (t.type !== 'assembly') return false;
       startRelation(t, action.slice(4)); return true;
+    case 'asm.editInPlace': {
+      if (t.type !== 'assembly') return false;
+      const s = app.selection.find((x) => x.kind === 'instance');
+      if (s) startInPlace(t, s.inst); else toast('Select the part to edit first');
+      return true;
+    }
+    case 'inPlace.done': if (!app.inPlace) return false; stopInPlace(); return true;
     case 'asm.transform': {
       if (t.type !== 'assembly') return false;
       const s = app.selection.find((x) => x.kind === 'instance');
@@ -664,12 +681,18 @@ function contexts() {
 }
 
 // ------------------------------------------------------------ top bar
+let known = { docs: [], recent: [], asked: false };      // the last list: a busy engine doesn't hold up the menu
 async function docMenu(e) {
   const r = e.currentTarget.getBoundingClientRect();
-  let docs = [], recent = [];
-  try { [docs, recent] = await Promise.all([api('/api/docs'), api('/api/project/recent')]); } catch { /* offline */ }
+  const fresh = Promise.all([api('/api/docs'), api('/api/project/recent')])
+    .then(([docs, recent]) => { known = { docs, recent, asked: true }; return true; }, () => { known.asked = true; return true; });
+  const ready = await soon(fresh, false), m = openDocMenu(r, ready);
+  if (!ready) fresh.then(() => { if (m.isConnected) openDocMenu(r, true); });
+}
+function openDocMenu(r, ready) {
+  const { docs, recent } = known;
   docs.sort((a, b) => b.modified - a.modified);
-  contextMenu(r.left, r.bottom + 2, [
+  return contextMenu(r.left, r.bottom + 2, [
     { label: 'New document', icon: 'plus', action: async () => {
       const n = await askDocName('New document name', 'Untitled document');
       if (!n) return;
@@ -693,7 +716,7 @@ async function docMenu(e) {
       { label: 'Stop saving to the project file', icon: 'xs', action: () => unlinkProject() }] : []),
     ...recentProjects(recent, docs),
     '-',
-    { header: 'Recent documents' },
+    { header: ready || known.asked ? 'Recent documents' : 'Recent documents: loading…' },
     ...docs.slice(0, 12).map((d) => ({ label: d.path ? `${d.name}  ·  ${fileName(d.path)}` : d.name,
       icon: d.path ? 'folder' : 'partStudio', disabled: d.name === app.docName,
       action: async () => { await scheduleSave.flush(); await loadDoc(d.name); } })),
@@ -904,6 +927,47 @@ async function showRemoteAgentSetup() {
   modal('Connect an AI agent', body);
 }
 
+// Server mode only: each agent can get its own key, shown once, and removable on its own without signing the
+// others (or the browser) out. The add/remove endpoints are local-only, so this lives in the on-this-computer
+// dialog. Returns a container that fills itself in; empty when server mode is off.
+function agentKeysSection() {
+  const wrap = el('div', { class: 'agent-keys' });
+  (async () => {
+    let r;
+    try { r = await api('/api/remote'); } catch { return; }
+    if (!r.enabled) return;
+    const list = el('div', { class: 'ai-apps' });
+    const paint = (agents) => {
+      list.innerHTML = '';
+      if (!agents.length) list.append(el('p', { class: 'muted' }, 'No agent keys yet.'));
+      for (const ag of agents) {
+        const rm = el('button', { class: 'btn', onclick: async () => {
+          rm.disabled = true;
+          try { const x = await api('/api/remote/agent/remove', { id: ag.id }); paint(x.agents); toast(`Removed ${ag.name}`); }
+          catch (e) { toast(e.message); rm.disabled = false; }
+        } }, 'Remove');
+        list.append(el('div', { class: 'ai-app' }, el('b', {}, ag.name), el('span', { class: 'muted' }, ag.added || ''), rm));
+      }
+    };
+    const add = el('button', { class: 'btn primary', onclick: async () => {
+      const name = await prompt('Name this agent, so you can tell its key apart', 'AI agent');
+      if (name === null) return;
+      try {
+        const k = await api('/api/remote/agent/add', { name });
+        await modal(`Key for ${k.name}`, el('div', {},
+          el('p', {}, 'This key is shown once. Give it to this agent as its access code (the Authorization Bearer value / GROMA_ACCESS_CODE).'),
+          el('pre', {}, k.key),
+          el('p', { class: 'muted' }, 'Remove it here any time to cut off just this agent.')), [{ label: 'Done', primary: true }]);
+        const r2 = await api('/api/remote'); paint(r2.agents || []);
+      } catch (e) { toast(e.message); }
+    } }, 'Add an agent key');
+    wrap.append(el('div', { class: 'sim-sec' }, 'Give an agent its own key'), list, add,
+      el('p', { class: 'muted' }, 'The main access code still works. A per-agent key can be removed on its own, without signing the others out.'));
+    paint(r.agents || []);
+  })();
+  return wrap;
+}
+
 async function showAgentSetup() {
   if (!ON_THIS_COMPUTER) return showRemoteAgentSetup();
   let s, cl;
@@ -948,6 +1012,7 @@ async function showAgentSetup() {
   }
   body.append(more, el('p', { class: 'muted' }, 'Docs for the AI: ', el('a', { href: '/llms-full.txt', target: '_blank' }, 'llms-full.txt'),
     ' · Tools: ', el('a', { href: '/api/agent/tools', target: '_blank' }, '/api/agent/tools')));
+  body.append(agentKeysSection());
   modal('Connect an AI agent', body);
 }
 
@@ -1140,14 +1205,15 @@ async function boot() {
   });
   vp.init();
   initViewCube();
+  initFits();
   setupTopbar();
   vp.onPick = onPick;
   vp.onContext = onContext;
   bindShortcuts(contexts, run);
   setCoreHooks({ renderPanel, refreshToolbar, refreshViewport, refreshAll });
 
-  app.on('doc', () => { followConnectors(); refreshAll(); });
-  app.on('tab', () => { firstFit = true; buildOpenTab(); warmActive(); refreshAll(); findLooks(); });
+  app.on('doc', () => { followConnectors(); followFits(); refreshAll(); });
+  app.on('tab', () => { firstFit = !keepCamera; buildOpenTab(); warmActive(); refreshAll(); findLooks(); });
   for (const e of ['pointerdown', 'wheel']) document.getElementById('viewport').addEventListener(e, () => { firstFit = false; }, { capture: true, passive: true });
   app.on('newdoc', forgetLooks);
   app.on('ghost', (id) => {
@@ -1174,8 +1240,14 @@ async function boot() {
     asmTimer = setTimeout(() => {
       asmTimer = 0;
       followConnectors();          // parts were rebuilt: mates stay on their faces and edges
+      followFits();                // and so does what is fitted to them
       const t0 = performance.now();
-      if (shownArrived) { refreshViewport(); renderPanel(); scheduleMeasure(); redrawMs = performance.now() - t0; }
+      if (shownArrived) {
+        refreshViewport(); renderPanel(); scheduleMeasure();
+        redrawMs = performance.now() - t0;
+        // with the frame it causes: on a weak graphics card that is most of it
+        requestAnimationFrame(() => setTimeout(() => { redrawMs = performance.now() - t0; asmDrawn = performance.now(); }));
+      }
       shownArrived = false;
       asmDrawn = performance.now();
     }, performance.now() - asmDrawn > 600 + 6 * redrawMs ? 20 : Math.min(2000, 300 + 5 * (redrawMs + (vp.frameMs || 0))));
@@ -1187,7 +1259,7 @@ async function boot() {
       asmSoon();
       return;
     }
-    if (tabById(id)?.type !== 'assembly') followConnectors();
+    if (tabById(id)?.type !== 'assembly') { followConnectors(); followFits(); }
     if (id === t.id || t.type === 'assembly' || TAB_KINDS[t.type]?.refreshOn?.includes('results') || (t.type === 'simulation' && t.studio === id)) { refreshViewport(); renderPanel(); scheduleMeasure(); }
   });
   app.on('libchange', () => { renderPanel(); refreshViewport(); refreshToolbar(); });
@@ -1208,6 +1280,7 @@ async function boot() {
   });
   app.on('sketch:plane', (d) => enterSketch(d));
   app.on('sketch:exit', () => exitSketch());
+  app.on('sketch:finish', () => finishPlacing());
   app.on('sketch:enter', refreshToolbar);
   app.on('sketch:exit:done', () => { refreshToolbar(); refreshViewport(); });
   app.on('sketch:tool', refreshToolbar);
@@ -1229,6 +1302,7 @@ async function boot() {
   } catch { app.engine = 'down'; }
   setEnginePill();
   startUpdateChecks();
+  loadIndex();
   opening('Loading plugins');
   await loadPlugins();          // before the document opens: plugin features and tabs show from the first paint
 
@@ -1373,6 +1447,7 @@ function blockBrowserChrome() {
   window.addEventListener('dragover', (e) => e.preventDefault());
   window.addEventListener('drop', (e) => {
     if (!e.defaultPrevented) e.preventDefault();
+    if ([...(e.dataTransfer?.files || [])].some((f) => fileToSketch(f) || dxfDropped(f))) return;     // a drawing or a picture to trace
     for (const f of e.dataTransfer?.files || []) {
       const ext = (/\.([a-z0-9]+)$/i.exec(f.name) || [])[1]?.toLowerCase();
       if (FILE_DROPS.some((h) => h.exts.includes(ext) && h.drop(activeTab(), f) !== false)) return;
@@ -1380,6 +1455,19 @@ function blockBrowserChrome() {
     const file = [...(e.dataTransfer?.files || [])].find((f) => /\.(step|stp|iges|igs|brep|brp|stl|obj|3mf|ply|off|amf)$/i.test(f.name));
     if (file) importDropped(file);
   });
+}
+
+// a DXF dropped on a Part Design starts a sketch for it, on the Top plane unless the user picks another one
+function dxfDropped(file) {
+  if (!/\.(dxf|dwg)$/i.test(file.name)) return false;
+  const t = activeTab();
+  if (t?.type !== 'partStudio') { toast('Open a Part Design to import a drawing into a sketch'); return true; }
+  activeDialog()?.cancel();
+  hideWelcome();
+  startFeature('sketch', t, { plane: 'Top' });
+  fileToSketch(file);
+  toast('The drawing goes on the Top plane. Pick another plane in the dialog if you like', 5000);
+  return true;
 }
 
 // a model file dropped on the window becomes an Import feature in the open Part Design
