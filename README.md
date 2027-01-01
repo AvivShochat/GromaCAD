@@ -125,6 +125,7 @@ python tests/plugin_contract_test.py # plugin API: names, SDK, a third-party plu
 python tests/plugin_updates_test.py # official plugin updates: signatures, install, rollback, a core update that breaks a plugin
 python tests/codex_setup_test.py    # adding Groma to AI apps: their settings files stay intact and private
 python tests/closed_window_test.py # closing the window mid-answer is not an engine error
+python tests/own_page_only_test.py # other web sites can't use the engine; the window, AI apps and server mode can
 ```
 
 With `python engine/server.py --mock` running: `tests/math_smoke.py`, `tests/agent_smoke.py`, `tests/sim_smoke.py`,

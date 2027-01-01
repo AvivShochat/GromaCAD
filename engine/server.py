@@ -1832,6 +1832,22 @@ class Handler(BaseHTTPRequestHandler):
                          getattr(self, "_note", ""))
             ENGINE_LOCK.label(None)
 
+    def end_headers(self):
+        self.send_header("Content-Security-Policy", "frame-ancestors 'self'")   # no other site shows the app inside its page
+        super().end_headers()
+
+    def refuse_foreign(self):
+        """Answers 403 when another web site open in the browser made this request (remote.foreign)."""
+        why = remote.foreign(self)
+        if not why:
+            return False
+        try:       # take a small body off the connection, or the client may see a reset instead of the answer
+            self.rfile.read(min(max(int(self.headers.get("Content-Length") or 0), 0), 65536))
+        except (OSError, ValueError):
+            pass
+        self.send_json({"error": why}, 403)
+        return True
+
     def do_GET(self):
         return self._logged(self._do_GET)
 
@@ -1849,7 +1865,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._logged(self._do_POST)
 
     def _do_GET(self):
-        if remote.gate(self):        # server mode: sign-in page / refusal for requests without the access code
+        if remote.gate(self) or self.refuse_foreign():   # server mode: sign-in page / refusal without the access code
             return
         last_ping[0] = time.time()   # any client (window or agent) keeps the engine alive
         u = urlparse(self.path)
@@ -2129,7 +2145,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _do_POST(self):
-        if remote.gate(self):
+        if remote.gate(self) or self.refuse_foreign():
             return
         last_ping[0] = time.time()
         u = urlparse(self.path)
