@@ -1,5 +1,6 @@
 // Central app state, document model, undo/redo, regeneration and autosave.
 import { api, clone, debounce, uid } from './util.js';
+import { leaveBuilds } from './later.js';
 import { log, setLogClient } from './log.js';
 import { solve, toEngineEntities } from './solver.js';
 import { expand, isAround, sourceOf } from './fitmath.js';
@@ -586,6 +587,7 @@ export async function pullExternal() {
 export function setDoc(d, name) {
   for (const t of d.tabs) for (const f of [...(t.features || []), ...(t.items || []).flatMap((i) => i.features || [])]) if (f.type === 'sketch') migrate(f);
   docSeq++;
+  leaveBuilds();
   for (const k of Object.keys(inFlight)) delete inFlight[k];      // answers for the document that was open are dropped
   for (const k of Object.keys(requested)) delete requested[k];
   for (const k of Object.keys(cold)) delete cold[k];

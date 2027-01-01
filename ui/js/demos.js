@@ -4,7 +4,7 @@
 import { activeTab, app, displayResult, loadDoc, newDoc, scheduleSave, setDoc } from './state.js';
 import { sketch } from './sketch.js';
 import { vp } from './viewport.js';
-import { api, el, toast } from './util.js';
+import { api, el, soon, toast } from './util.js';
 import { runTour, tourRunning } from './tour.js';
 import { activeDialog, startFeature } from './dialogs.js';
 import { MENU_ITEMS } from './plugins.js';
@@ -502,8 +502,8 @@ export async function aiConnected() {
   aiCache = { t: Date.now(), v };
   return v;
 }
-export async function availableDemos() {
-  return (await aiConnected()) ? [...DEMOS, aiDemo] : DEMOS;
+export async function availableDemos() {      // the list doesn't wait for a busy engine: then it goes by the last answer
+  return (await soon(aiConnected(), aiCache?.v)) ? [...DEMOS, aiDemo] : DEMOS;
 }
 export const demoFor = (guideId) => [...DEMOS, aiDemo].find((d) => d.guide === guideId);
 

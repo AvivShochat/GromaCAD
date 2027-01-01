@@ -9,6 +9,10 @@
   - Two parts can't be fitted to each other; the app says so when you try.
   - AI agents: edit_in_place, then 'around:<instance>' wherever a tool takes a part. Guide under **?**.
   - (engine/incontext.py, ui/js/fits.js, ui/js/fitmath.js, tests/fits_engine.py, fits_fields_engine.py, fits_smoke.py, fits_twin.test.mjs)
+- **Nothing waits for a project that is still opening.** The menu and help open at once even when the engine is busy or the
+  computer is low on memory; recent documents are filled in when they arrive. Opening another document or a live demo stops
+  the builds of the one you left, so it starts right away. Very large assemblies stay easier to use while their parts arrive.
+  (ui/js/later.js, tests/opening_smoke.py)
 
 ## v0.33-dev, "0.33 Preview" — 2027-01-01
 - **Parts lists for assemblies.** The new **Parts list** button opens a table under the model: every different part with its

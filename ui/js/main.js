@@ -8,12 +8,12 @@ import { deleteFeatures, instanceMenu, partMenu, renderPanel } from './featurePa
 import { dimensionRole, enterSketch, exitSketch, frameFromRef, migrateSketch, setDatumLookup, sketch, sketchState, sketchTool, toEngineEntities } from './sketch.js';
 import { renderToolbar, showSKey } from './toolbar.js';
 import { bindShortcuts } from './shortcuts.js';
-import { openHelp, closeHelp, helpOpen } from './help.js';
+import { openHelp, closeHelp, helpOpen, loadIndex } from './help.js';
 import { initViewCube } from './viewcube.js';
 import { vp } from './viewport.js';
 import { scheduleMeasure, vertexNear } from './measure.js';
 import { icons } from './icons.js';
-import { api, clone, contextMenu, el, ico, modal, prompt, toast, uid } from './util.js';
+import { api, clone, contextMenu, el, ico, modal, prompt, soon, toast, uid } from './util.js';
 import { loadSlicers, startInsert, startTransform } from './actions.js';
 import { clearFlow } from './flowviz.js';
 import { runCheck } from './checks.js';
@@ -680,12 +680,18 @@ function contexts() {
 }
 
 // ------------------------------------------------------------ top bar
+let known = { docs: [], recent: [], asked: false };      // the last list: a busy engine doesn't hold up the menu
 async function docMenu(e) {
   const r = e.currentTarget.getBoundingClientRect();
-  let docs = [], recent = [];
-  try { [docs, recent] = await Promise.all([api('/api/docs'), api('/api/project/recent')]); } catch { /* offline */ }
+  const fresh = Promise.all([api('/api/docs'), api('/api/project/recent')])
+    .then(([docs, recent]) => { known = { docs, recent, asked: true }; return true; }, () => { known.asked = true; return true; });
+  const ready = await soon(fresh, false), m = openDocMenu(r, ready);
+  if (!ready) fresh.then(() => { if (m.isConnected) openDocMenu(r, true); });
+}
+function openDocMenu(r, ready) {
+  const { docs, recent } = known;
   docs.sort((a, b) => b.modified - a.modified);
-  contextMenu(r.left, r.bottom + 2, [
+  return contextMenu(r.left, r.bottom + 2, [
     { label: 'New document', icon: 'plus', action: async () => {
       const n = await askDocName('New document name', 'Untitled document');
       if (!n) return;
@@ -709,7 +715,7 @@ async function docMenu(e) {
       { label: 'Stop saving to the project file', icon: 'xs', action: () => unlinkProject() }] : []),
     ...recentProjects(recent, docs),
     '-',
-    { header: 'Recent documents' },
+    { header: ready || known.asked ? 'Recent documents' : 'Recent documents: loading…' },
     ...docs.slice(0, 12).map((d) => ({ label: d.path ? `${d.name}  ·  ${fileName(d.path)}` : d.name,
       icon: d.path ? 'folder' : 'partStudio', disabled: d.name === app.docName,
       action: async () => { await scheduleSave.flush(); await loadDoc(d.name); } })),
@@ -1193,7 +1199,12 @@ async function boot() {
       followConnectors();          // parts were rebuilt: mates stay on their faces and edges
       followFits();                // and so does what is fitted to them
       const t0 = performance.now();
-      if (shownArrived) { refreshViewport(); renderPanel(); scheduleMeasure(); redrawMs = performance.now() - t0; }
+      if (shownArrived) {
+        refreshViewport(); renderPanel(); scheduleMeasure();
+        redrawMs = performance.now() - t0;
+        // with the frame it causes: on a weak graphics card that is most of it
+        requestAnimationFrame(() => setTimeout(() => { redrawMs = performance.now() - t0; asmDrawn = performance.now(); }));
+      }
       shownArrived = false;
       asmDrawn = performance.now();
     }, performance.now() - asmDrawn > 600 + 6 * redrawMs ? 20 : Math.min(2000, 300 + 5 * (redrawMs + (vp.frameMs || 0))));
@@ -1247,6 +1258,7 @@ async function boot() {
   } catch { app.engine = 'down'; }
   setEnginePill();
   startUpdateChecks();
+  loadIndex();
   opening('Loading plugins');
   await loadPlugins();          // before the document opens: plugin features and tabs show from the first paint
 

@@ -2356,8 +2356,8 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/regen/again":       # build features again that were stopped
                 builder.unhalt(self.read_json().get("features", []))
                 return self.send_json({"ok": True})
-            if u.path == "/api/bye":               # ?window=<first part of its X-Later ids>: it closed
-                later.bye((q.get("window") or [""])[0])
+            if u.path == "/api/bye":               # ?window=<first part of its X-Later ids>: it closed; ?ids=: it left a document
+                later.bye((q.get("window") or [""])[0], (q.get("ids") or [""])[0].split(","))
                 return self.send_json({"ok": True})
             if u.path == "/api/stop":              # ?id=<regen key or X-Progress id>
                 jid = (q.get("id") or [""])[0]

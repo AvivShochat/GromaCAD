@@ -208,9 +208,14 @@ never builds: engine/builder.py hands every rebuild, check, export and measureme
 are converted in engine/meshjobs.py. Stop asks first and ends the process when it stays inside the kernel; checkpoints
 (engine/shapestore.py) keep what was built before, and a stopped or crashed feature is not tried again until something changes
 or the user picks Build again. Stopped while the 3D view is made (no feature is at fault), the answer says `stopped`, and the window
-keeps what it shows with a "Build stopped" line and Build again (`app.stopped` in ui/js/state.js). Without room for the process (`GROMA_BUILDER=0`, little memory) the engine builds itself.
+keeps what it shows with a "Build stopped" line and Build again (`app.stopped` in ui/js/state.js). Without room for the process (`GROMA_BUILDER=0`, under 200 MB of free memory) the engine builds itself.
 A browser has six connections for all its windows, so a request that takes longer than half a second is answered with
-"later" and its answer fetched when it is ready (engine/later.py, ui/js/later.js). A window that closes stops its work.
+"later" and its answer fetched when it is ready (engine/later.py, ui/js/later.js). A window that closes stops its work, and
+opening another document ends the builds of the one before (`leaveBuilds`).
+
+**Menus and help never wait for an answer.** They open with what the window knows and fill in the rest when it arrives:
+`soon(promise, otherwise)` in ui/js/util.js gives up waiting after 150 ms. tests/opening_smoke.py clicks them like a person
+while a project opens and the engine is busy.
 
 **Real progress.** A loop that can take long calls `progress.report(done, total, "edge")` or runs over
 `progress.each(items, "edge")` (engine/progress.py); it costs nothing when nobody listens, and it is also where Stop takes

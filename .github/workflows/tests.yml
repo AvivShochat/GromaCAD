@@ -111,6 +111,8 @@ jobs:
         run: python tests/open_tab_smoke.py shots
       - name: An imported mesh shows while it is converted
         run: python tests/mesh_live_smoke.py shots
+      - name: UI - menus and help open at once while a project opens
+        run: python tests/opening_smoke.py shots
       - name: UI - something to look at while parts are built, out of reach of the mouse
         run: python tests/standins_smoke.py shots
       - name: UI - simulation tab
