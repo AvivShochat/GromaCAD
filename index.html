@@ -398,7 +398,7 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
 
   // The links in the page work as they are; this moves them to the newest releases. Stable: the newest release that is
   // not a develop build (tag ...-dev). Preview: the newest develop build that has a file for that system.
-  const COUNT_FROM = Infinity;      // the page shows its download count from this number on; Infinity: never. downloads.html always shows it
+  const COUNT_FROM = 100;      // the page shows its download count from this number on (Aviv, 2027-01-01); downloads.html always shows it
   const isDev = (r) => /-dev(\.?\d+)?$/.test(r.tag_name);
   fetch('https://api.github.com/repos/AvivShochat/GromaCAD/releases?per_page=100').then((r) => (r.ok ? r.json() : [])).then((all) => {
     const got = gromaDownloads(all).total;
@@ -449,6 +449,6 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
   });
 }
 </script>
-<script src="part.js?v=11" defer></script>
+<script src="part.js?v=12" defer></script>
 </body>
 </html>
