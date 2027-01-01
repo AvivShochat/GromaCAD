@@ -38,7 +38,9 @@ jobs:
       - name: Sketches made by AI agents
         run: node tests/sketch_agent.test.mjs
       - name: Sculpting engine (Edit organically)
-        run: node tests/organic_clay.test.mjs && node tests/organic_mesh.test.mjs
+        run: |
+          node tests/organic_clay.test.mjs && node tests/organic_mesh.test.mjs
+          python3 -m venv /tmp/np && /tmp/np/bin/pip install --quiet numpy && /tmp/np/bin/python tests/organic_brushes_test.py
       - name: Every wait says what the user waits for
         run: node tests/waits.test.mjs
       - name: Measure panel math
@@ -273,6 +275,7 @@ jobs:
           python3 tests/measure_engine.py --port 8767
           python3 tests/tangent_engine.py --port 8767
           GROMA_PORT=8767 python3 tests/custom_features_agent.py
+          GROMA_PORT=8767 python3 tests/organic_agent.py
           GROMA_PORT=8767 python3 tests/partslist_engine.py
           python3 tests/stress_engine.py --port 8767 --docs 2 --mix agent,ui,check --workers 8 --seconds 60 --pid $pid | tee stress.txt
           grep -q "engine alive: True" stress.txt

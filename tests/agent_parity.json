@@ -3,9 +3,7 @@
  "commands": {
   "frames.cutlist": "get_cut_list",
   "tool.beamFrame": "add_frame",
-  "tool.organic": {
-   "user": "an experiment on its own branch: brushed by hand, its agent tool is still to come"
-  },
+  "tool.organic": "sculpt",
   "accept": "run_window_command",
   "asm.animate": "play_motion",
   "asm.ball": "add_mate",

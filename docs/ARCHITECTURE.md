@@ -152,6 +152,10 @@ smooth surface.
   the brushes move them directly. The engine builds the solid again from them. Real faces next to the region and the region's
   rim hold still. The moves are stored with the places they were made at, so they are carried over when the mesh changes.
 
+- **AI agents** (engine/agent_tools.py, `sculpt`): strokes as points and sizes. engine/brushes.py does the window's brushes with
+  numpy on the same points and writes the same patches, so either can go on with the other's sculpt. A change to a brush in
+  clay.js or meshclay.js belongs there too; tests/organic_brushes_test.py compares the two.
+
 While the dialog is open the feature has `live: {have: [keys]}`: the engine only checks the sculpt and returns the grids it
 does not have yet (`patterns[<feature id>]` of the rebuild), and the window draws those faces itself, so strokes never wait.
 A stroke that reaches a face without a grid is queued until the grid arrives.

@@ -129,6 +129,7 @@ python tests/plugin_updates_test.py # official plugin updates: signatures, insta
 python tests/codex_setup_test.py    # adding Groma to AI apps: their settings files stay intact and private
 node tests/organic_clay.test.mjs   # the sculpting engine of the Organic shapes plugin
 node tests/organic_mesh.test.mjs   # the same for figures and scans made of triangles
+python tests/organic_brushes_test.py # the agents' brushes give the same result as the window's
 python tests/organic_gpu_smoke.py  # its brushes on the graphics card (Chrome only, no engine)
 python tests/closed_window_test.py # closing the window mid-answer is not an engine error
 python tests/own_page_only_test.py # other web sites can't use the engine; the window, AI apps and server mode can
@@ -144,7 +145,7 @@ one with a signed local plugin feed (port 8780). `library_smoke.py` drives the L
 (`GROMA_BUNDLED_PLUGINS=<empty folder>`). `drawing_smoke.py` and `drawing_missing_smoke.py` do the same for the Drawings
 plugin (views are only projected with the FreeCAD engine), and `sheetmetal_smoke.py` / `sheetmetal_missing_smoke.py` for
 the Sheet metal plugin, and `generative_smoke.py` (grows a part with the FreeCAD engine) / `generative_missing_smoke.py`.
-`organic_smoke.py` sculpts a face in the window (the Organic shapes plugin; needs the FreeCAD engine to do more than open the dialog).
+`organic_smoke.py` sculpts a face in the window (the Organic shapes plugin; needs the FreeCAD engine to do more than open the dialog). `organic_agent.py` lets an AI agent sculpt (FreeCAD engine only).
 `chamfer_smoke.py`, `transform_smoke.py`, `long_feature_list_engine.py`, `overlap_repeats_engine.py`, `saved_models_engine.py`, `sheetmetal_engine.py`, `frames_engine.py`, `organic_engine.py`, `surface_features_engine.py`, `step_colours_engine.py`, `part_tools_engine.py`, `surface_check_engine.py`, `advanced_shapes_engine.py`, `reverse_fillet_engine.py`, `photos_engine.py`, `mesh_faces_engine.py`, `mesh_live_engine.py`, `always_answers_engine.py`, `assembly_drawing_engine.py` (progress, Stop, no blocking) and `plugins_engine.py` run with FreeCAD's
 Python against the real kernel; `measure_engine.py` checks exact distances against a running FreeCAD engine, `partslist_engine.py` parts lists (also with `--mock`).
 

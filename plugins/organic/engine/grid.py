@@ -262,6 +262,18 @@ def hold(disp, lock, wrap=(False, False)):
     return out, n
 
 
+def mesh_patch(key, box, P, disp, edges):
+    """The document's form of a sculpted region of triangles (see trimesh.py): only what has moved, and its neighbours."""
+    m = np.abs(disp).max(axis=1) > 1e-6
+    k = np.flatnonzero(m | np.isin(np.arange(len(m)), edges[m[edges].any(1)]))
+    b64 = lambda a, t: base64.b64encode(np.asarray(a, t).tobytes()).decode()
+    head = {"mesh": True, "key": key, "box": np.asarray(box).tolist()}
+    if not len(k):
+        return dict(head, disp="", scale=0)
+    scale = float(np.abs(disp).max()) / 32767
+    return dict(head, scale=scale, idx=b64(k, "<u4"), at=b64(P[k], "<f4"), disp=b64(np.round(disp[k] / scale), "<i2"))
+
+
 def net(base, frame, disp):
     """The sculpted control points in the world, in mm."""
     return base + sum(disp[..., k:k + 1] * frame[k] for k in range(3))

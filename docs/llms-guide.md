@@ -189,6 +189,13 @@ walls, "picture" only shows it. engrave sinks it in. Width in mm; x, y, angle pl
 cylinders and cones it rolls around (style "wrap"), or "project" puts it on straight. For a lithophane use a thin plate,
 invert true, depth 2.5 to 3, lowest 0.6 to 0.8. Change it later with update_feature.
 
+Organic shapes (experimental): sculpt works a part with brushes, like clay: grips, housings, faces, and imported figures or
+scans. Build the exact part first, sculpt it, then add the holes and fillets that must be exact. Each stroke is {brush,
+path, radius, depth}: points on the surface in mm. Work from large to small radius, keep depth below the radius, end with a
+smooth stroke, and look at a screenshot before you go on. Edges and holes hold still, so stay a radius away from them where
+the full height matters. A rounded grip on a cylinder: inflate along a ring of points around it. Use feature to add strokes
+to the same sculpt instead of stacking new ones.
+
 Springs and threads: helix around a sketch circle ({sketch, curve}) or a plane (with radius), two of
 pitch/height/turns; then a profile sketch on a plane through the axis, at the helix start (for a
 helix around Top at radius R: a circle or triangle at x = R on "Front"), and sweep with

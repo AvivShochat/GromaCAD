@@ -48,6 +48,10 @@ An imported STL, OBJ or 3MF without flat or round faces, such as a figure or a s
 - A higher **Detail** splits long triangles, so that small brushes have something to move.
 - A hole through thousands of triangles can take half a minute. The line at the top shows that it is working.
 
+## With an AI agent
+
+An AI agent connected to GromaCAD can sculpt too. Ask for it in words, such as "make finger grooves on the front of this handle". It uses the same brushes, and you can open its sculpt and go on by hand.
+
 ## Export
 
 The result is a smooth surface, not triangles, except on figures and scans: those stay triangles in STEP too. **STL** gives a watertight mesh for 3D printing, and **STEP** keeps the smooth surface for other CAD programs.

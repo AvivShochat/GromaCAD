@@ -18,6 +18,8 @@ from groma_sdk import FeatureError
 
 import meshfaces
 
+from . import grid
+
 LEAST = 40              # fewer small flat faces than this side by side are a design, not a mesh
 SMALL = 0.03            # of the part's surface: a flat face larger than this is sculpted as a face
 MOST = 12000            # splitting stops here: holes through more triangles take the kernel minutes
@@ -229,12 +231,7 @@ class Region:
 
     def encode(self):
         """The sculpt as the window writes it, for these points."""
-        m = self.moved()
-        k = np.flatnonzero(m | np.isin(np.arange(len(m)), self.edges[m[self.edges].any(1)]))
-        scale = float(np.abs(self.disp).max()) / 32767 or 1.0
-        b64 = lambda a, t: base64.b64encode(np.asarray(a, t).tobytes()).decode()
-        return {"mesh": True, "key": self._key, "box": self.box.tolist(), "scale": scale, "idx": b64(k, "<u4"), "at": b64(self.P[k], "<f4"),
-                "disp": b64(np.round(self.disp[k] / scale), "<i2")}
+        return grid.mesh_patch(self._key, self.box, self.P, self.disp, self.edges)
 
     def moved(self):
         return np.abs(self.disp).max(axis=1) > MOVED

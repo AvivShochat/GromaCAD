@@ -13,6 +13,9 @@
 - **Figures and scans can be sculpted** (0.4.0): parts that stay triangles after import take the same brushes, and exact
   holes still work on them. STL is watertight; STEP holds the triangles as small flat faces. Tests: tests/organic_mesh.test.mjs,
   tests/organic_engine.py.
+- **AI agents can sculpt** (0.5.0): the `sculpt` tool takes strokes (brush, points on the part, radius, depth in mm), mirrors
+  them, and can go on with a sculpt made by hand. Tests: tests/organic_brushes_test.py (the same result as the window's
+  brushes), tests/organic_agent.py.
 - **Much finer sculpting** (0.3.0): two new Detail levels, Ultra and Finest, up to 4 times finer each way than before. On fine
   grids the brushes run on the graphics card (WebGPU, in Chrome and Edge; nothing to install): a big brush at Finest takes
   12 ms a frame instead of 192 (Apple card on GitHub's Mac). Coarse grids and computers without a usable card stay on the
