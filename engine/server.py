@@ -112,6 +112,7 @@ else:
 import builder  # noqa: E402   the process that builds the models, so this one always answers
 import buildpool  # noqa: E402   several Part Designs built at once when a document opens
 import savedmodels  # noqa: E402   built models kept on disk, so opening a document doesn't rebuild them
+import later  # noqa: E402   slow answers that are fetched later, so they hold no connection
 import progress  # noqa: E402   how far a request is, and stopping it
 import plugins  # noqa: E402   plugin host (engine/plugins.py, docs/PLUGINS.md)
 plugins.ENGINE_LOCK = ENGINE_LOCK
@@ -1763,7 +1764,7 @@ class Handler(BaseHTTPRequestHandler):
         return os.path.join(DOC_DIR, name + ".json")
 
     # ---- request log: every API call with its status and time; polls and files only when slow or failing
-    QUIET = ("/api/ui/poll", "/api/regen/progress", "/api/progress", "/api/status", "/api/ping", "/api/sim/job", "/api/gen/result", "/api/gen/preview",
+    QUIET = ("/api/ui/poll", "/api/regen/progress", "/api/progress", "/api/later", "/api/status", "/api/ping", "/api/sim/job", "/api/gen/result", "/api/gen/preview",
              "/api/update/status", "/api/ui/log", "/api/log")
 
     def send_response(self, code, message=None):
@@ -1803,6 +1804,12 @@ class Handler(BaseHTTPRequestHandler):
         return self._logged(self._do_GET)
 
     def do_POST(self):
+        rid = self.headers.get("X-Later")         # the window can come back for the answer (engine/later.py)
+        if rid:
+            return later.serve(self, rid[:80], Handler._post)     # what goes wrong is logged in _post
+        return self._post()
+
+    def _post(self):
         jid = self.headers.get("X-Progress")      # the window follows this one (/api/progress) and can stop it (/api/stop)
         if not jid:
             return self._logged(self._do_POST)
@@ -1835,6 +1842,11 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/progress":             # ?id=<X-Progress of a request that is running>
                 p = progress.JOBS.get((q.get("id") or [""])[0])
                 return self.send_json({"done": p.done, "total": p.total, "text": p.text, "t": round(time.time() - p.t0, 1)} if p else {"gone": True})
+            if u.path == "/api/later":                # ?ids=<X-Later,...>: which answers are ready. ?take=<one>: that answer
+                if q.get("take"):
+                    return later.take(self, q["take"][0])
+                ready, gone = later.state((q.get("ids") or [""])[0].split(","))
+                return self.send_json({"ready": ready, "gone": gone})
             if u.path == "/api/log":         # recent engine log lines: ?n=200&level=warn|error&contains=text
                 return self.send_json({"file": logs._state.get("path"),
                                        "lines": logs.tail((q.get("n") or [200])[0], (q.get("level") or [None])[0],

@@ -2,6 +2,7 @@ import { parseValue } from './mathx.js';
 import { icons } from './icons.js';
 import { log } from './log.js';
 import { follow, label } from './activity.js';
+import { send } from './later.js';
 
 export function el(tag, attrs = {}, ...children) {
   const e = document.createElement(tag);
@@ -45,7 +46,7 @@ export async function api(path, body, { what } = {}) {
   const slow = setTimeout(() => log('warn', `${short} still waiting for the engine after 15 s`), 15000);
   let r;
   try {
-    r = await follow(path, (h) => fetch(path, opt.headers ? { ...opt, headers: { ...opt.headers, ...h } } : opt),
+    r = await follow(path, (h) => (opt.headers ? send(path, { ...opt, headers: { ...opt.headers, ...h } }) : fetch(path)),
       { what: what || label(path, body !== undefined), post: body !== undefined });
   } catch (e) {
     if (!QUIET.includes(short) || !api.offline) log('error', `${short} could not reach the engine after ${((performance.now() - t0) / 1000).toFixed(1)} s: ${e.message}`);
@@ -71,7 +72,7 @@ export async function api(path, body, { what } = {}) {
 }
 
 /** POST to the engine for an answer that isn't JSON (a file): like fetch, with a line that says what is happening */
-export const engineFetch = (path, body, what) => follow(path, (h) => fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...h }, body: JSON.stringify(body) }), what ? { what } : {});
+export const engineFetch = (path, body, what) => follow(path, (h) => send(path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...h }, body: JSON.stringify(body) }), what ? { what } : {});
 
 let toastT;
 export function toast(msg, ms = 2200) {
