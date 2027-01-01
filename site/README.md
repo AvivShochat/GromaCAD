@@ -22,3 +22,7 @@ GitHub lets browsers keep `index.html` for ten minutes, so the page checks for a
 Downloads are counted by GitHub, per release file; `downloads.js` adds up the files someone fetches to install GromaCAD and
 says what is left out. `downloads.html` (not linked from the page) shows the numbers by version and system. The page itself
 shows the total once it reaches `COUNT_FROM` in `index.html`.
+
+For search engines, `index.html` has a canonical link and a description of the app as structured data (no ratings, because
+there are none), and `sitemap.xml` lists the one page to index. `downloads.html` is `noindex` on purpose. A `robots.txt` only
+works at the root of a domain, not in `/GromaCAD/`, so the sitemap has to be submitted by hand in Google Search Console.
