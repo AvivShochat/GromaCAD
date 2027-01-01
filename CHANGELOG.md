@@ -1,6 +1,13 @@
 # Changelog
 
 ## Unreleased (develop)
+- **Reverse fillet.** Click a rounded edge and it turns sharp again: the faces beside it run on until they meet. For models
+  that weren't drawn here, such as STEP files. One click takes the whole edge, a smaller fillet around it is put back along
+  the new corner, and "Also every fillet they connect to" clears everything connected. If a corner can't be made sharp, it
+  says why and the part stays as it was.
+  - Mainly meant for STEP files. On meshes (STL, OBJ, 3MF, PLY) the result is approximate and some corners may not work.
+  - AI agents: reverse_fillet. Engine: engine/unfillet.py, in a helper process (unfillet_worker.py) that is stopped when a
+    fillet takes too long. Tests: tests/reverse_fillet_engine.py.
 - **Help covers the new tools.** New guides under **?**: Holes, ribs and drafted walls; Put parts together; Mechanisms that move;
   Measure and look inside; One part, several versions; Saving, sharing and updates. The guides for importing models and for
   AI agents now describe Find faces, ChatGPT and Codex. (ui/guides)

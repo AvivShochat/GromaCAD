@@ -50,11 +50,11 @@ doc = { format: 'groma/1', name, activeTab, versions: [...],
 | customFeatures (Groma Script) | customFeatures.js | featlang.py (a small sandboxed language, not Python) |
 
 Part Design feature types (one `f_<type>` method each in engine/regen.py, and a `FEATURES.<type>` dialog in
-ui/js/dialogs.js; 3D curves, patterns, moveFace, thread and wrap are in engine/advanced.py, a mixin of Studio with
+ui/js/dialogs.js; 3D curves, patterns, moveFace, reverseFillet, thread and wrap are in engine/advanced.py, a mixin of Studio with
 its surface maths in engine/skin.py, and ui/js/advanced.js): sketch, extrude, revolve, sweep, loft, helix, thicken, offsetSurface, fillSurface, knit,
 trimSurface, deleteFace, fillet, chamfer, hole, draft, rib (these three and the extrude end options: engine/parttools.py,
 ui/js/partTools.js; hole sizes: ui/data/hole_sizes.json), shell, plane, mirror, linearPattern, circularPattern,
-curvePattern, sketchPattern, fillPattern, curvePoints, projectCurve, intersectCurve, moveFace, thread, wrap, transform,
+curvePattern, sketchPattern, fillPattern, curvePoints, projectCurve, intersectCurve, moveFace, reverseFillet, thread, wrap, transform,
 boolean, split, derived, import, custom, plus variable and configuration (resolved before the rebuild). Plugins add
 more: standard (Libraries), sheetBase, sheetFlange, sheetBend, flatPattern (Sheet metal, plugins/sheetmetal). The fields of each are easiest to read from its
 `defaults()` in dialogs.js.
@@ -111,6 +111,22 @@ tells how it goes through a `meshfaces.Watch`; the window asks `/api/mesh/live`,
 triangle (`/api/mesh/data`) and draws them (ui/js/meshlive.js). If the helper dies, the mesh is kept as triangles. `Finder.sculpted` samples 60 places first: on a
 sculpture only exact faces are looked for, and below 3% of the surface it just stays triangles. "Keep triangles" uses
 `meshfaces.triangles` for more than 6,000 triangles, because the kernel's own conversion takes minutes or never ends.
+
+## Reverse fillet
+
+engine/unfillet.py works from the shape alone, so it needs no record of how a fillet was made. `Fillets` goes through the
+faces: one that is round, and runs on smoothly into the faces on both of its long sides, is a `Blend`. `chain` follows a
+fillet along its edge at the same radius and stops where three meet in a corner. `remove_one` takes one off. Fillets that
+end at it (a small one around the rim of a big one) come off first and are put back afterwards with the kernel's fillet.
+`WAYS` are tried in turn until `good` accepts one: the result must be valid, the fillet faces gone, and the volume changed
+by about what a corner of that radius holds.
+- `build_corner`: a block per fillet face, made of the carried-on neighbours, the planes at its ends and its chord. Those
+  cross each other clearly, so this also works on slightly inexact models (meshes). "loose" is the same with a tolerance.
+- `fill_corner`: the gap between the fillet itself and its neighbours.
+- the kernel's own defeaturing, last: it follows free-form neighbours, but can hang.
+
+All this runs in unfillet_worker.py, which is stopped after `PATIENCE` seconds without an answer. Free-form fillets and
+free-form neighbours are where it fails most.
 
 ## Engine API (engine/server.py)
 

@@ -27,7 +27,7 @@
     "id": "holes-ribs",
     "group": "Modelling",
     "title": "Holes, ribs and drafted walls",
-    "summary": "Counterbore, countersink and tapped holes; where an extrude stops; draft, ribs and changing fillets."
+    "summary": "Counterbore, countersink and tapped holes; where an extrude stops; draft, ribs, changing fillets and taking them off."
   },
   {
     "id": "tube-sweep",

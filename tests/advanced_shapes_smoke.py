@@ -8,7 +8,7 @@ OUT = sys.argv[1] if len(sys.argv) > 1 else "/tmp/groma_shots"
 os.makedirs(OUT, exist_ok=True)
 URL = os.environ.get("GROMA_URL") or f"http://127.0.0.1:{os.environ.get('GROMA_PORT', '8765')}/"
 CHROME = os.environ.get("CHROME") or ("/usr/bin/google-chrome" if os.path.exists("/usr/bin/google-chrome") else None)
-TYPES = ["curvePoints", "projectCurve", "intersectCurve", "moveFace", "thread", "wrap", "curvePattern", "sketchPattern", "fillPattern",
+TYPES = ["curvePoints", "projectCurve", "intersectCurve", "moveFace", "reverseFillet", "thread", "wrap", "curvePattern", "sketchPattern", "fillPattern",
          "mirror", "linearPattern", "circularPattern", "sweep", "loft"]
 errors, fails = [], []
 
