@@ -9,7 +9,7 @@ const KEY = 'groma.projects';
 let open = [];                 // names, in the order of the tabs
 let places = {};               // name -> { tab, view }: where the user was, for after a restart
 let hooks = {};                // from main.js: { leave, home, newProject, openFile, recent, rename, switchTab }
-let moving = false;            // the window goes somewhere for an agent, not for the user
+let moving = 0;                // the window goes somewhere for an agent, not for the user
 
 const store = () => {
   if (app.background) return;
@@ -35,7 +35,7 @@ export async function goTo(name, { agent = false } = {}) {
   if (name === app.docName) return;
   if (!agent) unfollow();
   hooks.leave();
-  moving = agent;
+  if (agent) moving++;
   try {
     note();
     await scheduleSave.flush();
@@ -43,7 +43,7 @@ export async function goTo(name, { agent = false } = {}) {
     await loadDoc(name);
     remember(name);
     if (!back) hooks.home();
-  } catch (e) { toast(`“${name}” could not be opened: ${e.message}`, 5000); } finally { moving = false; }
+  } catch (e) { toast(`“${name}” could not be opened: ${e.message}`, 5000); } finally { if (agent) moving--; }
 }
 export function projectRenamed(from, to) {
   open = open.map((n) => (n === from ? to : n));
@@ -74,11 +74,11 @@ export async function agentsAt(list) {
   const was = JSON.stringify(app.agents);
   app.agents = list;
   const f = app.following && list.find((a) => a.id === app.following.id);
-  if (f && !app.isEditing()) {
+  if (f && !moving && !app.isEditing()) {      // on its way there already: the next poll looks again
     if (f.doc !== app.docName) await goTo(f.doc, { agent: true });
     if (app.docName === f.doc && f.tab !== app.activeTabId && app.doc.tabs.some((t) => t.id === f.tab) && !app.isEditing()) {
-      moving = true;
-      try { hooks.switchTab(f.tab); } finally { moving = false; }
+      moving++;
+      try { hooks.switchTab(f.tab); } finally { moving--; }
     }
   }
   if (JSON.stringify(list) !== was) { paint(); app.emit('agents'); }

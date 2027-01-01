@@ -187,6 +187,10 @@ with sync_playwright() as pw:
         pass
     check("following: the window goes along", name() == MINE and tab() == "Lid", (name(), tab()))
     pg.screenshot(path=os.path.join(OUT, "alongside_follow.png"))
+    # two polls that send the window the same way at once (a slow computer) are not the user going somewhere
+    still = pg.evaluate("""async (to) => { const p = await import('/js/projects.js'), a = { ...groma.app.agents.find((x) => x.id === groma.app.following.id), doc: to, tab: null };
+        await Promise.all([p.agentsAt([a]), p.agentsAt([a])]); return !!groma.app.following && groma.app.docName === to; }""", TWO)
+    check("and it goes on following on a slow computer", still)
     pg.locator(f'[data-project="{TWO}"]').click(position={"x": 15, "y": 12})
     meanwhile(lambda: box(one, 15, document=MINE, part_studio="Lid"))
     pg.wait_for_timeout(1500)
