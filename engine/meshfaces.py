@@ -2300,11 +2300,11 @@ def regions_of(shape, body):
     return out
 
 
-def check(shape, body, whole, only=None, fine=()):
+def check(shape, body, whole, only=None):
     """Raises Bad with everything that is wrong with the faces the kernel made; returns their Old."""
     bad = loosen(shape, whole)
     who = regions_of(shape, body)
-    wrong = set(misfits(shape, body, who, fine))
+    wrong = set(misfits(shape, body, who))
     if whole and not bad and not wrong:
         return None
     old = Old(shape)
@@ -2315,15 +2315,22 @@ def check(shape, body, whole, only=None, fine=()):
     return old
 
 
-def misfits(shape, body, who, fine=()):
-    """Found regions whose kernel face covers a very different area than their triangles do: a border went the wrong way.
-    fine: regions that need no look."""
+def misfits(shape, body, who):
+    """Found regions whose kernel face covers a very different area than their triangles do: a border went the wrong way."""
     strip = 1e-3 * body.area.sum()       # a narrow strip that runs smoothly into a round face: its sides can move a lot
     area = {}
     for f, r in zip(shape.Faces, who):
-        if r is not None and r not in fine:
+        if r is not None:
             area[r] = area.get(r, 0.0) + f.Area
-    return [r for r, a in area.items() if abs(a - body.area[r]) > (0.02 if body.surfs[r].kind == "plane" and body.area[r] > strip else 0.2) * body.area[r] + 0.01 * min(body.area[r], 1) + 1e-3]
+    cut = set()
+    for f, r in zip(shape.Faces, who):
+        if r is None:
+            continue
+        for e in f.Edges:       # the kernel's own repairs can cut an edge short and let a corner cover the rest
+            vs = e.Vertexes
+            if len(vs) == 2 and max(vs[0].Tolerance, vs[1].Tolerance) > 0.1 and e.Length < 0.9 * vs[0].Point.distanceToPoint(vs[1].Point):
+                cut.add(r)
+    return sorted(cut) + [r for r, a in area.items() if r not in cut and abs(a - body.area[r]) > (0.02 if body.surfs[r].kind == "plane" and body.area[r] > strip else 0.2) * body.area[r] + 0.01 * min(body.area[r], 1) + 1e-3]
 
 
 def loosen(shape, whole=True):
@@ -2450,7 +2457,7 @@ def try_out(body, tol, shell_of, only):
     check(shape, body, False, only)
 
 
-def assemble(body, tol, shell_of, closed, fine=()):
+def assemble(body, tol, shell_of, closed):
     """The kernel shape of a Body, and what each of its faces is: 'plane', 'cyl', ... or 'mesh' for a kept triangle."""
     net = body.net
     step, shells = body.write(tol, shell_of)
@@ -2462,7 +2469,7 @@ def assemble(body, tol, shell_of, closed, fine=()):
         shape = read_step(step.text([shells[k] for k in order], whole))
         if len(shape.Faces) < len(found):
             raise MeshProblem("faces were lost")
-        old = check(shape, body, whole, fine=fine)
+        old = check(shape, body, whole)
         if not body.keep.any():
             if whole and not shape.Solids:
                 raise MeshProblem("the faces make no solid")
@@ -2691,7 +2698,7 @@ def convert_piece(P, T, shell_of, tol, eps, most=None, tick=None):
                     body = second_chance(body, net, find, 3 * tight, t, shell_of, drop, leave, fine, again)
                     names = body.names()
             full += 1
-            shape, kinds = assemble(body, t, shell_of, closed, {r for r, x in names.items() if x in fine})
+            shape, kinds = assemble(body, t, shell_of, closed)
             v = float(shape.Volume) if closed else 0.0
             slack = 0.02 * abs(net.volume) + float(net.area.sum()) * (0.02 * size if full >= 8 else 0.005 * size)
             if closed and (v <= 0 or abs(v - net.volume) > slack):

@@ -137,6 +137,9 @@ def exact():
             check(n + ": a valid solid", x.ShapeType == "Solid" and x.isValid())
             check(n + ": the original faces", kinds(x) == kinds(s) and rep["mesh"] == 0, kinds(x))
             near(n + ": the original volume", x.Volume, s.Volume, 2e-5)
+            if abs(x.Volume - s.Volume) > 2e-5 * s.Volume:       # seen once on one of GitHub's computers: say which face it is
+                print("     " + str([(f.Surface.TypeId[10:], round(f.Area, 3), round(f.Volume, 3), max(v.Tolerance for v in f.Vertexes)) for f in x.Faces]))
+                print("     " + str([(f.Surface.TypeId[10:], round(f.Area, 3), round(f.Volume, 3)) for f in s.Faces]))
 
 
 @group
