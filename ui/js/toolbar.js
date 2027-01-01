@@ -30,6 +30,7 @@ export const TOOLSETS = {
     '|',
     ['tool.hole', 'hole', 'Hole: simple, counterbore, countersink or tapped, in standard sizes', 'Shift+H'],
     ['tool.fillet', 'fillet', 'Fillet', 'Shift+F'],
+    ['tool.reverseFillet', 'reverseFillet', 'Reverse fillet: take a fillet off and bring the sharp corner back'],
     ['tool.chamfer', 'chamfer', 'Chamfer', 'Shift+C'],
     ['tool.shell', 'shell', 'Shell'],
     { group: [

@@ -62,6 +62,7 @@ export const ELSEWHERE = new Set([
   '/api/project/open', '/api/project/save', '/api/project/unlink', '/api/project/results/export', '/api/project/results/import',
   '/api/ui/poll', '/api/ui/answer', '/api/ui/log', '/api/ui/shot', '/api/status', '/api/ping', '/api/engine/restart', '/api/update/status',
   '/api/sim/job', '/api/sim/cancel', '/api/sim/open_folder', '/api/gen/result', '/api/gen/preview',
+  '/api/comments/sign', '/api/comments/check', '/api/comments/picture',
 ]);
 
 export function label(path, saving = false) {
@@ -78,17 +79,19 @@ const host = () => {
 };
 
 /** the inside of a line; main.js uses it for #rebuildChip too. part: the share of the present step, drawn lighter */
-export function paint(row, { text, detail = '', frac = null, part = 0, secs = 0, stop = null }) {
+export function paint(row, { text, detail = '', frac = null, part = 0, secs = 0, stop = null, again = null }) {
   if (!row._made) {
     row._made = true;
     row.innerHTML = '<span class="spin"></span><span class="txt"></span><span class="det"></span><span class="sec"></span>'
-      + '<button class="stop" hidden>Stop</button><i class="bar" hidden><b></b><u></u></i>';
+      + '<button class="stop" hidden>Stop</button><button class="again" hidden>Build again</button><i class="bar" hidden><b></b><u></u></i>';
     row.querySelector('.stop').addEventListener('click', (e) => { e.target.disabled = true; e.target.textContent = 'Stopping…'; row._stop?.(); });
+    row.querySelector('.again').addEventListener('click', () => row._again?.());
   }
   const q = (s) => row.querySelector(s), set = (e, t) => { if (e.textContent !== t) e.textContent = t; };
   set(q('.txt'), text); set(q('.det'), detail);
   set(q('.sec'), secs >= 2 ? time(secs) : '');
-  row._stop = stop;
+  row._stop = stop; row._again = again;
+  q('.again').hidden = !again; q('.spin').hidden = !!again;      // again: it was stopped, nothing is going on
   const b = q('.stop');
   b.hidden = !stop || secs < 1.5;
   if (b.hidden && b.disabled) { b.disabled = false; b.textContent = 'Stop'; }

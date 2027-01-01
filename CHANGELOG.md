@@ -7,6 +7,21 @@
   that are almost but not quite smooth. Point at the part to read the value there. There is a guide under **?**.
   - AI agents: `check_surfaces`, and `surface_check` in `screenshot` for the picture.
   - (engine/surfacecheck.py, ui/js/surfacecheck.js, /api/check/surface, tests/surface_check_engine.py, tests/surface_check_smoke.py)
+- **Reverse fillet.** Click a rounded edge and it turns sharp again: the faces beside it run on until they meet. For models
+  that weren't drawn here, such as STEP files. One click takes the whole edge, a smaller fillet around it is put back along
+  the new corner, and "Also every fillet they connect to" clears everything connected. If a corner can't be made sharp, it
+  says why and the part stays as it was.
+  - Mainly meant for STEP files. On meshes (STL, OBJ, 3MF, PLY) the result is approximate and some corners may not work.
+  - AI agents: reverse_fillet. Engine: engine/unfillet.py, in a helper process (unfillet_worker.py) that is stopped when a
+    fillet takes too long. Tests: tests/reverse_fillet_engine.py.
+- **Show your AI what to change, without screenshots.** Select something and say "make this thicker": a connected AI agent reads what
+  is selected, and it stays selected through the change, so "a bit more" works too.
+- **Comments.** Press M, select faces, edges, parts, features or sketch items, and write what should change. Each comment gets a
+  numbered pin and keeps a picture. They need no internet and no AI running: later, tell your AI to work through them. It makes the
+  changes, answers under each comment and marks it done. Pins follow the model, and say so when what they were on is gone. Comments
+  are saved in the document and in project files. Ones from someone else's file are marked, and the AI asks before acting on them.
+  - New agent tools: list_comments, get_comment_picture, answer_comment, add_comment, edit_comment, delete_comment, show_comment.
+  - (ui/js/comments.js, ui/js/commentmath.js, engine/comments.py, engine/commenttools.py, tests/comments_smoke.py, tests/comments.test.mjs)
 - **Photos and logos on parts.** The new Photo tool puts a PNG, JPG, WebP or SVG on a face: as a relief for 3D printing
   (shades become heights), as a sharp cut-out for logos and line art, or just as a picture on the surface. Raise it or engrave
   it. It rolls around cylinders and cones or goes on straight, on free-form faces too. Drag it on the model to move it, pull a

@@ -1,0 +1,47 @@
+# The engine always answers, on Windows and Mac too: tests.yml checks it on Linux; here the same test runs on the FreeCAD
+# of a published release, as users have it. (Starting, stopping and ending the builder process differs per system.)
+name: always-answers
+
+on:
+  workflow_dispatch:
+  push:
+    paths: [engine/builder.py, engine/builder_process.py, engine/hostos.py, engine/later.py, engine/modeloutline.py, tests/always_answers_engine.py, .github/workflows/always-answers.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  answers:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: windows-latest, asset: 'GromaCAD-runtime-fc-*.zip'}
+          - {os: macos-latest, asset: 'GromaCAD-runtime-macos-arm64-fc-*.tar.gz'}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUNTIME_RELEASE: v0.31
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download the release's FreeCAD
+        run: |
+          mkdir -p dl runtime
+          gh release download "$RUNTIME_RELEASE" -R "$GITHUB_REPOSITORY" -p '${{ matrix.asset }}' -D dl
+          case "$RUNNER_OS" in Windows) 7z x -y -oruntime dl/*.zip > /dev/null;; *) tar xzf dl/*.tar.gz -C runtime;; esac
+          PY=$(find runtime -path '*bin/python.exe' -o -path '*bin/python' -o -path '*bin/python3' | head -1)
+          [ -n "$PY" ] || { find runtime -maxdepth 3 | head -40; exit 1; }
+          LIB=$(cd "$(dirname "$PY")/../lib" && pwd); [ "$RUNNER_OS" = Windows ] && LIB=$(cygpath -w "$LIB")
+          echo "PY=$PY" >> "$GITHUB_ENV"; echo "PYTHONPATH=$LIB" >> "$GITHUB_ENV"
+      - name: The engine always answers, shows its progress and can be stopped
+        run: $PY tests/always_answers_engine.py
+      - name: No builder is left behind
+        run: |
+          sleep 5
+          if [ "$RUNNER_OS" = Windows ]; then n=$(powershell -c "@(Get-CimInstance Win32_Process | ? { \$_.CommandLine -match 'builder_process' -and \$_.Name -match 'python' }).Count"); else n=$( (pgrep -f builder_process || true) | wc -l); fi
+          echo "left: $n"; [ "$(echo $n | tr -d '\r ')" = 0 ]

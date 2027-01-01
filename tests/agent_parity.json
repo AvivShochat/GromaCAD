@@ -22,6 +22,10 @@
   "asm.transform": "transform_instance",
   "check.design": "check_design",
   "check.surface": "check_surfaces",
+  "comments": [
+   "list_comments",
+   "show_comment"
+  ],
   "custom.menu": [
    "list_custom_features",
    "add_custom_feature"
@@ -143,6 +147,7 @@
   "tool.loft": "loft",
   "tool.mirror": "mirror",
   "tool.moveFace": "move_face",
+  "tool.reverseFillet": "reverse_fillet",
   "tool.offsetSurface": "offset_surface",
   "tool.photo": "add_photo",
   "tool.plane": "create_plane",
@@ -189,6 +194,7 @@
   "Circular pattern…": "pattern_instance",
   "Clear face": "set_generative_part",
   "Clear selection": "select",
+  "Comment…": "add_comment",
   "Connect an AI agent…": {
    "user": "how the agent itself got connected"
   },
@@ -240,6 +246,7 @@
   "Extend": "update_sketch",
   "Extrude": "extrude",
   "Fillet": "create_sketch",
+  "Reverse fillet": "reverse_fillet",
   "Fit sheet": "set_view",
   "Fix": "transform_instance",
   "Fixed support": [
@@ -368,6 +375,7 @@
  "asks_first": [
   "call_tool",
   "cancel_simulation",
+  "delete_comment",
   "delete_feature",
   "edit_assembly",
   "edit_joint",
