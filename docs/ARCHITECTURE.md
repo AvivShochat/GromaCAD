@@ -111,14 +111,28 @@ A stroke that reaches a face without a grid is queued until the grid arrives.
 ## Imported meshes (engine/meshfaces.py)
 
 An Import feature with `meshFaces: "find"` (the default for new imports; older ones have no such field and keep their
-triangles) looks for the surfaces a mesh was made from. `Finder` joins triangles that share a plane into facets, then finds
-the cylinders, cones, spheres and tori that facets lie on: a seed of two or three facets gives a surface, it grows over the
-neighbours whose corners fit, and is refitted. The first pass asks for the precision of the file, two later ones are looser.
-`Body` moves the corners onto the surfaces that meet there and works out each border as a line, circle or spline. The found
-faces go to the kernel as STEP text, so they share their edges; when it calls some invalid, the round faces at fault go back
-to triangles and it tries again. Triangles that belong to no surface are added to the result as BREP text on the same edges
-(`with_triangles`), which takes seconds where sewing took minutes. `convert(P, T, tol, most)` is the entry point: points and
-triangles in, `(shape, kind of each face, report)` per piece out. Results are kept in `documents/_built/faces`.
+triangles) looks for the surfaces a mesh was made from. `Finder` joins triangles that share a plane into facets, then
+finds the cylinders, cones, spheres and tori that facets lie on: a seed of two or three facets gives a surface, it grows
+over the neighbours whose corners fit, and is refitted. The first pass asks for the precision of the file, two later
+ones are looser. A fillet along a curved edge comes out of that as a row of short cylinders, which `pipes` joins into
+one spline face. What is smooth but none of these, such as where fillets run together, becomes a spline face as well
+(`sheets`), cut in pieces where it turns too far for one. `Body` moves the corners onto the surfaces that meet there and works out each border as a line, circle
+or spline. The found faces go to the kernel as STEP text, so they share their edges; when it calls some invalid, the
+round faces at fault go back to triangles and it tries again, building only the faces around the change (`try_out`)
+until those are right. Triangles that belong to no surface are added to the result as BREP text on the same edges
+(`with_triangles`), which takes seconds where sewing took minutes. `convert(P, T, tol, most)` is the entry point: points
+and triangles in, `(shape, kind of each face, report)` per piece out. Results are kept in `documents/_built/faces`.
+Reading STEP is not quite repeatable: the kernel sometimes cuts a good edge short, so `read_step` looks for that and reads
+again.
+
+A conversion can take a minute or more, so it never runs under the engine's lock. Before a rebuild the server asks
+`meshjobs.ready`, which has the missing ones converted in a helper process (mesh_worker.py, low priority) and waits; the
+result is handed over on disk. Everything that rebuilds features outside `/api/regen` should call `meshes_ready` in
+server.py first. Requests for the same mesh share one conversion, and one nobody waits for any more is stopped. The helper
+tells how it goes through a `meshfaces.Watch`; the window asks `/api/mesh/live`, fetches the mesh and the kind of each
+triangle (`/api/mesh/data`) and draws them (ui/js/meshlive.js). If the helper dies, the mesh is kept as triangles. `Finder.sculpted` samples 60 places first: on a
+sculpture only exact faces are looked for, and below 3% of the surface it just stays triangles. "Keep triangles" uses
+`meshfaces.triangles` for more than 6,000 triangles, because the kernel's own conversion takes minutes or never ends.
 
 ## Engine API (engine/server.py)
 
@@ -134,7 +148,7 @@ Main endpoints:
 
 The HTTP server is threaded, but all geometry work runs under one lock (`ENGINE_LOCK`), because OpenCASCADE is
 not thread-safe. When a document opens with several Part Designs that were never built,
-helper processes build them side by side (engine/buildpool.py, build_worker.py). Document saves carry a revision number, so a window never overwrites a newer agent edit.
+helper processes build them side by side (engine/buildpool.py, build_worker.py). The open tab is built first, by the engine itself, so it can be edited at once; tabs nobody looks at follow one or a few at a time in helpers at low priority (ui/js/state.js "what is built when"). An open assembly gets its parts quickest first, and only quick ones from the engine itself, because it answers nobody during a long operation. Until a part is ready the window draws a stand-in that can't be picked (ui/js/standins.js): a box, the model an earlier version built (`/api/regen/look`), or the open Part Design as far as it is built (`/api/regen/progress`). Built models are kept in `documents/_built` under a hash of the features and of the code that builds shapes: regen.py and what it imports, so a new module that shapes depend on must be imported from there (engine/savedmodels.py). Document saves carry a revision number, so a window never overwrites a newer agent edit.
 Server mode (engine/remote.py) lets other computers use the engine with an access code (docs/REMOTE.md).
 Operating-system differences live in engine/hostos.py, self-update in engine/updater.py, logs in engine/logs.py.
 

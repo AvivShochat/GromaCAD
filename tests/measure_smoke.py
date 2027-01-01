@@ -169,6 +169,25 @@ with sync_playwright() as p:
     clear()
     check("clearing the selection clears the legs", pg.evaluate(TAG) == [])
 
+    # planes: a default one and one the user made, alone and with a face
+    call("create_plane", **{"from": "Top"}, type="offset", offset=30, name="High")
+    pg.wait_for_timeout(1200)
+    PLANE = """([name, withFace]) => { const { app, vp } = groma; let key = null, face = null;
+      for (const g of [vp.planes, vp.datums]) g.traverse((o) => { if (o.userData?.kind === 'plane' && o.userData.label.startsWith(name)) key = o.userData.key; });
+      vp.parts.traverse((o) => { const u = o.userData; if (u?.kind === 'face' && u.n && u.n[2] > 0.999 && Math.abs(u.c[2] - 10) < 1e-3) face = u; });
+      if (!key || !face) return [key, !!face];
+      app.selection = [{ kind: 'plane', key, label: name }];
+      if (withFace) app.selection.push({ kind: 'face', part: face.part, key: face.key, label: 'Plate top' });
+      app.emit('selection'); return true; }"""
+    for name, d in (("Top", 10), ("High", 20)):
+        n0 = len(errors)
+        found = pg.evaluate(PLANE, [name, False]); pg.wait_for_timeout(250)
+        check(f"{name} plane selected alone: no error", found is True and len(errors) == n0, (found, errors[n0:]))
+        pg.evaluate(PLANE, [name, True]); pg.wait_for_timeout(400)
+        m = panel() or {}
+        check(f"{name} plane to the plate's top: parallel distance {d}", m.get("Parallel distance") == "%.3f mm" % d and "Max distance" not in m, m)
+    clear()
+
     # ---------------------------------------------------------------- assembly
     asm = pg.evaluate("groma.app.doc.tabs.find((t) => t.type === 'assembly')?.name")
     call("add_instance", assembly=asm, part="Part 1", position=[0, 0, 0])

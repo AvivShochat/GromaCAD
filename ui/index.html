@@ -11,9 +11,13 @@
 // A phone gets the touch viewer (mobile.html, view only) unless it chose the desktop window in this tab.
 if (matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) <= 600
     && !sessionStorage.getItem('groma.desktop') && !/[?&]desktop\b/.test(location.search)) location.replace('mobile.html' + location.hash);
+// The opening screen shows once per window, not when the window reloads itself.
+if (sessionStorage.getItem('groma.opened')) document.documentElement.classList.add('reopened');
+sessionStorage.setItem('groma.opened', '1');
 </script>
 </head>
 <body>
+<div id="splash"><div class="logo"></div><b>GromaCAD</b><span>Made by Aviv Shochat</span></div>
 <div id="app">
   <header id="topbar">
     <div class="tb-left">
@@ -23,6 +27,7 @@ if (matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.hei
       <span id="saveState" class="save-state"></span>
     </div>
     <div class="tb-right">
+      <span id="backChip" class="back-chip" title="Tabs you haven't opened yet are built in the background. Open one and it goes first." hidden></span>
       <span id="rebuildChip" class="rebuild-chip" hidden><span class="spin"></span><span class="txt">Rebuilding…</span></span>
       <span id="engineStatus" class="engine-pill">Connecting…</span>
       <button class="text-btn" id="versionsBtn" title="Versions and history"></button>

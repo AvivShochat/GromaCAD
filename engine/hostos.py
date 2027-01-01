@@ -25,6 +25,28 @@ def no_window():
     return {"creationflags": CREATE_NO_WINDOW} if WINDOWS else {}
 
 
+def no_window_low_priority():
+    """no_window() for a helper that gives way to other programs. Elsewhere it lowers itself (give_way)."""
+    return {"creationflags": CREATE_NO_WINDOW | 0x00004000} if WINDOWS else {}      # BELOW_NORMAL_PRIORITY_CLASS
+
+
+def give_way():
+    """Called by a helper process on Linux and macOS: run after other programs when the processor is busy."""
+    try:
+        if not WINDOWS:
+            os.nice(10)
+    except OSError:
+        pass
+
+
+def cores():
+    """Processor cores this process may use."""
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 2
+
+
 def free_memory_mb():
     """Memory programs can still take without swapping, in MB; None when the system doesn't tell."""
     try:

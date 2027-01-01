@@ -85,13 +85,50 @@ def wavy():
     return Part.makeBox(80, 60, 30).cut(s.toShape().extrude(V(0, 0, 30))).cut(Part.makeCylinder(4, 60, V(20, 20, -1)))
 
 
+def tight_corners():
+    """The top fillet is larger than half the corner radius it goes round: R < r."""
+    b = Part.makeBox(30, 20, 10)
+    b = b.makeFillet(4, [e for e in b.Edges if abs(e.BoundBox.ZLength) > 5])
+    return b.makeFillet(3, [e for e in b.Edges if e.BoundBox.ZMin > 9.99])
+
+
+def many_sided():
+    """Flat walls and chamfers that turn 60 degrees from one to the next."""
+    c = [V(15 * math.cos(math.radians(a)), 15 * math.sin(math.radians(a)), 0) for a in range(0, 361, 60)]
+    b = Part.Face(Part.makePolygon(c)).extrude(V(0, 0, 10))
+    return b.makeChamfer(1, [e for e in b.Edges if e.BoundBox.ZMin > 9.99])
+
+
+def curved_edge(n=40, m=10):
+    """A bar with a quarter round along an elliptic edge, as triangles ring by ring."""
+    rings = []
+    for t in np.linspace(0, 1.4, n):
+        c = np.array([30 * math.cos(t), 20 * math.sin(t), 0])
+        out = np.array([20 * math.cos(t), 30 * math.sin(t), 0])
+        out /= np.linalg.norm(out)
+        a = np.linspace(0, math.pi / 2, m)
+        rings.append(np.concatenate(([c], c + 2 * (np.cos(a)[:, None] * out + np.sin(a)[:, None] * [0, 0, 1]))))
+    k = m + 1
+    P = np.concatenate(rings).astype("<f4").astype(float)
+    T = []
+    for i in range(n - 1):
+        for j in range(k):
+            a, b, c, d = i * k + j, i * k + (j + 1) % k, (i + 1) * k + j, (i + 1) * k + (j + 1) % k
+            T += [(a, c, b), (b, c, d)]
+    for j in range(1, k - 1):
+        T += [(0, j, j + 1), ((n - 1) * k, (n - 1) * k + j + 1, (n - 1) * k + j)]
+    T = np.array(T)
+    v = (P[T[:, 0]] * np.cross(P[T[:, 1]], P[T[:, 2]])).sum() / 6
+    return P, T if v > 0 else T[:, ::-1], abs(v)
+
+
 groups = []
 group = lambda fn: groups.append(fn) or fn
 
 
 @group
 def exact():
-    for make in (bracket, rounded_box, boss, pipes):
+    for make in (bracket, rounded_box, boss, pipes, tight_corners, many_sided):
         s = make()
         for fine in (0.2, 0.03):
             P, T = mesh_of(s, fine)
@@ -100,6 +137,19 @@ def exact():
             check(n + ": a valid solid", x.ShapeType == "Solid" and x.isValid())
             check(n + ": the original faces", kinds(x) == kinds(s) and rep["mesh"] == 0, kinds(x))
             near(n + ": the original volume", x.Volume, s.Volume, 2e-5)
+            if abs(x.Volume - s.Volume) > 2e-5 * s.Volume:       # seen once on one of GitHub's computers: say which face it is
+                print("     " + str([(f.Surface.TypeId[10:], round(f.Area, 3), round(f.Volume, 3), max(v.Tolerance for v in f.Vertexes)) for f in x.Faces]))
+                print("     " + str([(f.Surface.TypeId[10:], round(f.Area, 3), round(f.Volume, 3)) for f in s.Faces]))
+
+
+@group
+def fillet_along_a_curve():
+    P, T, v = curved_edge()
+    (x, ks, rep), = meshfaces.convert(P, T)
+    k = kinds(x)
+    check("a round along a curved edge is one face, not a row of strips", sum(f.Area > 100 for f in x.Faces if f.Surface.TypeId.endswith("BSplineSurface")) == 1 and sum(n for t, n in k.items() if t != "Plane") < 10, k)
+    check("  a valid solid", x.ShapeType == "Solid" and x.isValid())
+    near("  the same volume", x.Volume, v, 0.02)
 
 
 @group
@@ -125,7 +175,10 @@ def free_form():
     check("wavy top: valid solid, one kind per face", x.isValid() and x.ShapeType == "Solid" and len(ks) == len(x.Faces))
     check("wavy top: hole found", k.get("Cylinder") == 1, k)
     check("wavy top: flat sides found", ks.count("plane") >= 5, ks.count("plane"))
-    check("wavy top: the rest stays triangles", ks.count("mesh") > 100, ks.count("mesh"))
+    check("wavy top: one smooth curved face", k.get("BSplineSurface") == 1 and ks.count("mesh") < 60, (k, ks.count("mesh")))
+    top = max((f for f in x.Faces if f.Surface.TypeId.endswith("BSplineSurface")), key=lambda f: f.Area, default=None)
+    off = max(top.distToShape(Part.Vertex(V(*p)))[0] for p in P[(P[:, 2] > 5) & (P[:, 2] < 20) & (P[:, 0] > 1) & (P[:, 0] < 79) & (P[:, 1] > 1) & (P[:, 1] < 59)][::9]) if top else 9
+    check("wavy top: the face follows the mesh", off < 0.2, off)
     near("wavy top: volume", x.Volume, s.Volume, 2e-3)
     c = x.cut(Part.makeBox(10, 10, 60, V(40, 25, -5)))
     check("wavy top: can be cut", c.isValid() and c.Volume < x.Volume - 500)
@@ -225,6 +278,7 @@ def big():
     (x, ks, rep), = meshfaces.convert(P, T)
     t = time.time() - t
     check("an organic shape of %d triangles: a solid" % len(T), x.ShapeType == "Solid" and rep["closed"] and len(ks) == len(x.Faces))
+    check("  no heap of tiny flat faces", ks.count("plane") < 300, ks.count("plane"))
     check("  in reasonable time", t < 60, "%.1f s" % t)
     try:
         meshfaces.convert(P, T, most=5000)

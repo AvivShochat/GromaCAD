@@ -26,6 +26,7 @@ export const MOUSE = {
 const PLANE_SIZE = 60;
 
 const BIG_PART_FACES = 400;   // above this a part is drawn merged (buildBigPart)
+const MANY_PARTS = 60;         // an assembly with more instances than this draws every part that way: far less to draw, picking is the same
 
 // Shading normals for a part mesh: the engine sends the exact surface normal at every point (p.norms), which
 // keeps curved faces smooth even where the mesh has long thin triangles. Without them (mock engine, imported
@@ -37,7 +38,7 @@ function setPartNormals(geo, p) {
 
 // The buffers of a part, made once per engine result and shared by every instance of it in an assembly.
 // (Disposing them only frees the graphics memory; three.js uploads them again if another instance still draws them.)
-const partGeos = new WeakMap();
+const partGeos = new WeakMap(), standinGeos = new WeakMap();
 function partGeometry(p) {
   let G = partGeos.get(p);
   if (G) return G;
@@ -64,6 +65,56 @@ function partGeometry(p) {
   });
   G = { all, faces, edges };
   partGeos.set(p, G);
+  return G;
+}
+
+// The buffers of a part drawn as one mesh with per-face colours and one set of edge lines (buildBigPart), made once
+// per engine result and colour and shared by every instance, like partGeometry.
+const bigGeos = new WeakMap();
+function bigGeometry(p, color) {
+  let byColor = bigGeos.get(p);
+  if (!byColor) bigGeos.set(p, byColor = new Map());
+  const had = byColor.get(color ?? null);
+  if (had) return had;
+  const posAttr = new THREE.BufferAttribute(new Float32Array(p.verts), 3);
+  const Idx = p.verts.length / 3 > 65535 ? Uint32Array : Uint16Array;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', posAttr);
+  geo.setIndex(new THREE.BufferAttribute(Idx.from(p.idx), 1));
+  setPartNormals(geo, p);
+  const nrmAttr = geo.getAttribute('normal');
+  const base = new THREE.Color(color ?? (p.surface ? THEME.surface : THEME.part));
+  const col = new Float32Array(p.verts.length);
+  const faceCol = new Map(), byFace = new Map(), c = new THREE.Color();
+  const starts = new Int32Array(p.groups.length);
+  p.groups.forEach(([start, count, fi], gi) => {
+    starts[gi] = start;
+    byFace.set(fi, gi);
+    const hex = color == null && p.faceColors?.[fi] != null ? p.faceColors[fi] : base.getHex();
+    faceCol.set(fi, hex);
+    c.setHex(hex);
+    for (let t = start * 3; t < (start + count) * 3; t++) {
+      const v = p.idx[t] * 3;
+      col[v] = c.r; col[v + 1] = c.g; col[v + 2] = c.b;
+    }
+  });
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  // all edges as one LineSegments; segEdge maps a segment back to its edge
+  let nseg = 0;
+  for (const e of p.edges) nseg += Math.max(0, e.p.length / 3 - 1);
+  const lp = new Float32Array(nseg * 6);
+  const segEdge = new Int32Array(nseg);
+  let k = 0;
+  p.edges.forEach((e, ei) => {
+    for (let i = 0; i + 5 < e.p.length; i += 3) {
+      lp.set(e.p.slice(i, i + 6), k * 6);
+      segEdge[k++] = ei;
+    }
+  });
+  const lgeo = new THREE.BufferGeometry();
+  lgeo.setAttribute('position', new THREE.BufferAttribute(lp, 3));
+  const G = { geo, lgeo, starts, segEdge, posAttr, nrmAttr, Idx, faceCol, byFace };
+  byColor.set(color ?? null, G);
   return G;
 }
 
@@ -103,7 +154,8 @@ class Viewport {
     this.sim = new THREE.Group();
     this.simGlyphs = new THREE.Group();
     this.sectionCaps = new THREE.Group();
-    this.scene.add(this.datums, this.planes, this.parts, this.sketches, this.asm, this.overlay, this.measureGroup, this.origin, this.manipGroup, this.sim, this.simGlyphs, this.sectionCaps);
+    this.standins = new THREE.Group();
+    this.scene.add(this.datums, this.planes, this.parts, this.sketches, this.asm, this.overlay, this.measureGroup, this.origin, this.manipGroup, this.sim, this.simGlyphs, this.sectionCaps, this.standins);
     this.buildPlanes();
     this.buildOrigin();
 
@@ -188,6 +240,47 @@ class Viewport {
 
   // Build part meshes from an engine result.
   // opts: { colors: {pid: hex}, hidden: {pid:true}, sketches: [{id, frame, entities, visible}] }
+  // Shapes for parts that are still being built (standins.js), in no list the mouse looks at. Cheap enough to call on
+  // every redraw: the boxes are one set of lines, and an older model that is already drawn stays.
+  // list: [{ id, data: { verts, idx, norms } } or { box: [min, max] }, with m: Matrix4 or nothing]
+  setStandins(list) {
+    const M = (this.standinMats ||= {
+      part: Object.assign(new THREE.MeshLambertMaterial({ color: 0x9fb0c3, transparent: true, opacity: 0.45, side: THREE.DoubleSide }), { shared: true }),
+      line: Object.assign(new THREE.LineBasicMaterial({ color: 0x8296ad, transparent: true, opacity: 0.6 }), { shared: true }) });
+    const had = new Map(this.standins.children.filter((g) => g.userData.id != null).map((g) => [g.userData.id, g]));
+    const keep = new Set(), pts = [], v = new THREE.Vector3();
+    for (const s of list) {
+      if (s.box) {
+        const c = [0, 1, 2, 3, 4, 5, 6, 7].map((k) => { v.set(s.box[k & 1][0], s.box[(k >> 1) & 1][1], s.box[k >> 2][2]); if (s.m) v.applyMatrix4(s.m); return [v.x, v.y, v.z]; });
+        for (const [i, j] of [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]]) pts.push(...c[i], ...c[j]);
+        continue;
+      }
+      let g = had.get(s.id);
+      if (!g || g.userData.data !== s.data) {
+        let geo = standinGeos.get(s.data);
+        if (!geo) {
+          geo = new THREE.BufferGeometry();
+          geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(s.data.verts), 3));
+          geo.setIndex(s.data.idx);
+          setPartNormals(geo, s.data);
+          standinGeos.set(s.data, geo);
+        }
+        g = new THREE.Mesh(geo, M.part);
+        g.userData = { id: s.id, data: s.data };
+        this.standins.add(g);
+      }
+      if (s.m) { g.matrixAutoUpdate = false; g.matrix.copy(s.m); g.matrixWorldNeedsUpdate = true; }
+      keep.add(g);
+    }
+    for (const g of [...this.standins.children]) if (!keep.has(g)) { this.standins.remove(g); g.geometry.dispose(); }
+    if (pts.length) {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pts), 3));
+      this.standins.add(new THREE.LineSegments(geo, M.line));
+    }
+    this.requestRender();
+  }
+
   setStudio(result, opts = {}) {
     this.clearGroup(this.parts);
     this.clearGroup(this.sketches);
@@ -344,8 +437,8 @@ class Viewport {
     return box.isEmpty() ? 50 : box.getSize(new THREE.Vector3()).length();
   }
 
-  buildPart(p, color, ident, matrix) {
-    if (p.groups.length > BIG_PART_FACES) return this.buildBigPart(p, color, ident, matrix);
+  buildPart(p, color, ident, matrix, light = false) {
+    if (light || p.groups.length > BIG_PART_FACES) return this.buildBigPart(p, color, ident, matrix);
     const g = new THREE.Group();
     const { all, faces: faceGeos, edges: edgeGeos } = partGeometry(p);
     const baseColor = color != null ? new THREE.Color(color) : new THREE.Color(p.surface ? THEME.surface : THEME.part);
@@ -379,57 +472,19 @@ class Viewport {
   // mouse gets its own small object only when it is hovered or selected (faceProxy / edgeProxy).
   buildBigPart(p, color, ident, matrix) {
     const g = new THREE.Group();
-    const posAttr = new THREE.BufferAttribute(new Float32Array(p.verts), 3);
-    const Idx = p.verts.length / 3 > 65535 ? Uint32Array : Uint16Array;
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', posAttr);
-    geo.setIndex(new THREE.BufferAttribute(Idx.from(p.idx), 1));
-    setPartNormals(geo, p);
-    const nrmAttr = geo.getAttribute('normal');
-    const base = new THREE.Color(color ?? THEME.part);
-    const col = new Float32Array(p.verts.length);
-    const faceCol = new Map();
-    const c = new THREE.Color();
-    const starts = new Int32Array(p.groups.length);
-    const byFace = new Map();
-    p.groups.forEach(([start, count, fi], gi) => {
-      starts[gi] = start;
-      byFace.set(fi, gi);
-      const hex = color == null && p.faceColors?.[fi] != null ? p.faceColors[fi] : base.getHex();
-      faceCol.set(fi, hex);
-      c.setHex(hex);
-      for (let t = start * 3; t < (start + count) * 3; t++) {
-        const v = p.idx[t] * 3;
-        col[v] = c.r; col[v + 1] = c.g; col[v + 2] = c.b;
-      }
-    });
-    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    const { geo, lgeo, starts, segEdge, posAttr, nrmAttr, Idx, faceCol, byFace } = bigGeometry(p, color);
     const mat = new THREE.MeshPhongMaterial({ color: 0xffffff, vertexColors: true, shininess: 25, specular: 0x1a1a1a,
       side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
     const mesh = new THREE.Mesh(geo, mat);
     mesh.userData = { kind: 'bigFaces', ...ident, starts };
     g.add(mesh);
-    // all edges as one LineSegments; segEdge maps a segment back to its edge
-    let nseg = 0;
-    for (const e of p.edges) nseg += Math.max(0, e.p.length / 3 - 1);
-    const lp = new Float32Array(nseg * 6);
-    const segEdge = new Int32Array(nseg);
-    let k = 0;
-    p.edges.forEach((e, ei) => {
-      for (let i = 0; i + 5 < e.p.length; i += 3) {
-        lp.set(e.p.slice(i, i + 6), k * 6);
-        segEdge[k++] = ei;
-      }
-    });
-    const lgeo = new THREE.BufferGeometry();
-    lgeo.setAttribute('position', new THREE.BufferAttribute(lp, 3));
     const lines = new THREE.LineSegments(lgeo, new THREE.LineBasicMaterial({ color: THEME.edge }));
     lines.userData = { kind: 'bigEdges', ...ident, segEdge };
     lines.renderOrder = 2;
     g.add(lines);
     if (matrix) { g.matrixAutoUpdate = false; g.matrix.copy(matrix); }
     g.userData = { kind: 'partGroup', ...ident, fullGeo: geo, capColor: color ?? (p.faceColors?.find((x) => x != null) ?? THEME.part),
-      big: { p, posAttr, nrmAttr, Idx, faceCol, byFace, proxies: new Map(), mesh } };
+      big: { p, posAttr, nrmAttr, Idx, faceCol: new Map(faceCol), byFace, proxies: new Map(), mesh } };
     return g;
   }
 
@@ -582,18 +637,19 @@ class Viewport {
     this.clearGroup(this.asm);
     this.clearGroup(this.datums);
     this.planes.visible = false;
+    const light = instances.length > MANY_PARTS;
     for (const inst of instances) {
       const p = partLookup(inst);
       if (!p || inst.hidden) continue;
       const m = matrices?.get(inst.id) || placementMatrix(inst.placement);
       const old = drawn.get(inst.id), u = old?.userData;
-      if (old && u.src === p.data && u.srcColor === p.color && u.part === inst.part && u.studio === inst.studio && u.owner === inst.owner) {
+      if (old && u.src === p.data && u.srcColor === p.color && u.part === inst.part && u.studio === inst.studio && u.owner === inst.owner && (!light || u.big)) {
         drawn.delete(inst.id);
         old.matrixAutoUpdate = false; old.matrix.copy(m); old.matrixWorldNeedsUpdate = true;
         this.asm.add(old);
         continue;
       }
-      const g = this.buildPart(p.data, p.color, { inst: inst.id, part: inst.part, studio: inst.studio, ...(inst.owner ? { owner: inst.owner } : {}) }, m);
+      const g = this.buildPart(p.data, p.color, { inst: inst.id, part: inst.part, studio: inst.studio, ...(inst.owner ? { owner: inst.owner } : {}) }, m, light);
       g.userData.src = p.data; g.userData.srcColor = p.color;
       this.asm.add(g);
     }
@@ -957,7 +1013,7 @@ class Viewport {
   fit(animate = true) {
     if (!this.canvas.clientWidth || !this.canvas.clientHeight) return;   // hidden window: a fit now would set zoom to 0
     const box = new THREE.Box3();
-    for (const g of [this.parts, this.sketches, this.asm, this.overlay]) if (g.children.length) box.expandByObject(g);
+    for (const g of [this.parts, this.sketches, this.asm, this.overlay, this.standins, this.meshLive]) if (g?.children.length) box.expandByObject(g);
     if (box.isEmpty()) box.setFromCenterAndSize(new THREE.Vector3(), new THREE.Vector3(PLANE_SIZE, PLANE_SIZE, PLANE_SIZE));
     const center = box.getCenter(new THREE.Vector3());
     // projected extents in camera space
@@ -1242,7 +1298,9 @@ class Viewport {
     const s = this.worldPerPixel() * 3.5;
     this.originMesh.scale.setScalar(s);
     if (this.manips.length) this.layoutManips();
+    const t0 = performance.now();
     this.renderer.render(this.scene, this.camera);
+    this.frameMs = performance.now() - t0;
     this.updateLabels();
     this.afterRender?.();
   }

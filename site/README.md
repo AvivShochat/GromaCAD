@@ -10,7 +10,11 @@ GitHub Pages serves the `gh-pages` branch, which holds a copy of this folder. To
     git push origin "$(git commit-tree develop:site -p origin/gh-pages -m 'Publish the website')":refs/heads/gh-pages
 
 The 3D part (`part.js`, plain WebGL 2, no libraries) shows real GromaCAD output: a groma, the Roman
-surveying tool the app is named after. `part.bin` holds the mesh of each part, `stress.bin` a CalculiX result for its frame
-from a Simulation tab (400 N; the page scales it to the slider, since the simulation is linear). `flow.bin` holds smoke lines traced
+surveying tool the app is named after. `part.bin` holds the mesh of each part, `stress.bin` CalculiX results for its frame
+pulled with 400 N along x, y and z on one mesh made by a Simulation tab (movement and von Mises stress per solve, and how
+the stresses combine); the page mixes the three for any pull, which the linear simulation allows. `flow.bin` holds smoke lines traced
 through the 3D flow of an OpenFOAM result (10 m/s, ground on, no plumb lines). Browsers without WebGL 2 get `app.webp` instead. `sketch.webp`,
 `sheet.webp`, `stress.webp`, `app.webp` and `share.png` are pictures of sample parts. On a phone the groma comes first and the downloads are folded. The fonts are Inter and Inter Tight (OFL, licences here).
+
+GitHub lets browsers keep `index.html` for ten minutes, so the page checks for a newer copy when it opens. It compares the
+`?v=` number of `part.js`: raise it with every change to the page, and the `?v=` of a data file when that file changes.
