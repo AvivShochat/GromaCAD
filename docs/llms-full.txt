@@ -532,6 +532,14 @@ Push, pull, move or turn faces of a part, imported models included; the faces ar
 - `angle`: (number)
 - `name`: (string)
 
+### reverse_fillet
+Take fillets off: the faces beside a rounded edge run on until they meet in a sharp corner again. Mainly meant for STEP imports and other exact models; on parts from triangle meshes (STL, OBJ, 3MF, PLY) the result is approximate and some corners may not work. Give one face of each fillet: the whole rounded edge comes off, and a smaller fillet around it is put back. connected: also every fillet they connect to. Not for holes (delete_face) or the rounded ends of slots. What can't come off is left as it was and reported.
+
+- `part`: Part id, part name, index, or 'last'. Default 'last'.
+- `faces`*: Face selector: 'top'|'bottom'|'front'|'back'|'left'|'right' (outermost planar face facing that way) | 'largest' | [x,y,z] nearest face centre | {'index': n} | a list of these.
+- `connected`: (boolean)
+- `name`: (string)
+
 ### thread
 Cut a real metric thread into a round rod or hole (for 3D printing). The rod's diameter is the thread's outside diameter; a hole is opened to its thread's core. Threads take seconds to rebuild, so add them last. Printed pairs need about 0.1-0.2 mm clearance on both.
 
@@ -1543,6 +1551,9 @@ intersection_curve make curves to sweep along (path_sketch = its name), guide a 
 Changing a part without its history (imports): move_face offsets, slides or turns faces and the
 neighbours follow; on a hole's wall it resizes or moves the hole. wrap raises or engraves a sketch on a
 round face. thread cuts a real metric thread into a rod or hole; add threads last, they are slow.
+reverse_fillet makes rounded edges sharp again: one face per fillet, connected: true for everything they run into.
+It is mainly meant for STEP and other exact models. On meshes (STL, OBJ, 3MF, PLY) the result is approximate and some
+corners may not work; what can't come off stays and the answer says why. To resize a fillet, remove it, then add a fillet.
 
 Photos and logos: add_photo puts a picture file (path, url or data_base64 + filename) on a face. look "relief" makes
 shades into heights for 3D printing (depth = full height, lowest = the lowest shade), "cut" a sharp logo with straight

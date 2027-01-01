@@ -181,6 +181,7 @@ input, select { font: inherit; color: var(--text); }
 .fd-xyzrow { align-items: flex-start; }
 .fd-xyz { width: 100%; box-sizing: border-box; font: 12px/1.35 ui-monospace, Consolas, monospace; resize: vertical; border: 1px solid var(--border); border-radius: 3px; padding: 4px 6px; margin-bottom: 4px; }
 .fd-note.mate-warn { color: var(--error); }
+.fd-note.warn { color: var(--text); border-left: 3px solid #e0a030; padding-left: 8px; }
 
 /* ---------- tab bar */
 #tabbar { min-width: 0; overflow: hidden; display: flex; align-items: stretch; border-top: 1px solid var(--border); background: var(--bg-chrome); padding-left: 4px; }
