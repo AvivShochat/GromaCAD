@@ -53,7 +53,7 @@ async function tick() {
     if (!neededIds().has(w.id)) continue;
     try {
       const { jobs } = await api(`/api/mesh/live?key=${encodeURIComponent(w.key)}`);
-      for (const j of jobs) { w.job = j; all.set(j.job, { w, j }); }
+      for (const j of jobs) { w.job = j; w.t0 = Math.min(w.t0, performance.now() - 1000 * j.seconds); all.set(j.job, { w, j }); }
       if (!jobs.length && w.job && !all.has(w.job.job)) all.set(w.job.job, { w, j: { ...w.job, stage: 'view' } });      // converted: the part is being built
     } catch { /* the rebuild itself reports a lost engine */ }
   }
