@@ -123,6 +123,59 @@ function bigGeometry(p, color) {
   return G;
 }
 
+const THICK = new Set(['edge', 'skline', 'skcurve']);
+const THICK_VS = `
+attribute vec3 other; attribute float side; uniform vec2 size; uniform float lift;
+#include <common>
+#include <clipping_planes_pars_vertex>
+void main() {
+  #include <begin_vertex>
+  #include <project_vertex>
+  #include <clipping_planes_vertex>
+  vec4 b = projectionMatrix * modelViewMatrix * vec4(other, 1.0);
+  vec2 d = (b.xy / b.w - gl_Position.xy / gl_Position.w) * size;
+  float n = length(d);
+  d = n > 1e-4 ? d / n : vec2(1.0, 0.0);
+  gl_Position.xy += (vec2(-d.y, d.x) * side - d * 0.5) * 3.0 / size * gl_Position.w;
+  gl_Position.z -= lift * gl_Position.w;
+}`;
+const THICK_FS = `
+uniform vec3 color;
+#include <common>
+#include <clipping_planes_pars_fragment>
+void main() {
+  #include <clipping_planes_fragment>
+  gl_FragColor = vec4(color, 1.0);
+  #include <colorspace_fragment>
+}`;
+// a line (or line segments) as a 3 px wide ribbon; each segment is four corners that the shader moves apart on the screen
+function thickLine(line, clippingPlanes) {
+  const p = line.geometry.attributes.position, step = line.isLineSegments ? 2 : 1;
+  const pos = [], other = [], side = [], idx = [];
+  for (let i = 0; i + 1 < p.count; i += step) {
+    const a = [p.getX(i), p.getY(i), p.getZ(i)], b = [p.getX(i + 1), p.getY(i + 1), p.getZ(i + 1)], k = pos.length / 3;
+    pos.push(...a, ...a, ...b, ...b);
+    other.push(...b, ...b, ...a, ...a);
+    side.push(1, -1, -1, 1);       // seen from the far end, left and right swap
+    idx.push(k, k + 1, k + 2, k + 2, k + 1, k + 3);
+  }
+  if (!idx.length) return null;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('other', new THREE.Float32BufferAttribute(other, 3));
+  geo.setAttribute('side', new THREE.Float32BufferAttribute(side, 1));
+  geo.setIndex(idx);
+  const src = line.material;
+  const m = new THREE.Mesh(geo, new THREE.ShaderMaterial({ vertexShader: THICK_VS, fragmentShader: THICK_FS, side: THREE.DoubleSide,
+    uniforms: { color: { value: new THREE.Color() }, size: { value: new THREE.Vector2(1, 1) }, lift: { value: 0 } },
+    depthTest: src.depthTest, transparent: src.transparent, clipping: true, clippingPlanes: line.userData.kind === 'edge' ? clippingPlanes : null }));
+  m.material.color = m.material.uniforms.color.value;      // what paints every mesh of a part finds a colour here too
+  m.renderOrder = line.renderOrder + 1;
+  m.frustumCulled = false;
+  m.raycast = () => {};
+  return m;
+}
+
 class Viewport {
   constructor() { this.onViewChange = []; }
 
@@ -234,8 +287,17 @@ class Viewport {
   }
 
   setPlanesVisible(map) {
-    for (const g of this.planes.children) g.visible = map[g.userData.name] !== false;
+    let changed = false;
+    for (const g of this.planes.children) { const on = map[g.userData.name] !== false; if (g.visible !== on) { g.visible = on; changed = true; } }
+    if (changed) this.rebuildPickables();
     this.requestRender();
+  }
+
+  // Sketches a feature already uses are drawn but out of the way until something points at them (main.js syncShown)
+  setSketchesVisible(shown) {
+    let changed = false;
+    for (const g of this.sketches.children) { const on = shown(g.userData.sketch); if (g.visible !== on) { g.visible = on; changed = true; } }
+    if (changed) { this.rebuildPickables(); this.requestRender(); }
   }
 
   clearGroup(g) {
@@ -333,8 +395,10 @@ class Viewport {
     const skFeat = new Map((opts.sketches || []).map((s) => [s.id, s]));
     for (const sk of result.sketches || []) {
       const f = skFeat.get(sk.id);
-      if (!f || !f.visible) continue;
-      this.sketches.add(this.buildSketch(sk, f));
+      if (!f || !(f.visible || f.aside)) continue;      // aside: drawn, but hidden for now (setSketchesVisible)
+      const g = this.buildSketch(sk, f);
+      g.visible = !!f.visible;
+      this.sketches.add(g);
     }
     this.applySection();
     this.rebuildPickables();
@@ -958,6 +1022,31 @@ class Viewport {
   }
 
   // ------------------------------------------------------------ highlight
+  // Edges under the mouse or picked are drawn 3 px wide (WebGL itself draws every line 1 px wide). list: [[line, colour]]
+  setThick(list) {
+    const want = new Map(list);
+    for (const [line, m] of this.thickOf ||= new Map()) {
+      if (want.has(line)) continue;
+      line.remove(m); m.geometry.dispose(); m.material.dispose();
+      this.thickOf.delete(line);
+    }
+    for (const [line, color] of want) {
+      let m = this.thickOf.get(line);
+      if (!m) {
+        m = thickLine(line, this.clipList());
+        if (!m) continue;
+        m.onBeforeRender = () => {
+          const u = m.material.uniforms, px = this.worldPerPixel();
+          u.size.value.set(this.canvas.clientWidth, this.canvas.clientHeight);
+          u.lift.value = (px * 6) / (this.camera.far - this.camera.near);      // in front of the faces beside the edge
+        };
+        line.add(m);
+        this.thickOf.set(line, m);
+      }
+      m.material.uniforms.color.value.setHex(color);
+    }
+  }
+
   setHover(obj) {
     if (this.hoverObj === obj) return;
     this.hoverObj = obj;
@@ -968,6 +1057,7 @@ class Viewport {
     const sel = new Set(app.selection.map((s) => s.key));
     const hk = this.hoverObj?.userData?.key;
     const extra = this.extraHighlight || new Set();
+    const thick = [];
     const paint = (o) => {
       const d = o.userData;
       if (!d.key || !o.material) return;
@@ -984,11 +1074,12 @@ class Viewport {
       if (c != null) o.material.color.setHex(c);
       if (op != null) o.material.opacity = op;
       else if (o.parent?.userData.around) o.material.opacity = c === d.baseColor ? AROUND_OPACITY : 0.85;
-      if (d.kind === 'edge') o.material.linewidth = 1;
+      if (THICK.has(d.kind) && c != null && c !== d.baseColor) thick.push([o, c]);
       if (d.proxy) o.visible = !!d.keep || sel.has(d.key) || extra.has(d.key) || hk === d.key || !!this.workKeys?.has(d.key);
     };
     for (const g of [this.parts, this.sketches, this.asm, this.around]) g.traverse(paint);
     for (const g of [...this.planes.children, ...this.datums.children]) paint(g.children[0]);
+    this.setThick(thick);
     // whole-part selection (from parts list) tints every face
     // (an instance picked by one of its faces, edges or vertices shows only that piece: it carries .sub)
     const partSel = new Set(app.selection.filter((s) => (s.kind === 'part' || s.kind === 'instance') && !s.sub).map((s) => s.inst || s.part));
@@ -1069,11 +1160,24 @@ class Viewport {
     step();
   }
 
+  // Zoom to fit only when part of what is shown lies outside the view
+  fitIfOutside() {
+    const box = new THREE.Box3();
+    for (const g of [this.parts, this.asm, this.standins]) if (g.children.length) box.expandByObject(g);
+    if (box.isEmpty()) return;
+    const w = this.canvas.clientWidth, h = this.canvas.clientHeight;
+    for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) {
+      const p = this.project([x, y, z]);
+      if (p.x < 0 || p.y < 0 || p.x > w || p.y > h) { this.fit(); return; }
+    }
+  }
+
   // only: fit just these objects
   fit(animate = true, only = null) {
     if (!this.canvas.clientWidth || !this.canvas.clientHeight) return;   // hidden window: a fit now would set zoom to 0
     const box = new THREE.Box3();
-    for (const g of only || [this.parts, this.sketches, this.asm, this.overlay, this.backdrop, this.standins, this.meshLive]) if (only || g?.children.length) box.expandByObject(g);
+    for (const g of only || [this.parts, ...this.sketches.children.filter((s) => s.visible), this.asm, this.overlay, this.backdrop, this.standins, this.meshLive]) if (only || g?.children.length) box.expandByObject(g);
+    if (box.isEmpty() && this.sketches.children.length) box.expandByObject(this.sketches);
     if (box.isEmpty() && this.around.children.length) box.expandByObject(this.around);
     if (box.isEmpty()) box.setFromCenterAndSize(new THREE.Vector3(), new THREE.Vector3(PLANE_SIZE, PLANE_SIZE, PLANE_SIZE));
     const center = box.getCenter(new THREE.Vector3());

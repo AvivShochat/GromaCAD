@@ -3,7 +3,7 @@
 // {id, op, args, doc} and the answer goes to /api/ui/answer. Everything here goes through the same functions as the
 // user's own clicks, and nothing throws away a dialog or sketch the user has open.
 import * as THREE from 'three';
-import { activeTab, app, displayResult, loadDoc, neededIds, partName, remember, scheduleSave, tabById } from './state.js';
+import { activeTab, app, displayResult, loadDoc, neededIds, partName, planeShown, remember, scheduleSave, tabById, usedSketches } from './state.js';
 import { api, el, modal } from './util.js';
 import { sleep } from './ticker.js';
 import { vp } from './viewport.js';
@@ -190,8 +190,9 @@ function state(extra = {}) {
     const hid = t.instances.filter((i) => i.hidden).map((i) => i.name);
     if (hid.length) out.hidden = { instances: hid };
   } else if (t.type === 'partStudio') {
-    const parts = Object.keys(t.hidden || {}).filter((p) => t.hidden[p]).map((p) => partName(t, p)), planes = Object.keys(t.hiddenPlanes || {}).filter((p) => t.hiddenPlanes[p]);
-    const sk = t.features.filter((f) => f.visible === false).map((f) => f.name);
+    const parts = Object.keys(t.hidden || {}).filter((p) => t.hidden[p]).map((p) => partName(t, p)), planes = ['Top', 'Front', 'Right'].filter((p) => !planeShown(t, p, displayResult(t.id)));
+    const used = usedSketches(t, displayResult(t.id)?.errors);      // a sketch a feature uses is hidden until someone shows it
+    const sk = t.features.filter((f) => f.visible === false || used.has(f.id)).map((f) => f.name);
     if (parts.length || planes.length || sk.length) out.hidden = { parts, planes, sketches_and_planes: sk };
   }
   out.selection = app.selection.map((s) => described(s, t));

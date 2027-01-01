@@ -168,6 +168,24 @@ export function rollbackIndex(st) {
   return st.rollback == null ? st.features.length : Math.min(st.rollback, st.features.length);
 }
 
+// What the eye shows when the user has not decided: a sketch or 3D curve steps aside once a feature is built from it (f.showUsed:
+// the user wants it shown all the same), and the three planes once there is a part (hiddenPlanes[name] not set).
+export function usedSketches(st, errors = {}) {
+  const can = st.features.filter((f) => !f.showUsed && (f.type === 'sketch' || CURVE_FEATURES.has(f.type)));
+  const out = new Set();
+  if (!can.length) return out;
+  const rb = rollbackIndex(st);
+  st.features.forEach((f, i) => {
+    if (i >= rb || f.suppressed || errors?.[f.id] || ['sketch', 'plane', 'variable', 'configuration'].includes(f.type)) return;
+    const js = JSON.stringify(f);
+    for (const s of can) if (s !== f && js.includes(`"${s.id}"`)) out.add(s.id);
+  });
+  return out;
+}
+export const sketchShown = (f, used) => f.visible !== false && !used.has(f.id);
+export function showSketch(f, on) { f.visible = on; if (on) f.showUsed = true; else delete f.showUsed; }
+export const planeShown = (st, name, res) => (st.hiddenPlanes?.[name] == null ? !res?.parts?.length : !st.hiddenPlanes[name]);
+
 export function nextName(st, base) {
   let n = 1;
   const names = new Set(st.features.map((f) => f.name));

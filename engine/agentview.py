@@ -221,7 +221,7 @@ def t_select(host, a):
 
 
 @tool("set_visibility", "Hide or show parts, assembly instances, sketches, planes and curves, as the eye buttons do. Saved with the document, one Ctrl+Z "
-      "to undo. 'planes' means Top, Front and Right together.",
+      "to undo. 'planes' means Top, Front and Right together. By itself a sketch hides once a feature uses it, and the planes once there is a part; show brings them back.",
       {"tab": dict(TAB, description="Part Design or Assembly. Default: the one on screen."),
        "hide": {"type": "array", "items": {"type": "string"}, "description": "Names or ids"},
        "show": {"type": "array", "items": {"type": "string"}},
@@ -266,6 +266,9 @@ def t_visibility(host, a):
             f = next((f for f in t["features"] if x in (f["id"], f.get("name"))), None)
             if f is not None and f["type"] in ("sketch", "plane", "helix") + A.SPACE_CURVES:
                 f["visible"] = not off
+                f.pop("showUsed", None)
+                if not off and f["type"] != "plane":
+                    f["showUsed"] = True      # also when a feature uses it (ui/js/state.js usedSketches)
             elif f is not None:
                 raise AgentError("%s is a %s feature: hide the part it makes (parts: %s)" % (x, f["type"], ", ".join(s.part_name(p["id"]) for p in s.result()["parts"])))
             else:

@@ -122,17 +122,26 @@ def measure_refs(items):
     return {"min": round(d, 6), "a": r(pts[0][0]), "b": r(pts[0][1])} if pts else {"min": round(d, 6)}
 
 
-def write_shape(shape, fmt, path):
+def write_shape(shape, fmt, path, name="Part"):
     if fmt == "step":
         shape.exportStep(path)
     else:
         import MeshPart
         import gridmesh
         fast = gridmesh.solid_mesh(shape)       # a photo relief: its fine face would take the mesher a minute
-        if fast:
+        if fast and fmt != "3mf":
             return gridmesh.stl(*fast, path)
-        mesh = MeshPart.meshFromShape(Shape=shape, LinearDeflection=0.05, AngularDeflection=gridmesh.angle(shape))
-        mesh.write(path)
+        if fast:
+            V, T = fast
+        else:
+            mesh = MeshPart.meshFromShape(Shape=shape, LinearDeflection=0.05, AngularDeflection=gridmesh.angle(shape))
+            if fmt != "3mf":
+                mesh.write(path)
+                return
+            V, T = mesh.Topology
+        import threemf
+        with open(path, "wb") as fh:
+            fh.write(threemf.threemf_bytes(V, T, name))
 
 
 def check_studio(features, rollback=None, part_names=None, feature_names=None, overlap=True, meshes=None):
@@ -213,12 +222,12 @@ def check_motion_studio(features, rollback, studio, part_names=None, motions=Non
                             budget or motion.BUDGET, analysis.pose_job, meshes)
 
 
-def export_part(features, pid, fmt, path):
-    """One part as a STEP or STL file at path. False: there is no such part"""
+def export_part(features, pid, fmt, path, name="Part"):
+    """One part as a STEP, STL or 3MF file at path. False: there is no such part"""
     shape = engine.build_part_shape(features, pid)
     if shape is None:
         return False
-    write_shape(shape, fmt, path)
+    write_shape(shape, fmt, path, name)
     return True
 
 

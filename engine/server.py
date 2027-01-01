@@ -473,7 +473,7 @@ class Host:
                 return path
             os.makedirs(EXPORT_DIR, exist_ok=True)
             path = os.path.join(EXPORT_DIR, re.sub(r"[^\w\- ]", "_", name) + "." + fmt)
-            if not geometry("export_part", to_engine(features), pid, fmt, path):
+            if not geometry("export_part", to_engine(features), pid, fmt, path, name):
                 raise agent.AgentError("Part not found")
             return path
 
@@ -3133,11 +3133,11 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
-        ext = {"step": ".step", "stl": ".stl"}[fmt]
+        ext = {"step": ".step", "stl": ".stl", "3mf": ".3mf"}[fmt]
         fd, path = tempfile.mkstemp(suffix=ext)
         os.close(fd)
         try:
-            if not geometry("export_part", req.get("features", []), req.get("part"), fmt, path):
+            if not geometry("export_part", req.get("features", []), req.get("part"), fmt, path, req.get("name") or "Part"):
                 return self.send_json({"error": "Part not found"}, 404)
             with open(path, "rb") as fh:
                 body = fh.read()

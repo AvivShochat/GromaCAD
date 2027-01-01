@@ -1,9 +1,9 @@
 // Left panel: Feature list (with rollback bar) + Parts list, or Instances for assemblies.
-import { CURVE_FEATURES, activeTab, app, commit, displayResult, partName, regenStudio, rollbackIndex, tabById } from './state.js';
-import { activeDialog, editFeature } from './dialogs.js';
+import { CURVE_FEATURES, activeTab, app, commit, displayResult, partName, planeShown, showSketch, sketchShown, usedSketches, regenStudio, rollbackIndex, tabById } from './state.js';
+import { activeDialog, editFeature, startFeature } from './dialogs.js';
 import { featureIcon, icons } from './icons.js';
 import { contextMenu, el, ico, prompt, toast } from './util.js';
-import { exportPart, slicerMenuForAssembly, slicerMenuForPart, startTransform } from './actions.js';
+import { exportPart, slicerMenuForAssembly, slicerMenuForPart, startInsert, startTransform } from './actions.js';
 import { renderSimPanel } from './simulation.js';
 import { isQ, isSuppressed, variablesBefore } from './mathx.js';
 import { configNames, configPanel, editInputs, instanceConfig, instanceConfigLabel, isConfigurable, mateValueExpr, suppressWhen } from './configurations.js';
@@ -73,7 +73,7 @@ function renderStudio(st, p) {
   const renderList = () => {
     list.innerHTML = '';
     // Default geometry folder
-    const hp = st.hiddenPlanes || {};
+    const used = usedSketches(st, errors);
     list.append(el('div', { class: 'row folder', onclick: () => { ui.defaultOpen = !ui.defaultOpen; renderList(); } },
       el('span', { class: 'twisty', html: icons.caret, style: { transform: ui.defaultOpen ? '' : 'rotate(-90deg)', display: 'inline-flex' } }),
       ico('folder'), el('span', { class: 'name' }, 'Default geometry')));
@@ -83,7 +83,8 @@ function renderStudio(st, p) {
         const key = 'p|' + name;
         const row = el('div', { class: 'row indent' + (app.selection.some((s) => s.key === key) ? ' selected' : '') },
           ico('plane'), el('span', { class: 'name' }, name),
-          eye(hp[name], () => commit((d) => { const s = tabById(st.id); s.hiddenPlanes = { ...(s.hiddenPlanes || {}), [name]: !hp[name] }; }, { regen: false })));
+          eye(!planeShown(st, name, res), () => commit((d) => { const s = tabById(st.id); s.hiddenPlanes = { ...(s.hiddenPlanes || {}), [name]: planeShown(s, name, displayResult(st.id)) }; }, { regen: false })));
+        pointing(row, key);
         row.addEventListener('click', (e) => selectRow(e, { kind: 'plane', name, key, label: name + ' plane' }));
         list.append(row);
       }
@@ -104,7 +105,8 @@ function renderStudio(st, p) {
         el('span', { class: 'name' }, f.name, f.type === 'variable' ? el('span', { class: 'varval' }, ` = ${f.expr}${(() => { const v = variablesBefore(st.features, i + 1)[f.varName]; return v === undefined || String(+v) === String(f.expr).trim() ? '' : ` (${+(+v).toFixed(4)}${isQ(v) ? ' ' + v.units() : ''})`; })()}`) : null),
         f.suppressedWhen ? el('span', { class: 'cfg-when', title: `Suppressed when ${f.suppressedWhen}` }, 'ƒ') : null,
         (app.featureTimes?.[f.id] ?? 0) >= 0.3 && i < rb ? el('span', { class: 'ftime' + (app.featureTimes[f.id] >= 2 ? ' slow' : ''), title: 'Time this feature takes to rebuild' }, `${app.featureTimes[f.id] < 10 ? app.featureTimes[f.id].toFixed(1) : Math.round(app.featureTimes[f.id])} s`) : null,
-        f.type === 'sketch' || f.type === 'plane' || CURVE_FEATURES.has(f.type) ? eye(f.visible === false, () => commit(() => { tabById(st.id).features[i].visible = f.visible === false; }, { regen: false })) : null);
+        f.type === 'sketch' || f.type === 'plane' || CURVE_FEATURES.has(f.type) ? eye(!seen(f, used), () => commit(() => setSeen(st, i, !seen(f, used)), { regen: false })) : null);
+      if (f.type === 'sketch' || CURVE_FEATURES.has(f.type)) pointing(row, 'F|' + f.id);
       row.dataset.index = i;
       row.addEventListener('click', (e) => selectRow(e, { kind: 'feature', id: f.id, key: 'F|' + f.id, label: f.name }));
       row.addEventListener('dblclick', () => editFeature(st, i));
@@ -113,7 +115,7 @@ function renderStudio(st, p) {
       list.append(row);
     });
     if (rb >= st.features.length) list.append(rollbackBar(st, list));
-    if (!st.features.length) list.append(el('div', { class: 'empty-hint' }, 'Start with a sketch: Shift+S'));
+    if (!st.features.length) list.append(hintButton('sketch', 'Start a sketch', 'Shift+S', () => startFeature('sketch', st)));
   };
   renderList();
 
@@ -137,6 +139,17 @@ function renderStudio(st, p) {
   p.append(sec);
   if (parts.length > 1 || (st.joints || []).length) p.append(motionSection(st));
 }
+
+const seen = (f, used) => (f.type === 'plane' ? f.visible !== false : sketchShown(f, used));
+const setSeen = (st, i, on) => { const f = tabById(st.id).features[i]; if (f.type === 'plane') f.visible = on; else showSketch(f, on); };
+// pointing at the row shows what steps aside by itself: a sketch that is used, a plane
+function pointing(row, key) {
+  row.addEventListener('mouseenter', () => app.emit('pointed', key));
+  row.addEventListener('mouseleave', () => app.emit('pointed', null));
+}
+
+// the first thing to do in an empty list, as a button
+const hintButton = (icon, text, kbd, action) => el('button', { class: 'hint-btn', onclick: action }, ico(icon), text, el('span', { class: 'kbd' }, kbd));
 
 function eye(off, toggle) {
   return el('span', { class: 'eye' + (off ? ' off' : ''), title: off ? 'Show' : 'Hide', html: off ? icons.eyeOff : icons.eye,
@@ -271,6 +284,7 @@ function dragFeature(e, st, i, row, list) {
 }
 
 function featureMenu(e, st, i) {
+  const used = usedSketches(st, displayResult(st.id)?.errors);
   const f = st.features[i];
   contextMenu(e.clientX, e.clientY, [
     canBuildAgain(app.results[st.id]?.errors?.[f.id]) ? { label: 'Build again', icon: 'redo', action: () => buildAgain(st) } : null,
@@ -285,7 +299,7 @@ function featureMenu(e, st, i) {
     { label: 'Move up', icon: 'caret', disabled: i === 0, action: () => moveFeature(st, i, i - 1) },
     { label: 'Move down', icon: 'caret', disabled: i >= st.features.length - 1, action: () => moveFeature(st, i, i + 1) },
     { label: 'Roll to here', icon: 'rollhere', action: () => commit(() => { tabById(st.id).rollback = i + 1 >= st.features.length ? null : i + 1; }) },
-    f.type === 'sketch' ? { label: f.visible === false ? 'Show sketch' : 'Hide sketch', icon: 'eye', action: () => commit(() => { tabById(st.id).features[i].visible = f.visible === false; }, { regen: false }) } : null,
+    f.type === 'sketch' ? { label: seen(f, used) ? 'Hide sketch' : 'Show sketch', icon: 'eye', action: () => commit(() => setSeen(st, i, !seen(f, used)), { regen: false }) } : null,
     '-',
     { label: 'Delete', icon: 'trash', kbd: 'Del', action: () => deleteFeatures(st, [f.id]) },
   ]);
@@ -329,6 +343,7 @@ export function partMenu(e, st, pid) {
     '-',
     { label: 'Comment…', icon: 'comment', kbd: 'M', action: () => commentOn({ kind: 'part', part: pid, key: 'P|' + pid, label: partName(st, pid) }) },
     { label: 'Export STEP…', icon: 'export', action: () => exportPart(st, pid, 'step') },
+    { label: 'Export 3MF…', icon: 'export', action: () => exportPart(st, pid, '3mf') },
     { label: 'Export STL…', icon: 'export', action: () => exportPart(st, pid, 'stl') },
     ...pluginPartItems(st, pid),
     ...slicerMenuForPart(st, pid),
@@ -357,7 +372,7 @@ function renderAssembly(as, p) {
     list.append(row);
     if (inst.whole) for (const j of liveJoints(tabById(inst.studio))) list.append(jointRow(as, inst, j));
   }
-  if (!as.instances.length) list.append(el('div', { class: 'empty-hint' }, 'Insert parts from a Part Design: I'));
+  if (!as.instances.length) list.append(hintButton('insert', 'Insert parts', 'I', () => startInsert(as)));
   p.append(list);
   const mates = as.mates || [];
   const ml = el('div', { class: 'parts-list' });
