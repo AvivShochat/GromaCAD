@@ -1265,7 +1265,7 @@ class Finder:
                 mem = np.nonzero(self.region == r)[0]
                 if len(mem) and s.r > 4 * spread_of(self.points(mem)):
                     core[mem] = True
-        if not core.any():
+        if not core.any() or self.farea[core].sum() > 0.6 * self.farea.sum():       # (a sculpture: patches here and there are no help)
             return
         a, b = np.concatenate((self.la, self.lb)), np.concatenate((self.lb, self.la))
         ln = np.concatenate((self.llen, self.llen))
@@ -1392,10 +1392,18 @@ class Finder:
     def pairs_of_left(self):
         """Single triangles left beside each other outside free-form areas: one flat face when they nearly share a plane."""
         left = (self.region < 0) & ~self.thin
-        m = left[self.la] & left[self.lb] & (self.lang < 0.06)
+        m = left[self.la] & left[self.lb] & (self.lang < 0.06) & (self.farea[self.free()].sum() < 0.6 * self.farea.sum())
         lab = groups_of(self.nf, self.la[m], self.lb[m])
+        # those with found faces around most of them, or made of long triangles: in the middle of a sculpted area they mean nothing
+        f, g, l = self.ends
+        edge = left[f] & (~left[g] | (lab[f] != lab[g]))
+        rim = np.bincount(lab[f[edge]], l[edge], self.nf)
+        edge &= left[g]
+        rough = np.bincount(lab[f[edge]], l[edge], self.nf)
         for g in np.unique(lab[self.la[m]]).tolist():       # a flat face whose corners were rounded off a little too far
             mem = np.nonzero(left & (lab == g))[0]
+            if rough[g] > 0.5 * rim[g] and np.median(self.reach[mem] / np.maximum(self.width[mem], 1e-9)) < 4:
+                continue
             P, w = self.points(mem), self.farea[mem]
             s = Surf("plane", P.mean(0), (self.fn[mem] * w[:, None]).sum(0)).refine(P)
             if np.abs(s.dist(P)).max() <= 2 * self.tol and np.abs(self.fn[mem] @ s.a).min() > 0.99:

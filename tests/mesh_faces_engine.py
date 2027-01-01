@@ -278,6 +278,7 @@ def big():
     (x, ks, rep), = meshfaces.convert(P, T)
     t = time.time() - t
     check("an organic shape of %d triangles: a solid" % len(T), x.ShapeType == "Solid" and rep["closed"] and len(ks) == len(x.Faces))
+    check("  no heap of tiny flat faces", ks.count("plane") < 300, ks.count("plane"))
     check("  in reasonable time", t < 60, "%.1f s" % t)
     try:
         meshfaces.convert(P, T, most=5000)
