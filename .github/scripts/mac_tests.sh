@@ -49,6 +49,7 @@ kernel transform_smoke
 kernel custom_features_smoke
 kernel sheetmetal_engine
 kernel surface_features_engine
+kernel step_colours_engine
 kernel advanced_shapes_engine
 run "$PY" tests/measure_engine.py --port "$PORT"
 run "$PY" tests/units_test.py
