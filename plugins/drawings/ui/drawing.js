@@ -23,7 +23,7 @@ export function newDrawingTab(d) {
   return { id: uid('T'), type: 'drawing', name: `Drawing ${n}`,
     sheet: { size: 'A3', orient: 'landscape', angle: 'first', scale: 'auto', decimals: 1 },
     title: { title: '', number: '', author: '', date: '', material: '', tolerance: 'ISO 2768-m' },
-    views: [], dims: [], notes: [], balloons: [], partsList: { show: false } };
+    views: [], dims: [], notes: [], balloons: [], partsList: { show: false, cols: ['item', 'name', 'qty', 'size', 'material', 'totalMass'] } };
 }
 
 // ------------------------------------------------------------ host element
@@ -665,7 +665,14 @@ export async function editItem(k) {
   if (kind === 'pl') {
     const views = t.views.filter((v) => v.kind === 'base');
     const vs = sel(t.partsList?.view || '', [['', 'First base view'], ...views.map((v) => [v.id, viewName(t, v)])]);
-    if (await form('Parts list', [['Items from', vs]])) set((x) => { x.partsList = { ...(x.partsList || {}), view: vs.value || undefined }; });
+    const now = t.partsList?.cols || ['item', 'name', 'qty', 'description'];
+    const all = dw.res[t.id]?.items?.[0]?.columns || [];        // none without the Parts lists plugin
+    const boxes = all.map((c) => [c, chk(now.includes(c.key))]);
+    if (await form('Parts list', [['Items from', vs], ...boxes.map(([c, b]) => [c.label, b])])) {
+      const on = boxes.filter(([, b]) => b.checked).map(([c]) => c.key);
+      const cols = [...now.filter((k) => on.includes(k)), ...on.filter((k) => !now.includes(k))];
+      set((x) => { x.partsList = { ...(x.partsList || {}), view: vs.value || undefined, ...(cols.length ? { cols } : {}) }; });
+    }
     return;
   }
   if (kind === 'n') {

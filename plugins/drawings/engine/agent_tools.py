@@ -77,8 +77,10 @@ def drawing_summary(s, d, snaps=False):
     return {"drawing": d["name"], "id": d["id"], "sheet": "%s %s" % (r["size"], (d.get("sheet") or {}).get("orient", "landscape")),
             "sheet_mm": [r["W"], r["H"]], "scale": r["scale"], "projection": r["angle"], "views": views, "dimensions": dims,
             "notes": [{"id": x["id"], "text": x.get("text", "")} for x in d.get("notes", [])],
-            "balloons": [{"id": x["id"], "view": x["view"], "item": x.get("item")} for x in d.get("balloons", [])],
-            "parts_list": [{"item": it["item"], "name": it["name"], "qty": it["qty"]} for it in r["items"]] if (d.get("partsList") or {}).get("show") else None,
+            "balloons": [{"id": x["id"], "view": x["view"], "item": x.get("item") or next((it["item"] for it in r["items"] if x.get("part") in it["refs"]), None)}
+                         for x in d.get("balloons", [])],
+            "parts_list": [{"item": it["item"], "name": it["name"], "qty": it["qty"],
+                            **{k: it[k] for k in ("size", "material", "description") if it.get(k)}} for it in r["items"]] if (d.get("partsList") or {}).get("show") else None,
             "problems": [e["message"] for e in r["errors"]],
             "coordinates": "Sheet: mm from the top-left corner, y down. View points (points, circles, a, b, at for dims): the view's own "
                            "2D model mm, x right and y up on the paper (get_drawing with points=true lists them)."}
@@ -118,6 +120,23 @@ def _sheet(d, a):
     d["sheet"] = sh
 
 
+NEW_COLS = ["item", "name", "qty", "size", "material", "totalMass"]
+LIST_COLS = {"type": "array", "items": {"type": "string"}, "description": "Columns of the parts list: item, name, qty, partNumber, size, material, "
+             "mass (each), totalMass, description, or the heading of an own column (set_parts_list)"}
+
+
+def _list(s, d, a):
+    if a.get("parts_list") is not None:
+        d["partsList"] = dict(d.get("partsList") or {}, show=bool(a["parts_list"]))
+    if a.get("parts_list_columns"):
+        own = {c["label"]: c["key"] for t in s.doc["tabs"] for c in (t.get("bom") or {}).get("custom") or []}
+        known = ["item", "name", "qty", "partNumber", "size", "material", "mass", "totalMass", "description"]
+        bad = [c for c in a["parts_list_columns"] if c not in known and c not in own]
+        if bad:
+            raise AgentError("Unknown parts list column %r. Columns: %s" % (bad[0], ", ".join(known + list(own))))
+        d["partsList"] = dict(d.get("partsList") or {}, cols=[own.get(c, c) for c in a["parts_list_columns"]])
+
+
 @tool("create_drawing", "Make a technical drawing (a Drawing tab) of a Part Design, an assembly or a library item: a sheet with a "
       "title block and a base view, by default with the two views next to it (top and side, placed by the projection method) and an "
       "isometric view, at a scale that fits. Views have hidden lines and centre marks. Add dimensions, sections, details, notes and "
@@ -128,7 +147,8 @@ def _sheet(d, a):
             "orientation": {"type": "string", "enum": DRAW_ORIENTS, "description": "Base view (default front)"},
             "projected_views": {"type": "boolean", "description": "Add the top and side views (default true)"},
             "isometric": {"type": "boolean", "description": "Add an isometric view (default true)"},
-            "parts_list": {"type": "boolean", "description": "Show a parts list (default: true for an assembly)"}}, **SHEET_PROPS, **TITLE_PROPS), [])
+            "parts_list": {"type": "boolean", "description": "Show a parts list (default: true for an assembly)"},
+            "parts_list_columns": LIST_COLS}, **SHEET_PROPS, **TITLE_PROPS), [])
 def t_create_drawing(host, a):
     s = Session(host, a)
     src = drawing_source(s, a.get("model"), a.get("part"))
@@ -137,9 +157,10 @@ def t_create_drawing(host, a):
     d = {"id": uid("T"), "type": "drawing", "name": a.get("name") or "Drawing %d" % n,
          "sheet": {"size": "A3", "orient": "landscape", "angle": "first", "scale": "auto", "decimals": 1},
          "title": {"title": (st or {}).get("name", ""), "tolerance": "ISO 2768-m"}, "views": [], "dims": [], "notes": [], "balloons": [],
-         "partsList": {"show": a.get("parts_list", (st or {}).get("type") == "assembly")}}
+         "partsList": {"show": a.get("parts_list", (st or {}).get("type") == "assembly"), "cols": NEW_COLS}}
     _sheet(d, a)
     _title(d, a)
+    _list(s, d, a)
     b = {"id": uid("V"), "kind": "base", "source": src, "orientation": a.get("orientation") or "front"}
     d["views"].append(b)
     ang = d["sheet"]["angle"]
@@ -164,14 +185,16 @@ def t_get_drawing(host, a):
     return drawing_summary(s, find_drawing(s, a.get("drawing")), bool(a.get("points")))
 
 
-@tool("set_drawing_sheet", "Change a drawing's sheet (size, orientation, projection method, scale, decimals) and title block fields.",
-      dict({"drawing": {"type": "string"}}, **SHEET_PROPS, **TITLE_PROPS), [])
+@tool("set_drawing_sheet", "Change a drawing's sheet (size, orientation, projection method, scale, decimals), title block fields and parts list.",
+      dict({"drawing": {"type": "string"}, "parts_list": {"type": "boolean", "description": "Show or hide the parts list"},
+            "parts_list_columns": LIST_COLS}, **SHEET_PROPS, **TITLE_PROPS), [])
 def t_set_sheet(host, a):
     s = Session(host, a)
     d = find_drawing(s, a.get("drawing"))
     old = (d.get("sheet") or {}).get("angle")
     _sheet(d, a)
     _title(d, a)
+    _list(s, d, a)
     if d["sheet"].get("angle") != old:
         for v in d["views"]:
             v.pop("off", None)
@@ -234,8 +257,8 @@ def t_add_view(host, a):
     return out
 
 
-def _view_meta(s, d, vid):
-    r = s.host.drawing(s.doc, d["id"])
+def _view_meta(s, d, vid, r=None):
+    r = r or s.host.drawing(s.doc, d["id"])
     m = next((x for x in r["views"] if x["id"] == vid), None)
     if m is None or m.get("error") or not m.get("at"):
         raise AgentError("View %r not found or failed. Views: %s" % (vid, ", ".join(x["id"] for x in r["views"])))
@@ -338,7 +361,9 @@ def t_add_balloons(host, a):
     d = find_drawing(s, a.get("drawing"))
     d["partsList"] = dict(d.get("partsList") or {}, show=True)
     vid = a.get("view") or next((v["id"] for v in d["views"] if v["kind"] == "base"), None)
-    m = _view_meta(s, d, vid)
+    r = s.host.drawing(s.doc, d["id"])
+    m = _view_meta(s, d, vid, r)
+    part = {str(it["item"]): it["group"] for it in r["items"]}
     anchors = m.get("anchors") or {}
     if not anchors:
         raise AgentError("No parts to point at in this view")
@@ -376,7 +401,7 @@ def t_add_balloons(host, a):
             k2 = (step + 1) // 2 * (1 if step % 2 else -1)
             t = [cx + ux * R + tx * k2 * 11 / m["scale"], cy + uy * R + ty * k2 * 11 / m["scale"]]
         placed.append(t)
-        b = {"id": uid("B"), "view": vid, "p": p, "t": t, "item": int(k)}
+        b = {"id": uid("B"), "view": vid, "p": p, "t": t, "part": part[str(k)]}
         d.setdefault("balloons", []).append(b)
         added.append(b["id"])
     out = drawing_summary(s, d)

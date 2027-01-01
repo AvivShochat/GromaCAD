@@ -1,0 +1,14 @@
+{
+  "id": "partslist",
+  "name": "Parts lists",
+  "version": "1.0.0",
+  "api": "^1.3",
+  "description": "A parts list (bill of materials) for every assembly: how many of each part, size, material, mass and your own columns; spreadsheet export, and the numbers that balloons on drawings use.",
+  "provides": {
+    "toolbar": ["assembly"],
+    "routes": ["rows", "export"],
+    "agent_tools": ["get_parts_list", "set_parts_list", "set_part_details", "export_parts_list"],
+    "services": ["partslist"]
+  },
+  "permissions": ["files"]
+}

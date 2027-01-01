@@ -315,10 +315,14 @@ class Host:
 
     def export_drawing(self, doc, tab_id, fmt):
         body, name = _drawings().file(doc, tab_id, fmt)
+        return self.write_export(name, body)
+
+    def write_export(self, name, data):
+        """a file an agent tool made, in the exports folder -> its path"""
         os.makedirs(EXPORT_DIR, exist_ok=True)
-        path = os.path.join(EXPORT_DIR, name)
+        path = os.path.join(EXPORT_DIR, os.path.basename(name))
         with open(path, "wb") as fh:
-            fh.write(body)
+            fh.write(data)
         return path
 
     def read_log(self, n, level, contains):

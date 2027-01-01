@@ -424,6 +424,17 @@ Example: a lightweight bracket
 5. add_generative_load {"type": "force", "part": "Part 3", "faces": [108, 0, 10], "value": 300, "direction": "-z"}
 6. run_generative_part -> {"summary": {"mass": 68.0, "minFos": 1.16, ...}}; then export_generative_part {"to": "part_design"}
 
+## Parts lists (bill of materials)
+
+1. `get_parts_list {assembly}` counts every different part: item number, qty, size, material, mass (g), part number, description,
+   and the total mass. Standard parts from a Library come with their size, ISO number and usual material.
+2. `set_part_details {item: "Bracket", material: "PETG", part_number: "GR-001"}`, or several at once with `items: [...]`. `item` is a
+   number or name from the list. A material that isn't known needs `density` (g/cm3); `mass_g` is a weighed mass. These details stay
+   with the part, for every assembly and drawing. Masses are for solid parts, without infill.
+3. `set_parts_list` sets the columns, the order (so the numbers, also in balloons), parts to leave out and own columns
+   (`add_columns: ["Supplier"]`, filled with set_part_details `own_columns`).
+4. `export_parts_list {format: "xlsx"|"csv"}` returns the file path. For a PDF, make a drawing of the assembly.
+
 ## Technical drawings
 
 A Drawing tab is a sheet (A4–A0, Letter, ANSI) with orthographic views (hidden lines dashed, centre marks), sections,
@@ -440,7 +451,8 @@ details, dimensions, notes, balloons, a parts list and an ISO-style title block.
    `text: "4x <> THRU"`, `tolerance: "±0.1"`.
 4. `add_drawing_view {kind: "section", parent, cut_from, cut_to}` (points in the parent view), `{kind: "detail", parent, centre,
    radius, enlargement}`, `{kind: "projected", parent, position: "right"|"left"|"above"|"below"|"ur"...}`.
-5. Assemblies: `add_balloons {}` points a numbered balloon at each part, matching the parts list.
+5. Assemblies: `add_balloons {}` points a numbered balloon at each part, matching the parts list (below).
+   `set_drawing_sheet {parts_list_columns: ["item", "name", "qty", "material", "totalMass"]}` picks its columns.
 6. `add_drawing_note {text}`; `move_drawing_item {id, at}`; `delete_drawing_item {id}`.
 7. `export_drawing {format: "pdf"|"dxf"|"svg"}` returns the file path.
 

@@ -102,6 +102,8 @@ get_simulation_results (stats, hotspots, probes), list_materials, set_flow_openi
 Generative parts: create_generative_part, set_generative_part, add_generative_load, run_generative_part,
 get_generative_part, export_generative_part.
 
+Parts lists: get_parts_list, set_part_details, set_parts_list, export_parts_list.
+
 Drawings: create_drawing, get_drawing, set_drawing_sheet, add_drawing_view, add_drawing_dimension,
 add_drawing_note, add_balloons, delete_drawing_item, move_drawing_item, export_drawing.
 

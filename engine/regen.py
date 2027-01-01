@@ -3403,8 +3403,15 @@ def tessellate_part(shape, level="fine"):
         edges.append(info)
     bb = shape.BoundBox
     return {"verts": verts, "norms": norms, "idx": idx, "groups": groups, "faces": faces, "edges": edges,
-            "volume": round(shape.Volume, 4),
+            "volume": round(shape.Volume, 4), "size": part_size(shape),
             "bbox": [bb.XMin, bb.YMin, bb.ZMin, bb.XMax, bb.YMax, bb.ZMax]}
+
+
+def part_size(shape):
+    """[x, y, z] the part measures, exactly. BoundBox is a little small on round parts once they have a mesh (15.99 for a
+    16 mm rod) and too big on splines. Parts with very many faces make do with it."""
+    b = shape.optimalBoundingBox(False, False) if len(shape.Faces) <= 1000 else shape.BoundBox
+    return [round(b.XLength, 4), round(b.YLength, 4), round(b.ZLength, 4)]
 
 
 def tessellate_face_flat(face):

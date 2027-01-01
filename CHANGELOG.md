@@ -1,6 +1,16 @@
 # Changelog
 
 ## Unreleased (develop)
+- **Parts lists for assemblies.** The new **Parts list** button opens a table under the model: every different part with its
+  number, count, size, material and mass, and the total mass. Type a material, part number or description right in the table,
+  sort it, leave parts out, or add columns of your own such as Supplier. Screws, nuts and bearings come with their size,
+  standard and usual material. Click a row to see its parts in the model, and the other way round.
+  - **Export** to Excel or CSV, or copy it. Drawings show the same list with the columns you choose, and balloons keep
+    pointing at the right number when the list changes order.
+  - Right-click a part in a Part Design for **Material and part number…**. Every assembly that uses the part knows them.
+  - AI agents: get_parts_list, set_part_details, set_parts_list, export_parts_list. New guide: Parts lists.
+  - For developers: plugins/partslist, tests/partslist_engine.py, tests/partslist_smoke.py. Plugin API 1.3: `MATERIALS`,
+    `part_size`, `find_asm`, `studio_parts`, `config_*` in groma_sdk. Rebuild results have each part's exact `size`.
 - **Nothing gets stuck any more.** Building happens beside the app, so menus, help, tabs and saving answer at once, however
   heavy the model is. (Before, one fillet of a plate with 900 holes froze everything for almost a minute.) Closing or
   reloading a window in the middle of a build no longer makes the next one wait.

@@ -4,8 +4,8 @@ GromaCAD is moving to a small core (documents, Part Designs, sketches, assemblie
 feature delivered as a plugin, so that most updates are plugin updates. This page is the contract between the core
 and a plugin: what a plugin folder holds, what the engine and the window give it, and how versions work.
 
-Status: the plugin host is in place (plugin API **1.2.0**). Bundled plugins: `libraries`, `drawings`, `sheetmetal`
-and `generative`. For now plugins are how GromaCAD's own code is organised. Only plugins bundled with the app (its `plugins/` folder)
+Status: the plugin host is in place (plugin API **1.3.0**). Bundled plugins: `libraries`, `drawings`, `sheetmetal`,
+`generative` and `partslist`. For now plugins are how GromaCAD's own code is organised. Only plugins bundled with the app (its `plugins/` folder)
 run. Plugins in the user's plugin folder are listed but do not run yet: running a plugin that did not come from the
 official source will need the user's OK, after a warning, and that prompt is still to come.
 
@@ -115,7 +115,7 @@ def register(groma):
     groma.on("doc_saved", lambda name, doc: None)    # also "engine_started" (port)
 ```
 
-What `groma` offers (API 1.2):
+What `groma` offers (API 1.3):
 
 | Member | |
 |--------|--|
@@ -125,7 +125,7 @@ What `groma` offers (API 1.2):
 | `agent_tool(name, description, props, required=())` | a tool for AI agents (MCP and `/api/agent/call`); `document` and `part_studio` are added to its parameters like the core's tools |
 | `tab_kind(kind, label)` | announces a tab type (its UI comes from `ui/main.js`) |
 | `on(event, fn)` | `engine_started(port)`, `doc_saved(name, doc)`. A failing hook is logged and ignored |
-| `provide(name, obj)` | offer an object to the core and other plugins, which get it with `plugins.service(name)` (None when no loaded plugin offers it). The Libraries plugin provides `standards` (the catalogue the core's agent tools use); Drawings provides `drawings` (what the core's agent host calls to render and export); Sheet metal provides `sheetmetal` (Extrude remove cuts holes into a sheet through it, and /api/export draws flat patterns with it) |
+| `provide(name, obj)` | offer an object to the core and other plugins, which get it with `plugins.service(name)` (None when no loaded plugin offers it). The Libraries plugin provides `standards` (the catalogue the core's agent tools use); Parts lists provides `partslist` (`build(doc, tab, parts_of)`: the rows of an assembly, used by Drawings); Drawings provides `drawings` (what the core's agent host calls to render and export); Sheet metal provides `sheetmetal` (Extrude remove cuts holes into a sheet through it, and /api/export draws flat patterns with it) |
 | `service(name)` | an object another plugin or the core offers: the core offers `geometry` (model shapes and parts lists for a document's tabs, used by Drawings) |
 | `start_job(run, req, doc=None, tab=None)` | long work in the background (1.1): `run(job, req)` on a thread, calling `job.step("Meshing", 0.3)` often for progress and Cancel; what it returns is the result. A route usually returns `groma.start_job(…).status()`. With `doc` and `tab` the result is stored and survives a restart. Hold `engine_lock` around geometry work in it |
 | `mock` | True when the engine runs with `--mock` (no FreeCAD) |

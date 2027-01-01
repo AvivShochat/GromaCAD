@@ -1007,6 +1007,7 @@ Make a technical drawing (a Drawing tab) of a Part Design, an assembly or a libr
 - `projected_views`: (boolean) Add the top and side views (default true)
 - `isometric`: (boolean) Add an isometric view (default true)
 - `parts_list`: (boolean) Show a parts list (default: true for an assembly)
+- `parts_list_columns`: (array of string) Columns of the parts list: item, name, qty, partNumber, size, material, mass (each), totalMass, description, or the heading of an own column (set_parts_list)
 - `size`: (string, one of "A4" | "A3" | "A2" | "A1" | "A0" | "Letter" | "Tabloid" | "ANSI C" | "ANSI D")
 - `orientation_sheet`: (string, one of "landscape" | "portrait")
 - `projection`: (string, one of "first" | "third") first angle (ISO, default) or third angle (US)
@@ -1031,9 +1032,11 @@ A drawing's sheet, views (id, kind, scale, box on the sheet), dimensions with th
 - `points`: (boolean)
 
 ### set_drawing_sheet
-Change a drawing's sheet (size, orientation, projection method, scale, decimals) and title block fields.
+Change a drawing's sheet (size, orientation, projection method, scale, decimals), title block fields and parts list.
 
 - `drawing`: (string)
+- `parts_list`: (boolean) Show or hide the parts list
+- `parts_list_columns`: (array of string) Columns of the parts list: item, name, qty, partNumber, size, material, mass (each), totalMass, description, or the heading of an own column (set_parts_list)
 - `size`: (string, one of "A4" | "A3" | "A2" | "A1" | "A0" | "Letter" | "Tabloid" | "ANSI C" | "ANSI D")
 - `orientation_sheet`: (string, one of "landscape" | "portrait")
 - `projection`: (string, one of "first" | "third") first angle (ISO, default) or third angle (US)
@@ -1167,6 +1170,43 @@ Use the result of a Generative Part: to 'file' (STL or 3MF in the exports folder
 - `part_design`: (string)
 - `slicer`: (string)
 - `name`: (string)
+
+### get_parts_list
+The parts list (bill of materials) of an assembly: every different part with how many there are, size, material, mass, part number, description and own columns, and the total mass. Suppressed parts are not counted; hidden ones are. Masses are for solid parts (no infill).
+
+- `assembly`: (string) Assembly tab name or id. Default: the active one, else the first.
+- `materials`: (boolean) Also list the known materials
+
+### set_parts_list
+How an assembly's parts list is laid out: which columns show and in what order, the order of the items (their numbers, also in balloons on drawings), items to leave out, your own columns such as Supplier or Price. Only what is given changes.
+
+- `assembly`: (string) Assembly tab name or id. Default: the active one, else the first.
+- `columns`: (array of string) Shown columns, left to right: item, name, qty, partNumber, size, material, mass, totalMass, description, or own ones
+- `add_columns`: (array of string) Headings of new text columns
+- `remove_columns`: (array of string)
+- `order`: (array) Items to put first, in this order; the rest follow
+- `leave_out`: (array)
+- `put_back`: (array)
+- `whole_as_one`: (boolean) Count a Part Design inserted whole as one item, not each of its parts
+
+### set_part_details
+Set the material, part number, description, weighed mass or own columns of a part in an assembly's parts list. They are kept with the part, so every assembly and drawing that uses it agrees. For several at once give items: [{item, material, ...}].
+
+- `assembly`: (string) Assembly tab name or id. Default: the active one, else the first.
+- `items`: (array of object)
+- `item`: Item number, part name, or an instance name from the assembly ('Screw <2>')
+- `material`: (string) e.g. PLA, STEEL, 'Aluminium 6061-T6' (get_parts_list materials=true lists them). Any other name works when density is given. '' clears it
+- `density`: (number) g/cm3, for a material not in the list (0 clears it)
+- `mass_g`: (number) The weighed mass of one, instead of volume x density (0 clears it)
+- `part_number`: (string)
+- `description`: (string)
+- `own_columns`: (object) Values for your own columns: {'Supplier': 'Misumi'}
+
+### export_parts_list
+Save an assembly's parts list as an Excel workbook (xlsx, default) or CSV. Returns the file path. For a PDF, put it on a drawing (create_drawing).
+
+- `assembly`: (string) Assembly tab name or id. Default: the active one, else the first.
+- `format`: (string, one of "xlsx" | "csv")
 
 ### sheet_metal_base
 Start a sheet metal or foam board part (a base flange): a closed sketch region becomes a flat sheet; a chain of sketch lines (curves) becomes a bent profile (lines are one face of the sheet, bends added at the corners) extruded by depth along the sketch normal. material 'foam' = paper-faced foam board for RC models: thickness 5, sharp folds, fold_style bfold. Then add edge_flange / fold, cut holes with extrude remove (they unfold), and get the cutting template with export_flat_pattern.
@@ -1545,6 +1585,17 @@ Example: a lightweight bracket
 5. add_generative_load {"type": "force", "part": "Part 3", "faces": [108, 0, 10], "value": 300, "direction": "-z"}
 6. run_generative_part -> {"summary": {"mass": 68.0, "minFos": 1.16, ...}}; then export_generative_part {"to": "part_design"}
 
+## Parts lists (bill of materials)
+
+1. `get_parts_list {assembly}` counts every different part: item number, qty, size, material, mass (g), part number, description,
+   and the total mass. Standard parts from a Library come with their size, ISO number and usual material.
+2. `set_part_details {item: "Bracket", material: "PETG", part_number: "GR-001"}`, or several at once with `items: [...]`. `item` is a
+   number or name from the list. A material that isn't known needs `density` (g/cm3); `mass_g` is a weighed mass. These details stay
+   with the part, for every assembly and drawing. Masses are for solid parts, without infill.
+3. `set_parts_list` sets the columns, the order (so the numbers, also in balloons), parts to leave out and own columns
+   (`add_columns: ["Supplier"]`, filled with set_part_details `own_columns`).
+4. `export_parts_list {format: "xlsx"|"csv"}` returns the file path. For a PDF, make a drawing of the assembly.
+
 ## Technical drawings
 
 A Drawing tab is a sheet (A4–A0, Letter, ANSI) with orthographic views (hidden lines dashed, centre marks), sections,
@@ -1561,7 +1612,8 @@ details, dimensions, notes, balloons, a parts list and an ISO-style title block.
    `text: "4x <> THRU"`, `tolerance: "±0.1"`.
 4. `add_drawing_view {kind: "section", parent, cut_from, cut_to}` (points in the parent view), `{kind: "detail", parent, centre,
    radius, enlargement}`, `{kind: "projected", parent, position: "right"|"left"|"above"|"below"|"ur"...}`.
-5. Assemblies: `add_balloons {}` points a numbered balloon at each part, matching the parts list.
+5. Assemblies: `add_balloons {}` points a numbered balloon at each part, matching the parts list (below).
+   `set_drawing_sheet {parts_list_columns: ["item", "name", "qty", "material", "totalMass"]}` picks its columns.
 6. `add_drawing_note {text}`; `move_drawing_item {id, at}`; `delete_drawing_item {id}`.
 7. `export_drawing {format: "pdf"|"dxf"|"svg"}` returns the file path.
 

@@ -133,6 +133,8 @@ jobs:
         run: python tests/drawing_smoke.py shots
       - name: Phone viewer - a drawing's sheet, touch pan and zoom
         run: python tests/phone_drawing_smoke.py shots
+      - name: Parts lists
+        run: python tests/partslist_engine.py && python tests/partslist_smoke.py shots
       - name: UI - sheet metal (the Sheet metal plugin)
         run: python tests/sheetmetal_smoke.py shots
       - name: UI - Generative Part (the Generative plugin)
@@ -238,6 +240,7 @@ jobs:
           for i in $(seq 60); do curl -fsS http://127.0.0.1:8767/api/status >/dev/null && break; sleep 1; done
           python3 tests/measure_engine.py --port 8767
           python3 tests/tangent_engine.py --port 8767
+          GROMA_PORT=8767 python3 tests/partslist_engine.py
           python3 tests/stress_engine.py --port 8767 --docs 2 --mix agent,ui,check --workers 8 --seconds 60 --pid $pid | tee stress.txt
           grep -q "engine alive: True" stress.txt
           kill $pid

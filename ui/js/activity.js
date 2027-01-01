@@ -49,6 +49,8 @@ export const WAITS = {
   '/api/update/apply': 'Installing the update',
   '/api/plugin-updates': 'Updating plugins',
   '/api/p/libraries/catalog': 'Reading the library',
+  '/api/p/partslist/rows': 'Making the parts list',
+  '/api/p/partslist/export': 'Writing the parts list',
   '/api/p/drawings/render': 'Drawing the views',
   '/api/p/drawings/export': 'Exporting the drawing',
 };
