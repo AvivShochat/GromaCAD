@@ -38,7 +38,7 @@ def register(groma):
 
     groma.provide("drawings", SimpleNamespace(result=result, file=file, DrawingError=drawing.DrawingError))
 
-    @groma.route("render", methods=("POST",))
+    @groma.route("render", methods=("POST",), geometry=True)
     def render(req):
         import agent
         body = req.json()
@@ -50,7 +50,7 @@ def register(groma):
         out["svg"] = drawing.to_svg(r, interactive=True)
         return out
 
-    @groma.route("export", methods=("POST",))
+    @groma.route("export", methods=("POST",), geometry=True)
     def export(req):
         import agent
         body = req.json()

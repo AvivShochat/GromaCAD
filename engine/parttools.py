@@ -10,6 +10,7 @@ import json
 import math
 import os
 
+import progress
 import Part
 
 from elementnames import drop_names
@@ -622,7 +623,7 @@ def hole_tool(st, f):
     if f.get("flip"):
         side = -side
     tools, missed = [], 0
-    for p, n in spots:
+    for p, n in progress.each(spots, "hole"):
         d = n * side
         d.normalize()
         runs = _material_along(solids, p, d, reach)

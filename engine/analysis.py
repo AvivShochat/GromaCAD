@@ -12,6 +12,8 @@ import tempfile
 import threading
 import time
 
+import progress
+
 import hostos
 
 MAX_PAIRS = 2500          # pairwise overlap tests per check (40-80 parts)
@@ -156,6 +158,26 @@ _POOL = []
 _POOL_LOCK = threading.Lock()
 
 
+def _wait(workers, threads, results, total, deadline, text):
+    """Until the workers are done, saying how many jobs are; Stop ends the workers."""
+    last = max(1.0, deadline - time.time()) + 30 + time.time()
+    try:
+        for w, t in zip(workers, threads):
+            while t.is_alive() and time.time() < last:
+                t.join(0.1)
+                if text:
+                    progress.report(len(results), total, text)
+                else:
+                    progress.report(0, 0)
+            if t.is_alive():          # a job that never finishes: stop that worker
+                w.kill()
+                t.join(5)
+    except progress.Stopped:
+        for w in workers:
+            w.kill()
+        raise
+
+
 def _run_parallel(shapes, jobs, deadline):
     """shapes: {key: shape}; jobs: [(job id, key a, key b)] -> {job id: result}. Hands out no jobs after the deadline."""
     results = {}
@@ -192,11 +214,7 @@ def _run_parallel(shapes, jobs, deadline):
             threads = [threading.Thread(target=run, args=(w,), daemon=True) for w in workers]
             for t in threads:
                 t.start()
-            for w, t in zip(workers, threads):
-                t.join(max(1.0, deadline - time.time()) + 30)
-                if t.is_alive():          # a pair that never finishes: stop that worker
-                    w.kill()
-                    t.join(5)
+            _wait(workers, threads, results, len(jobs), deadline, "pair of parts that are close")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     return results
@@ -242,11 +260,7 @@ def run_jobs(jobs, deadline, local=None):
         threads = [threading.Thread(target=run, args=(w,), daemon=True) for w in workers]
         for t in threads:
             t.start()
-        for w, t in zip(workers, threads):
-            t.join(max(1.0, deadline - time.time()) + 30)
-            if t.is_alive():
-                w.kill()
-                t.join(5)
+        _wait(workers, threads, results, len(jobs), deadline, None)
     if local is not None:          # a worker that died: finish its jobs here
         for jid, req in jobs:
             if jid not in results and time.time() < deadline:
@@ -373,7 +387,7 @@ def overlaps(items, budget=TIME_BUDGET, meshes=None, poses=None):
             todo = [p for p in todo if p not in results]
         except Exception:
             pass     # no worker processes: test the pairs here instead
-    for x, y in todo:
+    for x, y in progress.each(todo, "pair of parts that are close"):
         if time.time() > deadline:
             break
         try:
@@ -453,7 +467,7 @@ def check_studio(studio, part_names=None, overlap=True, meshes=None):
     for fid, msg in getattr(studio, "notes", {}).items():
         flags.append({"severity": "info", "code": "feature_note", "feature": fid, "message": "Feature %s: %s" % (fid, msg)})
     items = []
-    for pid in studio.part_order:
+    for pid in progress.each(studio.part_order, "part"):
         sh = studio.parts.get(pid)
         if sh is None:
             continue

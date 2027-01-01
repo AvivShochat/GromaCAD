@@ -17,6 +17,7 @@ import Part
 import mathx
 import plugins
 import textoutline
+import progress
 from elementnames import drop_names
 
 try:
@@ -900,6 +901,9 @@ def face_colours(shape):
 _MESH_MAX = 400
 _FEAT = collections.OrderedDict()   # feature hash -> [(reads, delta, added part ids, counter step)], newest first
 _FEAT_MAX = 600
+ELSEWHERE = None       # builder.py in the engine: models are built in a process of their own, never in this one
+CHECKPOINTS = None     # builder_process.py: (studio, keys) -> index of a feature whose state it loaded from a file
+ON_FACES = None        # builder_process.py: shows the faces of the final view as they are ready
 FEATURE_CACHE = os.environ.get("GROMA_FEATURE_CACHE", "1") != "0"   # 0: rebuild everything after an edit (to compare)
 _MISSING = object()
 _ALL = object()
@@ -1113,7 +1117,9 @@ from advanced import AdvancedShapes, polyline    # noqa: E402  (needs the helper
 class Studio(AdvancedShapes):
     def __init__(self, features, rollback=None, depth=0):
         self.depth = depth
+        self.asked = features
         self.features = mathx.resolve_features(features)
+        self.keys = []
         self.rollback = len(features) if rollback is None else int(rollback)
         self.parts = {}        # partId -> shape (ordered by insertion)
         self.part_order = []
@@ -1171,6 +1177,8 @@ class Studio(AdvancedShapes):
     # -- run
     def run(self, on_step=None):
         """on_step(studio, i, n): called before feature i is built, and once more at the end with i == n"""
+        if ELSEWHERE and not self.depth and ELSEWHERE.available() and self._run_elsewhere():
+            return self
         n = min(self.rollback, len(self.features))
         keys = []
         h = "studio"
@@ -1188,6 +1196,12 @@ class Studio(AdvancedShapes):
                 _PREFIX.move_to_end(keys[i])
                 start = i + 1
                 break
+        self.keys = keys
+        if CHECKPOINTS and start < n and not self.depth:
+            at = CHECKPOINTS(self, keys[start:n])
+            if at is not None:
+                start += at + 1
+                _PREFIX[keys[start - 1]] = self.snapshot()
         self.reused = start
         blocked = self._blocked_from(n)
         for i in range(start, n):
@@ -1215,6 +1229,32 @@ class Studio(AdvancedShapes):
             on_step(self, n, n)
         return self
 
+    def _run_elsewhere(self):
+        """Have the builder process do it; a state this process already took over is used again."""
+        h, key = "studio", None
+        n = min(self.rollback, len(self.features))
+        if not any(f.get("type") == "derived" for f in self.features[:n]):
+            for f in self.features[:n]:
+                h = _feature_hash(h + plugins.builder_tag(f.get("type")), f)
+            key = h
+        if key in _PREFIX:
+            self.restore(_PREFIX[key])
+            _PREFIX.move_to_end(key)
+            self.reused = n
+            return True
+        if not ELSEWHERE.run(self):
+            return False
+        if key and not self.errors:
+            _PREFIX[key] = self.snapshot()
+            while len(_PREFIX) > 24:          # whole models here, not one state per feature
+                _PREFIX.popitem(last=False)
+        return True
+
+    def taken_over(self, colours):
+        """After restore() from a file: the face colours, which are kept by shape."""
+        for pid, cols in colours:
+            set_face_colours(dict.__getitem__(self.parts, pid), cols)
+
     def _blocked_from(self, n):
         """(index, name, message) of the first feature, before n, whose type has no builder; None when all have one."""
         for i in range(n):
@@ -1229,6 +1269,8 @@ class Studio(AdvancedShapes):
         if f.get("suppressed") or f.get("type") in ("variable", "configuration") and not f.get("__exprError"):
             return
         try:
+            if f.get("__halt"):           # stopped by the user, or it crashed the kernel (builder.py)
+                raise FeatureError(f["__halt"])
             if f.get("__exprError"):
                 raise FeatureError("Expression error: " + f["__exprError"])
             if f.get("__deferred"):
@@ -1771,7 +1813,7 @@ class Studio(AdvancedShapes):
         # Retry edge by edge: often succeeds where the batch fails
         res = shape
         failed = 0
-        for e in edges:
+        for e in progress.each(edges, "edge"):
             try:
                 cand = res.makeFillet(size, [cls._match_edge(res, e)]) if kind == "fillet" \
                     else res.makeChamfer(size, [cls._match_edge(res, e)])
@@ -1799,6 +1841,7 @@ class Studio(AdvancedShapes):
         def ok(r):
             r = round(r, 6)
             if r not in memo:
+                progress.report(len(memo), 0, "size tried, largest so far %g mm" % max([k for k, v in memo.items() if v], default=0))
                 good = True
                 for shape, edges in groups:
                     res, failed = self._edge_try(shape, edges, r, kind, spec)
@@ -2837,8 +2880,8 @@ class Studio(AdvancedShapes):
 
 # ---------------------------------------------------------------- output
 
-MESH_LEVELS = {"coarse": (2.0, 0.8), "fine": (1.0, 0.4)}   # (size factor, angle limit in radians)
-EDGE_ANGLE = {"coarse": 0.2, "fine": 0.1}    # radians: largest turn between two segments of a drawn edge
+MESH_LEVELS = {"draft": (6.0, 1.2), "coarse": (2.0, 0.8), "fine": (1.0, 0.4)}   # (size factor, angle limit in radians)
+EDGE_ANGLE = {"draft": 0.5, "coarse": 0.2, "fine": 0.1}    # radians: largest turn between two segments of a drawn edge
 
 
 def tessellate_triangles(shape):
@@ -3047,6 +3090,17 @@ def _move_points(P, moves):
     return P + best[which]
 
 
+def _show_faces(shape, meshed, first):
+    """The faces done since the last time, for ON_FACES"""
+    new = meshed[first:]
+    if not new:
+        return
+    at = _np.cumsum([0] + [len(m[4]) for m in new])
+    ON_FACES.faces("%x/%d" % (id(shape), first), _np.concatenate([m[4] for m in new]).round(3).ravel().tolist(),
+                   _np.concatenate([m[5] for m in new]).round(3).ravel().tolist(),
+                   _np.concatenate([m[6] + k for m, k in zip(new, at)]).ravel().tolist(), False)
+
+
 def tessellate_part(shape, level="fine"):
     if len(shape.Faces) > 3000:
         tri = sum(1 for f in shape.Faces[:200] if len(f.Vertexes) == 3)
@@ -3057,7 +3111,13 @@ def tessellate_part(shape, level="fine"):
     tol = max(0.01, diag * 0.0015) * k
     groups, faces = [], []
     meshed = []        # per face: index, face, normal, planar, points, point normals, triangles, hollow moves
-    for fi, face in enumerate(shape.Faces):
+    allf, shown = shape.Faces, 0
+    for fi, face in enumerate(allf):
+        if level != "draft":
+            progress.report(fi, len(allf), "face")
+            if ON_FACES and ON_FACES.due():
+                _show_faces(shape, meshed, shown)
+                shown = len(meshed)
         n = face_normal(face)
         planar = is_planar(face)
         a = ang
@@ -3186,6 +3246,8 @@ def cached_mesh(shape, level="fine"):
 def max_edge_size(features, index, budget=20.0):
     """Largest radius (fillet) or distance (chamfer) that still builds for features[index].
     -> {max, limit, tries, seconds, complete, kind} or {error}."""
+    if ELSEWHERE and ELSEWHERE.available():
+        return ELSEWHERE.call("max_edge_size", [features, index, budget])
     index = int(index)
     st = Studio(features, index).run()
     if not 0 <= index < len(st.features):
@@ -3203,31 +3265,11 @@ def max_edge_size(features, index, budget=20.0):
         return {"error": "Search failed: %s" % e}
 
 
-class Progress:
-    """How far a rebuild is, for /api/regen/progress. With grow, it also keeps a rough look at the parts so far, so a
-    Part Design that takes long can be watched growing. That may cost about a tenth of the time, no more."""
-    def __init__(self, grow=False):
-        self.i = self.n = self.rev = 0
-        self.feature, self.parts, self.grow = None, [], grow
-        self._next = _time.time() + 0.7
-
-    def __call__(self, st, i, n):
-        self.i, self.n = i, n
-        self.feature = st.features[i].get("id") if i < n else None
-        now = _time.time()
-        if not self.grow or now < self._next or i >= n or not st.part_order:
-            return
-        try:
-            parts = [{"id": pid, "verts": d["verts"], "idx": d["idx"], "norms": d.get("norms")}
-                     for pid in st.part_order for d in (tessellate_part(st.parts[pid].copy(), "coarse"),)]
-            self.parts, self.rev = parts, self.rev + 1
-        except Exception:
-            self.grow = False            # only a look: the rebuild goes on without it
-        done = _time.time()
-        self._next = done + max(0.6, 10 * (done - now))
-
-
 def regenerate(features, rollback=None, detail="fine", on_step=None):
+    if ELSEWHERE and ELSEWHERE.available():
+        got = ELSEWHERE.regenerate(features, rollback, detail)
+        if got is not None:
+            return got
     t0 = _time.time()
     st = Studio(features, rollback).run(on_step)
     t1 = _time.time()
@@ -3280,6 +3322,8 @@ def regenerate(features, rollback=None, detail="fine", on_step=None):
 def flat_pattern(features, part_id, fmt="json", name="Flat pattern"):
     """the flat pattern of a sheet metal part: drawing data (json), SVG or DXF text (None: not a sheet metal part).
     Needs the Sheet metal plugin (plugins/sheetmetal)."""
+    if ELSEWHERE and ELSEWHERE.available():
+        return ELSEWHERE.call("flat_pattern", [features, part_id, fmt, name])
     sm = plugins.service("sheetmetal")
     if sm is None:
         raise FeatureError("Flat patterns need the Sheet metal plugin, which is not loaded")
@@ -3292,6 +3336,8 @@ def flat_pattern(features, part_id, fmt="json", name="Flat pattern"):
 
 def face_outline(features, rollback, part_id, index, c=None):
     """the smooth outline through a side face, for a tangent mate (outline.py); None when it has none"""
+    if ELSEWHERE and ELSEWHERE.available():
+        return ELSEWHERE.call("face_outline", [features, rollback, part_id, index, c])
     import outline
     if rollback is not None:
         features = features[:rollback]

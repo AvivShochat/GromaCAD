@@ -109,8 +109,10 @@ else:
     ENGINE_NAME = "freecad"
     ENGINE_VERSION = ".".join(FreeCAD.Version()[:3])
 
+import builder  # noqa: E402   the process that builds the models, so this one always answers
 import buildpool  # noqa: E402   several Part Designs built at once when a document opens
 import savedmodels  # noqa: E402   built models kept on disk, so opening a document doesn't rebuild them
+import progress  # noqa: E402   how far a request is, and stopping it
 import plugins  # noqa: E402   plugin host (engine/plugins.py, docs/PLUGINS.md)
 plugins.ENGINE_LOCK = ENGINE_LOCK
 plugins.ENGINE_INFO.update(mock=MOCK, name=ENGINE_NAME)
@@ -139,7 +141,7 @@ def read_doc(name):
 
 REGEN_LOCK = threading.Lock()
 REGEN_LATEST = {}     # window + Part Design -> newest rebuild request number
-PROGRESS = {}          # regen key -> regen.Progress of the rebuild that is running for it
+PROGRESS = {}          # regen key -> builder.Follow of the rebuild that is running for it
 DOC_LOCK = threading.RLock()   # document files (not the geometry engine: saving never waits for a rebuild)
 
 
@@ -275,99 +277,29 @@ class Host:
             return fn(to_engine(features), rollback, part, index, c)
 
     def check_studio(self, features, rollback, part_names, feature_names, overlap=True):
-        return check_studio(to_engine(features), rollback, part_names, feature_names, overlap)
+        if MOCK:
+            return list(MOCK_CHECK["flags"])
+        return geometry("check_studio", to_engine(features), rollback, part_names, feature_names, overlap)
 
     def check_bodies(self, bodies):
-        return check_bodies([dict(b, features=to_engine(b["features"])) for b in bodies], col_major=False)
+        if MOCK:
+            return list(MOCK_CHECK["flags"])
+        return geometry("check_bodies", [dict(b, features=to_engine(b["features"])) for b in bodies], False)
 
     def check_motion(self, doc, asm=None, studio=None, bodies=None, budget=None):
+        if MOCK:
+            return list(MOCK_CHECK["flags"]), []
         if studio is not None:
-            return check_motion_studio(to_engine(studio["features"]), studio.get("rollback"), studio, studio.get("partNames"), budget=budget)
-        return check_motion([dict(b, features=to_engine(b["features"])) for b in bodies], doc, asm, budget=budget)
+            return geometry("check_motion_studio", to_engine(studio["features"]), studio.get("rollback"), studio, studio.get("partNames"), None, None, budget)
+        return geometry("check_motion", [dict(b, features=to_engine(b["features"])) for b in bodies], doc, asm, None, None, budget)
 
     def measure(self, sel):
         if MOCK:
             raise agent.AgentError("Measuring needs the FreeCAD engine")
-        r = lambda v: round(float(v), 4)
-        shapes, out = [], {"items": []}
-        with ENGINE_LOCK:
-            for b in sel:
-                st = engine.Studio(to_engine(b["features"])).run()
-                sh = st.parts.get(b["part"])
-                if sh is None:
-                    raise agent.AgentError("%s has no geometry" % b["name"])
-                if b.get("matrix"):
-                    sh = _mat(sh, b["matrix"], False)
-                shapes.append(sh)
-                bb = sh.BoundBox
-                d = {"name": b["name"], "volume_mm3": r(sh.Volume), "area_mm2": r(sh.Area),
-                     "bbox_min": [r(bb.XMin), r(bb.YMin), r(bb.ZMin)], "bbox_max": [r(bb.XMax), r(bb.YMax), r(bb.ZMax)],
-                     "size": [r(bb.XLength), r(bb.YLength), r(bb.ZLength)]}
-                try:
-                    c = sh.CenterOfGravity if hasattr(sh, "CenterOfGravity") else sh.CenterOfMass
-                    d["center_of_mass"] = [r(c.x), r(c.y), r(c.z)]
-                except Exception:
-                    pass
-                out["items"].append(d)
-            if len(shapes) == 2:
-                dist, pts, _ = shapes[0].distToShape(shapes[1])
-                out["min_distance_mm"] = r(dist)
-                if pts:
-                    out["closest_points"] = [[r(v) for v in pts[0][0]], [r(v) for v in pts[0][1]]]
-                if dist < 1e-6:
-                    try:
-                        com = shapes[0].common(shapes[1])
-                        out["overlap_volume_mm3"] = r(com.Volume) if com.Solids else 0.0
-                    except Exception:
-                        pass
-                    out["note"] = "Touching" if not out.get("overlap_volume_mm3") else "Overlapping"
-        return out
+        return geometry("measure", [dict(b, features=to_engine(b["features"])) for b in sel])
 
     def measure_refs(self, items):
-        """Exact min distance between two picks of the Measure panel. Each item: {features, rollback, part,
-        kind: face|edge|vertex|part, index, point (vertex, part coordinates), matrix (three.js, column-major),
-        area / len (what the window shows, to be sure the index still names the same face or edge)}.
-        -> {min, a, b} or {error}"""
-        if MOCK:
-            return {"error": "Exact measuring needs the FreeCAD engine"}
-        if len(items) != 2:
-            return {"error": "Pick two things to measure between"}
-        import FreeCAD
-        import Part
-        shapes = []
-        with ENGINE_LOCK:
-            for it in items:
-                st = _check_studio_run(it.get("features", []), it.get("rollback"))
-                sh = st.parts.get(it.get("part"))
-                if sh is None:
-                    return {"error": "The part is gone"}
-                k = it.get("kind")
-                if k == "face":
-                    i = int(it.get("index", -1))
-                    if not 0 <= i < len(sh.Faces):
-                        return {"error": "No such face"}
-                    s = sh.Faces[i]
-                    if it.get("area") is not None and abs(s.Area - it["area"]) > 1e-3 * max(1.0, it["area"]):
-                        return {"error": "The face changed"}
-                elif k == "edge":
-                    i = int(it.get("index", -1))
-                    if not 0 <= i < len(sh.Edges):
-                        return {"error": "No such edge"}
-                    s = sh.Edges[i]
-                    if it.get("len") is not None and abs(s.Length - it["len"]) > 1e-3 * max(1.0, it["len"]):
-                        return {"error": "The edge changed"}
-                elif k == "vertex":
-                    p = FreeCAD.Vector(*it["point"])
-                    near = min(sh.Vertexes, key=lambda v: (v.Point - p).Length, default=None)
-                    s = near if near is not None and (near.Point - p).Length < 1e-2 else Part.Vertex(p)
-                else:
-                    s = sh
-                if it.get("matrix"):
-                    s = _mat(s, it["matrix"], True)
-                shapes.append(s)
-            d, pts, _ = shapes[0].distToShape(shapes[1])
-        r = lambda v: [round(v.x, 6), round(v.y, 6), round(v.z, 6)]
-        return {"min": round(d, 6), "a": r(pts[0][0]), "b": r(pts[0][1])} if pts else {"min": round(d, 6)}
+        return {"error": "Exact measuring needs the FreeCAD engine"} if MOCK else geometry("measure_refs", items)
 
     def drawing(self, doc, tab_id):
         return _drawings().result(doc, tab_id)[1]
@@ -404,12 +336,10 @@ class Host:
                 with open(path, "w", encoding="utf-8") as fh:
                     fh.write(out)
                 return path
-            shape = engine.build_part_shape(to_engine(features), pid)
-            if shape is None:
-                raise agent.AgentError("Part not found")
             os.makedirs(EXPORT_DIR, exist_ok=True)
             path = os.path.join(EXPORT_DIR, re.sub(r"[^\w\- ]", "_", name) + "." + fmt)
-            write_shape(shape, fmt, path)
+            if not geometry("export_part", to_engine(features), pid, fmt, path):
+                raise agent.AgentError("Part not found")
             return path
 
     def run_simulation(self, doc, tab_id, req, wait):
@@ -676,17 +606,10 @@ def restart_engine(why):
     logs.stopped("restart from the window")
     flush_links(all_now=True)       # linked project files get the last save first
     info = spawn_dev_engine(PORT, replacing=True, idle=IDLE_EXIT)
+    buildpool.stop()
+    builder.stop()
     threading.Timer(0.4, lambda: os._exit(0)).start()
     return dict(info, stopped_simulations=len(running))
-
-
-def write_shape(shape, fmt, path):
-    if fmt == "step":
-        shape.exportStep(path)
-    else:
-        import MeshPart
-        mesh = MeshPart.meshFromShape(Shape=shape, LinearDeflection=0.05, AngularDeflection=0.2)
-        mesh.write(path)
 
 
 BUSY = [0]   # agent calls in progress
@@ -1655,51 +1578,18 @@ def find_slicers():
 
 
 # ---------------------------------------------------------------- design checks (engine/analysis.py)
-def _matrix(m, col_major):
-    import FreeCAD
-    if not m:
-        return FreeCAD.Matrix()
-    if col_major:      # three.js Matrix4.elements
-        return FreeCAD.Matrix(m[0], m[4], m[8], m[12], m[1], m[5], m[9], m[13], m[2], m[6], m[10], m[14], 0, 0, 0, 1)
-    return FreeCAD.Matrix(*[v for r in m[:3] for v in r], 0, 0, 0, 1)      # [[r0],[r1],[r2],[r3]]
+def geometry(name, *args):
+    """A function of geomjobs.py: in the builder process, or here when there is none."""
+    if MOCK:
+        raise BadInput("This needs the FreeCAD engine")
+    if builder.available():
+        return builder.call(name, list(args))
+    import geomjobs
+    with ENGINE_LOCK:
+        return getattr(geomjobs, name)(*args)
 
 
-def _mat(shape, m, col_major):
-    M = _matrix(m, col_major)
-    shape = shape.copy()
-    shape.transformShape(M, True)
-    return shape
-
-
-_CHECK_STUDIOS = {}   # feature list -> rebuilt Studio, so checking again (or checking several instances) skips the rebuild
-
-
-def _check_studio_run(features, rollback=None):
-    key = json.dumps([features, rollback], sort_keys=True)
-    st = _CHECK_STUDIOS.pop(key, None) or engine.Studio(features, rollback).run()
-    _CHECK_STUDIOS[key] = st
-    while len(_CHECK_STUDIOS) > 8:
-        _CHECK_STUDIOS.pop(next(iter(_CHECK_STUDIOS)))
-    return st
-
-
-# ---- geometry for plugins (the "geometry" service; the Drawings plugin's views use it)
-class _DrawCtx:
-    """what plugins need from the server to look at models: rebuilt Part Designs, placements, the engine lock"""
-
-    def __init__(self):
-        self.host = Host()
-
-    def studio(self, features):
-        with ENGINE_LOCK:
-            return _check_studio_run(to_engine(features))
-
-    def place(self, shape, m):
-        return _mat(shape, m, False)
-
-    def locked(self, fn):
-        with ENGINE_LOCK:
-            return fn()
+MOCK_CHECK = {"flags": [{"severity": "info", "code": "mock", "message": "Design checks need the FreeCAD engine"}]}
 
 
 def _drawings():
@@ -1710,104 +1600,6 @@ def _drawings():
     return svc
 
 
-def check_studio(features, rollback=None, part_names=None, feature_names=None, overlap=True, meshes=None):
-    if MOCK:
-        return [{"severity": "info", "code": "mock", "message": "Design checks need the FreeCAD engine"}]
-    import analysis
-    with ENGINE_LOCK:
-        st = _check_studio_run(features, rollback)
-        flags = analysis.check_studio(st, part_names, overlap, meshes)
-    fn = feature_names or {}
-    for f in flags:
-        if f.get("feature") in fn:
-            f["message"] = f["message"].replace("Feature %s" % f["feature"], fn[f["feature"]])
-            f["feature_name"] = fn[f["feature"]]
-    return flags
-
-
-def check_bodies(bodies, col_major=True, meshes=None):
-    """bodies: [{id, name, features, part, matrix}] -> overlap flags between them"""
-    if MOCK:
-        return [{"severity": "info", "code": "mock", "message": "Design checks need the FreeCAD engine"}]
-    import analysis
-    cache, items, poses = {}, [], {}
-    with ENGINE_LOCK:
-        for b in bodies:
-            key = json.dumps(b.get("features", []), sort_keys=True)
-            if key not in cache:
-                cache[key] = _check_studio_run(b.get("features", []))
-            sh = cache[key].parts.get(b.get("part"))
-            if sh is None:
-                continue
-            if not any(f.get("type") in ("derived", "import") for f in b.get("features", [])):    # those read files too
-                poses[b.get("id")] = (hashlib.sha1((key + "|" + str(b.get("part"))).encode()).hexdigest(), _matrix(b.get("matrix"), col_major))
-            if b.get("matrix"):
-                sh = _mat(sh, b["matrix"], col_major)
-            items.append((b.get("id"), b.get("name") or b.get("id"), sh))
-        return analysis.check_bodies(items, meshes, poses)
-
-
-# ---- collisions through motion (engine/motion.py): joints and limited mates moved through their ranges
-def _pose_job_here(req, load):
-    import analysis
-    with ENGINE_LOCK:
-        return analysis.pose_job(req, load)
-
-
-def _motions(motions, drivers):
-    """the window's Animate set-up [{label, drivers: [{key, from, to}]}] -> motions for motion.check_all"""
-    if not motions:
-        return None
-    byk = {d["key"]: d for d in drivers}
-    out = []
-    for m in motions:
-        ds = [dict(byk[d["key"]], **{k: float(d[k]) for k in ("from", "to") if d.get(k) is not None}) for d in m.get("drivers", []) if d.get("key") in byk]
-        if not ds:
-            continue
-        if len(ds) == 1:
-            d = ds[0]
-            out.append({"key": d["key"], "label": m.get("label") or d["label"], "unit": d["unit"], "from": d["from"], "to": d["to"], "drivers": ds})
-        else:
-            out.append({"key": "anim", "label": m.get("label") or "the animation", "unit": "%", "from": 0.0, "to": 100.0, "drivers": ds})
-    return out
-
-
-def check_motion(bodies, doc, asm, motions=None, meshes=None, budget=None):
-    """bodies: [{id, name, features, part}] (placement comes from the motion); doc: {"tabs": [...]} holding at least the
-    Part Designs of whole instances (with their joints); asm: {instances, mates}. -> (flags, stats)"""
-    if MOCK:
-        return [{"severity": "info", "code": "mock", "message": "Design checks need the FreeCAD engine"}], []
-    import motion
-    cache, items = {}, []
-    with ENGINE_LOCK:
-        for b in bodies:
-            key = json.dumps(b.get("features", []), sort_keys=True)
-            if key not in cache:
-                cache[key] = _check_studio_run(b.get("features", []))
-            sh = cache[key].parts.get(b.get("part"))
-            if sh is not None:
-                items.append((b.get("id"), b.get("name") or b.get("id"), sh))
-    ids = [i[0] for i in items]
-    drivers = motion.asm_drivers(doc, asm)
-    return motion.check_all(items, drivers, lambda ds: motion.asm_pose(doc, asm, ids, ds), _motions(motions, drivers),
-                            budget or motion.BUDGET, _pose_job_here, meshes)
-
-
-def check_motion_studio(features, rollback, studio, part_names=None, motions=None, meshes=None, budget=None):
-    """the parts of one Part Design moved by its joints; studio: {features (as saved), joints}"""
-    if MOCK:
-        return [{"severity": "info", "code": "mock", "message": "Design checks need the FreeCAD engine"}], []
-    import motion
-    with ENGINE_LOCK:
-        st = _check_studio_run(features, rollback)
-        pn = part_names or {}
-        items = [(pid, pn.get(pid) or st.part_default_names.get(pid, pid), st.parts[pid]) for pid in st.part_order if st.parts.get(pid) is not None]
-    ids = [i[0] for i in items]
-    drivers = motion.studio_drivers(studio)
-    return motion.check_all(items, drivers, lambda ds: motion.studio_pose(studio, ids, ds), _motions(motions, drivers),
-                            budget or motion.BUDGET, _pose_job_here, meshes)
-
-
 def open_in_slicer(req):
     """Export the given parts (with optional assembly placement) as STL and open them in a slicer."""
     if MOCK:
@@ -1815,34 +1607,18 @@ def open_in_slicer(req):
     sl = next((x for x in find_slicers() if x["id"] == req.get("slicer")), None)
     if sl is None:
         raise BadInput("Slicer not found")
-    import FreeCAD
     import subprocess
     folder = os.path.join(EXPORT_DIR, "slicer", time.strftime("%Y%m%d-%H%M%S"))
     os.makedirs(folder, exist_ok=True)
-    files, used = [], set()
-    cache = {}
+    items, used = [], set()
     for it in req.get("items", []):
-        key = json.dumps(it.get("features", []), sort_keys=True)
-        with ENGINE_LOCK:   # regenerate each Part Design once, however many instances use it
-            if key not in cache:
-                cache[key] = engine.Studio(it.get("features", [])).run()
-            shape = cache[key].parts.get(it.get("part"))
-        if shape is None:
-            continue
-        m = it.get("matrix")
-        if m:   # three.js Matrix4.elements (column-major)
-            shape = shape.copy()
-            shape.transformShape(FreeCAD.Matrix(m[0], m[4], m[8], m[12], m[1], m[5], m[9], m[13],
-                                                m[2], m[6], m[10], m[14], 0, 0, 0, 1), True)
         base = re.sub(r"[^\w\- ]", "_", it.get("name") or "part").strip() or "part"
         name, k = base, 2
         while name.lower() in used:
             name, k = "%s %d" % (base, k), k + 1
         used.add(name.lower())
-        path = os.path.join(folder, name + ".stl")
-        with ENGINE_LOCK:
-            write_shape(shape, "stl", path)
-        files.append(path)
+        items.append(dict(it, name=name))
+    files = geometry("export_parts", items, folder)
     if not files:
         raise BadInput("Nothing to send")
     subprocess.Popen([sl["exe"]] + files, cwd=folder, close_fds=True)
@@ -1941,6 +1717,19 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def send_raw_json(self, body):
+        """body: JSON as bytes"""
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    @staticmethod
+    def _what(req):
+        return "a preview" if str(req.get("key") or "").endswith(":p") else "a rebuild"
+
     def send_gzip_json(self, data):
         """data: JSON that is already gzipped"""
         gz = "gzip" in (self.headers.get("Accept-Encoding") or "")
@@ -1974,7 +1763,7 @@ class Handler(BaseHTTPRequestHandler):
         return os.path.join(DOC_DIR, name + ".json")
 
     # ---- request log: every API call with its status and time; polls and files only when slow or failing
-    QUIET = ("/api/ui/poll", "/api/regen/progress", "/api/status", "/api/ping", "/api/sim/job", "/api/gen/result", "/api/gen/preview",
+    QUIET = ("/api/ui/poll", "/api/regen/progress", "/api/progress", "/api/status", "/api/ping", "/api/sim/job", "/api/gen/result", "/api/gen/preview",
              "/api/update/status", "/api/ui/log", "/api/log")
 
     def send_response(self, code, message=None):
@@ -2014,7 +1803,11 @@ class Handler(BaseHTTPRequestHandler):
         return self._logged(self._do_GET)
 
     def do_POST(self):
-        return self._logged(self._do_POST)
+        jid = self.headers.get("X-Progress")      # the window follows this one (/api/progress) and can stop it (/api/stop)
+        if not jid:
+            return self._logged(self._do_POST)
+        with progress.Job(jid[:80]):
+            return self._logged(self._do_POST)
 
     def _do_GET(self):
         if remote.gate(self):        # server mode: sign-in page / refusal for requests without the access code
@@ -2024,9 +1817,11 @@ class Handler(BaseHTTPRequestHandler):
         q = parse_qs(u.query)
         try:
             if u.path == "/api/status":
-                since = ENGINE_LOCK.since
+                since, work = ENGINE_LOCK.since, builder.busy()
+                if since is None and work:
+                    since = work[1]
                 return self.send_json({"engine": ENGINE_NAME, "version": ENGINE_VERSION, "boot": BOOT_ID,
-                                       "busy": (ENGINE_LOCK.what or ENGINE_LOCK.owner) if since else None,
+                                       "busy": (ENGINE_LOCK.what or ENGINE_LOCK.owner or (work and work[0]) or "the engine") if since else None,
                                        "busy_s": round(time.time() - since, 1) if since else 0,
                                        "simulations": sum(1 for j in list(sim.JOBS.values()) if j.state == "running"),
                                        "remote": remote.ENABLED, "errors": logs.error_count(),
@@ -2036,8 +1831,10 @@ class Handler(BaseHTTPRequestHandler):
                 p = PROGRESS.get((q.get("key") or [""])[0])
                 if p is None:
                     return self.send_json({"n": 0})
-                return self.send_json({"i": p.i, "n": p.n, "feature": p.feature, "rev": p.rev,
-                                       **({"parts": p.parts} if p.rev > int((q.get("rev") or [0])[0]) else {})})
+                return self.send_raw_json(p.json(int((q.get("rev") or [0])[0])))
+            if u.path == "/api/progress":             # ?id=<X-Progress of a request that is running>
+                p = progress.JOBS.get((q.get("id") or [""])[0])
+                return self.send_json({"done": p.done, "total": p.total, "text": p.text, "t": round(time.time() - p.t0, 1)} if p else {"gone": True})
             if u.path == "/api/log":         # recent engine log lines: ?n=200&level=warn|error&contains=text
                 return self.send_json({"file": logs._state.get("path"),
                                        "lines": logs.tail((q.get("n") or [200])[0], (q.get("level") or [None])[0],
@@ -2224,7 +2021,11 @@ class Handler(BaseHTTPRequestHandler):
         if method not in r["methods"]:
             return self.send_json({"error": "%s is not allowed here" % method}, 405)
         try:
-            out = r["fn"](plugins.Request(self, method, sub, q))
+            if r.get("geometry") and not MOCK and builder.available():
+                got = geometry("plugin_route", pid, sub, method, q, self.read_json() if method == "POST" else {})
+                out = plugins.Response(base64.b64decode(got["file"]), got["type"], got["status"], got["headers"]) if "file" in got else (got["json"], got["status"])
+            else:
+                out = r["fn"](plugins.Request(self, method, sub, q))
         except (plugins.FeatureError, UserError) as e:
             return self.send_json({"error": str(e)}, 400)
         except Exception as e:
@@ -2291,29 +2092,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"clients": ai_clients(install=cid)})
             if u.path == "/api/check":
                 req = self.read_json()
-                import analysis
-                meshes = [] if req.get("meshes") else None   # the window draws overlap volumes; agents only get flags
-                if req.get("bodies") is not None:
-                    flags = check_bodies(req["bodies"], True, meshes)
-                else:
-                    flags = check_studio(req.get("features", []), req.get("rollback"), req.get("partNames"), req.get("featureNames"), meshes=meshes)
-                out = {"flags": flags, "summary": analysis.summary(flags)}
-                if meshes is not None:
-                    out["overlaps"] = meshes
-                return self.send_json(out)
+                return self.send_json(geometry("check", req) if not MOCK else dict(MOCK_CHECK, summary="", overlaps=[]))
             if u.path == "/api/check/motion":
                 req = self.read_json()
-                meshes = [] if req.get("meshes") else None
-                if req.get("bodies") is not None:
-                    flags, stats = check_motion(req["bodies"], {"tabs": req.get("studios") or []}, req.get("asm") or {},
-                                                req.get("motions"), meshes)
-                else:
-                    flags, stats = check_motion_studio(req.get("features", []), req.get("rollback"), req.get("studio") or {},
-                                                       req.get("partNames"), req.get("motions"), meshes)
-                out = {"flags": flags, "stats": stats}
-                if meshes is not None:
-                    out["overlaps"] = meshes
-                return self.send_json(out)
+                return self.send_json(geometry("check_moving", req) if not MOCK else dict(MOCK_CHECK, stats=[], overlaps=[]))
             if u.path == "/api/text":          # outline of a sketch text: {text, font} -> {w, h, c, font}
                 import textoutline
                 req = self.read_json()
@@ -2352,22 +2134,55 @@ class Handler(BaseHTTPRequestHandler):
                         if not got[1]:
                             savedmodels.store_bytes(skey, got[0])
                         return self.send_gzip_json(got[0])
-                with ENGINE_LOCK:
-                    # a newer rebuild of the same Part Design arrived while this one waited: skip the work
-                    if stale():
-                        return self.send_json({"stale": True, "parts": [], "sketches": [], "planes": [], "errors": {}, "engine": ENGINE_NAME})
-                    step = None
-                    if not MOCK and key is not None and req.get("detail") == "coarse":
-                        step = PROGRESS[key] = engine.Progress(bool(req.get("grow")))
-                    try:
-                        res = engine.regenerate(feats, req.get("rollback"), req.get("detail") or "fine", *([step] if step else []))
-                    finally:
-                        if step:
-                            PROGRESS.pop(key, None)
+                gone = {"stale": True, "parts": [], "sketches": [], "planes": [], "errors": {}, "engine": ENGINE_NAME}
+                detail = req.get("detail") or "fine"
+                follow = builder.Follow(bool(req.get("grow")), stale)
+                if key is not None:
+                    PROGRESS[key] = follow
+                try:
+                    got = False
+                    if not MOCK and builder.available():
+                        try:
+                            got = builder.regen(feats, req.get("rollback"), detail, follow, self._what(req))
+                        except builder.Gone:
+                            logs.warn("the builder does not work: models are built in the engine from now on")
+                    if got is None:
+                        return self.send_json(gone)
+                    if got:
+                        if detail == "fine" and not got[1]:
+                            savedmodels.store_bytes(skey, lambda b=got[0]: gzip.compress(b[:-1] + b',"saved":true}', 1))
+                        return self.send_raw_json(got[0])
+                    with ENGINE_LOCK:
+                        # a newer rebuild of the same Part Design arrived while this one waited: skip the work
+                        if stale():
+                            return self.send_json(gone)
+                        follow.waiting = False
+                        if MOCK:
+                            res = engine.regenerate(feats, req.get("rollback"), detail)
+                        else:
+                            with progress.listen(follow.sink, lambda: follow.stopped or stale()):
+                                res = engine.regenerate(feats, req.get("rollback"), detail,
+                                                        lambda st, i, n: follow.step(i, n, feats[i].get("id") if i < n else None))
+                except progress.Stopped:
+                    return self.send_json(dict(gone, stopped=follow.stopped))
+                finally:
+                    if PROGRESS.get(key) is follow:
+                        del PROGRESS[key]
                 res["engine"] = ENGINE_NAME
                 if res.get("detail") == "fine":
                     savedmodels.store(skey, res)
                 return self.send_json(res)
+            if u.path == "/api/regen/again":       # build features again that were stopped
+                builder.unhalt(self.read_json().get("features", []))
+                return self.send_json({"ok": True})
+            if u.path == "/api/stop":              # ?id=<regen key or X-Progress id>
+                jid = (q.get("id") or [""])[0]
+                job = PROGRESS.get(jid) or progress.JOBS.get(jid)
+                if isinstance(job, progress.Job):
+                    job.stop()
+                elif job:
+                    job.stopped = True
+                return self.send_json({"ok": bool(job)})
             if u.path == "/api/regen/look":
                 # the model an earlier version of GromaCAD built of these features, to show until the new one is ready
                 req = self.read_json()
@@ -2381,8 +2196,12 @@ class Handler(BaseHTTPRequestHandler):
                     if key is not None and seq is not None:
                         with REGEN_LOCK:
                             REGEN_LATEST[key] = max(REGEN_LATEST.get(key, -1), seq)
+                    stale = lambda: key is not None and seq is not None and REGEN_LATEST.get(key, -1) > seq
+                    if builder.available():
+                        builder.warm(req.get("features", []), req.get("rollback"), stale)
+                        return self.send_json({"ok": True, "stale": stale()})
                     with ENGINE_LOCK:
-                        if key is not None and seq is not None and REGEN_LATEST.get(key, -1) > seq:
+                        if stale():
                             return self.send_json({"ok": True, "stale": True})      # another tab was opened meanwhile
                         engine.Studio(req.get("features", []), req.get("rollback")).run()
                 return self.send_json({"ok": True})
@@ -2494,6 +2313,8 @@ class Handler(BaseHTTPRequestHandler):
                         sys.modules.pop(name, None)
                     importlib.reload(engine)
                     engine.DOC_DIR = DOC_DIR
+                    engine.ELSEWHERE = builder
+                    builder.restart()
                 return self.send_json({"ok": True, "reloaded": ["sim", "agent"] + ([] if MOCK else ["mathx", "regen"])})
             if u.path == "/api/sim/run":
                 req = self.read_json()
@@ -2610,6 +2431,8 @@ class Handler(BaseHTTPRequestHandler):
             if u.path.startswith("/api/p/"):
                 return self.plugin_route("POST", u, q)
             return self.send_json({"error": "unknown endpoint"}, 404)
+        except progress.Stopped:     # the user pressed Stop, or closed what asked for it
+            return self.send_json({"error": "Stopped", "stopped": True}, 400)
         except UserError as e:       # the user can fix it: a plain message, no traceback, no error report
             return self.send_json({"error": str(e)}, 400)
         except Exception as e:
@@ -2689,16 +2512,12 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
-        with ENGINE_LOCK:
-            shape = engine.build_part_shape(req.get("features", []), req.get("part"))
-        if shape is None:
-            return self.send_json({"error": "Part not found"}, 404)
         ext = {"step": ".step", "stl": ".stl"}[fmt]
         fd, path = tempfile.mkstemp(suffix=ext)
         os.close(fd)
         try:
-            with ENGINE_LOCK:
-                write_shape(shape, fmt, path)
+            if not geometry("export_part", req.get("features", []), req.get("part"), fmt, path):
+                return self.send_json({"error": "Part not found"}, 404)
             with open(path, "rb") as fh:
                 body = fh.read()
         finally:
@@ -2712,7 +2531,21 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
-plugins.provide_core("geometry", _DrawCtx())
+if not MOCK:
+    import geomjobs
+
+    class _Shapes(geomjobs.ModelShapes):
+        """here, other threads may be using the kernel"""
+        def studio(self, features):
+            with ENGINE_LOCK:
+                return super().studio(features)
+
+        def locked(self, fn):
+            with ENGINE_LOCK:
+                return fn()
+    plugins.provide_core("geometry", _Shapes())
+else:
+    plugins.provide_core("geometry", None)
 plugins.provide_core("jobs", types.SimpleNamespace(start=start_stored_job))
 
 
@@ -2733,6 +2566,8 @@ except Exception:                           # never stop the engine over this: t
 plugins.load_all(ROOT)
 if not MOCK:
     buildpool.setup(ROOT, DOC_DIR)
+    builder.setup(ROOT, DOC_DIR)
+    engine.ELSEWHERE = builder
     savedmodels.setup(DOC_DIR, ENGINE_VERSION, os.path.dirname(os.path.abspath(__file__)),
                       sorted(p.path for p in plugins.PLUGINS.values() if p.loaded),
                       lambda t: not plugins.builder_tag(t).startswith("core"), logs.warn)
@@ -2778,7 +2613,7 @@ def main():
     ENGINE_LOCK.watch()
     try:
         import signal
-        signal.signal(signal.SIGTERM, lambda *a: logs.exit_now("stopped by SIGTERM (killed by another program or the system)", 0))
+        signal.signal(signal.SIGTERM, lambda *a: (builder.stop(), buildpool.stop(), logs.exit_now("stopped by SIGTERM (killed by another program or the system)", 0)))
     except Exception:
         pass
     why = "Ctrl+C"
@@ -2806,6 +2641,7 @@ def main():
         pass
     flush_links(all_now=True)       # linked project files get the last save before the engine stops
     buildpool.stop()
+    builder.stop()
     logs.stopped(why)
     srv.shutdown()
     srv.server_close()
