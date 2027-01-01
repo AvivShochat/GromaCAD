@@ -595,6 +595,9 @@ def precision_of(P):
 class Watch:
     """Told how a search goes, often: someone may be looking (engine/mesh_worker.py). This one ignores it all."""
 
+    def stage(self, name, **figures):
+        """before the search: "read", "simplify" (before, to), "repair" """
+
     def pieces(self, P, tris):
         """tris: the triangles of each piece, the order in which the rest speaks of them"""
 

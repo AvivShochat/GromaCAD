@@ -719,6 +719,8 @@ def _load_converted(key, make):
     if got is None:
         got = make()
         _write_mesh_faces(kept, got)
+    elif isinstance(got, str):
+        raise FeatureError(got)
     _import_cache[key] = got
     return got
 
@@ -744,12 +746,15 @@ def _mesh_arrays(m, scale=1.0):
 def _mesh_as_triangles(path, max_triangles, watch=None):
     import Mesh
     import meshfaces
+    watch = watch or meshfaces.Watch()
+    watch.stage("read")
     notes, out = [], []
     m = Mesh.Mesh(path)
     n0 = m.CountFacets
     if n0 == 0:
         raise FeatureError("The file has no triangles")
     if n0 > max_triangles:
+        watch.stage("simplify", before=n0, to=int(max_triangles))
         try:
             try:
                 m.decimate(int(max_triangles))                       # target triangle count
@@ -778,6 +783,7 @@ def _mesh_as_triangles(path, max_triangles, watch=None):
             notes.append("This mesh is damaged (triangles overlap or cross), so it came in as loose triangles")
     else:
         shapes = []
+        watch.pieces(*(lambda P, T: (P, [T]))(*_mesh_arrays(m)))
         for cm in m.getSeparateComponents():
             if cm.CountFacets < 4:
                 continue
@@ -823,6 +829,8 @@ def _read_mesh_faces(path):
     try:
         with gzip.open(path, "rt", encoding="utf-8") as fh:
             j = _json.load(fh)
+        if j.get("failed"):
+            return j["failed"]
         out = []
         for nm, text in j["shapes"]:
             sh = Part.Shape()
@@ -844,7 +852,7 @@ def _write_mesh_faces(path, got):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         tmp = "%s.%d.tmp" % (path, os.getpid())
         with gzip.open(tmp, "wt", encoding="utf-8", compresslevel=3) as fh:
-            _json.dump({"shapes": [(nm, sh.exportBrepToString()) for nm, sh, _ in got[0]], "notes": got[1], "kinds": got[2]}, fh)
+            _json.dump({"failed": got} if isinstance(got, str) else {"shapes": [(nm, sh.exportBrepToString()) for nm, sh, _ in got[0]], "notes": got[1], "kinds": got[2]}, fh)
         os.replace(tmp, path)
     except OSError:
         pass                # only a shortcut for next time
@@ -853,6 +861,8 @@ def _write_mesh_faces(path, got):
 def _find_mesh_faces(path, scale, tol, max_triangles, watch=None):
     import Mesh
     import meshfaces
+    watch = watch or meshfaces.Watch()
+    watch.stage("read")
     m = Mesh.Mesh(path)
     n0 = m.CountFacets
     if n0 == 0:
@@ -860,6 +870,7 @@ def _find_mesh_faces(path, scale, tol, max_triangles, watch=None):
     notes = []
 
     def simplify(target):
+        watch.stage("simplify", before=n0, to=int(target))
         m.decimate(int(target))
         notes[:] = ["Simplified from %d to %d triangles" % (n0, m.CountFacets)]
 
@@ -875,6 +886,7 @@ def _find_mesh_faces(path, scale, tol, max_triangles, watch=None):
         except meshfaces.MeshProblem:
             if turn:
                 break
+            watch.stage("repair")
             # the usual flaws of downloaded meshes: doubled or flipped triangles, folds, small holes
             for fix, a in (("removeDuplicatedPoints", ()), ("removeDuplicatedFacets", ()), ("fixDegenerations", ()), ("removeNonManifolds", ()),
                            ("harmonizeNormals", ()), ("fillupHoles", (100,))):
@@ -884,7 +896,7 @@ def _find_mesh_faces(path, scale, tol, max_triangles, watch=None):
                     pass
             notes.append("The mesh had flaws, which were repaired first")
     if not found:
-        out, more = load_model(path, max_triangles)
+        out, more = load_mesh_triangles(path, max_triangles, watch)
         out = [(nm, sh.copy(), fc) for nm, sh, fc in out]
         if scale != 1.0:
             for _, sh, _ in out:
@@ -3105,28 +3117,39 @@ def _move_points(P, moves):
     return P + best[which]
 
 
+_MIXED = []
+
+
 def tessellate_part(shape, level="fine"):
+    every = shape.Faces
     some = None         # a mesh with found faces: its triangles {face number: row}, and their data
-    if len(shape.Faces) > 3000:
-        every = shape.Faces
-        d = tessellate_triangles(shape, len(every)) if sum(len(f.Vertexes) == 3 for f in every[::max(1, len(every) // 200)]) > 180 else None
-        if d is not None:
-            return d
-        small = [i for i, f in enumerate(every) if len(f.Vertexes) == 3 and f.Surface.TypeId == "Part::GeomPlane"]
-        if len(small) > 2000:
-            d = _triangle_data(Part.makeCompound([every[i] for i in small]), len(small))
+    if len(every) > 3000:
+        if all(len(f.Vertexes) == 3 for f in every[:5] + every[::max(1, len(every) // 100)]):     # (found faces come first)
+            d = tessellate_triangles(shape, len(every))
             if d is not None:
-                some = {i: k for k, i in enumerate(small)}, d
+                return d
+        if _MIXED and _MIXED[0] is shape:       # the other level of detail, a moment ago
+            some = _MIXED[1]
+        else:
+            small = [i for i, f in enumerate(every) if len(f.Vertexes) == 3 and f.Surface.TypeId == "Part::GeomPlane"]
+            if len(small) > 2000:
+                d = _triangle_data(Part.makeCompound([every[i] for i in small]), len(small))
+                if d is not None:
+                    some = {i: k for k, i in enumerate(small)}, d
+                    _MIXED[:] = [shape, some]
     diag = max(shape.BoundBox.DiagonalLength, 1.0)
     k, ang = MESH_LEVELS.get(level, MESH_LEVELS["fine"])
     tol = max(0.01, diag * 0.0015) * k
     groups, faces = [], []
     meshed = []        # per face: index, face, normal, planar, points, point normals, triangles, hollow moves
-    for fi, face in enumerate(shape.Faces):
+    if some:
+        corners, one, normals = some[1][0], _np.array([[0, 1, 2]]), some[1][2].round(4).repeat(3, axis=0).reshape(-1, 3, 3)
+        recs = [{"c": c, "n": q, "planar": True, "area": w} for c, q, w in
+                zip(some[1][1].round(4).tolist(), some[1][2].round(5).tolist(), some[1][3].round(4).tolist())]
+    for fi, face in enumerate(every):
         if some and fi in some[0]:
-            k = some[0][fi]
-            nk = some[1][2][k]
-            meshed.append((fi, face, V(*nk.tolist()), True, some[1][0][k], _np.tile(nk.round(4), (3, 1)), _np.array([[0, 1, 2]]), None))
+            r = some[0][fi]
+            meshed.append((fi, face, None, True, corners[r], normals[r], one, None))
             continue
         n = face_normal(face)
         planar = is_planar(face)
@@ -3174,8 +3197,7 @@ def tessellate_part(shape, level="fine"):
         groups.append([start, len(tris), fi])
         start += len(tris)
         if some and fi in some[0]:
-            k = some[0][fi]
-            faces.append({"c": some[1][1][k].round(4).tolist(), "n": some[1][2][k].round(5).tolist(), "planar": True, "area": round(float(some[1][3][k]), 4)})
+            faces.append(recs[some[0][fi]])
             continue
         frec = {"c": arr(face_center(face)), "n": arr(n, 5), "planar": planar, "area": round(face.Area, 4)}
         try:      # round faces carry their axis (a mate connector on a cylinder or cone sits on it)
@@ -3207,7 +3229,7 @@ def tessellate_part(shape, level="fine"):
     lines = shape.Edges
     if some:        # those between two triangles are left out: there are too many, and nobody builds on one
         seen, lines = set(), []
-        for fi, face in enumerate(shape.Faces):
+        for fi, face in enumerate(every):
             if fi not in some[0]:
                 for e in face.Edges:
                     if e.hashCode() not in seen:
