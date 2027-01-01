@@ -47,7 +47,7 @@ doc = { format: 'groma/1', name, activeTab, versions: [...],
 | drawing | Drawings plugin: plugins/drawings/ui (drawing.js, drawing.css) | plugins/drawings/engine (drawing.py: TechDraw hidden-line views → SVG / PDF / DXF; agent_tools.py) |
 | generative | Generative plugin: plugins/generative/ui (generative.js) | plugins/generative/engine (generative.py, topopt.py; run and stored as a job by server.py start_gen, /api/gen/*) |
 | library (standard parts) | Libraries plugin: plugins/libraries/ui (library items in the model: libitems.js) | plugins/libraries/engine (standards.py) |
-| customFeatures (Groma Script) | customFeatures.js | featlang.py (a small sandboxed language, not Python) |
+| customFeatures (Groma Script) | Custom features plugin: plugins/custom-features/ui (editor.js, features.js) | engine/featlang.py (a small sandboxed language, not Python), plugins/custom-features/engine (saved features, agent tools, the check that a new feature is general). A `custom` feature carries its `code`, so it rebuilds anywhere; the tab in `def.tab` is where the code is edited |
 
 Part Design feature types (one `f_<type>` method each in engine/regen.py, and a `FEATURES.<type>` dialog in
 ui/js/dialogs.js; 3D curves, patterns, moveFace, thread and wrap are in engine/advanced.py, a mixin of Studio with
@@ -140,6 +140,7 @@ The HTTP server is threaded, but all geometry work runs under one lock (`ENGINE_
 not thread-safe. When a document opens with several Part Designs that were never built,
 helper processes build them side by side (engine/buildpool.py). The open tab is built first, by the builder process, so it can be edited at once; tabs nobody looks at follow one or a few at a time in helpers at low priority (ui/js/state.js "what is built when"). An open assembly gets its parts quickest first, and only quick ones from the builder. Until a part is ready the window draws a stand-in that can't be picked (ui/js/standins.js): a box, the model an earlier version built (`/api/regen/look`), or the open Part Design as far as it is built (`/api/regen/progress`). Built models are kept in `documents/_built` under a hash of the features and of the code that builds shapes: regen.py and what it imports, so a new module that shapes depend on must be imported from there (engine/savedmodels.py). Document saves carry a revision number, so a window never overwrites a newer agent edit.
 Server mode (engine/remote.py) lets other computers use the engine with an access code (docs/REMOTE.md).
+What an AI agent does in an open window (view, selection, motion, commands) goes through engine/windows.py and ui/js/agentview.js (docs/AGENT_API.md).
 Operating-system differences live in engine/hostos.py, self-update in engine/updater.py, logs in engine/logs.py.
 
 ## Always show what is happening
@@ -177,7 +178,7 @@ engine/modeloutline.py next to the kernel. ui/js/standins.js draws all of it, an
    `d.seg / d.select / d.number / d.checkbox / d.selField`.
 4. ui/js/toolbar.js: `['tool.<type>', icon, 'Label', 'shortcut']`; the icon in ui/js/icons.js (and its
    `featureIcon` map); a shortcut, if any, in ui/js/shortcuts.js.
-5. engine/agent.py: an `@tool(...)` so AI agents can make it too. Describe it in docs/llms-guide.md, then run
+5. engine/agent.py: an `@tool(...)` so AI agents can make it too, and its line in tests/agent_parity.json (the test fails without one). Describe it in docs/llms-guide.md, then run
    `python scripts/gen_llms.py` to regenerate docs/llms-full.txt.
 6. Tests: the mock UI (tests/*_smoke.py with Playwright) and the real kernel (like tests/chamfer_smoke.py,
    run with FreeCAD's Python). Add a CHANGELOG.md entry.

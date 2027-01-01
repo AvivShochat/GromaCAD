@@ -2931,7 +2931,7 @@ class Studio(AdvancedShapes):
     # (standard parts, f_standard, moved to the Libraries plugin: plugins/libraries/engine)
 
     def f_custom(self, f):
-        """a custom feature written in Groma Script (engine/featlang.py); the UI sends its code along"""
+        """a custom feature written in Groma Script (engine/featlang.py); the feature carries its code"""
         import featlang
         snap = self.snapshot()
         try:
@@ -2951,8 +2951,8 @@ class Studio(AdvancedShapes):
     def _custom_log(self, f, ctx, out=None):
         if not hasattr(self, "custom_logs"):
             self.custom_logs = {}
-        log = out["log"] if out else (ctx.log if ctx else [])
-        self.custom_logs[f["id"]] = list(log)
+        self.custom_logs[f["id"]] = {"log": list(out["log"] if out else ctx.log if ctx else []),
+                                     "steps": list(out["build_steps"] if out else ctx.build_steps if ctx else [])}
 
     def f_import(self, f):
         import os

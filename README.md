@@ -120,16 +120,19 @@ python tests/updater_test.py        # self-update against a fake release feed
 python tests/openfoam_linux_test.py
 python tests/openfoam_mac_test.py   # Set up OpenFOAM on a Mac, with a stand-in app (the real one: tests/openfoam_mac_real.py)
 python tests/custom_features_smoke.py   # Groma Script language (its geometry part needs FreeCAD's Python)
+python tests/custom_features_agent.py   # an AI agent adds a feature (against a running engine, --mock checks less)
 python tests/plugins_test.py        # plugin host: manifests, versions, loading, missing plugins
+python tests/agent_parity_test.py   # every button, shortcut and menu entry has an AI agent tool
 python tests/plugin_contract_test.py # plugin API: names, SDK, a third-party plugin, what bundled plugins may import
 python tests/plugin_updates_test.py # official plugin updates: signatures, install, rollback, a core update that breaks a plugin
 python tests/codex_setup_test.py    # adding Groma to AI apps: their settings files stay intact and private
 python tests/closed_window_test.py # closing the window mid-answer is not an engine error
+python tests/own_page_only_test.py # other web sites can't use the engine; the window, AI apps and server mode can
 ```
 
-With `python engine/server.py --mock` running: `tests/math_smoke.py`, `tests/agent_smoke.py`, `tests/sim_smoke.py`,
+With `python engine/server.py --mock` running: `tests/math_smoke.py`, `tests/agent_smoke.py`, `tests/agent_view_smoke.py`, `tests/sim_smoke.py`,
 and the Playwright UI tests (`tests/ui_smoke.py` first, then `asm_smoke.py`, `features_smoke.py`, `derived_smoke.py`,
-`sketch_tools_smoke.py`, `sketch_trim_smoke.py`, `sketch_visibility_smoke.py`, `sketch_points_smoke.py`, `sketch_corners_smoke.py`, `measure_smoke.py`, `advanced_shapes_smoke.py`, `advanced_shapes_agent.py`, `photos_smoke.py`, `photos_agent.py`, `part_tools_smoke.py`, `assembly_open_smoke.py`, `open_tab_smoke.py`, `mesh_live_smoke.py`, `standins_smoke.py`, `phone_drawing_smoke.py`; set `CHROME` to your Chrome if it isn't `/usr/bin/google-chrome`).
+`sketch_tools_smoke.py`, `sketch_trim_smoke.py`, `sketch_visibility_smoke.py`, `sketch_points_smoke.py`, `sketch_corners_smoke.py`, `measure_smoke.py`, `advanced_shapes_smoke.py`, `advanced_shapes_agent.py`, `photos_smoke.py`, `photos_agent.py`, `part_tools_smoke.py`, `assembly_open_smoke.py`, `open_tab_smoke.py`, `mesh_live_smoke.py`, `standins_smoke.py`, `phone_drawing_smoke.py`, `custom_features_ui_smoke.py`; set `CHROME` to your Chrome if it isn't `/usr/bin/google-chrome`).
 `welcome_smoke.py` checks the start card of a new install on its own mock engine (port 8781).
 `plugins_ui_smoke.py` starts its own mock engine with the test plugins (port 8779), `plugin_updates_ui_smoke.py`
 one with a signed local plugin feed (port 8780). `library_smoke.py` drives the Library tab
