@@ -1091,6 +1091,48 @@ Give a document another name. Derived parts in other documents that come from it
 
 - `name`*: (string) The new name
 
+### import_dxf
+Bring a DXF drawing into a sketch as real sketch geometry: lines, arcs, circles, ellipses and splines that can be dimensioned, trimmed and extruded. Blocks are resolved; texts, dimensions and hatches are left out (left_out says how many). Give the file as path, url, or data_base64 + filename, and either sketch (adds to it) or plane (a new sketch). look_only: true only reads the file and lists its layers, units and size: call that first for a drawing you don't know. The answer gives the regions to extrude and the loose ends, where an outline is not closed: raise join a little to close small gaps. The geometry has no dimensions yet. DWG must be saved as DXF first.
+
+- `path`: (string) A file on this computer
+- `url`: (string)
+- `data_base64`: (string)
+- `filename`: (string)
+- `sketch`: (string)
+- `plane`: 'Top' (XY) | 'Front' (XZ) | 'Right' (YZ) | a plane feature name | {'part': ..., 'face': face selector}.
+- `name`: (string) Name of the new sketch
+- `look_only`: (boolean)
+- `layers`: (array of string) Layer names. Default: those switched on in the drawing
+- `units`: (string, one of "mm" | "cm" | "m" | "in" | "ft") What one unit in the file is. Default: what the file says, else mm
+- `placement`: (string, one of "file" | "center" | "corner") What goes to x, y: the file's own origin, the middle of the drawing, or its lower left corner. Default: file, or center when the drawing lies far from its origin
+- `x`: (number)
+- `y`: (number)
+- `angle`: (number) Turn, degrees
+- `join`: (number) Ends closer than this many mm become one point (default 0.01)
+- `level`: (boolean) Horizontal and Vertical constraints on level lines (default true)
+- `dashed`: (string, one of "construction" | "line" | "leave out") Dashed and centre lines (default construction)
+
+### trace_picture
+Put a picture (photo, scan, drawing) behind a sketch to trace it, or change or remove one. It is only a guide: it makes no geometry and is shown while the sketch is open. Give sketch, or plane for a new empty sketch, and the file (PNG or JPG) as path, url, or data_base64 + filename. Real size: width in mm, or known_length, two pixels whose real distance you know. x, y is where the middle of the picture goes, or the pixel in 'pixel' (e.g. the centre of a hole at 0, 0). Without a file it changes the picture already there (picture: its id, when the sketch has several). The answer lists the sketch's pictures with the sketch coordinates of their corners and mm per pixel, so that a point seen in the picture can be turned into sketch coordinates for create_sketch-like entities. To see it: run_window_command 'edit' with {'feature': sketch}, then screenshot.
+
+- `path`: (string) A file on this computer
+- `url`: (string)
+- `data_base64`: (string)
+- `filename`: (string)
+- `sketch`: (string)
+- `plane`: 'Top' (XY) | 'Front' (XZ) | 'Right' (YZ) | a plane feature name | {'part': ..., 'face': face selector}.
+- `name`: (string) Name of the new sketch
+- `picture`: (string) Id of the picture to change
+- `width`: (number) mm
+- `known_length`: (object)
+- `x`: (number)
+- `y`: (number)
+- `pixel`: (array of number) [across, down] in pixels from the picture's top left corner
+- `angle`: (number) Turn, degrees counter-clockwise
+- `opacity`: (number) 0.05 (faint) to 1 (default 0.6)
+- `hidden`: (boolean)
+- `remove`: (boolean)
+
 ### get_feature_language
 Groma Script: the small, safe language new features are written in, with every function and a full example (an airfoil generator). Read it before create_custom_feature.
 
@@ -1453,6 +1495,14 @@ shades into heights for 3D printing (depth = full height, lowest = the lowest sh
 walls, "picture" only shows it. engrave sinks it in. Width in mm; x, y, angle place it from the middle of the face. On
 cylinders and cones it rolls around (style "wrap"), or "project" puts it on straight. For a lithophane use a thin plate,
 invert true, depth 2.5 to 3, lowest 0.6 to 0.8. Change it later with update_feature.
+
+Drawings and pictures in a sketch: import_dxf turns a DXF file (path, url or data_base64 + filename) into real sketch
+geometry, in an existing `sketch` or a new one on `plane`. Call it with look_only true first to see layers, units and
+size, then pick `layers` by name. This geometry keeps its shape but has no dimensions, so unlike your own sketches it is
+not fully defined. If `loose_ends` is more than 0 an outline is open: try a larger `join` (mm). trace_picture puts a PNG or
+JPG behind a sketch as a guide: give `known_length` {from: [px, py], to: [px, py], mm} (pixels from the top left) for its
+real size, and `pixel` + `x`, `y` to put one point of it in place. A pixel (u, v) then lies at top_left + u * mm_per_pixel
+along the picture's width and v * mm_per_pixel down its height. update_sketch replaces the shapes and keeps the picture.
 
 Springs and threads: helix around a sketch circle ({sketch, curve}) or a plane (with radius), two of
 pitch/height/turns; then a profile sketch on a plane through the axis, at the helix start (for a

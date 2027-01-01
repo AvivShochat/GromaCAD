@@ -1,6 +1,16 @@
 # Changelog
 
 ## Unreleased (develop)
+- **DXF drawings in sketches.** Import DXF in the sketch toolbar, or a DXF dropped on the window, brings a 2D drawing in as
+  lines, arcs, circles and curves you can dimension, trim and extrude. Choose its layers and units, place and turn it, and see
+  it before it is added. Small gaps are closed, double lines dropped, dashed lines become construction lines, and ends that
+  meet nothing are marked. Texts, dimensions and hatches are left out. DWG files are not read. AI agents use import_dxf.
+- **Trace a picture.** Picture in the sketch toolbar puts a photo, scan or drawing behind the sketch. Set its real size from a
+  known length, straighten it, move, turn and fade it. It shows while the sketch is open and is saved in the project file.
+  What a phone hides in its photos, such as where they were taken, is not kept. AI agents use trace_picture.
+- Sketches with thousands of lines stay quick to drag and draw in.
+  - (engine/dxf.py, engine/splinemath.py, engine/agentsketch.py, ui/js/sketchdxf.js, ui/js/sketchpicture.js, ui/js/solver.js,
+    tests/dxf_test.py, sketch_trace_smoke.py, sketch_trace_agent.py, sketch_dxf_engine.py)
 - **Photos and logos on parts.** The new Photo tool puts a PNG, JPG, WebP or SVG on a face: as a relief for 3D printing
   (shades become heights), as a sharp cut-out for logos and line art, or just as a picture on the surface. Raise it or engrave
   it. It rolls around cylinders and cones or goes on straight, on free-form faces too. Drag it on the model to move it, pull a

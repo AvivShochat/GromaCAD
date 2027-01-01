@@ -1,4 +1,4 @@
-// Pictures behind a sketch, to trace: sketch.pictures = [{ id, file, label, aspect, x, y (its middle), w (mm), angle (deg),
+// Pictures behind a sketch, to trace: sketch.pictures = [{ id, file, label, aspect, px (its size in pixels), x, y (its middle), w (mm), angle (deg),
 // opacity (0..1), hidden }]. They are only shown while their sketch is open, and only react to the mouse while the Picture
 // tool is on, so they never get in the way of drawing. The file lies with the document (documents/_files) and in its .groma.
 import * as THREE from 'three';
@@ -40,7 +40,7 @@ export async function takePicture(file) {
     if (!blob) throw new Error('This picture is too large to be read');
     const name = `${(file.name || 'picture').replace(/\.[^.]+$/, '')}.${ext}`;
     const up = await upload(`/api/import/upload?name=${encodeURIComponent(name)}`, blob, `Copying ${file.name || 'the picture'}`);
-    return { file: up.file, label: file.name || 'Pasted picture', aspect: w / h };
+    return { file: up.file, label: file.name || 'Pasted picture', aspect: w / h, px: [w, h] };
   } finally { URL.revokeObjectURL(url); }
 }
 function seeThrough(cv, w, h) {
