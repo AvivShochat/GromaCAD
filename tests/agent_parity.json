@@ -146,6 +146,7 @@
   "tool.loft": "loft",
   "tool.mirror": "mirror",
   "tool.moveFace": "move_face",
+  "tool.reverseFillet": "reverse_fillet",
   "tool.offsetSurface": "offset_surface",
   "tool.photo": "add_photo",
   "tool.plane": "create_plane",
@@ -244,6 +245,7 @@
   "Extend": "update_sketch",
   "Extrude": "extrude",
   "Fillet": "create_sketch",
+  "Reverse fillet": "reverse_fillet",
   "Fit sheet": "set_view",
   "Fix": "transform_instance",
   "Fixed support": [

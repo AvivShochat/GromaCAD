@@ -488,6 +488,9 @@ function onContext(e, hit) {
   if (ref && (ref.kind === 'edge' || ref.kind === 'face')) {
     items.push({ label: 'Fillet', icon: 'fillet', action: () => { if (!app.selection.some((s) => s.key === ref.key)) app.selection = [ref]; startFeature('fillet', t); } });
   }
+  if (ref?.kind === 'face' && ref.planar === false) {
+    items.push({ label: 'Reverse fillet', icon: 'reverseFillet', action: () => { if (!app.selection.some((s) => s.key === ref.key)) app.selection = [ref]; startFeature('reverseFillet', t); } });
+  }
   if (ref?.kind === 'region') {
     const i = t.features.findIndex((f) => f.id === ref.sketch);
     if (i >= 0) items.push({ label: 'Edit sketch', icon: 'edit', action: () => editFeature(t, i) });

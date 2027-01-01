@@ -179,6 +179,9 @@ intersection_curve make curves to sweep along (path_sketch = its name), guide a 
 Changing a part without its history (imports): move_face offsets, slides or turns faces and the
 neighbours follow; on a hole's wall it resizes or moves the hole. wrap raises or engraves a sketch on a
 round face. thread cuts a real metric thread into a rod or hole; add threads last, they are slow.
+reverse_fillet makes rounded edges sharp again: one face per fillet, connected: true for everything they run into.
+It is mainly meant for STEP and other exact models. On meshes (STL, OBJ, 3MF, PLY) the result is approximate and some
+corners may not work; what can't come off stays and the answer says why. To resize a fillet, remove it, then add a fillet.
 
 Photos and logos: add_photo puts a picture file (path, url or data_base64 + filename) on a face. look "relief" makes
 shades into heights for 3D printing (depth = full height, lowest = the lowest shade), "cut" a sharp logo with straight

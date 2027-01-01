@@ -2173,6 +2173,17 @@ def t_move_face(host, a):
     return s.add_feature(f)
 
 
+@tool("reverse_fillet", "Take fillets off: the faces beside a rounded edge run on until they meet in a sharp corner again. Mainly meant for STEP imports "
+      "and other exact models; on parts from triangle meshes (STL, OBJ, 3MF, PLY) the result is approximate and some corners may not work. "
+      "Give one face of each fillet: the whole rounded edge comes off, and a smaller fillet around it is put back. connected: also every "
+      "fillet they connect to. Not for holes (delete_face) or the rounded ends of slots. What can't come off is left as it was and reported.",
+      {"part": PART, "faces": FACES, "connected": {"type": "boolean"}, "name": {"type": "string"}}, ["faces"])
+def t_reverse_fillet(host, a):
+    s = Session(host, a)
+    return s.add_feature({"id": uid("F"), "type": "reverseFillet", "name": a.get("name") or next_name(s.studio, "Reverse fillet"),
+                          "faces": s.face_refs(a.get("part"), a["faces"]), "connected": bool(a.get("connected"))})
+
+
 @tool("thread", "Cut a real metric thread into a round rod or hole (for 3D printing). The rod's diameter is the thread's outside diameter; a hole is "
       "opened to its thread's core. Threads take seconds to rebuild, so add them last. Printed pairs need about 0.1-0.2 mm clearance on both.",
       {"part": PART, "face": FACES, "size": {"type": "string", "description": "'auto' (nearest coarse size, default), 'M8' ... or 'custom' with pitch"},
@@ -5226,7 +5237,7 @@ EDIT_TOOLS = {   # ordinary edits of the open document: visible in the window an
     "create_plane",
     "linear_pattern", "circular_pattern", "transform", "mirror", "boolean", "split", "sweep", "loft", "helix", "thicken",
     "offset_surface", "fill_surface", "knit", "delete_face", "trim_surface", "curve_through_points", "project_curve",
-    "intersection_curve", "curve_pattern", "sketch_pattern", "fill_pattern", "move_face", "thread", "wrap", "update_feature", "move_feature", "set_rollback",
+    "intersection_curve", "curve_pattern", "sketch_pattern", "fill_pattern", "move_face", "reverse_fillet", "thread", "wrap", "update_feature", "move_feature", "set_rollback",
     "set_part_properties", "set_variable", "set_configuration_inputs", "set_configuration", "build_blade", "build_propeller",
     "create_tab", "add_instance", "transform_instance", "add_mate", "add_mate_relation", "add_joint", "set_joint_value",
     "create_library_item", "set_library_parameters", "create_simulation", "add_simulation_load", "set_flow_openings",
