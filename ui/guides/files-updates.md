@@ -20,7 +20,7 @@ Each project you open gets a tab at the top. Click one to go back to it: the vie
 ## Send it to someone
 
 - **Send a copy (export .groma)…** makes one file with everything in it. They use **Import a copy of a project file…**, or double-click it.
-- For a 3D printer or another program, right-click a part in the **Parts** list and export it, for example as STL.
+- For a 3D printer or another program, click **Export / 3D print** at the top right. See [3D print a part](#print).
 
 Simulation results are left out unless you ask for them, because they can be large.
 

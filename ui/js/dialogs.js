@@ -350,6 +350,7 @@ export class FeatureDialog {
       label: `Vertex of ${partName(this.studio, hit.data.part)}` } : refFromHit(hit, this.studio);
     const asPart = ref && this.activeField?.asPart && (ref.kind === 'face' || ref.kind === 'edge') ? { kind: 'part', part: ref.part } : ref;
     if (!this.existedBefore(asPart)) {
+      if (this.auto) { this.auto = null; return true; }      // its area was picked by itself: this click meant the same area
       toast(`That is part of this ${this.f.name}'s own result. Pick something that exists before it.`);
       return true;
     }

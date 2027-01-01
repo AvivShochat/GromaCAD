@@ -129,6 +129,8 @@ export function enterSketch(d) {
   const hasExpr = (d.f.sketch?.cons || []).some((k) => k.expr);
   if (hasExpr) { const err = refreshDimValues(d.f.sketch, d.env?.() || {}); if (err) toast(err, 4000); }
   resolveAndDraw(hasExpr);
+  // a picture to trace is shown only now, so the view so far did not allow for it: show all of it, once the view has turned
+  if (!prev && d.f.sketch?.pictures?.length) setTimeout(() => { if (sketch.active?.d === d) vp.fitIfOutside([vp.backdrop]); }, 320);
 }
 
 // Leaving a sketch turns the view back to where it was before, unless the user has turned it since. It was flat on the

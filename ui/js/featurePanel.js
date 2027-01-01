@@ -115,7 +115,7 @@ function renderStudio(st, p) {
       list.append(row);
     });
     if (rb >= st.features.length) list.append(rollbackBar(st, list));
-    if (!st.features.length) list.append(hintButton('sketch', 'Start a sketch', 'Shift+S', () => startFeature('sketch', st)));
+    if (!st.features.length && !dlg) list.append(hintButton('sketch', 'Start a sketch', 'Shift+S', () => startFeature('sketch', st)));
   };
   renderList();
 
@@ -143,10 +143,13 @@ function renderStudio(st, p) {
 const seen = (f, used) => (f.type === 'plane' ? f.visible !== false : sketchShown(f, used));
 const setSeen = (st, i, on) => { const f = tabById(st.id).features[i]; if (f.type === 'plane') f.visible = on; else showSketch(f, on); };
 // pointing at the row shows what steps aside by itself: a sketch that is used, a plane
+let pointedAt = null;
 function pointing(row, key) {
-  row.addEventListener('mouseenter', () => app.emit('pointed', key));
-  row.addEventListener('mouseleave', () => app.emit('pointed', null));
+  row.addEventListener('mouseenter', () => { pointedAt = row; app.emit('pointed', key); });
+  row.addEventListener('mouseleave', () => { pointedAt = null; app.emit('pointed', null); });
 }
+// a row that was redrawn under the mouse never hears it leave
+document.addEventListener('mouseover', () => { if (pointedAt && !pointedAt.isConnected) { pointedAt = null; app.emit('pointed', null); } }, true);
 
 // the first thing to do in an empty list, as a button
 const hintButton = (icon, text, kbd, action) => el('button', { class: 'hint-btn', onclick: action }, ico(icon), text, el('span', { class: 'kbd' }, kbd));

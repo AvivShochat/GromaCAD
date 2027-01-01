@@ -158,8 +158,8 @@ export const TOOLSETS = {
 // Tools that are not named here go after these, the last one in the toolbar first; KEEP never goes.
 const RARE = ['tool.reverseFillet', 'tool.deleteFace', 'tool.offsetSurface', 'tool.derived', 'tool.thread', 'check.surface', 'tool.split', 'tool.thicken', 'tool.joint',
   'tool.variable', 'tool.transform', 'tool.boolean', 'tool.draft', 'tool.circularPattern', 'tool.loft',
-  'sk.pierce', 'sk.normal', 'sk.fix', 'sk.symmetric', 'sk.midpoint', 'sk.concentric', 'sk.toggleConstraints', 'sk.toggleDimensions', 'sk.linearPattern', 'sk.picture', 'sk.dxf', 'sk.perpendicular',
-  'sk.parallel', 'sk.polygon', 'sk.text', 'sk.slot', 'sk.mirror', 'sk.spline', 'asm.gear', 'asm.cylindrical', 'asm.pattern'];
+  'sk.pierce', 'sk.normal', 'sk.fix', 'sk.symmetric', 'sk.midpoint', 'sk.concentric', 'sk.linearPattern', 'sk.picture', 'sk.dxf', 'sk.perpendicular',
+  'sk.parallel', 'sk.polygon', 'sk.text', 'sk.slot', 'sk.mirror', 'sk.spline', 'sk.toggleConstraints', 'sk.toggleDimensions', 'asm.gear', 'asm.cylindrical', 'asm.pattern'];
 const KEEP = ['tool.sketch', 'tool.extrude', 'tool.fillet', 'sk.line', 'sk.rect', 'sk.circle', 'sk.dimension', 'sk.trim', 'asm.insert', 'asm.fastened', 'sim.run'];
 const firstId = (t) => (t.group ? t.group[0][0] : t[0]);
 
@@ -229,7 +229,7 @@ function draw(mode, { active = new Set(), run, canUndo, canRedo, undoId = 'undo'
   for (const [, [t, b]] of order) {
     if (bar.scrollWidth <= bar.clientWidth) break;
     b.remove();
-    if ((t.group || [t]).some((m) => active.has(m[0]))) more.classList.add('active');
+    if ((t.group || [t]).some((m) => active.has(m[0]) && !m[0].startsWith('sk.toggle'))) more.classList.add('active');
     for (const s of [...bar.querySelectorAll('.tb-sep')]) if (s.nextElementSibling?.classList.contains('tb-sep') || s.nextElementSibling === more) s.remove();
   }
 }

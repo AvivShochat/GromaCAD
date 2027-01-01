@@ -72,6 +72,19 @@ def main():
             assert pg.locator("#welcome").count() == 0
             pg.keyboard.press("Escape")
 
+            pg.wait_for_timeout(500)
+            pg.close()
+            for f in os.listdir(docs):                # as on a new install again
+                f = os.path.join(docs, f)
+                shutil.rmtree(f) if os.path.isdir(f) else os.remove(f)
+            pg = window()
+            pg.locator(".wc-item", has_text="Open an example").click()
+            pg.wait_for_function("groma.app.docName === 'Example: bracket' && groma.app.results[groma.app.activeTabId]?.parts?.length")
+            types = pg.evaluate("groma.app.doc.tabs.map(t => t.type)")
+            assert {"partStudio", "assembly", "drawing", "simulation"} <= set(types), types
+            assert pg.locator("#welcome").count() == 0
+            pg.screenshot(path=os.path.join(OUT, "welcome-example.png"))
+
             # work on this computer: no card
             json.dump({"name": "x"}, open(os.path.join(docs, "Another.json"), "w"))
             assert window().locator("#welcome").count() == 0, "start card shown although there are documents"

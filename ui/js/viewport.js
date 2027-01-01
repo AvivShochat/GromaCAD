@@ -1161,9 +1161,9 @@ class Viewport {
   }
 
   // Zoom to fit only when part of what is shown lies outside the view
-  fitIfOutside() {
+  fitIfOutside(groups = [this.parts, this.asm, this.standins]) {
     const box = new THREE.Box3();
-    for (const g of [this.parts, this.asm, this.standins]) if (g.children.length) box.expandByObject(g);
+    for (const g of groups) if (g.children.length) box.expandByObject(g);
     if (box.isEmpty()) return;
     const w = this.canvas.clientWidth, h = this.canvas.clientHeight;
     for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) {

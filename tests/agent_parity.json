@@ -292,7 +292,6 @@
   "Edit in place": "edit_in_place",
   "Hide others": "set_visibility",
   "Hide part": "set_visibility",
-  "Hide sketch": "set_visibility",
   "How custom features work": "get_feature_language",
   "Import a copy of a project file…": "open_project_file",
   "Import a feature file…": "create_custom_feature",
@@ -364,7 +363,6 @@
   "Show": "set_visibility",
   "Show all": "set_visibility",
   "Show all parts": "set_visibility",
-  "Show sketch": "set_visibility",
   "Split": "update_sketch",
   "Stop saving to the project file": "stop_project_file",
   "Suppress": [
@@ -410,6 +408,17 @@
   },
   "Stop following": {
    "user": "The user decides whether their window goes along with an agent"
+  },
+  "Export / 3D print…": [
+   "export_part",
+   "open_in_slicer"
+  ],
+  "Export 3MF…": "export_part",
+  "Save as 3MF (for a slicer)…": "export_part",
+  "Save as STL (for a slicer)…": "export_part",
+  "Save as STEP…": "export_part",
+  "How to 3D print a part…": {
+   "user": "a guide for the user to read"
   }
  },
  "asks_first": [
