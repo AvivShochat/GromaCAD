@@ -534,6 +534,8 @@ def check(solid, was=None, patches=()):
         box.enlarge(1e-3)
     for f in solid.Faces:            # a broken solid can pass for a valid one, but it has no inside next to its faces
         if f.Surface.TypeId == "Part::GeomBSplineSurface" and f.BoundBox.intersect(box):
+            if not _triangles(f)[1]:         # a speck of an imported part
+                continue
             at = _inner(f)
             n = f.normalAt(*f.Surface.parameter(at)) * 2e-3
             at = f.Surface.value(*f.Surface.parameter(at))

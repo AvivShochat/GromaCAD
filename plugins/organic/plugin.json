@@ -1,7 +1,7 @@
 {
   "id": "organic",
   "name": "Organic shapes",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "api": "^1.1",
   "description": "Experimental. Edit organically: brush anywhere on a part to sculpt it like clay. Only what you touch changes, so the rest of the part and the features after it stay exact.",
   "provides": {
