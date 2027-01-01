@@ -4,8 +4,9 @@
 - **You decide which AI agents may use GromaCAD.** The window now asks before an AI agent may control GromaCAD on
   this computer, and asks again before an agent does something outside your designs — saving a file on your
   computer, opening your slicer, or reading a file you didn't give it. Normal modeling and viewing keep working.
-  If no GromaCAD window is open, those outside-your-designs actions are declined until you open one. (In server
-  mode, an agent's own key is its approval, so the window prompts don't apply.)
+  If no GromaCAD window is open, those outside-your-designs actions are declined until you open one. In server
+  mode GromaCAD doesn't ask: it trusts whoever signs in with the access code or an agent key, and AI agents on the
+  server's own computer.
 - **Each AI agent can have its own key (server mode).** In **Connect an AI agent** you can give an agent its own
   access key, shown once, and remove just that agent later without signing the others out. The shared access code
   still works.
