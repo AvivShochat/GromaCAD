@@ -2081,7 +2081,23 @@ def read_shape(text):
     return s
 
 
+def cut_short(e):
+    """The kernel's repairs while reading sometimes cut a good edge short and let a corner cover the rest."""
+    vs = e.Vertexes
+    return len(vs) == 2 and max(vs[0].Tolerance, vs[1].Tolerance) > 0.1 and e.Length < 0.9 * vs[0].Point.distanceToPoint(vs[1].Point)
+
+
 def read_step(text):
+    """The shape in a STEP text. The same text comes out with an edge cut short now and then (the kernel goes by memory
+    addresses), and right the next time: so look, and read again."""
+    for _ in range(5):
+        shape = read_step_once(text)
+        if not any(cut_short(e) for e in shape.Edges):
+            break
+    return shape
+
+
+def read_step_once(text):
     import Part
     fd, path = tempfile.mkstemp(suffix=".step", prefix="groma_mesh_")
     try:
@@ -2318,19 +2334,21 @@ def check(shape, body, whole, only=None):
 def misfits(shape, body, who):
     """Found regions whose kernel face covers a very different area than their triangles do: a border went the wrong way."""
     strip = 1e-3 * body.area.sum()       # a narrow strip that runs smoothly into a round face: its sides can move a lot
-    area = {}
-    for f, r in zip(shape.Faces, who):
-        if r is not None:
-            area[r] = area.get(r, 0.0) + f.Area
-    cut = set()
+    area, cut = {}, set()
     for f, r in zip(shape.Faces, who):
         if r is None:
             continue
-        for e in f.Edges:       # the kernel's own repairs can cut an edge short and let a corner cover the rest
-            vs = e.Vertexes
-            if len(vs) == 2 and max(vs[0].Tolerance, vs[1].Tolerance) > 0.1 and e.Length < 0.9 * vs[0].Point.distanceToPoint(vs[1].Point):
-                cut.add(r)
-    return sorted(cut) + [r for r, a in area.items() if r not in cut and abs(a - body.area[r]) > (0.02 if body.surfs[r].kind == "plane" and body.area[r] > strip else 0.2) * body.area[r] + 0.01 * min(body.area[r], 1) + 1e-3]
+        area.setdefault(r, []).append(f.Area)
+        if any(cut_short(e) for e in f.Edges):
+            cut.add(r)
+
+    def fits(r, a):
+        whole = float(body.area[r])
+        part = 0.02 if body.surfs[r].kind == "plane" and whole > strip else 0.2
+        return abs(a - whole) <= part * whole + 0.01 * min(whole, 1) + 1e-3
+
+    # (who can give a face with few corners to its neighbour, so one face with the right area is enough)
+    return [r for r, a in area.items() if r in cut or not fits(r, sum(a)) and not any(fits(r, x) for x in a)]
 
 
 def loosen(shape, whole=True):

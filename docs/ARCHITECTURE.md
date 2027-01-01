@@ -100,6 +100,8 @@ round faces at fault go back to triangles and it tries again, building only the 
 until those are right. Triangles that belong to no surface are added to the result as BREP text on the same edges
 (`with_triangles`), which takes seconds where sewing took minutes. `convert(P, T, tol, most)` is the entry point: points
 and triangles in, `(shape, kind of each face, report)` per piece out. Results are kept in `documents/_built/faces`.
+Reading STEP is not quite repeatable: the kernel sometimes cuts a good edge short, so `read_step` looks for that and reads
+again.
 
 ## Engine API (engine/server.py)
 
