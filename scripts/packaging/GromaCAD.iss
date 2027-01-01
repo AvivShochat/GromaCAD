@@ -204,12 +204,22 @@ begin
   end;
 end;
 
+// PowerShell that lists this copy's processes: those of its own FreeCAD, and its engine run by the computer's FreeCAD.
+// A copy in another folder is left alone; Groma.vbs asks about that one when it starts.
+function OurProcesses(): String;
+var
+  App: String;
+begin
+  App := ExpandConstant('{app}');
+  Result := 'Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -like ''' + App +
+    '\freecad\*'' -or ($_.Name -like ''python*'' -and $_.CommandLine -like ''*' + App + '\engine\*'') }';
+end;
+
 function EngineRunning(): Boolean;
 var
   Code: Integer;
 begin
-  Result := Exec('powershell.exe', '-NoProfile -ExecutionPolicy Bypass -Command "if (Get-Process -ErrorAction SilentlyContinue | ' +
-    'Where-Object { $_.Path -like ''' + ExpandConstant('{app}') + '\freecad\*'' }) { exit 3 } else { exit 0 }"',
+  Result := Exec('powershell.exe', '-NoProfile -ExecutionPolicy Bypass -Command "if (' + OurProcesses() + ') { exit 3 } else { exit 0 }"',
     '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 3);
 end;
 
@@ -217,8 +227,8 @@ procedure StopEngine();
 var
   Code: Integer;
 begin
-  Exec('powershell.exe', '-NoProfile -ExecutionPolicy Bypass -Command "Get-Process -ErrorAction SilentlyContinue | ' +
-    'Where-Object { $_.Path -like ''' + ExpandConstant('{app}') + '\freecad\*'' } | Stop-Process -Force; Start-Sleep -Seconds 1"',
+  Exec('powershell.exe', '-NoProfile -ExecutionPolicy Bypass -Command "' + OurProcesses() +
+    ' | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; Start-Sleep -Seconds 1"',
     '', SW_HIDE, ewWaitUntilTerminated, Code);
 end;
 
