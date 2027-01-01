@@ -2,6 +2,7 @@
 param([Parameter(Mandatory)][string]$Dir)
 $ErrorActionPreference = 'Stop'
 $script:bad = 0
+Import-Module Appx -UseWindowsPowerShell -WarningAction SilentlyContinue      # not in PowerShell 7 itself
 function Check($name, $ok) { if (-not $ok) { $script:bad++ }; "{0,-5} {1}" -f $(if ($ok) { 'ok' } else { 'FAIL' }), $name | Out-Host }
 function Note($text) { "note  $text" | Out-Host }
 function Engine($port = 8775) {

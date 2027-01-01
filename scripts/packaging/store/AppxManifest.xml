@@ -36,14 +36,7 @@
         <uap5:Extension Category="windows.appExecutionAlias" Executable="GromaCAD.exe" EntryPoint="Windows.FullTrustApplication">
           <uap5:AppExecutionAlias><uap5:ExecutionAlias Alias="gromacad.exe" /></uap5:AppExecutionAlias>
         </uap5:Extension>
-      </Extensions>
-    </Application>
-    <!-- AI apps start this command by its name; it isn't in the Start menu -->
-    <Application Id="Agent" Executable="gromacad-agent.exe" EntryPoint="Windows.FullTrustApplication"
-        desktop4:Subsystem="console" desktop4:SupportsMultipleInstances="true">
-      <uap:VisualElements DisplayName="GromaCAD for AI apps" Description="Connects AI apps to GromaCAD" BackgroundColor="transparent"
-        Square150x150Logo="store\logo150.png" Square44x44Logo="store\logo44.png" AppListEntry="none" />
-      <Extensions>
+        <!-- AI apps start this command by its name. The Store takes one Application per package, so it belongs to this one -->
         <uap5:Extension Category="windows.appExecutionAlias" Executable="gromacad-agent.exe" EntryPoint="Windows.FullTrustApplication">
           <uap5:AppExecutionAlias desktop4:Subsystem="console"><uap5:ExecutionAlias Alias="gromacad-agent.exe" /></uap5:AppExecutionAlias>
         </uap5:Extension>

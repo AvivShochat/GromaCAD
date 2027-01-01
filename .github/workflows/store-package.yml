@@ -49,7 +49,7 @@ jobs:
         run: ./.github/scripts/store_check.ps1 -Dir $env:RUNNER_TEMP
 
       - name: Microsoft's certification kit
-        if: always()
+        if: always() && matrix.os == 'windows-2025'       # the same everywhere, and takes three minutes
         run: |
           $kit = "${env:ProgramFiles(x86)}\Windows Kits\10\App Certification Kit\appcert.exe"
           if (-not (Test-Path $kit)) { 'The certification kit is not on this machine'; exit 0 }

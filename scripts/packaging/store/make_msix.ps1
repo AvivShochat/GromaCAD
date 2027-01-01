@@ -21,10 +21,10 @@ Copy-Item $Runtime "$dir\freecad" -Recurse
 & "$dir\freecad\bin\python.exe" -m compileall -q --invalidation-mode unchecked-hash "$dir\engine" "$dir\plugins" "$dir\mcp"
 
 $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-$src = "$PSScriptRoot\Start.cs"
-& $csc /nologo /optimize /platform:x64 /target:winexe /define:APP "/win32icon:$dir\ui\groma.ico" "/out:$dir\GromaCAD.exe" $src
+$src = "$PSScriptRoot\Start.cs"; $man = "$PSScriptRoot\Start.manifest"
+& $csc /nologo /optimize /platform:x64 /target:winexe /define:APP "/win32manifest:$man" "/win32icon:$dir\ui\groma.ico" "/out:$dir\GromaCAD.exe" $src
 if ($LASTEXITCODE) { throw 'GromaCAD.exe did not compile' }
-& $csc /nologo /optimize /platform:x64 /target:exe "/win32icon:$dir\ui\groma.ico" "/out:$dir\gromacad-agent.exe" $src
+& $csc /nologo /optimize /platform:x64 /target:exe "/win32manifest:$man" "/win32icon:$dir\ui\groma.ico" "/out:$dir\gromacad-agent.exe" $src
 if ($LASTEXITCODE) { throw 'gromacad-agent.exe did not compile' }
 
 Add-Type -AssemblyName System.Drawing
