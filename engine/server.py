@@ -802,6 +802,13 @@ def _risky_reason(tool, a):
         return "Save this document as a file on your computer%s." % (" at %s" % a["path"] if a.get("path") else " (you choose where)")
     if tool == "open_in_slicer":
         return "Open the part in your slicer program."
+    # (without a path these three open GromaCAD's own file dialog, where the user picks the file)
+    if tool == "export_simulation_results" and a.get("path"):
+        return "Save simulation results as a file on your computer at %s." % a["path"]
+    if tool == "open_project_file" and a.get("path"):
+        return "Open a project file from your computer: %s" % a["path"]
+    if tool == "import_simulation_results" and a.get("path"):
+        return "Read simulation results from a file on your computer: %s" % a["path"]
     if tool == "import_model" and a.get("path"):
         return "Read a file from your computer to import: %s" % a["path"]
     if tool == "add_photo" and a.get("path"):
