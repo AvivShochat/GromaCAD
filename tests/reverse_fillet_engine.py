@@ -165,6 +165,15 @@ unfillet._ask = stuck_once
 st, r = off(given(four), (38.5, 1.46, 5), (1.46, 1.46, 5))
 unfillet._ask = real
 check("stuck at the first of two: the second still comes off", tries == [[], [0]] and "1 of 2" in st.errors.get("R1", "") and abs(r.Volume - three.Volume) < 1e-3, (tries, st.errors))
+# the kernel's own way: only next to free-form faces, and with a short limit
+fl, asked = unfillet.Fillets(four), []
+unfillet.may_hang = asked.append
+check("plain faces: the kernel's own way isn't tried", unfillet.attempt(fl, [i], "kernel") is None and not asked)
+known, unfillet.KNOWN = unfillet.KNOWN, ()
+new = unfillet.attempt(fl, [i], "kernel")
+unfillet.KNOWN = known
+check("free-form faces: it is, with a short limit", asked == [unfillet.KERNEL_PATIENCE] and new is not None and abs(new.Volume - three.Volume) < 1e-3, asked)
+
 same("and the next one works", three, b.makeFillet(5, [e for e in ups if near(e, 40, 30) or near(e, 0, 30)]), (38.5, 1.46, 5))
 
 # a mesh whose faces were found

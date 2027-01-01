@@ -35,7 +35,7 @@
   - A fillet that runs into a curve comes off: the corner carries on straight from the end of the curve.
   - Also fillets with a chamfer around their end, and ones that other fillets run into (the corner may end flat there).
   - An awkward edge elsewhere on the part, or one fillet that can't come off, no longer stops the others.
-  - A fillet that gets stuck is given up after 20 seconds instead of 45, and the next ones are still tried.
+  - A fillet that can't come off is given up sooner (after 20 seconds at most, 45 before), and the next ones are still tried.
   - Still hard: free-form fillets along curved edges, and crowded or ragged spots on meshes.
     (engine/unfillet.py, tests/reverse_fillet_engine.py)
 - **Exact surface areas and centres of mass** on freeform parts, in Measure, for sketch areas, in Groma Script and for AI agents. They were up to 1 %
