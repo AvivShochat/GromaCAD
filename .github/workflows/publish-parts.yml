@@ -1,0 +1,61 @@
+# Publish a release from the files of a release run that is still going: what has passed its tests now, the rest on a
+# later push of the same branch. Only on this branch; release.yml publishes everything in one go.
+name: publish-parts
+on:
+  push:
+    branches: ["publish-early/v*"]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN: "53163966488"
+      SHA: 0ee74eb5bf07dc8061a3b4a4a68ea6c62965f6d3
+      BUILD: v0.33-dev
+      SOURCES: v0.28
+    steps:
+      - uses: actions/checkout@v4
+      - name: Files that passed
+        run: |
+          set -eu
+          R="repos/$GITHUB_REPOSITORY/actions/runs/$RUN"
+          [ "$(gh api "$R" --jq .head_sha)" = "$SHA" ] || { echo "::error::wrong run"; exit 1; }
+          cd "$RUNNER_TEMP"; mkdir -p in out
+          ok() { [ "$(gh api "$R/jobs?per_page=50" --jq "[.jobs[]|select(.name==\"$1\")][0].conclusion")" = success ]; }
+          get() { gh run download "$RUN" -R "$GITHUB_REPOSITORY" -n "$1" -D "$2"; }
+          if ok collect; then get release-files out; echo "ALL=1" >> "$GITHUB_ENV"
+          else
+            ok "windows / build"
+            get windows-release in/win
+            if ok "linux / build"; then get linux-package in/linux; fi
+            if ok "mac / build (macos-15, arm64, macos-arm64)"; then get mac-release-macos-arm64 in/arm; fi
+            if ok "mac / build (macos-15-intel, x86_64, macos-x64)"; then get mac-release-macos-x64 in/x64; fi
+            for f in in/*/; do find "$f" -name release.json | xargs cat; done
+            # the app zip (for updates) names every system's FreeCAD: it comes with the last part
+            find in -type f \( -name '*.tar.gz' -o -name 'GromaCAD-runtime-*.zip' -o -name 'GromaCAD-*-windows-x64.zip' -o -name 'GromaCAD-Setup-*.exe' \) -exec mv -t out {} +
+            cp "$GITHUB_WORKSPACE"/scripts/packaging/install.sh "$GITHUB_WORKSPACE"/scripts/packaging/install.ps1 out/
+            gh release download "$SOURCES" -R "$GITHUB_REPOSITORY" -D out -p 'ccx_*' -p 'freecad_source_*' -p 'gmsh-*'
+          fi
+          [ -s "out/GromaCAD-Setup-$BUILD.exe" ] && ls out/GromaCAD-runtime-fc-*.zip && ls -l out
+      - name: Publish
+        run: |
+          set -eu
+          notes=".github/releases/$BUILD.md"
+          if [ -z "${ALL:-}" ]; then
+            cp "$notes" "$RUNNER_TEMP/notes.md"; notes="$RUNNER_TEMP/notes.md"
+            [ -s "$RUNNER_TEMP/out/GromaCAD-$BUILD-macos-x64.tar.gz" ] || sed -i '1a\\n**Macs with an Intel processor:** their version is still being tested and is added here when it passes.' "$notes"
+          fi
+          if gh release view "$BUILD" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            have=$(gh release view "$BUILD" -R "$GITHUB_REPOSITORY" --json assets -q '.assets[].name')
+            for f in "$RUNNER_TEMP"/out/*; do
+              printf '%s\n' "$have" | grep -qxF "$(basename "$f")" || gh release upload "$BUILD" "$f" -R "$GITHUB_REPOSITORY"
+            done
+            gh release edit "$BUILD" -R "$GITHUB_REPOSITORY" --notes-file "$notes"
+          else
+            gh release create "$BUILD" "$RUNNER_TEMP"/out/* -R "$GITHUB_REPOSITORY" --target "$SHA" --prerelease \
+              --title "GromaCAD 0.33 Preview" --notes-file "$notes"
+          fi
