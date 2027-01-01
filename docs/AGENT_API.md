@@ -70,7 +70,7 @@ command-line tools send no `Origin` header and are not affected. Call it as `127
 ## Tools
 
 Modelling: list_documents, create_document, get_document, get_part_geometry, get_feature,
-create_sketch, update_sketch, extrude, revolve, hole, draft, rib, fillet, chamfer, max_edge_size, shell, transform, import_model, create_plane (6 types),
+create_sketch, update_sketch, extrude, revolve, hole, draft, rib, fillet, chamfer, max_edge_size, shell, transform, import_model, derive_parts, create_plane (6 types),
 curve_through_points, project_curve, intersection_curve, linear_pattern, circular_pattern, curve_pattern,
 sketch_pattern, fill_pattern, mirror (parts or features), move_face, thread, wrap, boolean, split, sweep, loft, helix, thicken, offset_surface,
 fill_surface, knit, delete_face, trim_surface (extrude/revolve/sweep/loft also take body "surface"),
@@ -79,7 +79,11 @@ delete_feature, move_feature, set_rollback, set_part_properties, export_part, sc
 
 Checks: check_design (with `overlaps: true` also overlaps and collisions while moving), measure, read_log.
 
-Library (standard parts): list_library, create_library_item, set_library_parameters.
+The window the user looks at: get_view (what is on screen and what they have selected), set_view (tab, camera, exploded view,
+section, result shown), select, set_visibility, play_motion, run_window_command and list_window_commands (toolbar buttons, menus,
+undo). These need an open window, except set_visibility.
+
+Library (standard parts): list_library, create_library_item, set_library_parameters, edit_library_item.
 
 Missing features: get_feature_language, list_custom_features, create_custom_feature (write one in Groma Script; it is
 checked and lands in the user's toolbar), add_custom_feature, get_custom_feature (code, inputs, build steps),
@@ -94,9 +98,9 @@ assembly), set_configuration (pick the values), get_configurations. Features, in
 take a "Suppress when" expression; instances pick a configuration or bind it to the assembly's inputs.
 
 Assemblies and document: get_assembly, add_instance, pattern_instance, transform_instance, add_mate, add_mate_relation,
-edit_assembly, add_joint, edit_joint, set_joint_value, create_tab, edit_tab, versions, open_in_slicer.
+edit_assembly, add_joint, edit_joint, set_joint_value, create_tab, edit_tab, rename_document, versions, open_in_slicer.
 
-Project files (docs/PROJECT_FORMAT.md): project_file_status, save_project_file, open_project_file,
+Project files (docs/PROJECT_FORMAT.md): project_file_status, save_project_file, open_project_file, stop_project_file,
 export_simulation_results, import_simulation_results. Paths only as the user gave them; without a path the user
 picks the file in the system's dialog.
 
@@ -132,7 +136,14 @@ Arguments and conventions: `docs/llms-full.txt`.
   one undo step (deferred while a dialog or sketch is open), follows the agent to a document it
   created, and answers screenshot requests by rendering the canvas. Saves from a window holding
   an older revision get HTTP 409 and the window pulls the agent's version instead of overwriting it.
+- The window tools are in `engine/agentview.py`. Each call waits in `engine/windows.py` until a window takes it with its
+  next poll (`ask` in the poll's answer), does it in `ui/js/agentview.js` through the same functions as the user's clicks, and
+  posts the new state to `/api/ui/answer`. With several windows open, the one that shows the document answers; of those, one on
+  screen before a minimized one, then the one the user touched last; `window` (an id from get_view) names one. A dialog or
+  sketch the user has open is never closed: the call fails and says what is open.
 - `mcp/groma_mcp.py` — stdlib stdio↔HTTP bridge that starts the engine on demand.
 - Docs: edit `docs/llms-guide.md`, then `python scripts/gen_llms.py` regenerates `docs/llms-full.txt`
   with the tool reference taken from the live schemas.
-- Test: `python tests/agent_smoke.py` (mock server + Playwright).
+- Test: `python tests/agent_smoke.py` and `tests/agent_view_smoke.py` (mock server + Playwright).
+- **A new feature ships with its agent tool.** `python tests/agent_parity_test.py` fails when a toolbar button, shortcut or menu
+  entry has no tool in `tests/agent_parity.json`, or no reason there why only the user does it.

@@ -131,7 +131,7 @@ function makeGroma(p, undo) {
       own('Tab type', type);
       if (CORE_TAB_TYPES.includes(type)) throw new Error(`Tab type “${type}” belongs to the core`);
       const s = { ...spec, plugin: p.id };
-      for (const k of ['refresh', 'hide', 'panel', 'activeTools', 'handle', 'action', 'pickRef', 'contextMenu', 'hover', 'adoptJob']) {
+      for (const k of ['refresh', 'hide', 'panel', 'activeTools', 'handle', 'action', 'pickRef', 'contextMenu', 'hover', 'adoptJob', 'agentView']) {
         if (s[k]) s[k] = guarded(p, s[k]);
       }
       put(undo, 'Tab type', TAB_KINDS, type, s);

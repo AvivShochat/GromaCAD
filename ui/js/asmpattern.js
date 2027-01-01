@@ -233,21 +233,31 @@ export function explodedMats(as, k) {
   for (const [id, M] of mats) { const v = of(nodeOf(id)); res.set(id, new THREE.Matrix4().makeTranslation(v.x, v.y, v.z).multiply(M)); }
   return res;
 }
-export function startExplode(as) {
+let exploded = null;        // while the panel is open: {id, k, set(k), close()}
+export const explodeNow = () => (exploded ? Math.round(exploded.k * 100) : null);
+/** pull an assembly apart by k (0 puts it back together), with its panel open for the user */
+export function setExplode(as, k) {
+  if (exploded?.id !== as.id) { if (k > 0) startExplode(as, k); } else if (k > 0) exploded.set(k); else exploded.close();
+}
+/** the parts were drawn again (one finished building, the document changed): keep them apart */
+export function keepExploded(as) { if (exploded?.id === as.id) vp.moveAssembly(explodedMats(as, exploded.k)); }
+
+export function startExplode(as, k0 = 0.6) {
   if (as.instances.length < 2) { toast('Insert at least two parts first'); return; }
   app.miniDialog?.cancel?.();
   const host = document.getElementById('dialogHost'), pct = el('span', { class: 'motion-val' }, '60%');
-  const show = (k) => { pct.textContent = Math.round(k * 100) + '%'; vp.moveAssembly(explodedMats(as, k)); };
-  const rng = el('input', { type: 'range', class: 'motion-range', min: 0, max: 150, value: 60, oninput: (e) => show(+e.target.value / 100) });
-  const close = () => { app.miniDialog = null; host.innerHTML = ''; app.emit('dialog', null); app.emit('results', as.id); };
+  const show = (k) => { exploded.k = k; pct.textContent = Math.round(k * 100) + '%'; vp.moveAssembly(explodedMats(as, k)); };
+  const rng = el('input', { type: 'range', class: 'motion-range', min: 0, max: 150, value: k0 * 100, oninput: (e) => show(+e.target.value / 100) });
+  const close = () => { exploded = null; app.miniDialog = null; host.innerHTML = ''; app.emit('dialog', null); app.emit('results', as.id); };
+  exploded = { id: as.id, k: k0, close, set: (k) => { rng.value = k * 100; show(k); } };
   host.innerHTML = '';
   host.append(el('div', { class: 'fdialog explode-dialog' },
     el('div', { class: 'fd-head' }, el('span', { class: 'ico', html: icons.explode }), el('div', { class: 'fd-title' }, 'Exploded view'),
       el('button', { class: 'fd-btn cancel', html: icons.x, title: 'Close (Esc)', onclick: close })),
     el('div', { class: 'fd-body' }, el('div', { class: 'field' }, el('label', {}, 'Apart'), el('div', { class: 'grow motion-try' }, rng, pct)),
       el('div', { class: 'fd-note' }, 'Parts move apart along the mates that hold them. Only the picture changes; closing puts everything back.'))));
-  app.miniDialog = { ok: close, cancel: close };
+  app.miniDialog = { ok: close, cancel: close, viewOnly: true };
   app.emit('dialog', app.miniDialog);
-  show(0.6);
+  show(k0);
   vp.fit?.();
 }
