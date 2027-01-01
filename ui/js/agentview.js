@@ -244,6 +244,7 @@ async function setView(a) {
     if (a.explode != null || a.section) throw new Error(`A ${kind.label || t.type} has no exploded or section view`);
     const own = cam.filter((k) => !['zoom', 'center', 'fit'].includes(k));
     if (own.length || (cam.length && !kind.agentView)) throw new Error(`A ${kind.label || t.type} can only be zoomed, centered and fitted, not ${own.join(', ') || cam.join(', ')}`);
+    for (let i = 0; i < 100 && kind.agentView?.(t, null)?.note; i++) await sleep(100);      // the sheet is being drawn
     if (cam.length) kind.agentView(t, { zoom: a.zoom, center: a.center, fit: a.fit });
     return state(extra);
   }
@@ -407,7 +408,9 @@ async function command(a) {
     return state();
   }
   if (c === 'build.again') {
-    if (!Object.values(app.results[t.id]?.errors || {}).some(canBuildAgain)) throw new Error('No feature of this tab was stopped');
+    const r = app.results[t.id];              // none: stopped before the first result
+    if (building) throw new Error('This tab is being built now. Call get_view until still_building is gone, then try again if the feature is marked as stopped');
+    if (r && !Object.values(r.errors || {}).some(canBuildAgain)) throw new Error('No feature of this tab was stopped');
     buildAgain(t);
     return state();
   }
