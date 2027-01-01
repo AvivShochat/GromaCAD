@@ -54,7 +54,7 @@ export const WAITS = {
 };
 // these show their state somewhere else (or wait for the user, like the Open dialog), or nobody waits for them
 export const ELSEWHERE = new Set([
-  '/api/regen', '/api/regen/progress', '/api/regen/look', '/api/regen/warm', '/api/regen/again', '/api/regen/outline', '/api/progress', '/api/stop',
+  '/api/regen', '/api/regen/progress', '/api/regen/look', '/api/regen/warm', '/api/regen/again', '/api/regen/drop', '/api/mesh/live', '/api/regen/outline', '/api/progress', '/api/stop',
   '/api/project/open', '/api/project/save', '/api/project/unlink', '/api/project/results/export', '/api/project/results/import',
   '/api/ui/poll', '/api/ui/log', '/api/ui/shot', '/api/status', '/api/ping', '/api/engine/restart', '/api/update/status',
   '/api/sim/job', '/api/sim/cancel', '/api/sim/open_folder', '/api/gen/result', '/api/gen/preview',

@@ -1257,7 +1257,8 @@ FEATURES.import = {
   },
   onChange(d, key) {
     if (!['file', 'meshFaces', 'meshTolerance', 'maxTriangles', 'units'].includes(key)) return;
-    d.lastResult = null;       // what the note says is about the old settings
+    d.lastResult = null;       // what the note says is about the old settings, and so is an error
+    d.errBox.hidden = d.errBox.parentElement.hidden = true;
     if (d.meshNote && d.f.file) d.meshNote.textContent = 'Looking for flat and round faces…';
   },
   // how well the found faces cover the mesh, from the engine

@@ -99,6 +99,8 @@ jobs:
         run: python tests/assembly_open_smoke.py
       - name: UI - the open tab is built first, the rest in the background
         run: python tests/open_tab_smoke.py shots
+      - name: An imported mesh shows while it is converted
+        run: python tests/mesh_live_smoke.py shots
       - name: UI - something to look at while parts are built, out of reach of the mouse
         run: python tests/standins_smoke.py shots
       - name: UI - simulation tab
@@ -206,6 +208,8 @@ jobs:
         run: $PY tests/advanced_shapes_engine.py
       - name: Imported meshes get real faces
         run: $PY tests/mesh_faces_engine.py
+      - name: Meshes are converted beside the engine
+        run: $PY tests/mesh_live_engine.py
       - name: Extrude end options, Hole, Draft, Rib and variable fillets
         run: $PY tests/part_tools_engine.py
       - name: Outlines for tangent mates (cams, slots)

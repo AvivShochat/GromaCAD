@@ -111,6 +111,7 @@ else:
 
 import builder  # noqa: E402   the process that builds the models, so this one always answers
 import buildpool  # noqa: E402   several Part Designs built at once when a document opens
+import meshjobs  # noqa: E402   imported meshes converted beside the engine, and how far that is
 import savedmodels  # noqa: E402   built models kept on disk, so opening a document doesn't rebuild them
 import later  # noqa: E402   slow answers that are fetched later, so they hold no connection
 import progress  # noqa: E402   how far a request is, and stopping it
@@ -196,6 +197,12 @@ def to_engine(features):
             for f in features]
 
 
+def meshes_ready(features, rollback=None, stale=None, key=None):
+    """Before taking ENGINE_LOCK for a rebuild: converts imported meshes in a helper first (engine/meshjobs.py), which can
+    take minutes. False when the request was replaced meanwhile."""
+    return MOCK or meshjobs.ready(engine, features, rollback, stale, key)
+
+
 class Host:
     """What agent.py needs from the server."""
 
@@ -260,6 +267,7 @@ class Host:
             return import_results(name, path, force)
 
     def regen(self, features, rollback):
+        meshes_ready(to_engine(features), rollback)
         with ENGINE_LOCK:
             return engine.regenerate(to_engine(features), rollback)
 
@@ -1583,10 +1591,30 @@ def find_slicers():
 
 
 # ---------------------------------------------------------------- design checks (engine/analysis.py)
+def _designs_in(x, found=None):
+    """every (features, rollback) in the arguments of a geometry job"""
+    found = [] if found is None else found
+    if isinstance(x, dict):
+        if isinstance(x.get("features"), list):
+            found.append((x["features"], x.get("rollback")))
+        else:
+            for v in x.values():
+                _designs_in(v, found)
+    elif isinstance(x, (list, tuple)):
+        if x and all(isinstance(f, dict) and "type" in f and "id" in f for f in x):
+            found.append((list(x), None))
+        else:
+            for v in x:
+                _designs_in(v, found)
+    return found
+
+
 def geometry(name, *args):
     """A function of geomjobs.py: in the builder process, or here when there is none."""
     if MOCK:
         raise BadInput("This needs the FreeCAD engine")
+    for feats, rollback in _designs_in(args):
+        meshes_ready(feats, rollback)
     if builder.available():
         return builder.call(name, list(args))
     import geomjobs
@@ -1768,7 +1796,7 @@ class Handler(BaseHTTPRequestHandler):
         return os.path.join(DOC_DIR, name + ".json")
 
     # ---- request log: every API call with its status and time; polls and files only when slow or failing
-    QUIET = ("/api/ui/poll", "/api/regen/progress", "/api/progress", "/api/later", "/api/status", "/api/ping", "/api/sim/job", "/api/gen/result", "/api/gen/preview",
+    QUIET = ("/api/ui/poll", "/api/regen/progress", "/api/progress", "/api/later", "/api/mesh/live", "/api/mesh/data", "/api/status", "/api/ping", "/api/sim/job", "/api/gen/result", "/api/gen/preview",
              "/api/update/status", "/api/ui/log", "/api/log")
 
     def send_response(self, code, message=None):
@@ -1851,6 +1879,19 @@ class Handler(BaseHTTPRequestHandler):
                     return later.take(self, q["take"][0])
                 ready, gone = later.state((q.get("ids") or [""])[0].split(","))
                 return self.send_json({"ready": ready, "gone": gone})
+            if u.path == "/api/mesh/live":            # ?key=<window>|<Part Design>: imported meshes being converted for it
+                return self.send_json({"jobs": meshjobs.live((q.get("key") or [""])[0])})
+            if u.path == "/api/mesh/data":            # ?job=n&name=mesh<n>|kinds: what such a conversion works on (mesh_worker.py)
+                body = meshjobs.data(int((q.get("job") or [0])[0]), (q.get("name") or [""])[0])
+                if body is None:
+                    return self.send_json({"error": "over"}, 404)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(body)
+                return
             if u.path == "/api/log":         # recent engine log lines: ?n=200&level=warn|error&contains=text
                 return self.send_json({"file": logs._state.get("path"),
                                        "lines": logs.tail((q.get("n") or [200])[0], (q.get("level") or [None])[0],
@@ -2102,7 +2143,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(plugin_updates(u.path.rsplit("/", 1)[-1], self.read_json()))
             if u.path == "/api/import/upload":
                 name = (q.get("name") or ["model.stl"])[0]
-                return self.send_json(store_import(name, self.read_body()))
+                up = store_import(name, self.read_body())
+                if not MOCK and engine.mesh_import({"type": "import", "file": up.get("file")}):
+                    meshjobs.warm_up()
+                return self.send_json(up)
             if u.path == "/api/agent/install":
                 cid = (q.get("client") or [""])[0]
                 return self.send_json({"clients": ai_clients(install=cid)})
@@ -2136,6 +2180,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_gzip_json(hit)
                 left = later.gone(self)
                 stale = lambda: left() or (key is not None and seq is not None and REGEN_LATEST.get(key, -1) > seq)
+                if not meshes_ready(feats, req.get("rollback"), stale, key):
+                    return self.send_json({"stale": True, "parts": [], "sketches": [], "planes": [], "errors": {}, "engine": ENGINE_NAME})
                 helper = bool(req.get("helper"))
                 if not MOCK and not preview and (helper or int(req.get("missing") or 0) >= 3) and buildpool.available(helper):
                     # a part of the open assembly, side by side with others. Or a tab nobody looks at: built in a
@@ -2207,6 +2253,11 @@ class Handler(BaseHTTPRequestHandler):
                 elif job:
                     job.stopped = True
                 return self.send_json({"ok": bool(job)})
+            if u.path == "/api/regen/drop":          # a dialog was closed: nobody waits for its preview any more
+                req = self.read_json()
+                with REGEN_LOCK:
+                    REGEN_LATEST[req.get("key")] = max(REGEN_LATEST.get(req.get("key"), -1), float(req.get("seq") or 0))
+                return self.send_json({"ok": True})
             if u.path == "/api/regen/look":
                 # the model an earlier version of GromaCAD built of these features, to show until the new one is ready
                 req = self.read_json()
@@ -2221,6 +2272,8 @@ class Handler(BaseHTTPRequestHandler):
                         with REGEN_LOCK:
                             REGEN_LATEST[key] = max(REGEN_LATEST.get(key, -1), seq)
                     stale = lambda: key is not None and seq is not None and REGEN_LATEST.get(key, -1) > seq
+                    if not meshes_ready(req.get("features", []), req.get("rollback"), stale):
+                        return self.send_json({"ok": True, "stale": True})
                     if builder.available():
                         builder.warm(req.get("features", []), req.get("rollback"), stale)
                         return self.send_json({"ok": True, "stale": stale()})
@@ -2592,6 +2645,7 @@ if not MOCK:
     buildpool.setup(ROOT, DOC_DIR)
     builder.setup(ROOT, DOC_DIR)
     engine.ELSEWHERE = builder
+    meshjobs.setup(ROOT, DOC_DIR)
     savedmodels.setup(DOC_DIR, ENGINE_VERSION, os.path.dirname(os.path.abspath(__file__)),
                       sorted(p.path for p in plugins.PLUGINS.values() if p.loaded),
                       lambda t: not plugins.builder_tag(t).startswith("core"), logs.warn)
@@ -2666,6 +2720,7 @@ def main():
     flush_links(all_now=True)       # linked project files get the last save before the engine stops
     buildpool.stop()
     builder.stop()
+    meshjobs.stop()
     logs.stopped(why)
     srv.shutdown()
     srv.server_close()

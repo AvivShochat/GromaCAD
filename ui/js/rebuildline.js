@@ -24,7 +24,7 @@ function draw() {
   const row = document.getElementById('rebuildChip');
   const secs = busy ? (performance.now() - t0) / 1000 : 0, t = activeTab();
   const p = t ? progress[t.id] : null;
-  row.hidden = secs < 0.35;
+  row.hidden = secs < 0.35 || (!p?.n && !!document.getElementById('meshLive'));      // a mesh that is converted has its own card (meshlive.js)
   rows(t, secs > 0.6 && p?.n > 1 ? p : null);
   light(secs > 0.6 ? p : null, t);
   if (row.hidden || !t) return;
