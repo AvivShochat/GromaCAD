@@ -471,6 +471,7 @@ class Finder:
         self.links()
         self.region = np.full(self.nf, -1)      # facet -> index in self.surfs
         self.surfs = []
+        self.planed = {}                        # facet -> its plane and width, kept by Body from one try to the next
         # exact finds first; then once or twice looser on what is left, since many programs round off their points
         for loose in (0, 1e-5, 3e-5) if auto else (0,):
             if loose:
@@ -1611,6 +1612,11 @@ class Body:
                 spans.append(0.0)
                 self.surfs.append(Surf("plane", find.fc[facet[i]], find.fn[facet[i]]))
                 continue
+            if u >= nr and facet[i] in find.planed:      # worked out in an earlier try
+                s, span = find.planed[facet[i]]
+                spans.append(span)
+                self.surfs.append(s.copy())
+                continue
             Q = net.P[rows[i]]
             spans.append(spread_of(Q))
             if u < nr:
@@ -1621,6 +1627,7 @@ class Body:
                     s = s.refine(Q, 2)
                     if s.a @ find.fn[facet[i]] < 0:
                         s.a = -s.a
+                find.planed[facet[i]] = s.copy(), spans[-1]
                 self.surfs.append(s)
         strong = [i for i in range(k) if self.ncorner[i] > 3 and not self.keep[i]]
         tidy([self.surfs[i] for i in strong], [spans[i] for i in strong], [area[i] for i in strong], room)
@@ -1845,7 +1852,7 @@ class Old:
         self.edge = {}             # (corner, corner) -> edge number (from 0), by position
         self.vert = {}
         self.pts, self.refs, self.code = {}, {}, {}
-        codes, skip = [], 0
+        codes, skip, edges = [], 0, {}
         for ln in self.surfs.split("\n"):
             w = ln.split()
             if skip > 0:
@@ -1889,10 +1896,22 @@ class Old:
                         a = next((pts[j] for o, j in ids if o == "+" and j in pts), None)
                         b = next((pts[j] for o, j in ids if o == "-" and j in pts), None)
                         if a and b:
-                            self.edge.setdefault((self.at(a), self.at(b)), idx)
+                            edges.setdefault((self.at(a), self.at(b)), []).append(idx)
                     elif kind == "Sh":
                         self.faces += ids
                     kind = refs = None
+        # two edges can join the same corners: the one that has only one face yet is where a triangle goes
+        uses = {}
+        for _, f in self.faces:
+            for _, w in self.refs[f]:
+                for _, e in self.refs[w]:
+                    uses[e] = uses.get(e, 0) + 1
+        for (a, b), ids in edges.items():
+            if (b, a) in self.edge:
+                continue
+            both = [(uses.get(e, 0) != 1, e, k) for k in ((a, b), (b, a)) for e in edges.get(k, ())]
+            _, e, k = min(both, key=lambda x: (x[0], x[2] != (a, b), x[1]))
+            self.edge[k] = e
 
     def corners(self, idx):
         """Positions of the corners of face number idx."""
@@ -2374,10 +2393,13 @@ def convert_piece(P, T, shell_of, tol, eps, most=None, tick=None):
             slack = 0.02 * abs(net.volume) + float(net.area.sum()) * (0.02 * size if full >= 8 else 0.005 * size)
             if closed and (v <= 0 or abs(v - net.volume) > slack):
                 raise MeshProblem("the volume came out wrong")
-            if closed and full < 6 and not shape.isValid():
-                wrong = [(f, r) for f, r in zip(shape.Faces, regions_of(shape, body)) if r is not None and not f.isValid()]
+            if closed and full < 6:
+                wrong = [f for f, k in zip(shape.Faces, kinds) if k != "mesh" and not f.isValid()]
                 if wrong:
-                    raise Bad(wrong, body)
+                    who = {f.hashCode(): r for f, r in zip(shape.Faces, regions_of(shape, body))}
+                    wrong = [(f, who[f.hashCode()]) for f in wrong if who.get(f.hashCode()) is not None]
+                    if wrong:
+                        raise Bad(wrong, body)
             break
         except TooMany:
             raise
