@@ -11,6 +11,8 @@ import { vp } from './viewport.js';
 import { flatInstances, solveAssembly, studioPoseMats } from './assembly.js';
 import { toEngineEntities } from './solver.js';
 import { icons } from './icons.js';
+import { initRebuildLine } from './rebuildline.js';
+import { ghostsOf, lookOf, standinsFor, watchBuild } from './standins.js';
 import { fitPaper, loadPhonePlugins, panPaper, paperKind, paperTypes, setPaper, showPaper, zoomPaper } from './mobilePaper.js';
 
 const $ = (id) => document.getElementById(id);
@@ -30,7 +32,6 @@ const view = {
   fitted: {},          // tab id -> fitted once
   sel: null,           // { kind: 'part'|'instance', id, label }
   sheet: null,         // which bottom sheet is open
-  busy: 0,
   paper: {},           // tab id -> { doc, r } | { doc, error }: the last sheet of a drawing
 };
 
@@ -158,10 +159,8 @@ async function loadPaper(t) {
   const doc = app.doc;
   if (view.paper[t.id]?.doc === doc) return;
   const seen = (view.paper[t.id] = { ...view.paper[t.id], doc });
-  app.emit('busy', true);
   try { seen.r = { ...await paperKind(t.type).paper(t, { name: view.doc, tabs: doc.tabs }), id: t.id }; seen.error = null; }
   catch (e) { seen.error = e.message; seen.doc = null; }        // asked again next time
-  finally { app.emit('busy', false); }
   if (view.paper[t.id] === seen && curTab()?.id === t.id) draw();
 }
 
@@ -173,7 +172,19 @@ app.on('results', (sid) => {
     if (view.sheet === 'tree') renderTree();
   }
 });
-app.on('busy', (on) => { view.busy = Math.max(0, view.busy + (on ? 1 : -1)); $('m-busy').hidden = !view.busy; });
+initRebuildLine();
+app.watchBuild = watchBuild;
+app.on('ghost', showStandins);
+app.on('look', showStandins);
+/** the model as far as it is built (standins.js) */
+function showStandins() {
+  const t = curTab();
+  if (!t || !vpReady || paperKind(t.type)) return;
+  const id = t.id, show = t.type === 'partStudio' ? [...(lookOf(id)?.parts || []), ...ghostsOf(id)].map((data) => ({ id: data.id, data }))
+    : t.type === 'assembly' ? t.instances.filter((i) => instShown(t, i) && !app.results[i.studio]).flatMap((i) => standinsFor(i).map((s) => ({ ...s, id: `${i.id}/${s.data?.id}`, m: app.asmMats?.get(i.id) }))) : [];
+  vp.setStandins(show);
+  if (show.length && !view.fitted[id] && view.peek !== id) { view.peek = id; vp.fit(false); }
+}
 app.on('engine', (msg) => { if (app.engine === 'down') toast(`GromaCAD isn't answering${msg ? ': ' + msg : ''}`); });
 
 // ------------------------------------------------------------ visibility (this phone only)
@@ -189,6 +200,7 @@ function draw() {
   if (!t || !vpReady) return;
   if (paperKind(t.type)) { setPaper(view.paper[t.id]?.r); showErrors(t); return; }
   if (t.type === 'assembly') drawAssembly(t); else drawStudio(t);
+  showStandins();
   applySection();
   vp.applyHighlight();
   showErrors(t);
@@ -212,6 +224,7 @@ function drawStudio(t) {
 
 function drawAssembly(t) {
   const { mats } = solveAssembly(t);
+  app.asmMats = mats;
   const flat = flatInstances(t).map((i) => ({ ...i, hidden: i.hidden || !instShown(t, i) || (i.owner && !instShown(t, { id: i.owner, hidden: t.instances.find((x) => x.id === i.owner)?.hidden })) }));
   vp.setAssembly(flat, (inst) => {
     const st = tabById(inst.studio);

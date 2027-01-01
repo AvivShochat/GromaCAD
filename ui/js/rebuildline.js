@@ -22,7 +22,7 @@ const featuresOf = (t, p) => p?.features || t.features || [];
 
 function draw() {
   const row = document.getElementById('rebuildChip');
-  const secs = busy ? (performance.now() - t0) / 1000 : 0, t = activeTab();
+  const secs = busy ? (performance.now() - t0) / 1000 : 0, t = app.doc ? activeTab() : null;
   const p = t ? progress[t.id] : null;
   row.hidden = secs < 0.35 || (!p?.n && !!document.getElementById('meshLive'));      // a mesh that is converted has its own card (meshlive.js)
   rows(t, secs > 0.6 && p?.n > 1 ? p : null);
