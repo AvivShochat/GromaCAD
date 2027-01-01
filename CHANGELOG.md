@@ -7,6 +7,15 @@
   that are almost but not quite smooth. Point at the part to read the value there. There is a guide under **?**.
   - AI agents: `check_surfaces`, and `surface_check` in `screenshot` for the picture.
   - (engine/surfacecheck.py, ui/js/surfacecheck.js, /api/check/surface, tests/surface_check_engine.py, tests/surface_check_smoke.py)
+- **Frames from standard beams.** Draw the lines of a frame, pick a profile, and every line becomes a beam: square,
+  rectangular and round tubes, angles, channels, I-beams, aluminium slot profiles, bars, timber, or a profile you sketch.
+  Edges of parts work too. Corners are mitred or one beam runs past the other; click a corner to change only that one.
+  Beams that meet another beam or part end on its face, and tubes that meet a round tube are shaped to fit it.
+  - **Cut list**: every piece with its length, the angles to saw and its weight, and how many bars to buy and how to cut
+    them. Save it as CSV.
+  - AI agents: add_frame, get_cut_list, list_beam_profiles. Guide: **?** > Frames from standard beams.
+  - For developers: a feature can note facts about a part (`set_part_info`). (plugins/frames, tests/frames_test.py,
+    tests/frames_engine.py, tests/frames_smoke.py)
 - **Reverse fillet.** Click a rounded edge and it turns sharp again: the faces beside it run on until they meet. For models
   that weren't drawn here, such as STEP files. One click takes the whole edge, a smaller fillet around it is put back along
   the new corner, and "Also every fillet they connect to" clears everything connected. If a corner can't be made sharp, it

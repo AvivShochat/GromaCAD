@@ -5,7 +5,7 @@ feature delivered as a plugin, so that most updates are plugin updates. This pag
 and a plugin: what a plugin folder holds, what the engine and the window give it, and how versions work.
 
 Status: the plugin host is in place (plugin API **1.2.0**). Bundled plugins: `libraries`, `drawings`, `sheetmetal`, `custom-features`,
-`generative` and `photos`. For now plugins are how GromaCAD's own code is organised. Only plugins bundled with the app (its `plugins/` folder)
+`generative`, `photos` and `frames`. For now plugins are how GromaCAD's own code is organised. Only plugins bundled with the app (its `plugins/` folder)
 run. Plugins in the user's plugin folder are listed but do not run yet: running a plugin that did not come from the
 official source will need the user's OK, after a warning, and that prompt is still to come.
 
@@ -121,7 +121,7 @@ What `groma` offers (API 1.2):
 
 | Member | |
 |--------|--|
-| `feature(type, build, mock=None)` | a Part Design feature builder `build(ctx, f)`. `ctx` is the rebuild: `add_part`, `remove_part`, `set_part_result`, `parts`, `resolve_face/edges/parts/direction/frame`, `sketches`; since 1.2 also `wrap_region(region, n, face, h, cut)` (a flat region rolled or projected onto a face, as a solid) and `pictures[f["id"]] = {…}` (a picture drawn on a part, ui/js/pictures.js). `mock(ctx, f)` is an optional stand-in for the mock engine, where `ctx` has `add_part(pid, mesh)` and `add_box(pid, lo, hi)` |
+| `feature(type, build, mock=None)` | a Part Design feature builder `build(ctx, f)`. `ctx` is the rebuild: `add_part`, `remove_part`, `set_part_result`, `parts`, `resolve_face/edges/parts/direction/frame`, `sketches`; since 1.2 also `wrap_region(region, n, face, h, cut)` (a flat region rolled or projected onto a face, as a solid) and `pictures[f["id"]] = {…}` (a picture drawn on a part, ui/js/pictures.js), and `set_part_info(pid, {…})` / `get_part_info(pid)` (facts noted about a part, such as a beam's profile and length; copies keep them and the window gets them as `part.info`). `mock(ctx, f)` is an optional stand-in for the mock engine, where `ctx` has `add_part(pid, mesh)` and `add_box(pid, lo, hi)` |
 | `FeatureError` | raise it for problems the user should see; the feature turns red with the message |
 | `route(path, fn, methods=("GET","POST"), geometry=False)` | an HTTP route at `/api/p/<id>/<path>`, behind the same server-mode access check as the rest of the API. `geometry=True` (1.2) for one that works with shapes: it runs in the process that builds models, so the engine goes on answering while the kernel is busy |
 | `agent_tool(name, description, props, required=())` | a tool for AI agents (MCP and `/api/agent/call`); `document` and `part_studio` are added to its parameters like the core's tools |

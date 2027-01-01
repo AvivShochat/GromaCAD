@@ -202,6 +202,12 @@ ones become a solid). Also: offset_surface, fill_surface (closed loop of edges/c
 option), trim_surface (keep one side of a plane, face or solid), delete_face (heal: true removes a
 hole/fillet/boss and keeps the part solid; false leaves an open surface).
 
+Frames from standard beams (tubes, angles, channels, I-beams, aluminium slot profiles, bars, timber): sketch the lines along
+the middle of the beams, with shared end points at the corners, then add_frame with path = the sketch (several sketches or
+part edges for a 3D frame), kind and size (list_beam_profiles has them). Every line becomes a part. corner: miter, butt,
+buttAlt or none, and corners for single ones; a line that ends on another beam is cut to its face; trim_to ends the beams on
+parts that were there before. get_cut_list gives every piece with its length and the angles to saw, and the bars to buy.
+
 Sheet metal and foam board: sheet_metal_base from a sketch region (flat sheet) or line ids (curves:
 a bent profile, extruded by depth; lines are one face, bends added at corners). material "foam" =
 paper-faced foam board (thickness 5, sharp folds, fold_style bfold; others afold, vgroove, cfold,

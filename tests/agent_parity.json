@@ -1,6 +1,8 @@
 {
  "_": "What an AI agent uses for every toolbar button and shortcut (commands) and menu entry (menus): the name of a tool, several, or {\"user\": why only the user does this}. tests/agent_parity_test.py checks it. A new feature needs its agent tool and a line here.",
  "commands": {
+  "frames.cutlist": "get_cut_list",
+  "tool.beamFrame": "add_frame",
   "accept": "run_window_command",
   "asm.animate": "play_motion",
   "asm.ball": "add_mate",
@@ -178,6 +180,7 @@
   "view.top": "set_view"
  },
  "menus": {
+  "Cut list…": "get_cut_list",
   "About GromaCAD…": {
    "user": "for the user to read"
   },
