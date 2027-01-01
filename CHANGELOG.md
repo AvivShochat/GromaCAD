@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased (develop)
+- **Help covers the new tools.** New guides under **?**: Holes, ribs and drafted walls; Put parts together; Mechanisms that move;
+  Measure and look inside; One part, several versions; Saving, sharing and updates. The guides for importing models and for
+  AI agents now describe Find faces, ChatGPT and Codex. (ui/guides)
+  - Tables in the guides show all their rows; most were left out, such as the mouse buttons in Getting around Groma.
 - **Importing a mesh never holds you up.** The mesh shows right away, and the faces found in it light up as they come: blue
   for flat, green for round. A card below says what happens now and how much of the surface is found. Other Part Designs keep
   updating meanwhile. "Keep triangles" on the card ends the search at any moment, and closing the dialog stops it.
@@ -8,6 +12,8 @@
     about 25 seconds instead of 9 minutes. "Keep triangles" is much faster too, and damaged meshes no longer hang.
   - If the geometry kernel stops on a mesh, only the import is affected: it comes in as triangles.
   - (engine/meshjobs.py, engine/mesh_worker.py, ui/js/meshlive.js, /api/mesh/live, tests/mesh_live_engine.py)
+- **STEP files keep their colors on Linux.** The Linux version lacked FreeCAD's material cards, so colored STEP parts came in
+  grey. This needs the next release with a new Linux runtime. (scripts/packaging/build_runtime_posix.py, tests/step_colours_engine.py)
 - **Selecting a plane no longer breaks the Measure panel.** Picking Top, Front, Right or a plane of your own raised an error,
   so the panel stayed as it was. With a face or point picked too, it shows the distance to the plane again.
 - **Something to see while parts are built.** An assembly shows a box in place of every part right away, and each real part

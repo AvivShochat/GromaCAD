@@ -55,4 +55,6 @@ Press **Enter** (or the ✓ in the sketch dialog).
 
 You now have a part. It appears in the **Parts** list at the bottom of the left panel.
 
+Next: [holes for screws, ribs and other ways to end an extrude](#holes-ribs), or [put parts together](#assembly).
+
 > Tip: draw a circle inside a circle and extrude the ring between them to get a tube.
