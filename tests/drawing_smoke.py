@@ -64,8 +64,8 @@ with sync_playwright() as p:
     pg.locator("#addTabBtn").click()
     pg.wait_for_timeout(300)
     labels = [l.strip() for l in pg.locator(".ctx .mi").all_inner_texts()]
-    check("+ menu ends with Create Drawing", labels[:6] == ["Create Part Design", "Create Assembly", "Create Library", "Create Simulation",
-                                                           "Create Generative Part", "Create Drawing"], labels)
+    check("+ menu ends with Create Drawing", labels[:7] == ["Create Part Design", "Create Assembly", "Create Library", "Create Simulation",
+                                                           "Create Generative Part", "Create Custom Features", "Create Drawing"], labels)
     pg.locator(".ctx .mi").filter(has_text="Create Drawing").click()
     pg.wait_for_timeout(800)
     check("the base view dialog opens", pg.locator(".modal h3").filter(has_text="Base view").count() == 1)

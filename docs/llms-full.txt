@@ -1091,6 +1091,44 @@ Give a document another name. Derived parts in other documents that come from it
 
 - `name`*: (string) The new name
 
+### get_feature_language
+Groma Script: the small, safe language new features are written in, with every function and a full example (an airfoil generator). Read it before create_custom_feature.
+
+- (no arguments besides document / part_studio)
+
+### list_custom_features
+Features beyond the built-in tools that can be used right now, with their inputs: written in this document, saved by the user for all documents, and examples (airfoil wing, coil spring, bolt circle). Look here before writing a new one.
+
+- (no arguments besides document / part_studio)
+
+### get_custom_feature
+The code and inputs of a custom feature; for one used in the Part Design (its name in the feature list) also its values and build steps. step (number or name): what the model shows at that step.
+
+- `feature`*: (string) The feature's name
+- `step`: Step number or name
+
+### create_custom_feature
+Add a feature GromaCAD does not have, written in Groma Script (read get_feature_language first). Use it when the built-in tools can't make something well, and make a general tool that the user will use again too: asked for a wing, write an airfoil generator with chord, thickness and camber as inputs, not one airfoil. The user gets it in the toolbar with a dialog, can read the code in a tab, and can look at the build one step at a time. It is checked before it is added: it must build, every input must change the model, and the build must have step("Name", what was made) lines. The same feature name again updates the feature and every use of it in this document. It does not put anything in the model: call add_custom_feature after it.
+
+- `code`*: (string) Groma Script with one feature
+- `description`*: (string) One or two sentences for the user: what it makes and when to use it
+- `test_values`: (object) Inputs to test with, needed for selections. Inputs by key. Numbers in mm / deg, or expressions ('L/2', '2in'). Choices and texts as text. Selections: face(s) {'part':..., 'face': face selector}; edge(s) {'part':..., 'edges': edge selector}; part(s) a name or list; region(s) {'sketch':..., 'region': region selector}; plane 'Top' | 'Front' | 'Right' | a plane feature | {'part':..., 'face':...}; axis 'x' | 'y' | 'z' | {'part':..., 'edge':...}.
+- `save_for_all_documents`: (boolean) Default true: in the toolbar of every document. false: this document only
+- `replace`: (boolean) Write over the user's saved feature with this name
+- `fixed_data_reason`: (string) Only for code with a long table of numbers: why it is general data
+
+### add_custom_feature
+Use a custom feature in the Part Design, like picking it in the toolbar. list_custom_features shows the names and inputs.
+
+- `feature`*: (string) The feature's name
+- `values`: (object) Inputs by key. Numbers in mm / deg, or expressions ('L/2', '2in'). Choices and texts as text. Selections: face(s) {'part':..., 'face': face selector}; edge(s) {'part':..., 'edges': edge selector}; part(s) a name or list; region(s) {'sketch':..., 'region': region selector}; plane 'Top' | 'Front' | 'Right' | a plane feature | {'part':..., 'face':...}; axis 'x' | 'y' | 'z' | {'part':..., 'edge':...}.
+- `name`: (string)
+
+### remove_saved_feature
+Take a feature out of the user's saved features (documents that use it keep working).
+
+- `feature`*: (string) The feature's name
+
 ### create_drawing
 Make a technical drawing (a Drawing tab) of a Part Design, an assembly or a library item: a sheet with a title block and a base view, by default with the two views next to it (top and side, placed by the projection method) and an isometric view, at a scale that fits. Views have hidden lines and centre marks. Add dimensions, sections, details, notes and balloons with the other drawing tools, then export_drawing (PDF, DXF, SVG). An assembly gets a parts list.
 
@@ -1522,6 +1560,24 @@ expression over them.
 Typical sequence for "design an efficient 10 inch propeller for 8 N at 15 m/s, 8000 rpm":
 design_propeller {"diameter": 254, "rpm": 8000, "speed": 15, "thrust": 8, "blades": 2} ->
 build_propeller {"stations": <stations>, "min_chord": 5, "bore": 5} -> screenshot.
+
+## Features Groma doesn't have (custom features)
+
+When no built-in tool makes what the user needs (gear teeth, airfoils, lattices, knurls), add the feature
+instead of approximating it or importing a finished shape. First look at list_custom_features: the user's saved
+features and the examples (Airfoil wing, Coil spring, Bolt circle) may already do it. Otherwise:
+
+1. get_feature_language: Groma Script, every function, and a full example.
+2. create_custom_feature {"code": "...", "description": "..."}: checks and adds it. It appears in the user's
+   toolbar, in every document, with a dialog and its code in a tab.
+3. add_custom_feature {"feature": "Name", "values": {...}}: uses it in the Part Design.
+
+Make a tool, not the one shape you need now. The user asked for a wing: write an airfoil generator with chord,
+thickness, camber, span and twist as inputs, which they can use again, and then use it with the values for this wing.
+Every size, count, angle and option a person could want to change is an input. Compute the shape from the inputs.
+Split the build into step("Name", what was made) calls, so that people can look at each stage of it.
+create_custom_feature refuses features without inputs or steps, with inputs that change nothing, or with long tables
+of fixed numbers. get_custom_feature {"feature": "Airfoil wing 1", "step": 1} shows what one step makes.
 
 ## Simulation
 

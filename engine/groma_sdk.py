@@ -16,8 +16,10 @@ NAMES = {
     "report_progress": "progress",      # report_progress(done, total, "view"): real progress of the present work; also where Stop ends it
     # geometry (FreeCAD only)
     "V": "regen", "vec": "regen", "is_planar": "regen", "plane_frame_from_face": "regen", "set_face_colours": "regen",
+    # custom features (Groma Script): check code without running it
+    "describe_script": "featlang",
     # agent tools: fn(host, args)
-    "AgentError": "agent", "Session": "agent", "uid": "agent", "next_name": "agent", "find_tab": "agent",
+    "AgentError": "agent", "Session": "agent", "uid": "agent", "next_name": "agent", "find_tab": "agent", "tab_folder": "agent",
     "studio_by_id": "agent", "library_items": "agent", "curve_refs": "agent", "describe_load": "agent",
     # agent tool parameter descriptions
     "PART": "agent", "PARTS": "agent", "FACES": "agent", "EDGES": "agent", "REGIONS": "agent",

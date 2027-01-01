@@ -1,0 +1,22 @@
+# Coil spring: a round wire swept along a helix.
+
+feature "Coil spring" icon helix {
+    place:    plane   "Base plane", optional, help "Leave empty for the Top plane."
+    diameter: length  "Coil diameter (middle of the wire)" = 20 mm, min 0.1
+    wire:     length  "Wire diameter" = 2 mm, min 0.05
+    pitch:    length  "Pitch" = 5 mm, min 0.1
+    height:   length  "Height" = 30 mm, min 0.1
+
+    build {
+        let fr = place ? place : top
+        check wire < pitch, "The wire is thicker than the pitch, so the coils would run into each other"
+        check wire < diameter, "The wire is thicker than the coil"
+        let coil = helix(fr.origin, fr.normal, diameter / 2, pitch, height)
+        step("Coil line", coil)
+        let wire_end = profile(coil.start_frame).circle(vec(0, 0), wire / 2)
+        step("Wire end", coil, wire_end)
+        let spring = sweep(wire_end, coil)
+        step("Spring", spring)
+        new_part(spring, "Spring")
+    }
+}

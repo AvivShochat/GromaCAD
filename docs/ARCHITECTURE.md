@@ -47,7 +47,7 @@ doc = { format: 'groma/1', name, activeTab, versions: [...],
 | drawing | Drawings plugin: plugins/drawings/ui (drawing.js, drawing.css) | plugins/drawings/engine (drawing.py: TechDraw hidden-line views → SVG / PDF / DXF; agent_tools.py) |
 | generative | Generative plugin: plugins/generative/ui (generative.js) | plugins/generative/engine (generative.py, topopt.py; run and stored as a job by server.py start_gen, /api/gen/*) |
 | library (standard parts) | Libraries plugin: plugins/libraries/ui (library items in the model: libitems.js) | plugins/libraries/engine (standards.py) |
-| customFeatures (Groma Script) | customFeatures.js | featlang.py (a small sandboxed language, not Python) |
+| customFeatures (Groma Script) | Custom features plugin: plugins/custom-features/ui (editor.js, features.js) | engine/featlang.py (a small sandboxed language, not Python), plugins/custom-features/engine (saved features, agent tools, the check that a new feature is general). A `custom` feature carries its `code`, so it rebuilds anywhere; the tab in `def.tab` is where the code is edited |
 
 Part Design feature types (one `f_<type>` method each in engine/regen.py, and a `FEATURES.<type>` dialog in
 ui/js/dialogs.js; 3D curves, patterns, moveFace, thread and wrap are in engine/advanced.py, a mixin of Studio with

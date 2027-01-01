@@ -11,6 +11,19 @@
   - A test now fails when a button, shortcut or menu entry has no agent tool (tests/agent_parity_test.py).
   - The exploded view stays apart when the document changes while it is open.
   - (engine/agentview.py, engine/windows.py, ui/js/agentview.js, ui/js/ticker.js, /api/ui/answer, tests/agent_view_smoke.py)
+- **Features GromaCAD doesn't have: an AI agent can add them, and so can you.** The new **Custom features** button in the Part
+  Design toolbar holds features written in Groma Script, a small safe language. They have a dialog with a live preview,
+  rebuild like any other feature, and can be used by you and by the agent, in every document. Three examples come with it:
+  Airfoil wing (NACA sections with chord, thickness, camber, sweep and twist), Coil spring and Bolt circle.
+  - **See how a shape is made.** The dialog lists the build steps (Airfoil points, Root section, Tip section, Wing); click one
+    and the model shows it. **Show the code** opens the script in a tab, where you can change it.
+  - **Tools, not one-off shapes.** What an agent adds is checked first: it has to build, every input has to change the model,
+    its build has to be in steps, and long tables of fixed numbers are refused without a reason.
+  - Write your own, save it for all documents, and export or import it as a file. Guides under **?**.
+  - New in Groma Script: `step`, `sweep`, `path`, `helix` and smooth outlines (`spline`).
+  - (plugins/custom-features, engine/featlang.py, plugin API 1.2, agent tools get_feature_language, list_custom_features,
+    get_custom_feature, create_custom_feature, add_custom_feature, remove_saved_feature; tests/custom_features_agent.py,
+    tests/custom_features_ui_smoke.py)
 - **Security: only GromaCAD's own window and your own programs can use the engine.** Requests made by other web pages open in
   your browser are refused, and other sites can't show GromaCAD inside their pages. AI apps, scripts, the phone viewer and
   server mode work as before. (engine/remote.py foreign(), tests/own_page_only_test.py)

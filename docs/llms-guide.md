@@ -308,6 +308,24 @@ Typical sequence for "design an efficient 10 inch propeller for 8 N at 15 m/s, 8
 design_propeller {"diameter": 254, "rpm": 8000, "speed": 15, "thrust": 8, "blades": 2} ->
 build_propeller {"stations": <stations>, "min_chord": 5, "bore": 5} -> screenshot.
 
+## Features Groma doesn't have (custom features)
+
+When no built-in tool makes what the user needs (gear teeth, airfoils, lattices, knurls), add the feature
+instead of approximating it or importing a finished shape. First look at list_custom_features: the user's saved
+features and the examples (Airfoil wing, Coil spring, Bolt circle) may already do it. Otherwise:
+
+1. get_feature_language: Groma Script, every function, and a full example.
+2. create_custom_feature {"code": "...", "description": "..."}: checks and adds it. It appears in the user's
+   toolbar, in every document, with a dialog and its code in a tab.
+3. add_custom_feature {"feature": "Name", "values": {...}}: uses it in the Part Design.
+
+Make a tool, not the one shape you need now. The user asked for a wing: write an airfoil generator with chord,
+thickness, camber, span and twist as inputs, which they can use again, and then use it with the values for this wing.
+Every size, count, angle and option a person could want to change is an input. Compute the shape from the inputs.
+Split the build into step("Name", what was made) calls, so that people can look at each stage of it.
+create_custom_feature refuses features without inputs or steps, with inputs that change nothing, or with long tables
+of fixed numbers. get_custom_feature {"feature": "Airfoil wing 1", "step": 1} shows what one step makes.
+
 ## Simulation
 
 Structural (CalculiX, runs on the user's PC in seconds): create_simulation kind "structural" with a

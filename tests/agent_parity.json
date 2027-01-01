@@ -21,6 +21,10 @@
   "asm.tangent": "add_mate",
   "asm.transform": "transform_instance",
   "check.design": "check_design",
+  "custom.menu": [
+   "list_custom_features",
+   "add_custom_feature"
+  ],
   "delete": [
    "delete_feature",
    "edit_assembly",
@@ -251,7 +255,9 @@
   "Hide others": "set_visibility",
   "Hide part": "set_visibility",
   "Hide sketch": "set_visibility",
+  "How custom features work": "get_feature_language",
   "Import a copy of a project file…": "open_project_file",
+  "Import a feature file…": "create_custom_feature",
   "Import a model (STEP, STL…)…": "create_library_item",
   "Import simulation results…": "import_simulation_results",
   "Insert into assembly": "add_instance",
@@ -304,6 +310,10 @@
   "Run simulation": "run_simulation",
   "Save as another project file…": "save_project_file",
   "Save as project file…": "save_project_file",
+  "Saved features…": [
+   "list_custom_features",
+   "remove_saved_feature"
+  ],
   "Section view": [
    "set_view",
    "add_drawing_view"
@@ -350,6 +360,7 @@
   "View normal to": "set_view",
   "View normal to sketch plane": "set_view",
   "Where is it saved?": "project_file_status",
+  "Write a new feature…": "create_custom_feature",
   "Zoom to fit": "set_view"
  },
  "asks_first": [

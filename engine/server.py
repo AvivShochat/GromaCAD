@@ -1745,7 +1745,8 @@ MCP_INSTRUCTIONS = (
     "downloading a url on the user's computer itself. "
     "The user watches the GromaCAD window: get_view tells what they see and have selected ('this face'), set_view shows them something "
     "(tab, camera, exploded view, section), select highlights, set_visibility hides and shows, play_motion moves mechanisms. "
-    "If a tool named in the guide is missing from your list, run it with call_tool. "
+    "If Groma has no tool for a shape (airfoils, gears, lattices), add one with create_custom_feature: a general feature with inputs, "
+    "not one fixed shape (get_feature_language first). If a tool named in the guide is missing from your list, run it with call_tool. "
     "Read /llms-full.txt on the server for the full guide.")
 
 MIME = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml",
