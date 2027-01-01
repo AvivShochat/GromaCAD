@@ -26,6 +26,7 @@ AI agents (see /llms.txt and docs/AGENT_API.md):
 Run with FreeCAD's Python (see scripts/run.bat) or `python server.py --mock`.
 """
 import base64
+import contextlib
 import gzip
 import hashlib
 import json
@@ -1026,6 +1027,20 @@ def _gate_agent(name, args, who=None):
                                "Open GromaCAD and try again." % tool)
 
 
+_TURNS = {}          # document -> lock
+
+
+def _turn(doc):
+    with DOC_LOCK:
+        return _TURNS.setdefault(doc, threading.RLock())
+
+
+def _let_go():
+    """While the builder works on an agent's model, the engine lock is free for other agents (builder.LET_GO). Only around an
+    agent's tool: other holders of the lock count on nothing changing in between."""
+    return ENGINE_LOCK.let_go() if getattr(_CALL, "lets_go", False) else contextlib.nullcontext()
+
+
 def _agent_call(name, args):
     try:
         _gate_agent(name, args, getattr(_CALL, "who", None))
@@ -1034,8 +1049,15 @@ def _agent_call(name, args):
         inner = (args or {}).get("name") if name == "call_tool" and isinstance(args, dict) else None
         if name in UNLOCKED_TOOLS or inner in UNLOCKED_TOOLS:
             return True, agent.call(HOST, name, args)
-        with ENGINE_LOCK:
-            return True, agent.call(HOST, name, args)
+        # agents in one project take turns (two would give their sketches the same name); in different ones they don't
+        doc = (args or {}).get("document") or ((args or {}).get("arguments") or {}).get("document") if isinstance(args, dict) else None
+        desk = _desk()
+        with _turn(str(doc or (desk and desk.doc) or open_in_ui() or "")), ENGINE_LOCK:
+            _CALL.lets_go = desk is not None
+            try:
+                return True, agent.call(HOST, name, args)
+            finally:
+                _CALL.lets_go = False
     except (agent.AgentError, UserError) as e:
         return False, str(e)
     except (KeyError, TypeError, ValueError, IndexError) as e:
@@ -3167,6 +3189,7 @@ plugins.load_all(ROOT)
 if not MOCK:
     buildpool.setup(ROOT, DOC_DIR)
     builder.setup(ROOT, DOC_DIR)
+    builder.LET_GO = _let_go
     engine.ELSEWHERE = builder
     meshjobs.setup(ROOT, DOC_DIR)
     savedmodels.setup(DOC_DIR, ENGINE_VERSION, os.path.dirname(os.path.abspath(__file__)),

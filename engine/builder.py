@@ -7,11 +7,16 @@ and stays free to answer: how far it is, saving, Stop. The parts of a large asse
     regen.py asks here first (regen.ELSEWHERE): Studio.run(), regenerate() and the other functions in CALLS run there,
     so nothing that uses them has to know. Shapes come back through shapestore.py when the engine itself needs them.
 
+One process does one job at a time. Work on another model doesn't wait for it: it goes to a spare one (Lane), so an AI
+agent's long step in one project holds up neither the user nor another agent in theirs. Work on the same model does wait,
+because what is built already is there. Spares start when they are needed and end when they have had nothing to do.
+
 Stop: first the process is asked to end the work at its next report (progress.py). If it is inside one long operation
 it is ended, and a new one goes on from the last checkpoint. A feature that was stopped, or that crashed the kernel, is
 marked failed until it or something above it changes (HALTS).
 
 No process: with too little free memory, or with GROMA_BUILDER=0. Then everything runs in the engine, as it used to."""
+import contextlib
 import glob
 import hashlib
 import json
@@ -36,15 +41,91 @@ SUPERSEDED_AFTER = 3.0       # a replaced build that reports nothing for so long
 STOP_AFTER = 0.8             # the same after the user pressed Stop
 
 _ROOT = _DOCS = None
-_lock = threading.RLock()    # one job at a time
-_proc = [None]
+SPARES = 2                   # at most; fewer on computers with few cores, none without memory (_may_spare)
+SPARE_FREE_MB = 1000
+SPARE_IDLE = 300.0
+LET_GO = None                # server.py: -> context manager that gives the engine lock away while an agent's model is built
 _failed = [0]                # starts that went wrong in a row
-_busy = [None]               # (what, since)
 HALTS = {}                   # hash of the features up to and including one -> why it is not built
 
 
 # Linux ends a helper when the thread that started it ends (hostos.end_with_parent), so one thread starts them all
 _spawner = ThreadPoolExecutor(1, "builder-start")
+
+
+class Lane:
+    """One builder process and the work that waits for it."""
+    def __init__(self, n):
+        self.n, self.lock = n, threading.RLock()     # one job at a time
+        self.proc = self.busy = self.tmp = None      # busy: (what, since)
+        self.jobs, self.used = 0, 0.0                # that it has or that wait for it, and when the last one ended
+        self.models = []                             # feature ids of the last models it built
+
+    def get(self):
+        if self.proc is None or self.proc.dead:
+            self.tmp = self.tmp or tempfile.mkdtemp(prefix="groma-builder-")
+            self.proc = Proc(self.tmp)
+        return self.proc
+
+
+_lanes = [Lane(0)]
+_pick_lock = threading.Lock()
+_sweeper = [None]
+
+
+def _ids(job):
+    f = job.get("features") or next((a for a in job.get("args") or [] if isinstance(a, list)), [])
+    return {x["id"] for x in f if isinstance(x, dict) and x.get("id")}
+
+
+def _may_spare():
+    if os.environ.get("GROMA_BUILDER_SPARES"):
+        return len(_lanes) <= int(os.environ["GROMA_BUILDER_SPARES"])
+    mb = hostos.free_memory_mb()
+    return len(_lanes) <= min(SPARES, hostos.cores() - 1) and (mb is None or mb >= SPARE_FREE_MB)
+
+
+def _pick(job):
+    """The lane for a job, which then counts as taken: where its model is being built or was built last, else a free one."""
+    ids = _ids(job)
+    with _pick_lock:
+        mine = [l for l in _lanes if any(ids & m for m in l.models)]
+        lane = next((l for l in mine if l.jobs and any(ids & m for m in l.models[-l.jobs:])), None) or next((l for l in mine if not l.jobs), None) \
+            or next((l for l in _lanes if not l.jobs), None)
+        if lane is None and job["op"] != "warm" and _may_spare():
+            lane = Lane(max(l.n for l in _lanes) + 1)
+            _lanes.append(lane)
+            if _sweeper[0] is None:
+                _sweeper[0] = threading.Thread(target=_sweep, name="builder-spares", daemon=True)
+                _sweeper[0].start()
+        lane = lane or min(_lanes, key=lambda l: l.jobs)
+        lane.jobs += 1
+        lane.models = [m for m in lane.models if not ids & m][-7:] + [ids]
+        return lane
+
+
+def _sweep():
+    """Spare processes end when they have had nothing to do for a while."""
+    while True:
+        time.sleep(15)
+        with _pick_lock:
+            old = [l for l in _lanes[1:] if not l.jobs and time.time() - l.used > SPARE_IDLE]
+            for l in old:
+                _lanes.remove(l)
+            last = len(_lanes) == 1
+            if last:
+                _sweeper[0] = None
+        for l in old:
+            _end(l)
+        if last:
+            return
+
+
+def _end(lane):
+    if lane.proc is not None:
+        lane.proc.kill()
+    if lane.tmp:
+        shutil.rmtree(lane.tmp, ignore_errors=True)
 
 
 class Gone(Exception):
@@ -56,6 +137,7 @@ class Follow:
     def __init__(self, grow=False, stale=None):
         self.i, self.n, self.feature, self.at, self.since = 0, 0, None, None, time.time()
         self.grow, self.stale, self.stopped = grow, stale, False
+        self.lane = None            # the Lane it waits for
         self.asked = False          # stale() is the user's Stop (a request with X-Progress)
         self.looks, self.rev, self.first, self.waiting = [], 0, 0, True
         self.heard = time.time()
@@ -81,8 +163,9 @@ class Follow:
     def json(self, have=0):
         d = {"i": self.i, "n": self.n, "feature": self.feature, "at": self.at, "t": round(time.time() - self.since, 1),
              "rev": self.rev}
-        if self.waiting and busy():
-            d["waiting"] = busy()[0]
+        b = self.waiting and (self.lane.busy if self.lane else busy())
+        if b:
+            d["waiting"] = b[0]
         looks = self.looks[max(0, have - self.first):] if self.rev > have else []
         if looks:
             d["fresh"] = have <= self.first
@@ -173,69 +256,68 @@ def setup(root, docs):
                 shutil.rmtree(old, ignore_errors=True)
         except OSError:
             pass
-    _tmp[0] = tempfile.mkdtemp(prefix="groma-builder-")
     start()
-
-
-_tmp = [None]
 
 
 def start():
     """Have it ready before it is needed (loading the kernel takes about a second)."""
-    if available() and _lock.acquire(blocking=False):
+    main = _lanes[0]
+    if available() and main.lock.acquire(blocking=False):
         try:
-            _get()
+            main.get()
         finally:
-            _lock.release()
+            main.lock.release()
 
 
 def available():
     if not ENABLED or _ROOT is None or _failed[0] >= 2:
         return False
-    if _proc[0] is not None and not _proc[0].dead:
+    if any(l.proc is not None and not l.proc.dead for l in _lanes):
         return True
     mb = hostos.free_memory_mb()
     return mb is None or mb >= MIN_FREE_MB
 
 
-def _get():
-    p = _proc[0]
-    if p is None or p.dead:
-        p = _proc[0] = Proc(_tmp[0])
-    return p
-
-
 def busy():
-    """(what, since) of the work it is doing, or None"""
-    return _busy[0]
+    """(what, since) of the work that runs longest, or None"""
+    return min((l.busy for l in list(_lanes) if l.busy), key=lambda b: b[1], default=None)
 
 
 def stop():
-    p = _proc[0]
-    if p is not None:
-        p.kill()
-    if _tmp[0]:
-        shutil.rmtree(_tmp[0], ignore_errors=True)
+    for l in list(_lanes):
+        _end(l)
 
 
 def restart():
     """After its code or the plugins changed: the next work starts a new one."""
-    with _lock:
-        if _proc[0] is not None:
-            _proc[0].kill()
-            _proc[0] = None
+    for l in list(_lanes):
+        with l.lock:
+            if l.proc is not None:
+                l.proc.kill()
+                l.proc = None
 
 
 def _ask(job, follow, what):
     """One job, start to end. -> (head, body); None when it was stopped. Raises Gone or RuntimeError."""
     follow.waiting = True
-    with _lock:
+    lane = follow.lane = _pick(job)
+    try:
+        with LET_GO() if LET_GO else contextlib.nullcontext():
+            return _ask_lane(lane, job, follow, what)
+    finally:
+        with _pick_lock:
+            lane.jobs -= 1
+            lane.used = time.time()
+
+
+def _ask_lane(lane, job, follow, what):
+    with lane.lock:
         follow.waiting = False
         if follow.stopped or (follow.stale and follow.stale()):
             return None
-        p = _get()
+        p = lane.get()
         follow.heard = time.time()
-        _busy[0] = (what, time.time())
+        lane.busy = (what, time.time())
         over = threading.Event()
         outline = None
         try:
@@ -272,10 +354,10 @@ def _ask(job, follow, what):
             over.set()
             if outline:
                 outline.end()
-            _busy[0] = None
+            lane.busy = None
             if p.dead and p.ready:
                 p.kill()
-                _proc[0] = Proc(_tmp[0])        # loads while nobody waits yet
+                lane.proc = Proc(lane.tmp)        # loads while nobody waits yet
 
 
 def _error(head):
