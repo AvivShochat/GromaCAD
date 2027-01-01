@@ -742,6 +742,13 @@ UNLOCKED_TOOLS = ("screenshot", "run_simulation", "build_propeller", "run_genera
 # ---- asking the window before agents act (engine/windows.py delivers the question to the open window) ----
 _AGENTS_ALLOWED = [None]       # None = not read yet; the user's once-only yes/no to AI agents on this computer
 
+# CI / automation only: let an agent's rare outside-the-design actions (save a file, open the slicer, import/photo
+# from a local path) run when there is NO GromaCAD window to ask. Read once from the environment at startup, so an
+# agent call can never set it and it lives in no saved setting. It must stay off in a normal install: the desktop app
+# keeps the engine running after its window closes, and then a hijacked agent must still be unable to touch files
+# without the window asking. Set only where the CI engine_exercise runs (.github/workflows, .github/scripts).
+_ALLOW_RISKY_WITHOUT_WINDOW = os.environ.get("GROMA_ALLOW_AGENT_ACTIONS_WITHOUT_WINDOW") == "1"
+
 
 def _agents_allowed():
     if _AGENTS_ALLOWED[0] is None:
@@ -811,7 +818,10 @@ def _gate_agent(name, args):
     if name == "call_tool" and isinstance(args, dict):
         tool = args.get("name") or name
         targs = args.get("arguments") or {}
-    if not remote.ENABLED and not _agents_allowed():
+    if remote.ENABLED:
+        return          # server mode: the agent signed in with a per-agent key the user made and can revoke = approval;
+                        #              there is no window to ask, so both prompts below are for the local app only
+    if not _agents_allowed():
         d = _ask_window_approve("An AI agent wants to use GromaCAD",
                                 "An AI app on this computer is asking to build and change your designs in GromaCAD. Allow AI agents?")
         if d == "deny":
@@ -819,10 +829,17 @@ def _gate_agent(name, args):
                                    "(menu > Connect an AI agent).")
         if d == "allow":
             _set_agents_allowed(True)           # only a real click on Allow is remembered
-        # d == "nowindow": let this one call through (no user to ask), but do NOT remember it
+        # d == "nowindow": let this ordinary call through (no window to ask), but do NOT remember it
     why = _risky_reason(tool, targs)
-    if why and _ask_window_approve("Allow this agent action?", why) == "deny":
-        raise agent.AgentError("The user did not allow this action. %s needs a yes in the GromaCAD window." % tool)
+    if why:
+        d = _ask_window_approve("Allow this agent action?", why)
+        if d == "deny":
+            raise agent.AgentError("The user did not allow this action. %s needs a yes in the GromaCAD window." % tool)
+        if d == "nowindow" and not _ALLOW_RISKY_WITHOUT_WINDOW:
+            # no window to ask and this is a rare action that reaches outside the design: refuse rather than do it
+            # unseen. The engine may still be running after the window was closed, so this is a real user case.
+            raise agent.AgentError("%s reaches outside your designs and needs a yes in the GromaCAD window, but no "
+                                   "GromaCAD window is open. Open GromaCAD and try again." % tool)
 
 
 def _agent_call(name, args):

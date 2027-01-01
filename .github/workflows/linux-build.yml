@@ -103,7 +103,8 @@ jobs:
           unset XDG_DATA_HOME XDG_CONFIG_HOME
           sh "$RUNNER_TEMP/unpack/GromaCAD/install.sh" 2>&1 | tee "$OUT/install.txt"
           DEST="$HOME/.local/share/gromacad"
-          ( cd "$DEST" && FREECAD_DIR="$DEST/freecad" GROMA_ROOT="$DEST" GROMA_PORT=8797 \
+          # GROMA_ALLOW_AGENT_ACTIONS_WITHOUT_WINDOW: CI only, the exerciser runs with no window; a normal install never sets it
+          ( cd "$DEST" && FREECAD_DIR="$DEST/freecad" GROMA_ROOT="$DEST" GROMA_PORT=8797 GROMA_ALLOW_AGENT_ACTIONS_WITHOUT_WINDOW=1 \
               nohup "$DEST/freecad/bin/python" "$DEST/engine/server.py" > "$OUT/installed-engine.log" 2>&1 & )
           ok=0; for i in $(seq 120); do curl -sf http://127.0.0.1:8797/api/status && ok=1 && break; sleep 0.5; done
           echo; [ $ok = 1 ]
