@@ -765,16 +765,28 @@ def _set_agents_allowed(v):
         pass
 
 
-def _ask_window_approve(title, detail, allow_if_no_window):
-    """Ask the open window to allow something. Returns True/False. With no window to ask, returns the fallback."""
+def _ask_window_approve(title, detail):
+    """Ask the open window to allow something. Returns one of:
+        "allow"    - a window was asked and the user clicked Allow,
+        "deny"     - the user clicked Don't allow, a window was there but gave no answer, or the prompt errored,
+        "nowindow" - there was no window to ask at all (headless engine, CI, server with no UI).
+    A no-answer or an error is treated as "deny", never as a silent yes. The caller decides what "nowindow" may do,
+    but it must never be remembered."""
+    try:
+        have_window = bool(windows.listing())
+    except Exception as e:
+        logs.warn("could not check for a window to ask (%s); refusing", e)
+        return "deny"
+    if not have_window:
+        return "nowindow"
     try:
         r = windows.ask("approve", {"title": title, "detail": detail}, timeout=120)
-    except windows.NoWindow:
-        return allow_if_no_window
-    except Exception as e:                      # never let the gate itself break a call in an unexpected way
-        logs.warn("approval prompt failed (%s); allowing", e)
-        return True
-    return bool(r.get("ok"))
+    except windows.NoWindow:                    # the window we saw closed or did not answer in time: treat as no
+        return "deny"
+    except Exception as e:                      # any prompt failure refuses, it never lets the action through
+        logs.warn("approval prompt failed (%s); refusing", e)
+        return "deny"
+    return "allow" if r.get("ok") else "deny"
 
 
 def _risky_reason(tool, a):
@@ -800,16 +812,16 @@ def _gate_agent(name, args):
         tool = args.get("name") or name
         targs = args.get("arguments") or {}
     if not remote.ENABLED and not _agents_allowed():
-        ok = _ask_window_approve("An AI agent wants to use GromaCAD",
-                                 "An AI app on this computer is asking to build and change your designs in GromaCAD. Allow AI agents?",
-                                 allow_if_no_window=True)
-        if ok is False:
+        d = _ask_window_approve("An AI agent wants to use GromaCAD",
+                                "An AI app on this computer is asking to build and change your designs in GromaCAD. Allow AI agents?")
+        if d == "deny":
             raise agent.AgentError("AI agents are not allowed yet. The user can allow them in the GromaCAD window "
                                    "(menu > Connect an AI agent).")
-        if ok:
-            _set_agents_allowed(True)
+        if d == "allow":
+            _set_agents_allowed(True)           # only a real click on Allow is remembered
+        # d == "nowindow": let this one call through (no user to ask), but do NOT remember it
     why = _risky_reason(tool, targs)
-    if why and not _ask_window_approve("Allow this agent action?", why, allow_if_no_window=False):
+    if why and _ask_window_approve("Allow this agent action?", why) == "deny":
         raise agent.AgentError("The user did not allow this action. %s needs a yes in the GromaCAD window." % tool)
 
 
@@ -1339,10 +1351,12 @@ def dialog_start(name):
 
 
 def _inside_app_folders(p):
-    """True if absolute path p is inside one of GromaCAD's own folders (documents, sim data, the install)."""
+    """True if path p resolves into one of GromaCAD's own folders (documents, sim data, the install).
+    Uses realpath on both sides so a symlink pointing into an app folder can't slip past the check."""
+    rp = os.path.normcase(os.path.realpath(p))
     for inside in (DOC_DIR, SIM_DIR, os.path.join(ROOT, "engine"), os.path.join(ROOT, "ui"), hostos.config_dir()):
-        base = os.path.normcase(os.path.abspath(inside))
-        if os.path.normcase(p) == base or os.path.normcase(p).startswith(base + os.sep):
+        base = os.path.normcase(os.path.realpath(inside))
+        if rp == base or rp.startswith(base + os.sep):
             return True
     return False
 
@@ -2995,4 +3009,5 @@ def main():
     srv.server_close()
 
 
-main()
+if __name__ == "__main__":     # run as a script by the launchers; importing the module (e.g. from a test) must not start the engine
+    main()
