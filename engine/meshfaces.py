@@ -839,12 +839,18 @@ class Finder:
             self.region[(self.region >= 0) & drop[self.region]] = -1
 
     def sure(self, r):
-        """No accident: many corners, most of them far closer to the surface than its facets cut across it."""
+        """No accident: many corners, most of them far closer to the surface than its facets cut across it, and turning
+        further than a small patch of something gently wavy does (or an all but exact fit)."""
         mem = np.nonzero(self.region == r)[0]
         if len(mem) < 6:
             return False
         s, P = self.surfs[r], self.points(mem)
-        return len(P) >= 14 and np.median(np.abs(s.dist(P))) < 0.1 * float(np.median(self.sagitta(s, mem)))
+        if len(P) < 14:
+            return False
+        off = float(np.median(np.abs(s.dist(P)))) / max(float(np.median(self.sagitta(s, mem))), 1e-30)
+        n = self.fn[mem]
+        turn = float((n @ unit(n.mean(0))).min())
+        return off < 0.1 and turn < math.cos(math.radians(12)) or off < 0.001
 
     def spread(self, s, facets_of, k):
         """max |distance| of the corners of k seeds; facets_of: (seed index, facet) arrays; s(i, P) -> distance."""
