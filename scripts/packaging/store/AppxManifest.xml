@@ -20,7 +20,8 @@
   </Dependencies>
   <Resources><Resource Language="en-us" /></Resources>
   <Applications>
-    <Application Id="GromaCAD" Executable="GromaCAD.exe" EntryPoint="Windows.FullTrustApplication">
+    <Application Id="GromaCAD" Executable="GromaCAD.exe" EntryPoint="Windows.FullTrustApplication"
+        desktop4:SupportsMultipleInstances="true">
       <uap:VisualElements DisplayName="@TITLE@" Description="Free parametric CAD" BackgroundColor="transparent"
         Square150x150Logo="store\logo150.png" Square44x44Logo="store\logo44.png" />
       <Extensions>
