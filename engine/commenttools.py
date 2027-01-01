@@ -338,7 +338,7 @@ def t_delete(host, a):
 
 
 @tool("show_comment", "Show a comment in the user's window: its tab, the view it was written in, what it is pinned to selected, and the Comments panel open at it. "
-      "Use it to talk about one with the user.", {"comment": COMMENT, "window": V.WINDOW}, ["comment"])
+      "Use it to talk about one with the user.", {"comment": COMMENT, "window": V.WINDOW, "show_user": V.SHOW_USER}, ["comment"])
 def t_show(host, a):
     name, doc = _doc(host, a)
-    return host.window("comment", {"id": _one(doc, a["comment"])["id"]}, name, a.get("window"))
+    return host.window("comment", {"id": _one(doc, a["comment"])["id"]}, name, a.get("window"), bool(a.get("show_user")))

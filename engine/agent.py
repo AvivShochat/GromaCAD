@@ -572,6 +572,12 @@ norm = lambda a: math.sqrt(dot(a, a))
 r3 = lambda v: [round(float(x), 3) for x in v]
 
 
+def active_tab(s):
+    """id of the tab a call is about when it names none: this agent's own, whatever tab the user goes to meanwhile"""
+    own = getattr(s.host, "active_tab", None)
+    return own(s.doc_name, s.doc) if own else s.doc.get("activeTab")
+
+
 class Session:
     """One tool call against one document."""
 
@@ -596,7 +602,7 @@ class Session:
         if not studios:
             raise AgentError("This document has no Part Design")
         if not want:
-            act = next((t for t in studios if t["id"] == self.doc.get("activeTab")), None)
+            act = next((t for t in studios if t["id"] == active_tab(self)), None)
             return act or studios[0]
         for t in studios:
             if want in (t["id"], t["name"]):
@@ -1167,8 +1173,8 @@ def tool(name, description, props, required=()):
 
 
 COMMON = {
-    "document": {"type": "string", "description": "Document name. Default: the one open in Groma, else the most recent."},
-    "part_studio": {"type": "string", "description": "Part Design name or id. Default: the active one."},
+    "document": {"type": "string", "description": "Document name. Default: the one you worked in last, at first the one open in Groma. Name it: the user and other agents may work in others."},
+    "part_studio": {"type": "string", "description": "Part Design name or id. Default: the one that was open when you began."},
 }
 OP = {"type": "string", "enum": ["new", "add", "remove", "intersect"],
       "description": "new = separate part, add = merge into touching parts, remove = cut, intersect = keep overlap. Default new (add when sketching on a part face)."}
@@ -1245,7 +1251,7 @@ def t_save_project(host, a):
 
 @tool("open_project_file", "Open a .groma project file. link=true (default): changes are written back to the file. link=false: "
       "import a copy into GromaCAD's documents and leave the file alone. A file from a newer GromaCAD is always opened as a "
-      "copy. Becomes the default document for later calls and the app window shows it. " + _PATH_RULE,
+      "copy. Becomes the default document for later calls. " + _PATH_RULE,
       {"path": {"type": "string"}, "link": {"type": "boolean"}})
 def t_open_project(host, a):
     p = host.project_path(a.get("path"), "open")
@@ -2365,10 +2371,10 @@ def t_export(host, a):
     return {"path": path, "part": s.part_name(p["id"])}
 
 
-@tool("screenshot", "PNG image of the model as shown in the Groma window (the document must be open there). "
-      "Pass tab to show another tab first, e.g. a Simulation tab to see its result colours. Pass section to cut the model open.",
+@tool("screenshot", "PNG image of the model. A Groma window has to be open, at any document: the user's view does not move. "
+      "Pass tab for another tab, e.g. a Simulation tab to see its result colours. Pass section to cut the model open.",
       {"view": {"type": "string", "enum": ["current", "iso", "top", "front", "right", "back", "left", "bottom"]},
-       "tab": {"type": "string", "description": "Tab name or id to switch the window to (Part Design, Assembly or Simulation)."},
+       "tab": {"type": "string", "description": "Tab name or id (Part Design, Assembly or Simulation). Default: the one on screen."},
        "sim_view": {"type": "object", "description": "For an airflow result: what to show, e.g. {'surface': 'pressure'|'cp'|'shear'|'yplus'|'none', "
                     "'slice': {'on': true, 'axis': 'y', 'pos': 0.5, 'field': 'speed'|'p'|'cp'|'ux'|'uy'|'uz'|'k'|'vorticity'|'q', 'vectors': true}, "
                     "'stream': {'on': true, 'count': 150, 'animate': false}, 'iso': {'on': true, 'field': 'speed', 'level': 0.3}}. For strength results: {'field': 'stress'|'disp'|'fos'}."},
@@ -3806,7 +3812,7 @@ def _find_asm(s, sel):
     if not asms:
         raise AgentError("This document has no Assembly. Call create_tab type 'assembly'.")
     if sel in (None, ""):
-        act = next((t for t in asms if t["id"] == s.doc.get("activeTab")), None)
+        act = next((t for t in asms if t["id"] == active_tab(s)), None)
         return act or asms[0]
     return find_tab(s, sel, "assembly")
 

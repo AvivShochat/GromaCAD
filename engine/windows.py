@@ -3,7 +3,11 @@ motion): the agent's call waits here, the window picks it up with its next poll 
 (/api/ui/answer). ui/js/agentview.js is the other end, engine/agentview.py has the tools.
 
 Which window: the one that shows the document; of several, one that is on screen before one that is minimized or
-covered, then the one the user touched last. An agent can also name a window (ids in get_view)."""
+covered, then the one the user touched last. An agent can also name a window (ids in get_view).
+
+A window never leaves the document and tab the user has open unless the request may move it (move). When it would have to,
+it answers with Elsewhere, and server.py Host.window uses the agent's background view instead: the app once more in a hidden
+frame of the user's window (ui/js/background.js), which polls and answers like any window but never counts as one."""
 import threading
 import time
 import uuid
@@ -21,12 +25,17 @@ class NoWindow(Exception):
     """Nobody can answer: the message says what to do."""
 
 
-def seen(cid, doc, hidden=False, idle=None, can=False, tab=None):
+class Elsewhere(Exception):
+    """The user's window shows something else and may not be moved."""
+
+
+def seen(cid, doc, hidden=False, idle=None, can=False, tab=None, background=False, follows=None, projects=None):
     """a window polled. idle: seconds since the user last touched it. Returns what was known of it before."""
     now = time.time()
     old = CLIENTS.get(cid)
     used = now - idle if idle is not None else (old or {}).get("used", now)
-    CLIENTS[cid] = {"doc": doc, "seen": now, "used": used, "hidden": hidden, "can": can, "tab": tab}
+    CLIENTS[cid] = {"doc": doc, "seen": now, "used": used, "hidden": hidden, "can": can, "tab": tab,
+                    "background": background, "follows": follows, "projects": projects}
     return old
 
 
@@ -36,10 +45,15 @@ def closed(cid):
         CLIENTS[cid] = dict(CLIENTS[cid], closed=True)
 
 
+def alive(cid, within=LIVE):
+    c = CLIENTS.get(cid)
+    return bool(c) and time.time() - c["seen"] < within and not c.get("closed")
+
+
 def live():
-    """[(id, window)] best one first"""
+    """[(id, window)] of the user, best one first"""
     now = time.time()
-    out = [(cid, c) for cid, c in list(CLIENTS.items()) if now - c["seen"] < LIVE and c.get("doc") and not c.get("closed")]
+    out = [(cid, c) for cid, c in list(CLIENTS.items()) if now - c["seen"] < LIVE and c.get("doc") and not c.get("closed") and not c.get("background")]
     return sorted(out, key=lambda x: (not x[1].get("hidden"), x[1].get("used", 0)), reverse=True)
 
 
@@ -57,20 +71,20 @@ def tab_of(doc, window=None):
 
 
 def listing():
-    return [{"id": cid, "document": c["doc"], "minimized_or_covered": bool(c.get("hidden")),
+    return [{"id": cid, "document": c["doc"], "open_projects": c.get("projects") or [c["doc"]], "minimized_or_covered": bool(c.get("hidden")),
              "seconds_since_used": round(time.time() - c.get("used", 0))} for cid, c in live() if c.get("can")]
 
 
-def ask(op, args, doc=None, window=None, timeout=40):
-    """Have a window do op and return its answer. Raises NoWindow, or ValueError with the window's own reason."""
-    if window and not any(cid == window and c.get("can") for cid, c in live()):
+def ask(op, args, doc=None, window=None, timeout=40, move=False):
+    """Have a window do op and return its answer. Raises NoWindow, Elsewhere, or ValueError with the window's own reason."""
+    if window and not (alive(window) and CLIENTS[window].get("can")):
         raise NoWindow("Window %r is not open. Open windows: %s" % (window, ", ".join(w["id"] for w in listing()) or "none"))
     cid = window or pick(doc)
     if cid is None:
         raise NoWindow(NONE_OPEN)
     rid, ev = uuid.uuid4().hex[:10], threading.Event()
     with LOCK:
-        ASKED[rid] = {"window": cid, "msg": {"id": rid, "op": op, "args": args, "doc": doc}, "event": ev, "taken": False, "answer": None}
+        ASKED[rid] = {"window": cid, "msg": {"id": rid, "op": op, "args": args, "doc": doc, "move": move}, "event": ev, "taken": False, "answer": None}
     try:
         end = time.time() + timeout
         while not ev.wait(1) and time.time() < end:
@@ -87,6 +101,8 @@ def ask(op, args, doc=None, window=None, timeout=40):
     finally:
         with LOCK:
             ASKED.pop(rid, None)
+    if a.get("elsewhere"):
+        raise Elsewhere(a.get("error"))
     if a.get("error"):
         raise ValueError(a["error"])
     c = CLIENTS.get(cid)

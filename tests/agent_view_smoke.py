@@ -29,15 +29,18 @@ def raw(tool, args):
         return json.load(e)
 
 
+SHOWS = ("set_view", "select", "play_motion", "run_window_command")      # here the user asked to see it; tests/work_alongside_smoke.py has the rest
+
+
 def call(tool, **args):
-    r = raw(tool, dict({"document": DOC}, **args))
+    r = raw(tool, dict({"document": DOC}, **({"show_user": True} if tool in SHOWS else {}), **args))
     if not r.get("ok"):
         raise SystemExit("%s %r failed: %s" % (tool, args, r.get("error")))
     return r["result"]
 
 
 def refused(tool, **args):
-    r = raw(tool, dict({"document": DOC}, **args))
+    r = raw(tool, dict({"document": DOC}, **({"show_user": True} if tool in SHOWS else {}), **args))
     return None if r.get("ok") else r.get("error")
 
 
