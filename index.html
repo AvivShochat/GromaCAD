@@ -191,7 +191,7 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
   <div>
     <h1>Design real parts, for free</h1>
     <p class="lead">GromaCAD is an open-source CAD app. Sketch, model, assemble and test parts on your own computer, with no account.</p>
-    <p class="by">Made by Aviv Shochat</p>
+    <p class="by">Made by Aviv Shochat<span id="count" hidden></span></p>
     <section class="get" id="get" aria-label="Download">
       <div class="phone" id="phone" hidden>
         <h2>GromaCAD runs on Windows, macOS and Linux computers</h2>
@@ -343,6 +343,7 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
   <p>The groma on this page: aluminium 6061 with the foot held, solved in GromaCAD as one solid piece without the plumb lines, pulled with 400 N in three directions and combined for the force you choose; its bending is drawn 5 times larger. The airflow was solved with OpenFOAM in GromaCAD at 10 m/s, without the plumb lines and with the weights hanging still, and plays about 80 times slower than real. The way the weights sway in it is a separate estimate: small aluminium weights pushed four times harder than that wind really would, as at 20 m/s, with gusts added. GromaCAD uses FreeCAD's geometry engine. It is an independent project, not affiliated with or endorsed by FreeCAD or any CAD vendor. This offering is not approved or endorsed by OpenCFD Limited, producer and distributor of the OpenFOAM software via www.openfoam.com, and owner of the OPENFOAM® and OpenCFD® trade marks.</p>
 </div></footer>
 
+<script src="downloads.js?v=1"></script>
 <script>
 {
   const $ = (id) => document.getElementById(id);
@@ -397,8 +398,11 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
 
   // The links in the page work as they are; this moves them to the newest releases. Stable: the newest release that is
   // not a develop build (tag ...-dev). Preview: the newest develop build that has a file for that system.
+  const COUNT_FROM = Infinity;      // the page shows its download count from this number on; Infinity: never. downloads.html always shows it
   const isDev = (r) => /-dev(\.?\d+)?$/.test(r.tag_name);
-  fetch('https://api.github.com/repos/AvivShochat/GromaCAD/releases?per_page=30').then((r) => (r.ok ? r.json() : [])).then((all) => {
+  fetch('https://api.github.com/repos/AvivShochat/GromaCAD/releases?per_page=100').then((r) => (r.ok ? r.json() : [])).then((all) => {
+    const got = gromaDownloads(all).total;
+    if (got >= COUNT_FROM) { $('count').textContent = ` · ${got.toLocaleString('en')} downloads`; $('count').hidden = false; }
     const rel = all.filter((r) => !r.draft).sort((a, b) => Date.parse(b.published_at) - Date.parse(a.published_at));
     const file = (r, re) => r && r.assets.find((a) => re.test(a.name));
     const setup = /^GromaCAD-Setup-.*\.exe$/, zip = /^GromaCAD-.*-windows-x64\.zip$/;
@@ -445,6 +449,6 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
   });
 }
 </script>
-<script src="part.js?v=10" defer></script>
+<script src="part.js?v=11" defer></script>
 </body>
 </html>
