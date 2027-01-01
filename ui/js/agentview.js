@@ -4,7 +4,7 @@
 // user's own clicks, and nothing throws away a dialog or sketch the user has open.
 import * as THREE from 'three';
 import { activeTab, app, displayResult, loadDoc, neededIds, partName, scheduleSave, tabById } from './state.js';
-import { api } from './util.js';
+import { api, el, modal } from './util.js';
 import { sleep } from './ticker.js';
 import { vp } from './viewport.js';
 import { isAround } from './fitmath.js';
@@ -50,7 +50,16 @@ export function answerAsk(ask) {
   });
   return line;
 }
-const OPS = { state: () => state(), view: setView, select, motion, command, commands: () => commands(), comment: async ({ id }) => { await showComment(id); return state(); }, rename: async ({ name }) => { await h.rename(name); return state(); } };
+// The engine asks the user to allow something an agent wants to do. Returns { ok } — the only thing the engine acts on.
+async function approve({ title, detail }) {
+  const r = await modal(title || 'Allow this?', el('div', {},
+    el('p', {}, detail || ''),
+    el('p', { class: 'muted' }, 'Allow this only if you are working with an AI agent right now.')),
+    [{ label: "Don't allow", value: false }, { label: 'Allow', primary: true, value: true }]);
+  return { ok: r === true };
+}
+
+const OPS = { state: () => state(), view: setView, select, motion, command, commands: () => commands(), approve, comment: async ({ id }) => { await showComment(id); return state(); }, rename: async ({ name }) => { await h.rename(name); return state(); } };
 
 // ------------------------------------------------------------ what the user is in the middle of
 const dialogTitle = () => document.querySelector('#dialogHost .fdialog .fd-title')?.textContent || null;

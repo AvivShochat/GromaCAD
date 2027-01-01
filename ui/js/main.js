@@ -927,6 +927,47 @@ async function showRemoteAgentSetup() {
   modal('Connect an AI agent', body);
 }
 
+// Server mode only: each agent can get its own key, shown once, and removable on its own without signing the
+// others (or the browser) out. The add/remove endpoints are local-only, so this lives in the on-this-computer
+// dialog. Returns a container that fills itself in; empty when server mode is off.
+function agentKeysSection() {
+  const wrap = el('div', { class: 'agent-keys' });
+  (async () => {
+    let r;
+    try { r = await api('/api/remote'); } catch { return; }
+    if (!r.enabled) return;
+    const list = el('div', { class: 'ai-apps' });
+    const paint = (agents) => {
+      list.innerHTML = '';
+      if (!agents.length) list.append(el('p', { class: 'muted' }, 'No agent keys yet.'));
+      for (const ag of agents) {
+        const rm = el('button', { class: 'btn', onclick: async () => {
+          rm.disabled = true;
+          try { const x = await api('/api/remote/agent/remove', { id: ag.id }); paint(x.agents); toast(`Removed ${ag.name}`); }
+          catch (e) { toast(e.message); rm.disabled = false; }
+        } }, 'Remove');
+        list.append(el('div', { class: 'ai-app' }, el('b', {}, ag.name), el('span', { class: 'muted' }, ag.added || ''), rm));
+      }
+    };
+    const add = el('button', { class: 'btn primary', onclick: async () => {
+      const name = await prompt('Name this agent, so you can tell its key apart', 'AI agent');
+      if (name === null) return;
+      try {
+        const k = await api('/api/remote/agent/add', { name });
+        await modal(`Key for ${k.name}`, el('div', {},
+          el('p', {}, 'This key is shown once. Give it to this agent as its access code (the Authorization Bearer value / GROMA_ACCESS_CODE).'),
+          el('pre', {}, k.key),
+          el('p', { class: 'muted' }, 'Remove it here any time to cut off just this agent.')), [{ label: 'Done', primary: true }]);
+        const r2 = await api('/api/remote'); paint(r2.agents || []);
+      } catch (e) { toast(e.message); }
+    } }, 'Add an agent key');
+    wrap.append(el('div', { class: 'sim-sec' }, 'Give an agent its own key'), list, add,
+      el('p', { class: 'muted' }, 'The main access code still works. A per-agent key can be removed on its own, without signing the others out.'));
+    paint(r.agents || []);
+  })();
+  return wrap;
+}
+
 async function showAgentSetup() {
   if (!ON_THIS_COMPUTER) return showRemoteAgentSetup();
   let s, cl;
@@ -971,6 +1012,7 @@ async function showAgentSetup() {
   }
   body.append(more, el('p', { class: 'muted' }, 'Docs for the AI: ', el('a', { href: '/llms-full.txt', target: '_blank' }, 'llms-full.txt'),
     ' · Tools: ', el('a', { href: '/api/agent/tools', target: '_blank' }, '/api/agent/tools')));
+  body.append(agentKeysSection());
   modal('Connect an AI agent', body);
 }
 

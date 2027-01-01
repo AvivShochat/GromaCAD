@@ -129,6 +129,61 @@ CODE = load_code() if ENABLED else ""
 # the cookie holds a value derived from the code, never the code itself; a new code signs every browser out
 SESSION = hmac.new(CODE.encode(), b"groma-session", hashlib.sha256).hexdigest() if ENABLED else ""
 
+
+# ---------------------------------------------------------------- per-agent keys
+# The access code above is shared and opens the browser sign-in. On top of it the user can give each AI agent its
+# own key, so one agent can be named and removed on its own without signing the others (or the browser) out. Agent
+# keys are kept in the same owner-only remote.json next to the access code and are read fresh on each request, so
+# adding or removing one takes effect at once, with no restart. A removed key stops working immediately.
+def _store():
+    """remote.json as a dict: {"code": <access code>, "keys": [{id, name, key, added}]}."""
+    try:
+        with open(_code_file()) as fh:
+            d = json.load(fh)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_store(d):
+    path = _code_file()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd = os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as fh:
+        json.dump(d, fh)
+    os.replace(path + ".tmp", path)
+
+
+def _keys():
+    return [k for k in _store().get("keys", []) if isinstance(k, dict) and k.get("key")]
+
+
+def agent_keys():
+    """The agent keys without the secret itself, for the window to list: [{id, name, added}]."""
+    return [{"id": k.get("id"), "name": k.get("name"), "added": k.get("added")} for k in _keys()]
+
+
+def add_agent_key(name):
+    """Make a new named agent key, save it, and return {id, name, key}. The key is shown once."""
+    d = _store()
+    d.setdefault("code", CODE)
+    key = _new_code()
+    entry = {"id": secrets.token_hex(4), "name": (str(name or "").strip() or "AI agent")[:60], "key": key,
+             "added": time.strftime("%Y-%m-%d")}
+    d.setdefault("keys", []).append(entry)
+    _save_store(d)
+    return {"id": entry["id"], "name": entry["name"], "key": key}
+
+
+def remove_agent_key(kid):
+    """Remove the agent key with this id. Returns True if one was removed."""
+    d = _store()
+    keys = d.get("keys", [])
+    kept = [k for k in keys if k.get("id") != kid]
+    d["keys"] = kept
+    _save_store(d)
+    return len(kept) != len(keys)
+
 _fails = {}
 _fails_lock = threading.Lock()
 
@@ -156,9 +211,13 @@ def _same(a, b):
 
 
 def check_code(given):
-    """Codes are also compared without spaces and dashes, in lower case: 'ABCD EFGH …' typed by hand works."""
+    """The access code or any per-agent key. Codes are also compared without spaces and dashes, in lower case:
+    'ABCD EFGH …' typed by hand works."""
     norm = lambda s: "".join((s or "").replace("-", " ").split()).lower()   # noqa: E731
-    return _same(norm(given), norm(CODE)) or _same(given, CODE)
+    ng = norm(given)
+    if _same(ng, norm(CODE)) or _same(given, CODE):
+        return True
+    return any(_same(ng, norm(k["key"])) or _same(given, k["key"]) for k in _keys())
 
 
 # ---------------------------------------------------------------- per request
@@ -511,4 +570,5 @@ def banner(port):
 def info():
     """For /api/remote (local requests only): whether server mode is on, its addresses and code."""
     return {"enabled": ENABLED, "host": HOST, "scheme": SCHEME, "addresses": lan_addresses() if ENABLED else [],
-            "code": CODE if ENABLED else None, "ca": "/groma-ca.crt" if CA_FILE else None, "ca_sha256": CA_SHA256 or None}
+            "code": CODE if ENABLED else None, "ca": "/groma-ca.crt" if CA_FILE else None, "ca_sha256": CA_SHA256 or None,
+            "agents": agent_keys() if ENABLED else []}

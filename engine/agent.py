@@ -1976,19 +1976,12 @@ def t_bool(host, a):
 def t_import(host, a):
     import base64
     import os
-    import urllib.request
     s = Session(host, a)
     if a.get("path"):
-        p = os.path.expanduser(os.path.expandvars(a["path"]))
-        if not os.path.isfile(p):
-            raise AgentError("No file at %s" % p)
-        with open(p, "rb") as fh:
-            data = fh.read()
+        p, data = host.read_agent_file(a["path"], limit=300 * 1024 * 1024)
         fname = os.path.basename(p)
     elif a.get("url"):
-        req = urllib.request.Request(a["url"], headers={"User-Agent": "GromaCAD"})
-        with urllib.request.urlopen(req, timeout=60) as r:
-            data = r.read(300 * 1024 * 1024 + 1)
+        data = host.fetch_url(a["url"], timeout=60, limit=300 * 1024 * 1024)
         fname = a.get("filename") or os.path.basename(a["url"].split("?")[0]) or "model.stl"
     elif a.get("data_base64"):
         data = base64.b64decode(a["data_base64"])

@@ -23,6 +23,17 @@
   computer is low on memory; recent documents are filled in when they arrive. Opening another document or a live demo stops
   the builds of the one you left, so it starts right away. Very large assemblies stay easier to use while their parts arrive.
   (ui/js/later.js, tests/opening_smoke.py)
+## v0.35-dev, "0.35 Preview" — 2027-01-01
+- **You decide which AI agents may use GromaCAD.** The window now asks before an AI agent may control GromaCAD on
+  this computer, and asks again before an agent does something outside your designs — saving a file on your
+  computer, opening your slicer, or reading a file you didn't give it. With no GromaCAD window open, those
+  outside-your-designs actions are declined.
+- **Each AI agent can have its own key (server mode).** In **Connect an AI agent** you can give an agent its own
+  access key, shown once, and remove just that agent later without signing the others out. The shared access code
+  still works.
+- **AI agents and shared projects stay with safe content.** A download an agent asks for (importing a model, the
+  Photo tool) is limited to the public internet, and a simulation's expert settings are kept to plain settings, so
+  opening a project someone sent you can't do more than show and rebuild its model.
 
 ## v0.34-dev, "0.34 Preview" — 2027-01-01
 - **Fixed: after installing on Windows, an older copy could open instead.** When another GromaCAD from a different folder was

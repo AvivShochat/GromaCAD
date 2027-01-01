@@ -1,26 +1,21 @@
 """Agent tool of the Photos plugin: add_photo."""
 import base64
 import os
-import urllib.request
 
 from groma_sdk import FACES, PART, AgentError, Session, next_name, uid
 
 LIMIT = 60 * 1024 * 1024
 
 
-def _data(a):
+def _data(host, a):
+    # A file on this computer is read through the host, which keeps it to a path outside GromaCAD's own folders;
+    # a url is fetched through the host, which only allows the public internet (no local / private addresses).
     if a.get("path"):
-        p = os.path.expanduser(os.path.expandvars(a["path"]))
-        if not os.path.isfile(p):
-            raise AgentError("No file at %s" % p)
-        with open(p, "rb") as fh:
-            return fh.read(LIMIT + 1), os.path.basename(p)
+        p, data = host.read_agent_file(a["path"], limit=LIMIT)
+        return data, os.path.basename(p)
     if a.get("url"):
-        if not str(a["url"]).lower().startswith(("http://", "https://")):
-            raise AgentError("The url must start with http:// or https://")
-        req = urllib.request.Request(a["url"], headers={"User-Agent": "GromaCAD"})
-        with urllib.request.urlopen(req, timeout=60) as r:
-            return r.read(LIMIT + 1), a.get("filename") or os.path.basename(a["url"].split("?")[0]) or "picture"
+        data = host.fetch_url(a["url"], timeout=60, limit=LIMIT)
+        return data, a.get("filename") or os.path.basename(str(a["url"]).split("?")[0]) or "picture"
     if a.get("data_base64"):
         return base64.b64decode(a["data_base64"]), a.get("filename") or "picture"
     raise AgentError("Give path, url or data_base64")
@@ -29,7 +24,7 @@ def _data(a):
 def add_photo(host, a):
     s = Session(host, a)
     refs = s.face_refs(a.get("part"), a["face"])
-    data, fname = _data(a)
+    data, fname = _data(host, a)
     if len(data) > LIMIT:
         raise AgentError("That picture is over 60 MB")
     from . import raster            # needs numpy, which the mock engine may not have
