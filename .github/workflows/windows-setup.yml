@@ -173,7 +173,9 @@ jobs:
             if ($from -like '*minimized') { [void][T.W]::ShowWindow($w[0], 6) }
             if ($from -like '*closed') { CloseWindows }
             $code = Setup 'window.log'
-            Start-Process wscript.exe -ArgumentList "`"$dest\Groma.vbs`"" -Wait
+            # (not -Wait: that also waits for the engine it starts)
+            $p = Start-Process wscript.exe -ArgumentList "`"$dest\Groma.vbs`"" -PassThru
+            Check "${from}: the launcher finishes" $p.WaitForExit(120000)
             Start-Sleep 10
             $now = @(Windows $profileDir)
             Check "${from}: one window after the update ($($now.Count), Setup exit code $code)" (($now.Count -eq 1) -and ($code -eq 0))
