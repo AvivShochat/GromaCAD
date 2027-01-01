@@ -113,6 +113,7 @@ node tests/mates.test.mjs           # closed loops of mates and contacts
 python tests/tangent_engine.py --port 8767   # tangent mates, against a running engine with FreeCAD
 python tests/mates_test.py          # the same cases in the engine's twin
 node tests/measure.test.mjs         # Measure panel math
+node tests/waits.test.mjs           # every request to the engine says what the user waits for
 node tests/units_test.mjs           # units and expressions (UI)
 python tests/units_test.py          # the same cases in the engine
 python tests/updater_test.py        # self-update against a fake release feed
@@ -125,6 +126,7 @@ python tests/plugin_contract_test.py # plugin API: names, SDK, a third-party plu
 python tests/plugin_updates_test.py # official plugin updates: signatures, install, rollback, a core update that breaks a plugin
 python tests/codex_setup_test.py    # adding Groma to AI apps: their settings files stay intact and private
 python tests/closed_window_test.py # closing the window mid-answer is not an engine error
+python tests/own_page_only_test.py # other web sites can't use the engine; the window, AI apps and server mode can
 ```
 
 With `python engine/server.py --mock` running: `tests/math_smoke.py`, `tests/agent_smoke.py`, `tests/agent_view_smoke.py`, `tests/sim_smoke.py`,
@@ -137,7 +139,7 @@ one with a signed local plugin feed (port 8780). `library_smoke.py` drives the L
 (`GROMA_BUNDLED_PLUGINS=<empty folder>`). `drawing_smoke.py` and `drawing_missing_smoke.py` do the same for the Drawings
 plugin (views are only projected with the FreeCAD engine), and `sheetmetal_smoke.py` / `sheetmetal_missing_smoke.py` for
 the Sheet metal plugin, and `generative_smoke.py` (grows a part with the FreeCAD engine) / `generative_missing_smoke.py`.
-`chamfer_smoke.py`, `transform_smoke.py`, `long_feature_list_engine.py`, `overlap_repeats_engine.py`, `saved_models_engine.py`, `sheetmetal_engine.py`, `surface_features_engine.py`, `step_colours_engine.py`, `part_tools_engine.py`, `advanced_shapes_engine.py`, `mesh_faces_engine.py`, `mesh_live_engine.py` and `plugins_engine.py` run with FreeCAD's
+`chamfer_smoke.py`, `transform_smoke.py`, `long_feature_list_engine.py`, `overlap_repeats_engine.py`, `saved_models_engine.py`, `sheetmetal_engine.py`, `surface_features_engine.py`, `step_colours_engine.py`, `part_tools_engine.py`, `advanced_shapes_engine.py`, `mesh_faces_engine.py`, `mesh_live_engine.py`, `always_answers_engine.py` (progress, Stop, no blocking) and `plugins_engine.py` run with FreeCAD's
 Python against the real kernel; `measure_engine.py` checks exact distances against a running FreeCAD engine.
 
 ### Branches

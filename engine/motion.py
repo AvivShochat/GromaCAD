@@ -25,6 +25,7 @@ import time
 
 import agent
 import analysis
+import progress
 
 try:
     import numpy as np
@@ -379,6 +380,8 @@ def check_motion(bodies, pose, motion, deadline, local=None, meshes=None, max_st
                 stats["complete"] = False
                 break
             jobs, want = [], set()
+            left = sum(t1 - t0 for p in pairs for t0, t1 in p.todo) / len(pairs)       # of the range, still to settle
+            progress.report(round(1000 * (motion.get("nth", 0) + 1 - min(1.0, left))), 1000 * motion.get("of", 1), "%" + str(motion.get("label")))
             for p in pairs:
                 keep = []
                 for t0, t1 in p.todo:
@@ -524,7 +527,7 @@ def check_all(bodies, drivers, pose_for, motions=None, budget=BUDGET, local=None
         # share what is left between the motions still to check
         dl = time.time() + left / max(1, len(motions) - k) if k < len(motions) - 1 else deadline
         pose = pose_for(m["drivers"])
-        f, s = check_motion(bodies, pose, m, dl, local=local, meshes=meshes)
+        f, s = check_motion(bodies, pose, dict(m, nth=k, of=len(motions)), dl, local=local, meshes=meshes)
         flags += f
         if getattr(pose, "blocked", False):
             flags.append({"severity": "info", "code": "motion_blocked", "motion_key": m.get("key"), "message": "%s cannot go through its "

@@ -126,7 +126,8 @@ try:
     steps = [q["i"] for q in seen]
     check("a long rebuild says how far it is", len(set(steps)) > 5 and steps == sorted(steps) and seen[0]["n"] == len(long), steps[:20])
     looks = [q["parts"] for q in seen if q.get("parts")]
-    check("and shows the parts so far", looks and all(p[0]["id"] == "B.0" and p[0]["verts"] for p in looks), len(looks))
+    check("and shows the parts so far", looks and looks[0][0]["id"] == "B.0" and all(x["verts"] and (x["id"] == "B.0" or x.get("solid")) for p in looks for x in p),
+          [x["id"] for p in looks for x in p])        # (solid: finished faces of the final view)
     check("nothing is left of it afterwards", json.loads(urllib.request.urlopen(URL + "/api/regen/progress?key=w%7Clong").read()) == {"n": 0})
     grown, straight = job.result(), regen(long[:-2] + [dict(long[-2], entities=[{"type": "circle", "c": [327, 5], "r": 1}]), long[-1]], "coarse")
     check("looking on changes nothing in the result", not grown["errors"] and plain(grown) == plain(straight))

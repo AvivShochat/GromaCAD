@@ -8,6 +8,7 @@ export const THEME = {
   edge: 0x2e3338,
   hover: 0x9cc2ff,
   select: 0x3d7fff,
+  work: 0xf0a030,        // what a running rebuild is working on (rebuildline.js)
   plane: 0xe9c58a,
   planeEdge: 0xb9822a,
   region: 0x8d96a0,
@@ -246,6 +247,9 @@ class Viewport {
   setStandins(list) {
     const M = (this.standinMats ||= {
       part: Object.assign(new THREE.MeshLambertMaterial({ color: 0x9fb0c3, transparent: true, opacity: 0.45, side: THREE.DoubleSide }), { shared: true }),
+      // a face that is finished, over the rough part
+      done: Object.assign(new THREE.MeshLambertMaterial({ color: 0xb9c2cc, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }), { shared: true }),
+      edge: Object.assign(new THREE.LineBasicMaterial({ color: 0x4f6b8c, transparent: true, opacity: 0.75 }), { shared: true }),       // of a file that is being read
       line: Object.assign(new THREE.LineBasicMaterial({ color: 0x8296ad, transparent: true, opacity: 0.6 }), { shared: true }) });
     const had = new Map(this.standins.children.filter((g) => g.userData.id != null).map((g) => [g.userData.id, g]));
     const keep = new Set(), pts = [], v = new THREE.Vector3();
@@ -260,12 +264,11 @@ class Viewport {
         let geo = standinGeos.get(s.data);
         if (!geo) {
           geo = new THREE.BufferGeometry();
-          geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(s.data.verts), 3));
-          geo.setIndex(s.data.idx);
-          setPartNormals(geo, s.data);
+          geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(s.data.lines || s.data.verts), 3));
+          if (!s.data.lines) { geo.setIndex(s.data.idx); setPartNormals(geo, s.data); }
           standinGeos.set(s.data, geo);
         }
-        g = new THREE.Mesh(geo, M.part);
+        g = s.data.lines ? new THREE.LineSegments(geo, M.edge) : new THREE.Mesh(geo, s.data.solid ? M.done : M.part);
         g.userData = { id: s.id, data: s.data };
         this.standins.add(g);
       }
@@ -917,6 +920,7 @@ class Viewport {
       let c = d.baseColor, op = d.baseOpacity;
       if (sel.has(d.key) || extra.has(d.key)) { c = THEME.select; op = d.kind === 'region' || d.kind === 'plane' ? 0.45 : op; }
       else if (hk === d.key) { c = THEME.hover; op = d.kind === 'region' || d.kind === 'plane' ? 0.4 : op; }
+      if (this.workKeys?.has(d.key)) { c = THEME.work; op = d.kind === 'region' || d.kind === 'plane' ? 0.45 : op; }
       if (d.kind === 'plane') {
         o.material.color.setHex(c ?? THEME.plane);
         o.material.opacity = op ?? 0.16;
@@ -926,7 +930,7 @@ class Viewport {
       if (c != null) o.material.color.setHex(c);
       if (op != null) o.material.opacity = op;
       if (d.kind === 'edge') o.material.linewidth = 1;
-      if (d.proxy) o.visible = !!d.keep || sel.has(d.key) || extra.has(d.key) || hk === d.key;
+      if (d.proxy) o.visible = !!d.keep || sel.has(d.key) || extra.has(d.key) || hk === d.key || !!this.workKeys?.has(d.key);
     };
     for (const g of [this.parts, this.sketches, this.asm]) g.traverse(paint);
     for (const g of [...this.planes.children, ...this.datums.children]) paint(g.children[0]);

@@ -5,7 +5,7 @@
 // Views keep their geometry in their own 2D coordinates (model mm, x right, y up on the paper); dimensions, balloons,
 // section lines and detail circles are stored in those coordinates, so they move with their view and follow the model.
 import { activeTab, app, commit, tabById } from '/js/plugin-sdk.js';
-import { contextMenu, el, ico, modal, toast, uid } from '/js/plugin-sdk.js';
+import { contextMenu, el, engineFetch, ico, modal, toast, uid } from '/js/plugin-sdk.js';
 
 const dw = { res: {}, seq: {}, key: {}, view: {}, sel: null, tool: null, hooks: {} };
 const SVGNS = 'http://www.w3.org/2000/svg';
@@ -38,13 +38,12 @@ function host() {
   over.setAttribute('class', 'sheet-over');
   wrap.append(paper, over);
   const msg = el('div', { class: 'sheet-msg', hidden: true });
-  const busy = el('div', { class: 'sheet-busy', hidden: true }, 'Drawing views…');
-  h.append(wrap, msg, busy);
+  h.append(wrap, msg);
   vpEl.append(h);
   bindEvents(h);
   return h;
 }
-const parts = () => { const h = host(); return { h, wrap: h.querySelector('.sheet-wrap'), paper: h.querySelector('.sheet-svg'), over: h.querySelector('.sheet-over'), msg: h.querySelector('.sheet-msg'), busy: h.querySelector('.sheet-busy') }; };
+const parts = () => { const h = host(); return { h, wrap: h.querySelector('.sheet-wrap'), paper: h.querySelector('.sheet-svg'), over: h.querySelector('.sheet-over'), msg: h.querySelector('.sheet-msg')}; };
 
 export function showDrawing(on) {
   document.getElementById('viewport').classList.toggle('drawing-on', !!on);
@@ -72,20 +71,13 @@ async function request(t, force = false) {
   const my = (dw.seq[t.id] || 0) + 1;
   dw.seq[t.id] = my;
   if (!t.views?.length) { dw.res[t.id] = null; paintEmpty(t); }
-  const { busy } = parts();
-  const timer = setTimeout(() => { if (dw.seq[t.id] === my) busy.hidden = false; }, 300);
-  app.emit('busy', true);
   let r;
   try {
-    r = await fetch('/api/p/drawings/render', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ doc, tab: t.id }) }).then((x) => x.json());
+    r = await engineFetch('/api/p/drawings/render', { doc, tab: t.id }).then((x) => x.json());
   } catch (e) {
     r = { error: 'The engine could not be reached: ' + e.message };
-  } finally {
-    clearTimeout(timer);
-    app.emit('busy', false);
   }
   if (dw.seq[t.id] !== my) return;
-  busy.hidden = true;
   if (r.error) { dw.key[t.id] = null; showMsg(r.error); return; }
   dw.res[t.id] = r;
   if (activeTab().id === t.id) { paint(t); dw.hooks.renderPanel?.(); }
@@ -856,8 +848,7 @@ export async function addBaseView(t = activeTab()) {
 // ------------------------------------------------------------ export
 export async function exportDrawing(t, format) {
   try {
-    const r = await fetch('/api/p/drawings/export', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ doc: docForEngine(), tab: t.id, format }) });
+    const r = await engineFetch('/api/p/drawings/export', { doc: docForEngine(), tab: t.id, format });
     if (!r.ok) { const j = await r.json().catch(() => ({})); toast(j.error || 'Export failed'); return; }
     const blob = await r.blob();
     const a = el('a', { href: URL.createObjectURL(blob), download: `${t.name}.${format}` });

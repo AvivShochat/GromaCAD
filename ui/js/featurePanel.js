@@ -11,6 +11,7 @@ import { applyPattern, deletePattern, duplicateInstance, removeInstances, startP
 import { applyRelations, bakePlacements, canMoveMate, JOINT_TYPES, jointLimits, jointValue, liveJoints, MATE_TYPES, nodeOf, RELATION_TYPES, solveAssembly, startMate, startRelation } from './assembly.js';
 import { motionSection, startAnimate } from './motion.js';
 import { doneEditing, editItem, isLibraryInstance } from './libitems.js';
+import { buildAgain, canBuildAgain } from './rebuildline.js';
 import { CORE_TAB_TYPES, MENU_ITEMS, TAB_KINDS, missingPluginName } from './plugins.js';
 
 const panel = () => document.getElementById('leftPanel');
@@ -269,6 +270,7 @@ function dragFeature(e, st, i, row, list) {
 function featureMenu(e, st, i) {
   const f = st.features[i];
   contextMenu(e.clientX, e.clientY, [
+    canBuildAgain(app.results[st.id]?.errors?.[f.id]) ? { label: 'Build again', icon: 'redo', action: () => buildAgain(st) } : null,
     { label: 'Edit…', icon: 'edit', action: () => editFeature(st, i) },
     { label: 'Rename', icon: 'rename', action: async () => {
       const n = await prompt('Rename feature', f.name);

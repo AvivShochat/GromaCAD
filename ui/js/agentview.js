@@ -19,6 +19,7 @@ import { editItem } from './libitems.js';
 import { helpOpen } from './help.js';
 import { PLUGIN_ACTIONS, TAB_KINDS } from './plugins.js';
 import { KEYMAP } from './shortcuts.js';
+import { buildAgain, canBuildAgain, stopBuild } from './rebuildline.js';
 import { TOOLSETS } from './toolbar.js';
 
 let h = {};           // from main.js: {switchTab, run, mode, contexts, onPick, itemOf, rename, toggleVersions}
@@ -394,12 +395,22 @@ async function motion(a) {
 }
 
 // ------------------------------------------------------------ toolbar buttons, menus and shortcuts
-const EXTRA = { 'panel.versions': 'Open / close the Versions panel', edit: 'Open the dialog of a feature, mate or load (give item)' };
+const EXTRA = { 'build.stop': 'Stop what is being built for this tab', 'build.again': 'Build a feature again that was stopped', 'panel.versions': 'Open / close the Versions panel', edit: 'Open the dialog of a feature, mate or load (give item)' };
 async function command(a) {
   const c = a.command;
   if (a.tab) await showTab(a.tab);
   const t = activeTab();
   if (!known().some((x) => x.command === c)) throw new Error(`No command “${c}” in this tab (${h.mode()}). list_window_commands shows what there is`);
+  if (c === 'build.stop') {
+    if (!stopBuild()) throw new Error('Nothing is being built for this tab');
+    await settled(5000);
+    return state();
+  }
+  if (c === 'build.again') {
+    if (!Object.values(app.results[t.id]?.errors || {}).some(canBuildAgain)) throw new Error('No feature of this tab was stopped');
+    buildAgain(t);
+    return state();
+  }
   if (c === 'panel.versions') { h.toggleVersions(); return state(); }
   if (c === 'edit') {
     notBusy('open another dialog');

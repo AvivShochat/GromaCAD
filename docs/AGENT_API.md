@@ -64,7 +64,8 @@ Or, while Groma is running: `{ "mcpServers": { "groma": { "url": "http://127.0.0
 | `GET /api/agent/setup` | the configs shown in the "Connect an AI agent" dialog |
 
 The engine only listens on 127.0.0.1 (unless you start server mode, see docs/REMOTE.md, where everything but
-local requests needs the access code) and rejects MCP requests from web pages on other origins.
+local requests needs the access code) and refuses requests from web pages other than its own. AI apps, scripts and
+command-line tools send no `Origin` header and are not affected. Call it as `127.0.0.1` or `localhost`.
 
 ## Tools
 
