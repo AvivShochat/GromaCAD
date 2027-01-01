@@ -215,6 +215,26 @@ def origin_allowed(handler, origin):
     return urlparse(origin).netloc == (handler.headers.get("Host") or "") and authorized(handler)
 
 
+def foreign(handler):
+    """Why a request is refused because another web site made it, or None. Call after gate().
+    Programs (AI apps, scripts, the bridge) send neither Origin nor Sec-Fetch-Site and pass. Requests from other
+    computers are not looked at here: authorized() asked those for the access code and checked their Origin."""
+    if ENABLED and not is_local(handler):
+        return None
+    name = _host_name(handler)
+    if name and not is_loopback(name):       # a site whose own name was pointed at this computer
+        return "GromaCAD on this computer answers at 127.0.0.1 and localhost only."
+    origin = handler.headers.get("Origin")
+    path = urlparse(handler.path).path
+    if handler.command == "GET" and not path.startswith("/api/"):
+        return None                          # the app's own files: a link to GromaCAD may open it
+    if origin and urlparse(origin).netloc != (handler.headers.get("Host") or ""):
+        return "Only GromaCAD's own window can do this, not another web page."
+    if (handler.headers.get("Sec-Fetch-Site") or "none") not in ("same-origin", "none"):
+        return "Only GromaCAD's own window can do this, not another web page."     # a GET carries no Origin
+    return None
+
+
 def _safe_next(nxt):
     nxt = nxt or "/"
     return nxt if nxt.startswith("/") and not nxt.startswith("//") and "\\" not in nxt else "/"

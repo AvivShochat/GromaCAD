@@ -6,6 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#ffffff">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="stylesheet" href="css/work.css">
 <link rel="stylesheet" href="css/mobile.css">
 <link rel="icon" href="groma.png">
 </head>
@@ -28,12 +29,12 @@
     <header class="m-bar">
       <button class="m-btn" id="m-back" title="Documents" aria-label="Documents"></button>
       <button class="m-tabpick" id="m-tabpick"><span class="m-docname" id="m-docname"></span><span class="m-tabname" id="m-tabname"></span></button>
-      <span class="m-busy" id="m-busy" hidden></span>
     </header>
     <section id="viewport">
       <canvas id="gl"></canvas>
       <div id="labels"></div>
       <div id="m-paper" hidden></div>
+      <div id="work"><div id="rebuildChip" class="work-row" hidden></div></div>
       <div id="m-chip" hidden></div>
       <div id="m-errors" hidden></div>
     </section>

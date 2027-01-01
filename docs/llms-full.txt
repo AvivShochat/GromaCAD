@@ -134,6 +134,11 @@ Where a document is saved: its linked .groma project file (if any, with any writ
 
 - (no arguments besides document / part_studio)
 
+### stop_project_file
+Stop saving a document to its .groma project file. The file stays as it is and the document goes on inside GromaCAD.
+
+- (no arguments besides document / part_studio)
+
 ### save_project_file
 Save a document as a .groma project file (one file with the document, its imported model files and the documents its Derived parts use) that can be kept anywhere and opened on another computer. link=true (default): the document stays tied to the file and every later change is written to it. link=false: write a copy to send to someone (the document is not tied to it). Simulation results are left out unless include_results=true (only when the user asks for them). path: only a full path the user gave you in the conversation. Leave it out and GromaCAD shows the user the system's file dialog to choose the file (the call waits for them; cancelled: {cancelled: true}). Never make up a path or pick one yourself. An existing file is replaced only with overwrite=true, when the user said so.
 
@@ -840,6 +845,7 @@ Repeat an instance in a row (linear: step mm along the direction) or round an ax
 - `step`: (number)
 - `name`: (string)
 - `pattern`: (string) an existing pattern to change
+- `restore_copies`: (boolean) with pattern: bring back copies that were deleted one by one
 - `delete`: (boolean)
 
 ### transform_instance
@@ -1044,7 +1050,7 @@ Show something in the user's window: open a document or tab, turn and zoom the c
 - `zoom`: (number) 2 = twice as close, 0.5 = half
 - `zoom_to`: Fill the window with these: an item or a list. An item is a part or instance name, or {'part': name, 'face'|'edge': selector as in the modelling tools, 'vertex': [x,y,z]} (without face / edge / vertex: the whole part), {'instance': name, ...same} in an assembly (coordinates of its own Part Design; with 'part' for an instance made of several parts), {'plane': 'Top' or a plane feature}, {'sketch': name, 'region': 'all' | index | [x,y]}, {'feature': name}, {'mate': name}. Or 'selection'.
 - `fit`: (boolean) Fit everything in the window
-- `center`: (array of number) [x,y,z] to put in the middle of the window
+- `center`: (array of number) [x,y,z] to put in the middle of the window (a drawing: [x,y] mm on the sheet)
 - `height`: (number) mm of model from the top to the bottom of the window
 - `explode`: Assembly: how far apart in percent, 0-150 (60 is usual); 0 or false puts it back together
 - `section`: Cut the model open: {'plane': 'Top'|'Front'|'Right'|plane feature, 'offset': mm, 'flip': false}, {'face': an item with a flat face, 'offset', 'flip'} or {'origin','normal','offset','flip'}. The side the normal points to is cut away. 'off' ends it.
@@ -1140,6 +1146,44 @@ Show a comment in the user's window: its tab, the view it was written in, what i
 
 - `comment`*: The comment's number (as on its pin) or id, from list_comments
 - `window`: (string) Window id from get_view. Default: the one that shows the document, and of several the one the user touched last.
+
+### get_feature_language
+Groma Script: the small, safe language new features are written in, with every function and a full example (an airfoil generator). Read it before create_custom_feature.
+
+- (no arguments besides document / part_studio)
+
+### list_custom_features
+Features beyond the built-in tools that can be used right now, with their inputs: written in this document, saved by the user for all documents, and examples (airfoil wing, coil spring, bolt circle). Look here before writing a new one.
+
+- (no arguments besides document / part_studio)
+
+### get_custom_feature
+The code and inputs of a custom feature; for one used in the Part Design (its name in the feature list) also its values and build steps. step (number or name): what the model shows at that step.
+
+- `feature`*: (string) The feature's name
+- `step`: Step number or name
+
+### create_custom_feature
+Add a feature GromaCAD does not have, written in Groma Script (read get_feature_language first). Use it when the built-in tools can't make something well, and make a general tool that the user will use again too: asked for a wing, write an airfoil generator with chord, thickness and camber as inputs, not one airfoil. The user gets it in the toolbar with a dialog, can read the code in a tab, and can look at the build one step at a time. It is checked before it is added: it must build, every input must change the model, and the build must have step("Name", what was made) lines. The same feature name again updates the feature and every use of it in this document. It does not put anything in the model: call add_custom_feature after it.
+
+- `code`*: (string) Groma Script with one feature
+- `description`*: (string) One or two sentences for the user: what it makes and when to use it
+- `test_values`: (object) Inputs to test with, needed for selections. Inputs by key. Numbers in mm / deg, or expressions ('L/2', '2in'). Choices and texts as text. Selections: face(s) {'part':..., 'face': face selector}; edge(s) {'part':..., 'edges': edge selector}; part(s) a name or list; region(s) {'sketch':..., 'region': region selector}; plane 'Top' | 'Front' | 'Right' | a plane feature | {'part':..., 'face':...}; axis 'x' | 'y' | 'z' | {'part':..., 'edge':...}.
+- `save_for_all_documents`: (boolean) Default true: in the toolbar of every document. false: this document only
+- `replace`: (boolean) Write over the user's saved feature with this name
+- `fixed_data_reason`: (string) Only for code with a long table of numbers: why it is general data
+
+### add_custom_feature
+Use a custom feature in the Part Design, like picking it in the toolbar. list_custom_features shows the names and inputs.
+
+- `feature`*: (string) The feature's name
+- `values`: (object) Inputs by key. Numbers in mm / deg, or expressions ('L/2', '2in'). Choices and texts as text. Selections: face(s) {'part':..., 'face': face selector}; edge(s) {'part':..., 'edges': edge selector}; part(s) a name or list; region(s) {'sketch':..., 'region': region selector}; plane 'Top' | 'Front' | 'Right' | a plane feature | {'part':..., 'face':...}; axis 'x' | 'y' | 'z' | {'part':..., 'edge':...}.
+- `name`: (string)
+
+### remove_saved_feature
+Take a feature out of the user's saved features (documents that use it keep working).
+
+- `feature`*: (string) The feature's name
 
 ### create_drawing
 Make a technical drawing (a Drawing tab) of a Part Design, an assembly or a library item: a sheet with a title block and a base view, by default with the two views next to it (top and side, placed by the projection method) and an isometric view, at a scale that fits. Views have hidden lines and centre marks. Add dimensions, sections, details, notes and balloons with the other drawing tools, then export_drawing (PDF, DXF, SVG). An assembly gets a parts list.
@@ -1573,6 +1617,24 @@ Typical sequence for "design an efficient 10 inch propeller for 8 N at 15 m/s, 8
 design_propeller {"diameter": 254, "rpm": 8000, "speed": 15, "thrust": 8, "blades": 2} ->
 build_propeller {"stations": <stations>, "min_chord": 5, "bore": 5} -> screenshot.
 
+## Features Groma doesn't have (custom features)
+
+When no built-in tool makes what the user needs (gear teeth, airfoils, lattices, knurls), add the feature
+instead of approximating it or importing a finished shape. First look at list_custom_features: the user's saved
+features and the examples (Airfoil wing, Coil spring, Bolt circle) may already do it. Otherwise:
+
+1. get_feature_language: Groma Script, every function, and a full example.
+2. create_custom_feature {"code": "...", "description": "..."}: checks and adds it. It appears in the user's
+   toolbar, in every document, with a dialog and its code in a tab.
+3. add_custom_feature {"feature": "Name", "values": {...}}: uses it in the Part Design.
+
+Make a tool, not the one shape you need now. The user asked for a wing: write an airfoil generator with chord,
+thickness, camber, span and twist as inputs, which they can use again, and then use it with the values for this wing.
+Every size, count, angle and option a person could want to change is an input. Compute the shape from the inputs.
+Split the build into step("Name", what was made) calls, so that people can look at each stage of it.
+create_custom_feature refuses features without inputs or steps, with inputs that change nothing, or with long tables
+of fixed numbers. get_custom_feature {"feature": "Airfoil wing 1", "step": 1} shows what one step makes.
+
 ## Simulation
 
 Structural (CalculiX, runs on the user's PC in seconds): create_simulation kind "structural" with a
@@ -1734,13 +1796,13 @@ is reported there.
   too: if a revolute cannot hold ("off by ... mm" in flags), use cylindrical or ball for one of them. Set one mate's value
   (edit_assembly) and the whole loop follows; a note says when the loop cannot reach it.
 - pattern_instance {instance, type "linear"|"circular", axis, count, step} repeats a part; the copies follow it. Give
-  pattern (its name) to change count, step or axis, or with delete: true to remove the copies.
+  pattern (its name) to change count, step or axis, with delete: true to remove the copies, or restore_copies: true to bring back single deleted ones.
 - add_mate_relation {type "gear"|"rack", driver, driven, ratio, reverse} ties two mates: gear = driven turns
   ratio times per driver turn (reverse for meshing gears); rack = one pinion turn slides the rack ratio mm
   (pi x pitch diameter). Nothing jumps when it is added; get_assembly lists relations and marks driven motions.
 - Fix only ONE part per assembly (the first instance is fixed for you). Never set fixed on more than one
   part: hold the others in place with mates (fastened, revolute, slider) to the fixed part instead.
-- create_tab, edit_tab (rename, duplicate, delete), versions (list, create, restore, delete).
+- create_tab, edit_tab (rename, duplicate, delete, move), rename_document, versions (list, create, restore, delete).
 - Tab folders (bottom bar) keep big documents tidy: create_tab {folder} or edit_tab {action "move_to_folder",
   folder} (the folder is created if needed; "" takes the tab out); rename_folder / delete_folder (its tabs
   stay). get_document lists each tab's folder. Group related tabs, e.g. a folder per subassembly with
@@ -1763,6 +1825,28 @@ is reported there.
 - Every free motion of a mate takes min / max too. In the app, Animate plays every joint and limited mate
   motion through its range together; check_design with "overlaps": true moves each one through its range looking for collisions
   (motions a relation drives follow their driver).
+
+## Showing things in the user's window
+
+The user watches the GromaCAD window. You can look at it and work it (the window has to be open):
+
+- get_view: open document and tab, camera, section, exploded view, hidden things, open dialog, and the user's SELECTION. Each
+  selected thing has a `selector` you can pass on: for "make this hole bigger", read it there instead of asking which hole.
+- set_view, any combination: {tab, view "iso"|"top"|...}, {direction [1,1,-1]}, {turn [30, 0]} degrees, {zoom 2},
+  {zoom_to {"part": "Lid", "face": "top"}} or a list, or "selection", {normal_to {"plane": "Front"}}, {fit true},
+  {explode 60} pulls an assembly apart (0 puts it together), {section {"plane": "Front", "offset": 5}} cuts it open ("off" ends it),
+  {result {...}} picks what a simulation shows. It stays that way for the user.
+- select {items [{"part": "Bracket", "edge": "top"}]} highlights things and returns the Measure panel's readings. An empty list clears.
+- set_visibility {hide [...], show [...], only [...] (isolate), show_all}: parts, instances, sketches, "planes". Needs no window.
+- play_motion {drivers [{"mate": "Hinge", "from": 0, "to": 90}]} moves a mechanism on screen; action "show" with position
+  holds it, "stop" puts it back, "keep" saves the pose.
+- run_window_command {command "undo"}: any toolbar button, menu or shortcut; {command "edit", item {"feature": "Fillet 1"}} opens a
+  dialog for the user to finish. list_window_commands lists them.
+- If the user has a dialog or sketch open, calls that would close it fail and say so. Ask the user, don't press escape on their work.
+- screenshot {"view": "current"} gives you the picture the user has.
+
+"Show me how it fits together": set_view {tab "Assembly 1", view "iso", explode 70}. "Where is the weak spot?":
+set_view {tab "Simulation 1", zoom_to {...}}.
 
 ## Good habits
 

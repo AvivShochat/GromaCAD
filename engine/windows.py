@@ -14,6 +14,9 @@ LOCK = threading.Lock()
 ASKED = {}         # request id -> {"window", "msg", "event", "taken", "answer"}
 
 
+NONE_OPEN = "No GromaCAD window is open, so there is nothing to show it in. Ask the user to open GromaCAD"
+
+
 class NoWindow(Exception):
     """Nobody can answer: the message says what to do."""
 
@@ -64,7 +67,7 @@ def ask(op, args, doc=None, window=None, timeout=40):
         raise NoWindow("Window %r is not open. Open windows: %s" % (window, ", ".join(w["id"] for w in listing()) or "none"))
     cid = window or pick(doc)
     if cid is None:
-        raise NoWindow("No GromaCAD window is open, so there is nothing to show it in. Ask the user to open GromaCAD")
+        raise NoWindow(NONE_OPEN)
     rid, ev = uuid.uuid4().hex[:10], threading.Event()
     with LOCK:
         ASKED[rid] = {"window": cid, "msg": {"id": rid, "op": op, "args": args, "doc": doc}, "event": ev, "taken": False, "answer": None}
@@ -76,6 +79,8 @@ def ask(op, args, doc=None, window=None, timeout=40):
                 other = next((i for i, w in live() if i != cid and w.get("can") and time.time() - w["seen"] < 3), None)
                 if other:
                     cid = r["window"] = other
+                elif c.get("closed") or time.time() - c.get("seen", 0) > LIVE:
+                    raise NoWindow(NONE_OPEN)
         if not ev.is_set():
             raise NoWindow("The GromaCAD window did not answer within %d s (it may be busy, or asleep in the background)" % timeout)
         a = ASKED[rid]["answer"]

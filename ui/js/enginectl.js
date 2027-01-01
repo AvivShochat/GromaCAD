@@ -1,6 +1,6 @@
 // "Restart engine": a way out when the engine is stuck (a rebuild that never ends, a simulation that hangs).
-// Click the engine pill (top right) for the menu; a long "Rebuilding…" and the "Engine offline" banner offer the
-// same button. The engine stops its simulations, starts a fresh copy of itself and exits (POST /api/engine/restart,
+// Click the engine pill (top right) for the menu; the "Engine offline" banner offers the same button. (A long rebuild
+// has its own Stop: rebuildline.js.) The engine stops its simulations, starts a fresh copy of itself and exits (POST /api/engine/restart,
 // no engine lock needed); this window saves first, waits for the new engine and reloads.
 import { app, scheduleSave } from './state.js';
 import { api, contextMenu, el, modal, toast } from './util.js';
@@ -9,7 +9,6 @@ import { openReport } from './report.js';
 import { MENU_ITEMS, showPlugins } from './plugins.js';
 import { showUpdates } from './updates.js';
 
-const STUCK_AFTER = 20;   // seconds of "Rebuilding…" before the chip offers a restart
 let restarting = false;
 
 async function status() {
@@ -78,17 +77,6 @@ export function initEngineControls() {
   pill.classList.add('clickable');
   pill.title = 'Engine: click to restart it if Groma is stuck';
   pill.addEventListener('click', engineMenu);
-
-  // a rebuild that keeps waiting: offer the restart right on the chip
-  const chip = document.getElementById('rebuildChip');
-  const btn = el('button', { class: 'chip-restart', title: 'The engine may be stuck. Restart it (running simulations stop).',
-    onclick: () => restartEngine('stuck rebuild') }, 'Restart engine');
-  btn.hidden = true;
-  chip.append(btn);
-  setInterval(() => {
-    const m = /(\d+)\s*s/.exec(chip.querySelector('.txt')?.textContent || '');
-    btn.hidden = chip.hidden || !m || +m[1] < STUCK_AFTER;
-  }, 1000);
 
   // "Engine offline": a button next to the message (the banner text is rewritten on each state change)
   app.on('engine', () => setTimeout(() => {

@@ -1,7 +1,7 @@
 // Generative Part tab: mark what to keep, what to avoid and where it is held and loaded; the engine grows the
 // lightest stiff shape in the design space (topology optimisation) and returns a smooth printable surface.
 import { api, app, commit, contextMenu, displayResult, el, engineFeatures, ico, icons, openGuide, partName, refFromHit, regenStudio,
-  rollbackIndex, startFeature, tabById, toast, uid, vp } from '/js/plugin-sdk.js';
+  engineFetch, rollbackIndex, startFeature, tabById, toast, uid, vp } from '/js/plugin-sdk.js';
 import { closeSimDialog, glyphs, openLoadDialog } from '/js/simulation.js';
 import { simColor } from '/js/viewport.js';
 
@@ -419,7 +419,7 @@ const fileName = (t) => (t.name || 'Generative part').replace(/[^\w\- ]/g, '_');
 
 async function genFile(t, body) {
   const mesh = results[t.id]?.result?.mesh;
-  const r = await fetch('/api/gen/file', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mesh, name: fileName(t), ...body }) });
+  const r = await engineFetch('/api/gen/file', { mesh, name: fileName(t), ...body });
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
   return r;
 }

@@ -1196,6 +1196,11 @@ def t_project_status(host, a):
     return host.project_status(_doc_name(host, a))
 
 
+@tool("stop_project_file", "Stop saving a document to its .groma project file. The file stays as it is and the document goes on inside GromaCAD.", {})
+def t_stop_project(host, a):
+    return dict(host.unlink_project(_doc_name(host, a)), document=_doc_name(host, a))
+
+
 @tool("save_project_file", "Save a document as a .groma project file (one file with the document, its imported model files and the "
       "documents its Derived parts use) that can be kept anywhere and opened on another computer. link=true (default): the "
       "document stays tied to the file and every later change is written to it. link=false: write a copy to send to someone "
@@ -4021,7 +4026,8 @@ def apply_pattern(asm, p, doc):
       "count, step or axis, or delete: true, which removes its copies.",
       {"assembly": ASM, "instance": {"type": "string"}, "type": {"type": "string", "enum": ["linear", "circular"]}, "axis": {"type": "object"},
        "count": {"type": "integer", "description": "how many in all, the first one included"}, "step": {"type": "number"}, "name": {"type": "string"},
-       "pattern": {"type": "string", "description": "an existing pattern to change"}, "delete": {"type": "boolean"}}, [])
+       "pattern": {"type": "string", "description": "an existing pattern to change"}, "restore_copies": {"type": "boolean", "description": "with pattern: bring back copies that were deleted one by one"},
+       "delete": {"type": "boolean"}}, [])
 def t_patinst(host, a):
     s = Session(host, a)
     asm = find_asm(s, a.get("assembly"))
@@ -4032,6 +4038,8 @@ def t_patinst(host, a):
             raise AgentError("No pattern '%s'. Patterns: %s" % (a["pattern"], ", ".join(x["name"] for x in pats) or "none"))
         if not any(i["id"] == p["seed"] for i in asm["instances"]):
             raise AgentError("The part this pattern repeats is gone")
+        if a.get("restore_copies"):
+            p.pop("skip", None)
     else:
         lack = [k for k in ("instance", "type", "axis", "count") if not a.get(k)]
         if lack:
@@ -5230,7 +5238,7 @@ EDIT_TOOLS = {   # ordinary edits of the open document: visible in the window an
     # bundled plugins
     "sheet_metal_base", "edge_flange", "fold", "flat_pattern", "create_drawing", "set_drawing_sheet", "add_drawing_view",
     "add_drawing_dimension", "add_drawing_note", "add_balloons", "move_drawing_item", "create_generative_part",
-    "set_generative_part", "add_generative_load", "run_generative_part"}
+    "set_generative_part", "add_generative_load", "run_generative_part", "create_custom_feature", "add_custom_feature"}
 
 
 def annotations(name):

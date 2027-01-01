@@ -25,7 +25,8 @@ import { exitSection, sectionDialog, sectionFromSpec, sectionOf, startSection, s
 import { adoptSimJobs, setSimView, loadSimCatalog, newSimTab, refreshSimViewport, simAction, simHover } from './simulation.js';
 import { followConnectors } from './connectors.js';
 import { watchMesh } from './meshlive.js';
-import { findLooks, forgetLooks, lookOf, progress, standinsFor, watchBuild } from './standins.js';
+import { findLooks, forgetLooks, ghostsOf, lookOf, standinsFor, watchBuild } from './standins.js';
+import { initRebuildLine } from './rebuildline.js';
 import { keepExploded, removeInstances, startExplode, startPattern } from './asmpattern.js';
 import { activeMateDialog, assemblyHandlers, bakePlacements, drawConnectors, pickConnector, flatInstances, nodeOf, solveAssembly, startMate, startRelation, studioPoseMats } from './assembly.js';
 import { activeJointDialog, animating, startAnimate, startJoint } from './motion.js';
@@ -93,8 +94,14 @@ function refreshViewport() {
   const hp = t.hiddenPlanes || {};
   vp.setPlanesVisible({ Top: !hp.Top, Front: !hp.Front, Right: !hp.Right });
   const look = lookOf(t.id);
-  vp.setStandins(look && !sketch.active ? look.parts.filter((p) => !t.hidden?.[p.id]).map((data) => ({ id: data.id, data })) : []);
+  showStandins(t);
   if (firstFit && (res || look)) { if (res) firstFit = false; if ((res || look).parts?.length) vp.fit(false); }
+}
+
+/** what is being built, beside or instead of the model of this Part Design */
+function showStandins(t) {
+  const show = sketch.active ? [] : [...(lookOf(t.id)?.parts || []), ...ghostsOf(t.id)];
+  vp.setStandins(show.filter((p) => !t.hidden?.[p.id]).map((data) => ({ id: data.id, data })));
 }
 
 let asmHandlers = null;
@@ -1133,28 +1140,16 @@ async function boot() {
   app.on('tab', () => { firstFit = true; buildOpenTab(); warmActive(); refreshAll(); findLooks(); });
   for (const e of ['pointerdown', 'wheel']) document.getElementById('viewport').addEventListener(e, () => { firstFit = false; }, { capture: true, passive: true });
   app.on('newdoc', forgetLooks);
+  app.on('ghost', (id) => {
+    const t = activeTab();
+    if (id !== t.id || t.type !== 'partStudio') return;
+    showStandins(t);
+    if (!ghosted && ghostsOf(id).length && !displayResult(id)?.parts?.length) vp.fit(false);     // the first thing in an empty Part Design
+    ghosted = ghostsOf(id).length > 0;
+  });
   app.on('look', (id) => { if (id === activeTab().id) refreshViewport(); else { shownArrived = true; asmSoon(); } });
   app.on('selection', () => { renderPanel(); vp.applyHighlight(); updateSelCount(); });
-  // rebuild indicator: shows after a short moment so quick rebuilds don't flicker
-  let busyN = 0, busyT0 = 0, busyTimer = null;
-  const chip = document.getElementById('rebuildChip');
-  const paintBusy = () => {
-    const secs = (Date.now() - busyT0) / 1000;
-    chip.hidden = !(busyN > 0 && secs > 0.25);
-    const t = activeTab(), took = secs < 2 ? '' : ` ${secs.toFixed(0)} s`;
-    const need = t.type === 'assembly' ? [...neededIds()].filter((id) => id !== t.id && tabById(id)?.features) : [];
-    const have = need.filter((id) => app.results[id]).length, p = progress[t.id];
-    const f = p && t.features?.find((x) => x.id === p.feature);
-    chip.querySelector('.txt').textContent = have < need.length ? `Building parts: ${have} of ${need.length} ready${took && ',' + took}`
-      : p && p.n > 1 && p.i >= p.n ? `Preparing the 3D view${took && ',' + took}`
-      : p && p.n > 1 ? `Building ${f?.name || 'feature'}, ${Math.min(p.i + 1, p.n)} of ${p.n}${took && ',' + took}` : `Rebuilding…${took}`;
-    document.body.classList.toggle('rebuilding', !chip.hidden);
-  };
-  app.on('busy', (on) => {
-    if (on) { if (busyN++ === 0) { busyT0 = Date.now(); clearInterval(busyTimer); busyTimer = setInterval(paintBusy, 250); } }
-    else if (--busyN <= 0) { busyN = 0; clearInterval(busyTimer); }
-    paintBusy();
-  });
+  initRebuildLine();
   app.watchBuild = watchBuild;
   app.watchMesh = watchMesh;
   const backChip = document.getElementById('backChip');
@@ -1214,6 +1209,8 @@ async function boot() {
     drawConnectors([md.m.a, md.m.b, app.asmHoverConnector], app.asmMats || new Map());
   });
 
+  const opening = (text) => { const e = document.getElementById('splashNow'); if (e) e.textContent = text; };
+  opening('Looking for the engine');
   try {
     const st = await api('/api/status');
     app.engine = st.engine; app.engineVersion = st.version;
@@ -1222,6 +1219,7 @@ async function boot() {
   } catch { app.engine = 'down'; }
   setEnginePill();
   startUpdateChecks();
+  opening('Loading plugins');
   await loadPlugins();          // before the document opens: plugin features and tabs show from the first paint
 
   let docs = [];
@@ -1229,6 +1227,7 @@ async function boot() {
   const last = localStorage.getItem('groma.lastDoc') ?? localStorage.getItem('strata.lastDoc');
   const pick = docs.find((d) => d.name === last) || docs.sort((a, b) => b.modified - a.modified)[0];
   if (pick) {
+    opening(`Opening ${pick.name}`);
     try { await loadDoc(pick.name); } catch { setDoc(newDoc(), 'Untitled document'); }
   } else {
     setDoc(newDoc(), 'Untitled document');
@@ -1236,7 +1235,7 @@ async function boot() {
   }
   showWelcome(docs.length, { run, openProject });
   // the opening screen stays long enough to read, counted from when the window opened
-  setTimeout(() => document.getElementById('splash')?.classList.add('done'), Math.max(0, 1500 - performance.now()));
+  setTimeout(() => document.getElementById('splash')?.classList.add('done'), document.documentElement.classList.contains('reopened') ? 0 : Math.max(0, 1500 - performance.now()));
   loadSlicers();
   loadSimCatalog().then(() => { if (activeTab().type === 'simulation') renderPanel(); });
   app.switchTab = switchTab;
@@ -1263,13 +1262,14 @@ async function pollLoop() {
   }
 }
 
+let ghosted = false;
 let polling = false;
 let followed = null;
 async function pollEngine() {
   if (polling || !app.doc) return;
   polling = true;
   try {
-    const r = await api(`/api/ui/poll?client=${app.clientId}&doc=${encodeURIComponent(app.docName)}&agent=1&tab=${app.activeTabId}&idle=${((performance.now() - touched) / 1000).toFixed(1)}${document.hidden ? '&hidden=1' : ''}`);
+    const r = await api(`/api/ui/poll?client=${app.clientId}&doc=${encodeURIComponent(app.docName)}&agent=1&tab=${encodeURIComponent(activeTab()?.id || '')}&idle=${((performance.now() - touched) / 1000).toFixed(1)}${document.hidden ? '&hidden=1' : ''}`);
     if (r.ask) askedAt = performance.now();
     if (r.open && !r.ask && r.open !== followed && !app.isEditing()) {   // an agent is building in another document: show it
       followed = r.open;
@@ -1282,7 +1282,7 @@ async function pollEngine() {
       return;
     }
     if ('link' in r) setLink(r.link);
-    if (r.open_project && !r.ask) {          // a .groma file was double-clicked on the desktop
+    if (r.open_project) {          // a .groma file was double-clicked on the desktop
       polling = false;
       await openProject(true, r.open_project);
       return;
@@ -1370,14 +1370,12 @@ function blockBrowserChrome() {
 async function importDropped(file) {
   const t = activeTab();
   if (TAB_KINDS[t?.type]?.dropFile) {     // a plugin tab takes the file (the Library adds it as an item)
-    toast(`Uploading ${file.name}…`, 6000);
     try { toast(await TAB_KINDS[t.type].dropFile(t, file, uploadModel) || `Added ${file.name}`); } catch (err) { toast('Could not import: ' + err.message, 5000); }
     return;
   }
   if (!t || t.type !== 'partStudio') { toast(TAB_KINDS.library ? 'Open a Part Design or a Library to import a 3D model' : 'Open a Part Design to import a 3D model'); return; }
   const d = activeDialog();
   if (d) { if (d.f.type === 'sketch' && sketch.active) d.ok(); else d.cancel(); }
-  toast(`Uploading ${file.name}…`, 6000);
   try {
     const up = await uploadModel(file);
     startFeature('import', t, { file: up.file, label: up.name, name: up.name.replace(/\.[^.]+$/, '') });

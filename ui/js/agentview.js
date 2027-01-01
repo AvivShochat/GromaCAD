@@ -20,6 +20,7 @@ import { helpOpen } from './help.js';
 import { PLUGIN_ACTIONS, TAB_KINDS } from './plugins.js';
 import { commentsOpen, showComment } from './comments.js';
 import { KEYMAP } from './shortcuts.js';
+import { buildAgain, canBuildAgain, stopBuild } from './rebuildline.js';
 import { TOOLSETS } from './toolbar.js';
 
 let h = {};           // from main.js: {switchTab, run, mode, contexts, onPick, itemOf, rename, toggleVersions}
@@ -246,6 +247,7 @@ async function setView(a) {
     if (a.explode != null || a.section) throw new Error(`A ${kind.label || t.type} has no exploded or section view`);
     const own = cam.filter((k) => !['zoom', 'center', 'fit'].includes(k));
     if (own.length || (cam.length && !kind.agentView)) throw new Error(`A ${kind.label || t.type} can only be zoomed, centered and fitted, not ${own.join(', ') || cam.join(', ')}`);
+    for (let i = 0; i < 100 && kind.agentView?.(t, null)?.note; i++) await sleep(100);      // the sheet is being drawn
     if (cam.length) kind.agentView(t, { zoom: a.zoom, center: a.center, fit: a.fit });
     return state(extra);
   }
@@ -397,12 +399,24 @@ async function motion(a) {
 }
 
 // ------------------------------------------------------------ toolbar buttons, menus and shortcuts
-const EXTRA = { 'panel.versions': 'Open / close the Versions panel', edit: 'Open the dialog of a feature, mate or load (give item)' };
+const EXTRA = { 'build.stop': 'Stop what is being built for this tab', 'build.again': 'Build a feature again that was stopped', 'panel.versions': 'Open / close the Versions panel', edit: 'Open the dialog of a feature, mate or load (give item)' };
 async function command(a) {
   const c = a.command;
   if (a.tab) await showTab(a.tab);
   const t = activeTab();
   if (!known().some((x) => x.command === c)) throw new Error(`No command “${c}” in this tab (${h.mode()}). list_window_commands shows what there is`);
+  if (c === 'build.stop') {
+    if (!stopBuild()) throw new Error('Nothing is being built for this tab');
+    await settled(5000);
+    return state();
+  }
+  if (c === 'build.again') {
+    const r = app.results[t.id];              // none: stopped before the first result
+    if (building) throw new Error('This tab is being built now. Call get_view until still_building is gone, then try again if the feature is marked as stopped');
+    if (r && !Object.values(r.errors || {}).some(canBuildAgain)) throw new Error('No feature of this tab was stopped');
+    buildAgain(t);
+    return state();
+  }
   if (c === 'panel.versions') { h.toggleVersions(); return state(); }
   if (c === 'edit') {
     notBusy('open another dialog');

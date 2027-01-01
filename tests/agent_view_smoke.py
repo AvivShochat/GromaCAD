@@ -54,6 +54,15 @@ call("extrude", sketch="Sketch 2", regions="all", depth=30, operation="new")
 A, B = [p["name"] for p in call("get_document")["parts"]]
 for p in (A, B):
     call("add_instance", assembly="Assembly 1", part=p, part_studio="Part Design 1")
+call("create_tab", type="part_studio", name="Copies")
+call("derive_parts", part_studio="Copies", parts=[A], from_part_studio="Part Design 1")
+check("derived part", [p["name"] for p in call("get_document", part_studio="Copies")["parts"]] != [])
+call("edit_tab", tab="Copies", action="move", before="Assembly 1")
+tabs = [t["name"] for t in call("get_document")["tabs"]]
+check("tab moved", tabs.index("Copies") == tabs.index("Assembly 1") - 1, tabs)
+call("create_library_item", empty=True, name="Screw")
+call("edit_library_item", item="Screw", name="Long screw", category="Bolts")
+check("library item renamed", "Long screw" in json.dumps(call("list_library")))
 why = refused("set_view", view="top")
 check("no window: says so", "No GromaCAD window is open" in (why or ""), why)
 
@@ -177,6 +186,20 @@ with sync_playwright() as pw:
     call("run_window_command", command="panel.versions")
     check("help", call("run_window_command", command="help").get("help_open") is True)
     call("run_window_command", command="help")
+
+    # ------------------------------------------------------------ tabs of plugins, and a library item in its Library
+    if "FreeCAD" not in (refused("create_drawing", name="Sheet") or ""):        # the mock engine has no drawings
+        v = call("set_view", tab="Sheet", fit=True)
+        h0 = v["result"]["mm_top_to_bottom"]
+        v = call("set_view", zoom=2, center=[100, 80])
+        check("drawing sheet zoomed", near([v["result"]["mm_top_to_bottom"], *v["result"]["center"]], [h0 / 2, 100, 80], 0.2), v)
+        why = refused("set_view", view="top")
+        check("no 3D view of a sheet", "can only be zoomed" in (why or ""), why)
+    v = call("set_view", tab="Long screw", view="iso")
+    check("a library item opens", v["tab"]["name"] == "Long screw" and v["tab"]["type"] != "library", v)
+    pg.wait_for_timeout(1300)
+    check("and stays the tab calls are about", "tool.extrude" in [x["command"] for x in call("list_window_commands")["commands"]] and call("set_visibility", hide=["Top"])["part_studio"] == "Long screw")
+    call("set_view", tab="Part Design 1")
 
     # ------------------------------------------------------------ two windows: the one touched last answers
     two = window()

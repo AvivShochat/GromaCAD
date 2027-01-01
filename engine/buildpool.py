@@ -1,20 +1,19 @@
 """Builds several Part Designs at the same time when a document opens.
 
 OpenCASCADE and Python only use one processor core per engine process, so a document's Part Designs used to be built one
-after another. Here they are handed to a few helper processes (build_worker.py), which answer with the finished
+after another. Here they are handed to a few helper processes (builder_process.py), which answer with the finished
 full-detail result as gzipped JSON, the same bytes savedmodels keeps. The shapes stay in the helper: the engine builds
 its own when a Part Design is opened for editing (/api/regen/warm), as it does for a model that came from disk.
 
 The helpers stop after IDLE seconds. GROMA_BUILD_WORKERS sets how many (0 turns this off)."""
-import json
+import gzip
 import os
 import shutil
-import subprocess
-import sys
 import tempfile
 import threading
 import time
 
+import builder
 import hostos
 
 WORKERS = 0        # how many now; decided each time a document needs them (how_many)
@@ -60,35 +59,23 @@ _reaper = [None]
 
 class _Worker:
     def __init__(self):
-        env = dict(os.environ, GROMA_SYSPATH=json.dumps([p for p in sys.path if p]), GROMA_WORKER_ROOT=_ROOT, GROMA_WORKER_DOCS=_DOCS)
         self.tmp = tempfile.mkdtemp(prefix="groma-build-")
-        self.p = subprocess.Popen([sys.executable, "-u", os.path.join(os.path.dirname(os.path.abspath(__file__)), "build_worker.py")],
-                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env,
-                                  text=True, encoding="utf-8", bufsize=1, **hostos.no_window_low_priority())
+        self.p = builder.Proc(self.tmp, give_way=True)
 
-    def ask(self, job):
+    def ask(self, job, follow=None):
         """-> (gzipped JSON answer, whether it has errors)"""
-        out = os.path.join(self.tmp, "result.json.gz")
-        self.p.stdin.write(json.dumps(dict(job, out=out)) + "\n")
-        self.p.stdin.flush()
+        self.p.send(dict(job, op="regen", detail="fine", once=True))
         while True:
-            line = self.p.stdout.readline()
-            if not line:
-                raise RuntimeError("build worker stopped")
-            if line.startswith("@@"):
-                break
-        ans = json.loads(line[2:])
-        if ans.get("error"):
-            raise RuntimeError(ans["error"])
-        with open(out, "rb") as fh:
-            return fh.read(), bool(ans["errors"])
+            head, body = self.p.frame()
+            if head["t"] == "done":
+                return gzip.compress(body[:-1] + b',"saved":true}', 1), bool(head["errors"])
+            if head["t"] == "error":
+                raise RuntimeError(head["error"])
+            if follow is not None and head["t"] == "step":
+                follow.step(head["i"], head["n"], head["feature"])
 
     def kill(self):
-        try:
-            self.p.kill()
-            self.p.wait(5)
-        except Exception:
-            pass
+        self.p.kill()
         shutil.rmtree(self.tmp, ignore_errors=True)
 
 
@@ -111,7 +98,7 @@ def available(one=False):
         return WORKERS > 0 or (one and bool(_all))
 
 
-def build(features, rollback, stale=None):
+def build(features, rollback, stale=None, follow=None):
     """The full-detail result of a Part Design from a helper process: (gzipped JSON, has errors), or None when the
     request was replaced by a newer one while it waited (stale() is true). Raises when the helper failed: the caller
     then builds it in the engine itself."""
@@ -127,7 +114,7 @@ def build(features, rollback, stale=None):
         if stale is not None and stale():
             ok = True
             return None
-        r = w.ask({"features": features, "rollback": rollback})
+        r = w.ask({"features": features, "rollback": rollback}, follow)
         ok = True
         return r
     finally:
