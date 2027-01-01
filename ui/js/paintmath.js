@@ -168,7 +168,7 @@ export function followArea(part, a, now, before = null) {
     const was = a.faces[i], r = was ? locate(was.at, now, before) : { state: 'gone' };
     let out = null;
     if (r.state !== 'gone') {
-      const d = sub(r.sig.c, was.at.c), size = part.faces[r.i].area, whole = was.a && size && Math.abs(size - was.a) < 1e-3 * was.a;
+      const d = sub(r.sig.c, was.at.c), size = part.faces[r.i].area, whole = was.a && size && Math.abs(size - was.a) < 1e-2 * was.a;      // (0.37 and a rough first look have areas up to 1 % off)
       out = { f: r.i, guess: r.state === 'guess', d: whole ? d : was.at.n && was.at.t === 'plane' ? was.at.n.map((x) => x * dot(d, was.at.n)) : [0, 0, 0] };
     }
     where.set(i, out);

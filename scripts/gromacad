@@ -80,6 +80,13 @@ fi
 PY=; FC_DIR=
 find_python || fail "FreeCAD 1.1 was not found. Install GromaCAD again, or set FREECAD_DIR to a FreeCAD folder."
 
+# ---- another copy of GromaCAD, or this one from before an update, can hold the port: ask, close it, go on with this one
+if engine_up; then
+  how=
+  [ $SERVER = 1 ] && how=terminal
+  why=$("$PY" "$ROOT/engine/othercopy.py" "$ROOT" "$PORT" $how) || fail "${why:-The other copy of GromaCAD could not be closed.}"
+fi
+
 if [ $SERVER = 1 ]; then
   if engine_up; then
     if curl -fsS -m 2 "${URL}api/status" 2>/dev/null | grep -q '"remote":true'; then

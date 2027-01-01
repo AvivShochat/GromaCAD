@@ -55,11 +55,11 @@ def measure(sel):
             sh = placed(sh, b["matrix"], False)
         shapes.append(sh)
         bb = sh.BoundBox
-        d = {"name": b["name"], "volume_mm3": r(engine.part_volume(sh)), "area_mm2": r(sh.Area),
+        d = {"name": b["name"], "volume_mm3": r(engine.part_volume(sh)), "area_mm2": r(engine.part_area(sh)),
              "bbox_min": [r(bb.XMin), r(bb.YMin), r(bb.ZMin)], "bbox_max": [r(bb.XMax), r(bb.YMax), r(bb.ZMax)],
              "size": [r(bb.XLength), r(bb.YLength), r(bb.ZLength)]}
         try:
-            c = sh.CenterOfGravity if hasattr(sh, "CenterOfGravity") else sh.CenterOfMass
+            c = engine.part_center(sh)
             d["center_of_mass"] = [r(c.x), r(c.y), r(c.z)]
         except Exception:
             pass
@@ -99,7 +99,8 @@ def measure_refs(items):
             if not 0 <= i < len(sh.Faces):
                 return {"error": "No such face"}
             s = sh.Faces[i]
-            if it.get("area") is not None and abs(s.Area - it["area"]) > 1e-3 * max(1.0, it["area"]):
+            off = lambda a: abs(a - it["area"]) > 1e-3 * max(1.0, it["area"])
+            if it.get("area") is not None and off(s.Area) and off(engine.part_area(s)):      # a rough first look shows the kernel's area
                 return {"error": "The face changed"}
         elif k == "edge":
             i = int(it.get("index", -1))

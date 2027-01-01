@@ -66,6 +66,11 @@ def main():
     assert abs(abs(a["instances"][1]["rotation_deg"][0]) - 180) < 1e-6, a
     call("create_tab", type="part_studio", name="Spare")
     call("edit_tab", tab="Spare", action="delete")
+    n = len(call("get_document")["tabs"])
+    for wrong in ("sketch", "drawing", ""):
+        said = call("create_tab", expect_error=True, type=wrong, name="Nothing")
+        assert all(t in said for t in ("part_studio", "assembly", "library")), said
+    assert len(call("get_document")["tabs"]) == n, "a wrong type still made a tab"
     call("create_simulation", kind="structural", material="PETG")
     call("add_simulation_load", type="fixed", faces="bottom", part=0)
     call("add_simulation_load", type="force", faces="top", part=0, value=50, direction="-z")

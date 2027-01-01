@@ -31,6 +31,26 @@ ok = [("the program is found", bool(got["program"])),
       ("the process that started it", os.getpid() in [p for p, _ in chain]),
       ("a port nobody uses: unknown, no error", caller.find(1, port) == {"pid": None, "program": None, "app_pid": None})]
 
+# Linux: a program that closes files during the check is still found (an allowed app was asked about again)
+if sys.platform.startswith("linux"):
+    real, skipped = os.readlink, []
+
+    def closing(path, *a, **k):
+        if "/proc/%d/fd/" % os.getpid() in str(path) and not skipped:
+            skipped.append(path)
+            raise FileNotFoundError(path)
+        return real(path, *a, **k)
+    here = socket.create_connection(("127.0.0.1", port))
+    there, _ = srv.accept()
+    os.readlink = closing
+    try:
+        pid = caller._linux_pid(here.getsockname()[1], port)
+    finally:
+        os.readlink = real
+    here.close()
+    there.close()
+    ok.append(("a file closed during the check: the program is still found", bool(skipped) and pid == os.getpid()))
+
 # the GromaCAD window: a real browser sends a request from a page, and is recognized (engine/server.py _user_only needs it)
 browser = hostos.find_browser()
 if browser:

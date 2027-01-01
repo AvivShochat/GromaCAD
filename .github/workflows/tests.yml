@@ -75,6 +75,8 @@ jobs:
         run: GROMA_MOCK=1 python tests/agent_gate_test.py
       - name: Which program a request comes from
         run: python tests/caller_test.py
+      - name: Starting GromaCAD while another copy runs (Linux launcher)
+        run: python tests/launcher_test.py
       - name: Changes of the user and an agent put together
         run: python tests/docmerge_test.py
       - name: Groma Script language
@@ -256,7 +258,7 @@ jobs:
         run: $PY tests/surface_features_engine.py
       - name: 3D curves, guided lofts, twisted sweeps, patterns, move face, threads and wrap
         run: $PY tests/advanced_shapes_engine.py
-      - name: Exact volumes of parts with spline faces
+      - name: Exact volumes, areas and centres of parts with spline faces
         run: $PY tests/volume_engine.py
       - name: Frames from standard beams
         run: $PY tests/frames_engine.py
