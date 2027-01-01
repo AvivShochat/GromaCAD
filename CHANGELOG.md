@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased (develop), for 0.36 Preview
+## Unreleased (develop), for 0.36 Experimental
+- **"Preview" versions are now called "Experimental"**, so it is clear they are less tested than the stable version. Shown on the
+  download page, in release titles, in Setup and in the app. Tags still end in -dev. The warnings about GromaCAD as a whole
+  now say "early software".
+- **About GromaCAD shows your version** at the top (☰ › About GromaCAD…), also without internet.
 - **DXF drawings in sketches.** Import DXF in the sketch toolbar, or a DXF dropped on the window, brings a 2D drawing in as
   lines, arcs, circles and curves you can dimension, trim and extrude. Choose its layers and units, place and turn it, and see
   it before it is added. Small gaps are closed, double lines dropped, dashed lines become construction lines, and ends that
@@ -11,6 +15,10 @@
 - Sketches with thousands of lines stay quick to drag and draw in.
   - (engine/dxf.py, engine/splinemath.py, engine/agentsketch.py, ui/js/sketchdxf.js, ui/js/sketchpicture.js, ui/js/solver.js,
     tests/dxf_test.py, sketch_trace_smoke.py, sketch_trace_agent.py, sketch_dxf_engine.py)
+- Hardening: a download for import or tracing stays on the address it was checked at and won't follow a redirect off
+  the public internet, and importing a DXF or a picture to trace from a file on this computer reads it through the same
+  guard as other file imports, so GromaCAD's own folders stay off limits. (engine/safeurl.py, engine/agentsketch.py,
+  tests/agent_security_test.py)
 - **Edit a part inside its assembly.** Right-click a part in an assembly and choose **Edit in place**. The rest of the assembly
   stays around it, see-through, and you can use its faces, edges and corners: sketch on a neighbour's face, copy its hole
   with Use, extrude up to it, take a plane, direction or axis from it.

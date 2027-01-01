@@ -249,6 +249,7 @@ input, select { font: inherit; color: var(--text); }
 .modal { background: var(--bg); border-radius: 4px; box-shadow: var(--shadow); width: 460px; max-height: 80vh; display: flex; flex-direction: column; }
 .modal h3 { margin: 0; padding: 12px 14px; font-size: 14px; border-bottom: 1px solid var(--border-soft); }
 .modal .mbody { padding: 10px 14px; overflow: auto; }
+.about-version { font-size: 15px; font-weight: 600; margin: 0 0 8px; }
 .modal .mfoot { padding: 10px 14px; border-top: 1px solid var(--border-soft); display: flex; justify-content: flex-end; gap: 8px; }
 .btn { height: 28px; padding: 0 14px; border: 1px solid var(--border); background: var(--bg); border-radius: 3px; cursor: pointer; }
 .btn:hover { background: var(--bg-hover); }

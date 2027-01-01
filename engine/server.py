@@ -12,7 +12,7 @@ Serves the UI and a small JSON API on http://127.0.0.1:8765
   POST /api/project/unlink?name=X  -> stop saving a document to its project file
   GET  /api/project/recent          -> project files opened or saved lately
   POST /api/export   {"features": [...], "part": id, "format": "step"|"stl"} -> file
-  GET  /api/status                  -> {"engine": "freecad"|"mock", "version": ...}
+  GET  /api/status                  -> {"engine": "freecad"|"mock", "version": <of FreeCAD>, "app": <GromaCAD build, like "v0.36-dev">|None, ...}
   GET  /api/update/status           -> {"current", "latest", "available", "pending_restart", ...}
   POST /api/update/check            -> the same, after asking the release page now
   POST /api/update/apply            -> install the newest release and restart the engine
@@ -575,6 +575,18 @@ HOST = Host()
 BOOT_ID = "%x" % int(time.time() * 1000)   # changes when the engine restarts: open windows reload to pick up new code
 
 
+def app_build():
+    """The GromaCAD version this engine was started from, like "v0.36-dev". None in a development copy."""
+    try:
+        with open(os.path.join(ROOT, "version.json"), encoding="utf-8-sig") as fh:
+            return json.load(fh).get("build")
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+APP_BUILD = app_build()                     # read once: an update replaces the file while the old version still runs
+
+
 # ---------------------------------------------------------------- developer engine (testing without touching the user's window)
 # ---------------------------------------------------------------- updates (engine/updater.py)
 UPDATE_EVERY = 6 * 3600            # an installed copy checks the release page at start and then every 6 hours
@@ -798,11 +810,17 @@ def _who(handler):
 
 def _user_only(handler, asking=None):
     """Why this request can't answer for the user or change what AI agents may do, or None. It has to come from
-    GromaCAD's own window, and not from one that an AI app runs."""
+    GromaCAD's own window, which a browser shows, and not from one that an AI app runs. Headers alone are easy to copy
+    and so would be a secret in the page, so it also looks at the program that really sent the request. This stops an
+    agent with a shell; a program made to cheat can still start a browser of its own."""
     if not remote.own_page(handler):
         return "Only the user can do this, in the GromaCAD window."
     who = _who(handler)
-    if who["id"] == asking or (who["program"] and permissions.known(who["id"])):
+    if not who["program"]:         # it may have sent this and ended at once, so that nobody can tell what it was
+        return "GromaCAD could not tell which program sent this. Do it in the GromaCAD window on this computer and try again."
+    if not caller.BROWSERS.search(caller.base(who["program"])):
+        return "Only the user can do this, in the GromaCAD window in a browser such as Chrome or Edge. This came from %s." % who["name"]
+    if who["id"] == asking or permissions.known(who["id"]):
         return "Do this in the GromaCAD window itself, not in a window inside %s." % who["name"]
     return None
 
@@ -827,7 +845,7 @@ def _gate_agent(name, args, who=None):
                 d = "allow" if permissions.known(who["id"]) else _ask_window_approve(
                     "%s wants to use GromaCAD" % who["name"],
                     "This AI app on your computer asks to see, build and change your designs. Allow it?",
-                    program=who.get("program") or "GromaCAD could not tell which program is asking.", claimed=who.get("claimed"))
+                    program=who.get("program") or "GromaCAD could not tell which program is asking.", claimed=who.get("claimed"), asker=who["id"])
                 if d == "deny":
                     raise agent.AgentError("%s is not allowed to use GromaCAD yet. The user can allow it when the GromaCAD "
                                            "window asks. Don't try again until they say so." % who["name"])
@@ -2122,7 +2140,7 @@ class Handler(BaseHTTPRequestHandler):
                 since, work = ENGINE_LOCK.since, builder.busy()
                 if since is None and work:
                     since = work[1]
-                return self.send_json({"engine": ENGINE_NAME, "version": ENGINE_VERSION, "boot": BOOT_ID,
+                return self.send_json({"engine": ENGINE_NAME, "version": ENGINE_VERSION, "app": APP_BUILD, "boot": BOOT_ID,
                                        "busy": (ENGINE_LOCK.what or ENGINE_LOCK.owner or (work and work[0]) or "the engine") if since else None,
                                        "busy_s": round(time.time() - since, 1) if since else 0,
                                        "simulations": sum(1 for j in list(sim.JOBS.values()) if j.state == "running"),

@@ -1,7 +1,7 @@
 # GromaCAD's website
 
 https://avivshochat.github.io/GromaCAD/ : one page that offers the right download for the visitor's computer. The
-main download is the newest stable release (built from `master`); below it is the newest develop preview (tag
+main download is the newest stable release (built from `master`); below it is the newest experimental version, built from `develop` (tag
 `...-dev`). The page looks both up when it opens, so a new release needs no change here. The links written in the page are the fallback.
 
 GitHub Pages serves the `gh-pages` branch, which holds a copy of this folder. To publish a change after it is merged:
@@ -18,3 +18,12 @@ through the 3D flow of an OpenFOAM result (10 m/s, ground on, no plumb lines). B
 
 GitHub lets browsers keep `index.html` for ten minutes, so the page checks for a newer copy when it opens. It compares the
 `?v=` number of `part.js`: raise it with every change to the page, and the `?v=` of a data file when that file changes.
+
+Downloads are counted by GitHub, per release file; `downloads.js` adds up the files someone fetches to install GromaCAD and
+says what is left out. `downloads.html` (not linked from the page) shows the numbers by version and system. The page itself
+shows the total once it reaches `COUNT_FROM` in `index.html`.
+
+For search engines, `index.html` has a canonical link and a description of the app as structured data (no ratings, because
+there are none), and `sitemap.xml` lists the one page to index. `downloads.html` is `noindex` on purpose. A `robots.txt` only
+works at the root of a domain, not in `/GromaCAD/`, so the sitemap has to be submitted by hand in Google Search Console.
+`googlefe8291734c769d35.html` proves to Google Search Console that the site is Aviv's. Keep it, or Google drops the verification.

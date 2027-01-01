@@ -17,8 +17,8 @@
 #ifndef Build
   #error Pass /DBuild=<build id>
 #endif
-; v0.30-dev is shown as "0.30 Preview"
-#define AppVer StringChange(Copy(Build, 2, 100), "-dev", " Preview")
+; v0.30-dev is shown as "0.30 Experimental"
+#define AppVer StringChange(Copy(Build, 2, 100), "-dev", " Experimental")
 #ifndef OutDir
   #define OutDir "."
 #endif
