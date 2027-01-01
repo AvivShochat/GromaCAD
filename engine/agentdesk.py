@@ -32,8 +32,10 @@ class Agent:
 
 
 def key_of(who, session=None):
+    """A session id is enough by itself: which program called can't always be told (it may be closing files just then), and
+    the agent would be a stranger for that one call, which then lands in the project the user has open."""
     who = who or {}
-    return "%s|%s" % (who.get("id") or "", session or who.get("app_pid") or "")
+    return "session|" + session if session else "%s|%s" % (who.get("id") or "", who.get("app_pid") or "")
 
 
 def get(who, session=None):

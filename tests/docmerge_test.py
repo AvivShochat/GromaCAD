@@ -69,5 +69,11 @@ for i in range(6):
 check("history keeps the last ones", [h.get("D", i) for i in (2, 3, 5)], [None, {"v": 3}, {"v": 5}])
 h.rename("D", "E")
 check("and follows a new name", (h.get("D", 5), h.get("E", 5)), (None, {"v": 5}))
+
+# who an agent is: its session, also for a call whose program can't be told (engine/caller.py)
+import agentdesk      # noqa: E402
+app = {"id": "app:claude", "name": "Claude", "app_pid": 7}
+check("a session is one agent", agentdesk.get(app, "s1") is agentdesk.get({"id": None}, "s1"))
+check("two sessions of one app are two", agentdesk.get(app, "s1") is agentdesk.get(app, "s2"), False)
 print("\n%d failed" % fails if fails else "\nall passed")
 sys.exit(1 if fails else 0)

@@ -181,7 +181,10 @@ with sync_playwright() as pw:
     pg.locator(".ctx .mi", has_text="Follow it").dispatch_event("mousedown")
     pg.wait_for_function("(n) => groma.app.docName === n", arg=ONE)
     meanwhile(lambda: box(one, 15, document=MINE, part_studio="Lid"))
-    pg.wait_for_timeout(1500)
+    try:
+        pg.wait_for_function("(n) => groma.app.docName === n && groma.app.doc.tabs.find((t) => t.id === groma.app.activeTabId).name === 'Lid'", arg=MINE)
+    except Exception:      # the check below says what it shows instead
+        pass
     check("following: the window goes along", name() == MINE and tab() == "Lid", (name(), tab()))
     pg.screenshot(path=os.path.join(OUT, "alongside_follow.png"))
     pg.locator(f'[data-project="{TWO}"]').click(position={"x": 15, "y": 12})
