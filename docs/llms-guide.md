@@ -218,6 +218,12 @@ parts or instances (0 = touching or overlapping) with the closest points, plus v
 centre of mass. Overlaps inside a Part Design are sometimes intended (before a boolean); in an assembly
 they almost always mean a part is in the wrong place.
 
+Before a part is 3D printed or moulded, check_surfaces {"min_thickness": 0.8} lists the walls that are too thin (0.8 mm is two lines
+of a 0.4 mm nozzle; ask for the nozzle when it matters): thinnest value, place, area and face numbers of each. "checks": ["draft"]
+with "direction" and "min_draft" lists faces that would stick in a mould; it does not find undercuts, so look for those yourself.
+"checks": ["smoothness"] gives the tightest bulge and hollow radius and edges that are almost but not quite smooth ("kinks").
+To look at it: screenshot {"surface_check": {"show": "thickness", "min_thickness": 0.8}} (or "draft", "stripes", "bend").
+
 When the user says Groma is stuck ("Rebuilding..." that never ends), slow, or shows "Engine offline", or when
 a call of yours failed or timed out unexpectedly, call read_log {"level": "warn"} before saying everything is
 fine: the engine log has timed requests, your own calls, simulations, errors, slow or stuck engine-lock reports,

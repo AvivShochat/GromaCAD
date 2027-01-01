@@ -13,6 +13,8 @@ The results open in a panel at the right of the model. Every overlap is drawn **
 - If you change the model while the panel is open, it tells you the results are out of date. Click **Check again** (or ↻).
 - Esc or the X closes the panel and removes the red.
 
+For walls that are too thin, draft and smooth surfaces, use **Check surfaces**, the button beside it.
+
 Overlaps inside a Part Design are sometimes on purpose, for example just before a Boolean. In an assembly they almost always mean a part is in the wrong place, or a screw has no hole.
 
 The first check of a big assembly can take several seconds while every pair of touching parts is tested. Checking again is quick: only parts you changed are tested again.

@@ -76,7 +76,8 @@ fill_surface, knit, delete_face, trim_surface (extrude/revolve/sweep/loft also t
 sheet_metal_base, edge_flange, fold, flat_pattern, export_flat_pattern (sheet metal and foam board), update_feature,
 delete_feature, move_feature, set_rollback, set_part_properties, export_part, screenshot (any tab).
 
-Checks: check_design (with `overlaps: true` also overlaps and collisions while moving), measure, read_log.
+Checks: check_design (with `overlaps: true` also overlaps and collisions while moving), check_surfaces (thin walls, draft,
+smoothness), measure, read_log.
 
 Library (standard parts): list_library, create_library_item, set_library_parameters.
 

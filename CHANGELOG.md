@@ -1,6 +1,12 @@
 # Changelog
 
 ## Unreleased (develop)
+- **Check surfaces: see in colour what is too thin, too steep or not smooth.** A new button beside Check design. **Thickness**
+  marks every wall thinner than you allow in red (0.8 mm to start with, for 3D printing) and lists the thin places; **Draft**
+  shows faces that would stick in a mould; **Smoothness** shows zebra stripes or how tightly the surface bends, and finds edges
+  that are almost but not quite smooth. Point at the part to read the value there. There is a guide under **?**.
+  - AI agents: `check_surfaces`, and `surface_check` in `screenshot` for the picture.
+  - (engine/surfacecheck.py, ui/js/surfacecheck.js, /api/check/surface, tests/surface_check_engine.py, tests/surface_check_smoke.py)
 - **Nothing gets stuck any more.** Building happens beside the app, so menus, help, tabs and saving answer at once, however
   heavy the model is. (Before, one fillet of a plate with 900 holes froze everything for almost a minute.) Closing or
   reloading a window in the middle of a build no longer makes the next one wait.
