@@ -1,0 +1,70 @@
+# Airfoil wing: a generator for NACA 4-digit airfoil sections and the wing or blade between two of them.
+# Camber 2, camber position 40 and thickness 12 is the well-known NACA 2412.
+
+# height of the camber line (the middle of the airfoil) and its slope, at x = 0 to 1 along the chord
+define camber_line(x, m, p) {
+    if m == 0 or p == 0 { return {y: 0, slope: 0} }
+    if x < p { return {y: m / (p * p) * (2 * p * x - x * x), slope: 2 * m / (p * p) * (p - x)} }
+    let q = (1 - p) * (1 - p)
+    return {y: m / q * (1 - 2 * p + 2 * p * x - x * x), slope: 2 * m / q * (p - x)}
+}
+
+# half the thickness at x (the trailing edge closes to a point)
+define half_thickness(x, t) {
+    return 5 * t * (0.2969 * sqrt(x) - 0.126 * x - 0.3516 * x * x + 0.2843 * pow(x, 3) - 0.1036 * pow(x, 4))
+}
+
+# points of one side of a section, from the nose to the trailing edge; side is 1 (top) or -1 (bottom)
+define airfoil_side(chord, t, m, p, n, side, turn, pivot) {
+    let out = []
+    for i in 0 .. n {
+        let x = (1 - cos(180 deg * i / n)) / 2          # closer together at the nose
+        let c = camber_line(x, m, p)
+        let lean = atan(c.slope)
+        let h = half_thickness(x, t) * side
+        let u = (x - h * sin(lean) - pivot) * chord
+        let v = (c.y + h * cos(lean)) * chord
+        out.add(vec(u * cos(turn) + v * sin(turn), v * cos(turn) - u * sin(turn)))
+    }
+    return out
+}
+
+define section(fr, chord, t, m, p, n, turn, shift) {
+    let top_side = airfoil_side(chord, t, m, p, n, 1, turn, 0.25)
+    let low_side = airfoil_side(chord, t, m, p, n, -1, turn, 0.25)
+    let at = frame(fr.point(vec(shift.x, shift.y)), fr.normal, fr.x)
+    let pr = profile(at)
+    pr.move(top_side.last).spline(reversed(top_side)).spline(low_side).close()
+    let points = []
+    for q in top_side.join(low_side) { points.add(at.point(q)) }
+    return {outline: pr, points: points}
+}
+
+feature "Airfoil wing" icon loft {
+    place:     plane   "Root plane", optional, help "Where the wing starts. Leave empty for the Front plane."
+    chord:     length  "Root chord" = 120 mm, min 1
+    tip_chord: length  "Tip chord" = 80 mm, min 1
+    span:      length  "Span" = 300 mm, min 1
+    thickness: number  "Thickness (% of chord)" = 12, min 1, max 40
+    camber:    number  "Camber (% of chord)" = 2, min 0, max 9
+    position:  number  "Camber position (% of chord)" = 40, min 10, max 90
+    sweep_back: length "Sweep back at the tip" = 20 mm
+    rise:      length  "Rise at the tip" = 0 mm
+    twist:     angle   "Twist at the tip" = -2 deg, min -90, max 90, help "Turns the tip about its quarter chord. Negative lowers the nose."
+    detail:    integer "Points per side" = 24, min 8, max 80
+
+    build {
+        let fr = place ? place : front
+        let t = thickness / 100
+        let m = camber / 100
+        let p = position / 100
+        let root = section(fr, chord, t, m, p, detail, 0 deg, vec(0, 0))
+        step("Airfoil points", root.points)
+        step("Root section", root.outline)
+        let tip = section(fr.offset(span), tip_chord, t, m, p, detail, -twist, vec(sweep_back, rise))
+        step("Tip section", root.outline, tip.outline)
+        let wing = loft([root.outline, tip.outline])
+        step("Wing", wing)
+        new_part(wing, "Airfoil wing")
+    }
+}

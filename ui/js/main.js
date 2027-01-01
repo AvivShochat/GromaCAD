@@ -27,10 +27,12 @@ import { followConnectors } from './connectors.js';
 import { watchMesh } from './meshlive.js';
 import { findLooks, forgetLooks, ghostsOf, lookOf, standinsFor, watchBuild } from './standins.js';
 import { initRebuildLine } from './rebuildline.js';
-import { removeInstances, startExplode, startPattern } from './asmpattern.js';
+import { keepExploded, removeInstances, startExplode, startPattern } from './asmpattern.js';
 import { activeMateDialog, assemblyHandlers, bakePlacements, drawConnectors, pickConnector, flatInstances, nodeOf, solveAssembly, startMate, startRelation, studioPoseMats } from './assembly.js';
 import { activeJointDialog, animating, startAnimate, startJoint } from './motion.js';
-import { CORE_TAB_TYPES, MENU_ITEMS, PLUGIN_ACTIONS, TAB_KINDS, loadPlugins, setCoreHooks } from './plugins.js';
+import { answerAsk, initAgentView } from './agentview.js';
+import { sleep } from './ticker.js';
+import { CORE_TAB_TYPES, FILE_DROPS, MENU_ITEMS, PLUGIN_ACTIONS, TAB_KINDS, loadPlugins, setCoreHooks } from './plugins.js';
 
 // ------------------------------------------------------------ mode helpers
 const mode = () => (TAB_KINDS[activeTab().type] ? TAB_KINDS[activeTab().type].toolset || activeTab().type
@@ -113,6 +115,7 @@ function refreshAssembly(as) {
     const p = app.results[inst.studio]?.parts?.find((x) => x.id === inst.part);
     return p ? { data: p, color: st?.partColors?.[inst.part] } : null;
   }, mats);
+  keepExploded(as);
   vp.setStandins(!missing.length ? [] : src.instances.filter((i) => !i.hidden && !i.suppressed && !app.results[i.studio]).flatMap((i) => standinsFor(i).map((s) => ({ ...s, id: `${i.id}/${s.data?.id}`, m: mats.get(i.id) }))));
   // fit when something shows first and again when everything is there; in between it would only jump about
   if (firstFit && !(missing.length && firstFit === as.id)) { vp.fit(false); firstFit = missing.length && (vp.asm.children.length || vp.standins.children.length) ? as.id : !!missing.length; }
@@ -390,10 +393,24 @@ function onPick(e, hit) {
   if (d) { if (hit) d.acceptPick(hit, e); return; }
   if (app.miniDialog) return;
   const t = activeTab();
+  const item = hit ? itemOf(hit, t, e) : null;
+  // in a Part Design or an assembly every click adds to the selection (a second click on it takes it out,
+  // a click on empty space clears it); elsewhere Shift or Ctrl does
+  const multi = e.shiftKey || e.ctrlKey || ((t.type === 'partStudio' || t.type === 'assembly') && !!item);
+  if (!item) { if (!multi) app.selection = []; }
+  else if (multi) {
+    const i = app.selection.findIndex((s) => s.key === item.key);
+    if (i >= 0) app.selection.splice(i, 1); else app.selection.push(item);
+  } else app.selection = [item];
+  app.emit('selection');
+}
+
+// what a click on something selects (e: the click; an AI agent's selection has none)
+function itemOf(hit, t, e = null) {
   let item = null;
-  if (hit) {
+  {
     // an edge clicked near one of its ends picks that end (a vertex, for measuring)
-    const vx = (t.type === 'partStudio' || t.type === 'assembly') && vertexNear(hit, e.clientX, e.clientY);
+    const vx = (t.type === 'partStudio' || t.type === 'assembly') && e && vertexNear(hit, e.clientX, e.clientY);
     const owner = hit.data.inst || hit.data.part;
     const vkey = vx && `v|${owner}|${vx.local.map((v) => v.toFixed(4)).join(',')}`;
     if (t.type === 'simulation') item = tabById(t.studio) ? refFromHit(hit, tabById(t.studio)) : null;
@@ -407,15 +424,7 @@ function onPick(e, hit) {
     } else if (vx) item = { kind: 'vertex', part: hit.data.part, key: vkey, edgeKey: hit.data.key, local: vx.local, label: `Vertex of ${partName(t, hit.data.part)}` };
     else item = refFromHit(hit, t);
   }
-  // in a Part Design or an assembly every click adds to the selection (a second click on it takes it out,
-  // a click on empty space clears it); elsewhere Shift or Ctrl does
-  const multi = e.shiftKey || e.ctrlKey || ((t.type === 'partStudio' || t.type === 'assembly') && !!item);
-  if (!item) { if (!multi) app.selection = []; }
-  else if (multi) {
-    const i = app.selection.findIndex((s) => s.key === item.key);
-    if (i >= 0) app.selection.splice(i, 1); else app.selection.push(item);
-  } else app.selection = [item];
-  app.emit('selection');
+  return item;
 }
 
 function onContext(e, hit) {
@@ -950,8 +959,12 @@ async function askDocName(title, value) {
 async function renameDoc() {
   const n = await askDocName('Rename document', app.docName);
   if (!n || n === app.docName) return;
-  const old = app.docName;
-  try { await api(`/api/rename?from=${encodeURIComponent(old)}&to=${encodeURIComponent(n)}`, {}); } catch (err) { toast(err.message); return; }
+  try { await renameTo(n); } catch (err) { toast(err.message); }
+}
+
+async function renameTo(n) {
+  await scheduleSave.flush?.();
+  await api(`/api/rename?from=${encodeURIComponent(app.docName)}&to=${encodeURIComponent(n)}`, {});
   app.docName = n; app.doc.name = n;
   localStorage.setItem('groma.lastDoc', n);
   scheduleSave();
@@ -1226,7 +1239,20 @@ async function boot() {
   // Live sync with AI agents (also the heartbeat: the engine stops itself when nothing talks to it)
   app.isEditing = () => !!activeDialog() || !!sketchState();
   app.on('external', () => toast('Updated by an AI agent — Ctrl+Z to undo'));
-  setInterval(pollEngine, 1000);
+  initAgentView({ switchTab, run, mode, contexts, onPick, itemOf, rename: renameTo, toggleVersions, freeCamera: () => { firstFit = false; } });
+  for (const e of ['pointerdown', 'keydown', 'wheel']) addEventListener(e, () => { touched = performance.now(); }, { capture: true, passive: true });
+  addEventListener('pagehide', () => navigator.sendBeacon?.('/api/ui/answer', new Blob([JSON.stringify({ closed: app.clientId })], { type: 'application/json' })));
+  pollLoop();
+}
+
+// once a second; for a few seconds after an AI agent asked this window for something much more often, so that its next
+// request doesn't wait. The ticks go on in a minimized or covered window (ticker.js).
+let touched = 0, askedAt = -1e9;
+async function pollLoop() {
+  for (;;) {
+    await pollEngine();
+    await sleep(performance.now() - askedAt < 6000 ? 120 : 1000);
+  }
 }
 
 let ghosted = false;
@@ -1236,8 +1262,9 @@ async function pollEngine() {
   if (polling || !app.doc) return;
   polling = true;
   try {
-    const r = await api(`/api/ui/poll?client=${app.clientId}&doc=${encodeURIComponent(app.docName)}`);
-    if (r.open && r.open !== followed && !app.isEditing()) {   // an agent is building in another document: show it
+    const r = await api(`/api/ui/poll?client=${app.clientId}&doc=${encodeURIComponent(app.docName)}&agent=1&tab=${encodeURIComponent(activeTab()?.id || '')}&idle=${((performance.now() - touched) / 1000).toFixed(1)}${document.hidden ? '&hidden=1' : ''}`);
+    if (r.ask) askedAt = performance.now();
+    if (r.open && !r.ask && r.open !== followed && !app.isEditing()) {   // an agent is building in another document: show it
       followed = r.open;
       scheduleSave.flush();
       await loadDoc(r.open);
@@ -1256,7 +1283,7 @@ async function pollEngine() {
     if (r.rev > app.rev && r.writer !== app.clientId && !app.isEditing()) await pullExternal();
     if (r.boot) {   // the engine restarted with new code: reload the window too (once nothing is being edited)
       app.engineBoot ||= r.boot;
-      if (r.boot !== app.engineBoot && !app.isEditing()) {
+      if (r.boot !== app.engineBoot && !r.ask && !app.isEditing()) {
         await scheduleSave.flush?.();
         location.reload();
         return;
@@ -1267,6 +1294,7 @@ async function pollEngine() {
       adoptSimJobs(r.sims);
       for (const [tid, jid] of Object.entries(r.sims)) TAB_KINDS[tabById(tid)?.type]?.adoptJob?.(tid, jid);   // a plugin tab's running job
     }
+    if (r.ask) answerAsk(r.ask).finally(() => { askedAt = performance.now(); });       // polls go on meanwhile
     if (r.shot) await answerShot(r.shot);
   } catch { /* engine restarting */ }
   polling = false;
@@ -1278,9 +1306,9 @@ async function answerShot(req) {
   try {
     if (req.tab && req.tab !== app.activeTabId && tabById(req.tab)) {   // the agent asked to look at another tab
       switchTab(req.tab);
-      await new Promise((r) => setTimeout(r, 900));
+      await sleep(900);
     }
-    if (req.simView && activeTab().type === 'simulation') { setSimView(req.simView); app.emit('simjob'); await new Promise((r) => setTimeout(r, 400)); }
+    if (req.simView && activeTab().type === 'simulation') { setSimView(req.simView); app.emit('simjob'); await sleep(400); }
     const st = activeTab();
     if (st.type === 'partStudio' && !app.results[st.id]) await regenStudio(st);
     const saved = { q: vp.camera.quaternion.clone(), t: vp.target.clone(), h: vp.viewHeight, z: vp.camera.zoom, sec: vp.section };
@@ -1326,6 +1354,10 @@ function blockBrowserChrome() {
   window.addEventListener('dragover', (e) => e.preventDefault());
   window.addEventListener('drop', (e) => {
     if (!e.defaultPrevented) e.preventDefault();
+    for (const f of e.dataTransfer?.files || []) {
+      const ext = (/\.([a-z0-9]+)$/i.exec(f.name) || [])[1]?.toLowerCase();
+      if (FILE_DROPS.some((h) => h.exts.includes(ext) && h.drop(activeTab(), f) !== false)) return;
+    }
     const file = [...(e.dataTransfer?.files || [])].find((f) => /\.(step|stp|iges|igs|brep|brp|stl|obj|3mf|ply|off|amf)$/i.test(f.name));
     if (file) importDropped(file);
   });

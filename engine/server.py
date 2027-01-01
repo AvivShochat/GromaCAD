@@ -90,6 +90,7 @@ def load_freecad():
 
 
 import agent  # noqa: E402
+import windows  # noqa: E402
 import codexconfig  # noqa: E402   Groma in ~/.codex/config.toml
 import hostos  # noqa: E402
 from usererror import BadInput, UserError  # noqa: E402   problems the user fixes: plain notices
@@ -117,11 +118,11 @@ import later  # noqa: E402   slow answers that are fetched later, so they hold n
 import progress  # noqa: E402   how far a request is, and stopping it
 import plugins  # noqa: E402   plugin host (engine/plugins.py, docs/PLUGINS.md)
 plugins.ENGINE_LOCK = ENGINE_LOCK
-plugins.ENGINE_INFO.update(mock=MOCK, name=ENGINE_NAME)
+plugins.ENGINE_INFO.update(mock=MOCK, name=ENGINE_NAME, files=os.path.join(DOC_DIR, "_files"))
 
 # ---------------------------------------------------------------- documents, live sync, agent host
 DOC_REV = {}          # name -> {"rev": n, "writer": client id}
-UI_CLIENTS = {}       # client id -> {"doc": name, "seen": t}
+UI_CLIENTS = windows.CLIENTS       # client id -> {"doc": name, "seen": t, ...}
 DEFAULT_DOC = [None]
 SHOTS = {}            # id -> {"doc", "view", "event", "png", "taken"}
 SHOT_LOCK = threading.Lock()
@@ -173,6 +174,25 @@ def _write_doc(name, doc, writer):
     return r["rev"]
 
 
+def rename_doc(old, new):
+    """False when there is a document of that name already."""
+    src = doc_file(old)
+    check_new_name(new)
+    dst = doc_file(new)
+    with DOC_LOCK:
+        if os.path.exists(dst):
+            return False
+        if os.path.exists(src):
+            os.replace(src, dst)
+            DOC_REV[new] = DOC_REV.pop(old, {"rev": 0, "writer": None})
+            rename_link(old, new)
+            if DEFAULT_DOC[0] == old:
+                DEFAULT_DOC[0] = new
+            if FOLLOW["doc"] == old:
+                FOLLOW["doc"] = None
+    return True
+
+
 def list_docs():
     os.makedirs(DOC_DIR, exist_ok=True)
     out = []
@@ -183,10 +203,8 @@ def list_docs():
 
 
 def open_in_ui():
-    now = time.time()
-    live = [(c["seen"], c["doc"]) for c in UI_CLIENTS.values()
-            if now - c["seen"] < 10 and c.get("doc") and os.path.exists(doc_file(c["doc"]))]
-    return max(live)[1] if live else None
+    """The document on screen; with several windows open, the one the user touched last (engine/windows.py)."""
+    return next((c["doc"] for _, c in windows.live() if os.path.exists(doc_file(c["doc"]))), None)
 
 
 FOLLOW = {"doc": None, "t": 0}   # document the agent is working in; open windows switch to it
@@ -257,6 +275,13 @@ class Host:
     def project_status(self, name):
         return {"document": name, "project_file": link_info(name), "stored_results": results_summary(name),
                 "recent_project_files": recent_projects()[:10]}
+
+    def unlink_project(self, name):
+        was = link_info(name)
+        if not was:
+            raise agent.AgentError("%r is not tied to a project file" % name)
+        unlink(name)
+        return {"stopped_saving_to": was.get("path")}
 
     def results_export(self, name, path, tabs=None):
         with _user_errors():
@@ -456,13 +481,32 @@ class Host:
         except ValueError as e:
             raise agent.AgentError(str(e))
 
+    # the open windows (engine/windows.py)
+    def window(self, op, args, doc=None, window=None):
+        try:
+            return windows.ask(op, args, doc, window)
+        except (windows.NoWindow, ValueError) as e:
+            raise agent.AgentError(str(e))
+
+    def windows(self):
+        return windows.listing()
+
+    def window_tab(self, doc, window=None):
+        return windows.tab_of(doc, window)
+
+    def rename_document(self, old, new):
+        if windows.pick(old, only_showing=True):        # the window has it open: it renames it, so that its next save goes there
+            self.window("rename", {"name": new}, old)
+        elif not rename_doc(old, new):
+            raise agent.AgentError("A document called %r already exists" % new)
+
     def screenshot(self, doc, view, tab=None, sim_view=None, section=None):
         if not any(time.time() - c["seen"] < 10 for c in UI_CLIENTS.values()):
             raise agent.AgentError("No Groma window is open. Open Groma (the app or http://127.0.0.1:%d) to take screenshots." % PORT)
         sid = agent.uid("s")
         ev = threading.Event()
         with SHOT_LOCK:
-            SHOTS[sid] = {"doc": doc, "view": view, "tab": tab, "simView": sim_view, "section": section, "event": ev, "png": None, "taken": False}
+            SHOTS[sid] = {"window": windows.pick(doc, only_showing=True), "doc": doc, "view": view, "tab": tab, "simView": sim_view, "section": section, "event": ev, "png": None, "taken": False}
         try:
             if not ev.wait(25):
                 raise agent.AgentError("The Groma window did not answer the screenshot request")
@@ -651,6 +695,7 @@ def agent_call(name, args):
 
 
 UNLOCKED_TOOLS = ("screenshot", "run_simulation", "build_propeller", "run_generative_part", "check_design", "read_log",
+                  "get_view", "set_view", "select", "play_motion", "run_window_command", "list_window_commands", "rename_document",
                   "save_project_file", "open_project_file", "export_simulation_results", "import_simulation_results")  # (file dialogs)
 
 
@@ -682,6 +727,7 @@ def json_result(res):
 
 
 IMPORT_EXTS = {"step", "stp", "iges", "igs", "brep", "brp", "stl", "obj", "3mf", "ply", "off", "amf"}
+PICTURE_EXTS = {"png"}        # the Photos plugin turns every other picture format into PNG first
 
 
 def store_import(name, data):
@@ -689,7 +735,7 @@ def store_import(name, data):
     file is stored once. Returns the name a feature refers to."""
     import hashlib
     ext = os.path.splitext(name)[1].lower()
-    if ext.lstrip(".") not in IMPORT_EXTS:
+    if ext.lstrip(".") not in IMPORT_EXTS | PICTURE_EXTS:
         raise BadInput("Can't import %s files. Use STEP, IGES, BREP, STL, OBJ, 3MF or PLY." % (ext or "these"))
     if len(data) > 300 * 1024 * 1024:
         raise BadInput("That file is over 300 MB")
@@ -1697,7 +1743,11 @@ MCP_INSTRUCTIONS = (
     "Check your work with check_design (failed features, mate problems) and measure (clearances) instead of screenshots; it tests "
     "for overlapping parts only with overlaps: true, which is slow in a big model: do that when the user asks for it. Screws, nuts, washers and electronics come from Library tabs "
     "(list_library, create_library_item, add_instance library_item + parameters). import_model imports STEP/STL files, "
-    "downloading a url on the user's computer itself. If a tool named in the guide is missing from your list, run it with call_tool. "
+    "downloading a url on the user's computer itself. "
+    "The user watches the GromaCAD window: get_view tells what they see and have selected ('this face'), set_view shows them something "
+    "(tab, camera, exploded view, section), select highlights, set_visibility hides and shows, play_motion moves mechanisms. "
+    "If Groma has no tool for a shape (airfoils, gears, lattices), add one with create_custom_feature: a general feature with inputs, "
+    "not one fixed shape (get_feature_language first). If a tool named in the guide is missing from your list, run it with call_tool. "
     "Read /llms-full.txt on the server for the full guide.")
 
 MIME = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml",
@@ -1796,7 +1846,7 @@ class Handler(BaseHTTPRequestHandler):
         return os.path.join(DOC_DIR, name + ".json")
 
     # ---- request log: every API call with its status and time; polls and files only when slow or failing
-    QUIET = ("/api/ui/poll", "/api/regen/progress", "/api/progress", "/api/later", "/api/mesh/live", "/api/mesh/data", "/api/status", "/api/ping", "/api/sim/job", "/api/gen/result", "/api/gen/preview",
+    QUIET = ("/api/ui/poll", "/api/ui/answer", "/api/regen/progress", "/api/progress", "/api/later", "/api/mesh/live", "/api/mesh/data", "/api/status", "/api/ping", "/api/sim/job", "/api/gen/result", "/api/gen/preview",
              "/api/update/status", "/api/ui/log", "/api/log")
 
     def send_response(self, code, message=None):
@@ -1832,6 +1882,22 @@ class Handler(BaseHTTPRequestHandler):
                          getattr(self, "_note", ""))
             ENGINE_LOCK.label(None)
 
+    def end_headers(self):
+        self.send_header("Content-Security-Policy", "frame-ancestors 'self'")   # no other site shows the app inside its page
+        super().end_headers()
+
+    def refuse_foreign(self):
+        """Answers 403 when another web site open in the browser made this request (remote.foreign)."""
+        why = remote.foreign(self)
+        if not why:
+            return False
+        try:       # take a small body off the connection, or the client may see a reset instead of the answer
+            self.rfile.read(min(max(int(self.headers.get("Content-Length") or 0), 0), 65536))
+        except (OSError, ValueError):
+            pass
+        self.send_json({"error": why}, 403)
+        return True
+
     def do_GET(self):
         return self._logged(self._do_GET)
 
@@ -1849,7 +1915,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._logged(self._do_POST)
 
     def _do_GET(self):
-        if remote.gate(self):        # server mode: sign-in page / refusal for requests without the access code
+        if remote.gate(self) or self.refuse_foreign():   # server mode: sign-in page / refusal without the access code
             return
         last_ping[0] = time.time()   # any client (window or agent) keeps the engine alive
         u = urlparse(self.path)
@@ -2038,11 +2104,15 @@ class Handler(BaseHTTPRequestHandler):
                 logs.info("window %s connected (document %r)", cid, name)
             elif prev != name:
                 logs.info("window %s opened document %r", cid, name)
-            UI_CLIENTS[cid] = {"doc": name, "seen": time.time()}
+            idle = (q.get("idle") or [""])[0]
+            windows.seen(cid, name, hidden=bool(q.get("hidden")), idle=float(idle) if re.match(r"^\d+(\.\d+)?$", idle) else None,
+                         can=bool(q.get("agent")), tab=(q.get("tab") or [None])[0])
         shot = None
         with SHOT_LOCK:
             for sid, r in SHOTS.items():
-                if not r["taken"] and (not r["doc"] or r["doc"] == name):
+                # the window an agent's other calls go to, while it is there; else any that shows the document
+                mine = r.get("window") in (None, cid) or time.time() - UI_CLIENTS.get(r["window"], {}).get("seen", 0) > 3
+                if not r["taken"] and mine and (not r["doc"] or r["doc"] == name):
                     r["taken"] = True
                     shot = {"id": sid, "view": r["view"], "tab": r.get("tab"), "simView": r.get("simView"), "section": r.get("section")}
                     break
@@ -2050,9 +2120,10 @@ class Handler(BaseHTTPRequestHandler):
         follow = FOLLOW["doc"] if FOLLOW["doc"] and FOLLOW["doc"] != name and time.time() - FOLLOW["t"] < 30 \
             and os.path.exists(doc_file(FOLLOW["doc"])) else None
         sims = {tab: jid for (doc, tab), jid in SIM_RUNS.items() if doc == name}
-        return self.send_json({"rev": r["rev"], "writer": r["writer"], "shot": shot, "open": follow, "sims": sims, "boot": BOOT_ID,
+        ask = windows.take(cid) if cid else None
+        return self.send_json({"rev": r["rev"], "writer": r["writer"], "shot": shot, "ask": ask, "open": follow, "sims": sims, "boot": BOOT_ID,
                                "errors": logs.error_count(), "last_error": report.scrub(logs.last_error(), ROOT),
-                              "link": link_info(name) if name else None, "open_project": take_launch()})
+                              "link": link_info(name) if name else None, "open_project": None if ask else take_launch()})     # one thing at a time: it comes with the next poll
 
     def serve_file(self, full, ctype):
         if not os.path.isfile(full):
@@ -2129,7 +2200,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _do_POST(self):
-        if remote.gate(self):
+        if remote.gate(self) or self.refuse_foreign():
             return
         last_ping[0] = time.time()
         u = urlparse(self.path)
@@ -2482,6 +2553,13 @@ class Handler(BaseHTTPRequestHandler):
                     lag = " (%.0fs ago)" % (time.time() - t / 1000.0) if isinstance(t, (int, float)) and time.time() - t / 1000.0 > 5 else ""
                     logs.log(lvl, "window %s: %s%s", cid, str(l.get("msg", ""))[:1500], lag)
                 return self.send_json({"ok": True})
+            if u.path == "/api/ui/answer":   # what a window did for an agent (engine/windows.py)
+                req = self.read_json()
+                if req.get("closed"):
+                    windows.closed(req["closed"])
+                    return self.send_json({"ok": True})
+                windows.answer(req.get("id"), {"result": req.get("result"), "error": req.get("error")})
+                return self.send_json({"ok": True})
             if u.path == "/api/ui/shot":
                 req = self.read_json()
                 with SHOT_LOCK:
@@ -2493,15 +2571,8 @@ class Handler(BaseHTTPRequestHandler):
                         r["event"].set()
                 return self.send_json({"ok": True})
             if u.path == "/api/rename":
-                src = self.doc_path({"name": q.get("from", [""])})
-                check_new_name(q.get("to", [""])[0])
-                dst = self.doc_path({"name": q.get("to", [""])})
-                if os.path.exists(dst):
+                if not rename_doc(q.get("from", [""])[0], q.get("to", [""])[0]):
                     return self.send_json({"error": "A document with that name already exists"}, 409)
-                if os.path.exists(src):
-                    os.replace(src, dst)
-                    DOC_REV[q.get("to", [""])[0]] = DOC_REV.pop(q.get("from", [""])[0], {"rev": 0, "writer": None})
-                    rename_link(q.get("from", [""])[0], q.get("to", [""])[0])
                 return self.send_json({"ok": True})
             if u.path == "/api/export":
                 return self.export(self.read_json())

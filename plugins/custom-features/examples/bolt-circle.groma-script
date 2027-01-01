@@ -1,0 +1,23 @@
+# Bolt circle: evenly spaced holes around the middle of a flat face.
+
+feature "Bolt circle" icon circularPattern {
+    target: face    "Face to drill"
+    count:  integer "Count" = 6, min 2, max 64
+    pitch:  length  "Pitch diameter" = 40 mm, min 0.1
+    hole:   length  "Hole diameter" = 5 mm, min 0.1
+    ends:   choice  "End" = "Through all" | "Blind"
+    depth:  length  "Depth" = 10 mm, min 0.1, shown if ends == "Blind"
+
+    build {
+        let fr = plane_of(target)
+        let centres = []
+        for i in 0 ..< count { centres.add(fr.point(polar(pitch / 2, i * 360 deg / count))) }
+        step("Hole centres", centres)
+        let deep = ends == "Through all" ? through : depth
+        let drills = []
+        for c in centres { drills.add(cylinder(c, -fr.normal, hole / 2, deep)) }
+        step("Drills", ends == "Blind" ? drills : [])
+        subtract(target.part, drills)
+        step("Holes")
+    }
+}

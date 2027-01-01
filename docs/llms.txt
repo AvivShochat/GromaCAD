@@ -32,6 +32,7 @@ The engine runs at http://127.0.0.1:8765 (only on the user's machine). Units are
 4. Finish with `fillet`, `chamfer`, `shell`, `linear_pattern`, `circular_pattern`, `mirror`, `boolean`, `split`, `sweep`, `loft`, `revolve`.
 5. Change things later with `update_feature` (e.g. `{"depth": 12}`) or `update_sketch`; never rebuild from scratch.
 6. `screenshot` to look at the result (needs the Groma window open), `get_part_geometry` for exact faces/edges.
+7. `get_view` tells you what the user sees and has selected; `set_view` turns, zooms, explodes, cuts and switches tabs in their window.
 
 Example (HTTP):
 

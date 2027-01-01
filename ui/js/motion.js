@@ -301,6 +301,8 @@ function jointMenu(e, st, j) {
 // memory only and moves the drawn parts; closing puts everything back, "Keep this pose" saves it as one undo step.
 let anim = null;
 export const animating = () => !!anim;
+/** the open Animate panel, for an AI agent: its state with play / seek / setup / close */
+export const motionNow = () => anim && { ...anim, ...anim.state() };
 
 function drivers(as) {
   const out = [];
@@ -338,9 +340,57 @@ export function startAnimate(as, only) {
   for (const d of list) if (d.kind === 'mate' && linked.has(d.id) && d.on) { if (first) d.on = false; first = true; }
   if (only) for (const d of list) d.on = d.key === only;     // play just this joint (the others can be ticked back on)
   if (!list.length) { toast('Nothing to animate: add a mate that moves (revolute, slider, cylindrical, planar…), or insert a whole Part Design that has joints', 4500); return; }
+  const saved = clone({ mates: as.mates || [], joints: as.instances.map((i) => [i.id, i.joints || null]), at: as.instances.map((i) => i.placement) });
+  const pose = () => ({ mates: clone(as.mates || []), joints: as.instances.map((i) => [i.id, i.joints ? clone(i.joints) : null]), at: as.instances.map((i) => clone(i.placement)) });
+  player(as.id, list, {
+    move(vals) {
+      const { mats, blocked } = poseDrivers(as, vals);     // closed loops follow; stops where the mechanism cannot go on
+      app.asmMats = mats;
+      vp.moveAssembly(mats);
+      return blocked;
+    },
+    pose,
+    restore() {
+      as.mates = clone(saved.mates);
+      as.instances.forEach((i, n) => { i.placement = clone(saved.at[n]); });
+      for (const [id, j] of saved.joints) { const i = as.instances.find((x) => x.id === id); if (i) { if (j) i.joints = j; else delete i.joints; } }
+    },
+    keep(p) {
+      const a = tabById(as.id);
+      a.mates = p.mates;
+      a.instances.forEach((i, n) => { i.placement = p.at[n]; });
+      for (const [id, j] of p.joints) { const i = a.instances.find((x) => x.id === id); if (i) { if (j) i.joints = j; else delete i.joints; } }
+    },
+  });
+}
+
+/** the same panel for the joints of a Part Design */
+export function startStudioMotion(st) {
+  const list = liveJoints(st).map((j) => {
+    const { min, max } = jointLimits(j, st), v = jointValue(j, st);
+    return { key: j.id, kind: 'joint', id: j.id, label: j.name, unit: JOINT_TYPES[j.type].unit, on: true, from: min ?? v, to: max ?? v + (j.type === 'revolute' ? 360 : 20) };
+  });
+  if (!list.length) { toast('Nothing to animate: add a joint first', 3000); return; }
+  swingNow?.stop();
+  let now = [];
+  player(st.id, list, {
+    move(vals) {
+      now = vals;
+      const at = new Map(vals);
+      vp.moveParts(studioPoseMats({ ...st, joints: st.joints.map((x) => (at.has(x.id) ? { ...x, value: at.get(x.id) } : x)) }, displayResult(st.id)?.parts));
+      return false;
+    },
+    pose: () => now,
+    restore() {},
+    keep(vals) { for (const [id, v] of vals) tabById(st.id).joints.find((x) => x.id === id).value = v; },
+  });
+}
+
+// The Animate panel. rig: move([[key, value]]) draws the parts there and says whether they got stuck, pose() is what to
+// keep, restore() puts the values back, keep(pose) writes them into the document.
+function player(tabId, list, rig) {
   app.miniDialog?.cancel?.();
   import('./checks.js').then((c) => c.closeCheck());     // its red volumes and pose belong to the parts at rest
-  const saved = clone({ mates: as.mates || [], joints: as.instances.map((i) => [i.id, i.joints || null]), at: as.instances.map((i) => i.placement) });
   const st = { t: 0, playing: false, dur: 2, mode: 'bounce', last: 0, phase: 0, raf: 0 };
   const apply = (t) => {
     st.t = t;
@@ -350,17 +400,9 @@ export function startAnimate(as, only) {
       const v = d.from + (d.to - d.from) * t;
       vals.push([d.key, v]);
     }
-    const { mats, blocked } = poseDrivers(as, vals);     // closed loops follow; stops where the mechanism cannot go on
-    stuck.hidden = !blocked;
-    app.asmMats = mats;
-    vp.moveAssembly(mats);
+    stuck.hidden = !rig.move(vals);
     scrub.value = Math.round(t * 1000);
     pct.textContent = Math.round(t * 100) + '%';
-  };
-  const restore = () => {
-    as.mates = clone(saved.mates);
-    as.instances.forEach((i, n) => { i.placement = clone(saved.at[n]); });
-    for (const [id, j] of saved.joints) { const i = as.instances.find((x) => x.id === id); if (i) { if (j) i.joints = j; else delete i.joints; } }
   };
   const tick = (now) => {
     if (!st.playing) return;
@@ -418,20 +460,15 @@ export function startAnimate(as, only) {
   host.innerHTML = '';
   const close = (keep) => {
     setPlaying(false);
-    const pose = keep && { mates: clone(as.mates || []), joints: as.instances.map((i) => [i.id, i.joints ? clone(i.joints) : null]), at: as.instances.map((i) => clone(i.placement)) };
-    restore();
+    const pose = keep && rig.pose();
+    rig.restore();
     anim = null;
     app.miniDialog = null;
     host.innerHTML = '';
     removeEventListener('keydown', onKey, true);
-    if (pose) commit(() => {
-      const a = tabById(as.id);
-      a.mates = pose.mates;
-      a.instances.forEach((i, n) => { i.placement = pose.at[n]; });
-      for (const [id, j] of pose.joints) { const i = a.instances.find((x) => x.id === id); if (i) { if (j) i.joints = j; else delete i.joints; } }
-    }, { regen: false });
+    if (pose) commit(() => rig.keep(pose), { regen: false });
     app.emit('dialog', null);
-    app.emit('results', as.id);
+    app.emit('results', tabId);
   };
   const onKey = (e) => {
     if (e.key === ' ' && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName || '')) { e.preventDefault(); e.stopPropagation(); setPlaying(!st.playing); }
@@ -448,7 +485,7 @@ export function startAnimate(as, only) {
       el('div', { class: 'field' }, el('label', {}, 'Repeat'), el('div', { class: 'grow' }, modeSel)),
       el('div', { class: 'anim-bar' }, playBtn, scrub, pct),
       stuck,
-      el('button', { class: 'btn anim-check', title: 'Run this motion from start to end and list every pair of parts that collide on the way',
+      tabById(tabId).type === 'assembly' && el('button', { class: 'btn anim-check', title: 'Run this motion from start to end and list every pair of parts that collide on the way',
         onclick: () => checkCollisions() }, 'Check collisions'),
       el('div', { class: 'fd-note' }, 'Space plays and pauses. Closing puts every part back; ✓ keeps the pose shown.'))));
   // the ticked rows, run together from their start to their end values (the Check panel then shows the results)
@@ -458,10 +495,28 @@ export function startAnimate(as, only) {
     const motions = [{ label: on.length === 1 ? on[0].label : 'the animation', drivers: on.map((d) => ({ key: d.key, from: d.from, to: d.to })) }];
     close(false);
     const { runCheck } = await import('./checks.js');
-    runCheck(tabById(as.id), { motions });
+    runCheck(tabById(tabId), { motions });
   };
-  anim = { close: () => close(false) };
-  app.miniDialog = { ok: () => close(true), cancel: () => close(false) };
+  anim = {
+    close: (keep = false) => close(keep),
+    play: (on, from) => { if (from != null) { st.t = st.phase = from; } if (on !== st.playing || from != null) setPlaying(on); },
+    seek: (t) => { setPlaying(false); st.phase = t; apply(t); },
+    // drivers: [{key, from, to}], the ones that move (the others keep still)
+    setup({ drivers: on, seconds, repeat }) {
+      if (on) for (const d of list) {
+        const o = on.find((x) => x.key === d.key);
+        d.on = !!o;
+        if (o?.from != null) d.from = +o.from;
+        if (o?.to != null) d.to = +o.to;
+      }
+      if (seconds > 0) { st.dur = seconds; durInp.value = `${seconds} s`; }
+      if (repeat) st.mode = modeSel.value = repeat;
+      renderRows();
+    },
+    state: () => ({ playing: st.playing, position: st.t, blocked: !stuck.hidden,
+      moving: list.filter((d) => d.on).map((d) => ({ name: d.label, from: d.from, to: d.to, now: +(d.from + (d.to - d.from) * st.t).toFixed(3) })) }),
+  };
+  app.miniDialog = { ok: () => close(true), cancel: () => close(false), viewOnly: true };
   app.emit('dialog', anim);
   apply(0);
   setPlaying(true);
