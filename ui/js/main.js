@@ -5,7 +5,7 @@ import './partTools.js';
 import { activeDialog, editFeature, FeatureDialog, refFromHit, startFeature, uploadModel } from './dialogs.js';
 import './advanced.js';      // registers the advanced feature dialogs
 import { deleteFeatures, instanceMenu, partMenu, renderPanel } from './featurePanel.js';
-import { dimensionRole, enterSketch, exitSketch, frameFromRef, migrateSketch, setDatumLookup, sketch, sketchState, sketchTool, toEngineEntities } from './sketch.js';
+import { acceptPlacing, dimensionRole, enterSketch, exitSketch, fileToSketch, finishPlacing, frameFromRef, migrateSketch, setDatumLookup, sketch, sketchState, sketchTool, toEngineEntities } from './sketch.js';
 import { renderToolbar, showSKey } from './toolbar.js';
 import { bindShortcuts } from './shortcuts.js';
 import { openHelp, closeHelp, helpOpen, loadIndex } from './help.js';
@@ -47,7 +47,7 @@ function refreshToolbar() {
   const active = new Set();
   for (const k of Object.values(TAB_KINDS)) for (const id of k.activeTools?.() || []) active.add(id);   // e.g. the drawing tool in use
   const ss = sketchState();
-  if (ss?.tool) active.add('sk.' + ss.tool);
+  if (ss?.tool) active.add('sk.' + (ss.tool === 'dxfPlace' ? 'dxf' : ss.tool));
   if (ss?.construction) active.add('sk.construction');
   if (ss && !ss.constraintsHidden) active.add('sk.toggleConstraints');
   if (ss && !ss.dimensionsHidden) active.add('sk.toggleDimensions');
@@ -601,6 +601,7 @@ function run(action, e) {
       if (app.simDialog) { app.simDialog.cancel(); return true; }
       app.selection = []; app.emit('selection'); return true;
     case 'accept':
+      if (acceptPlacing()) return true;
       if (sketch.active?.placedRef) { sketch.active.placedRef = null; return true; } // Enter right after a reference dimension
       if (sketch.active?.tool === 'spline' && sketch.active.pts.length >= 2) { sketchTool('spline'); return true; } // Enter finishes a spline, like Esc
       if (sectionDialog()) { sectionDialog().ok(); return true; }
@@ -1237,6 +1238,7 @@ async function boot() {
   });
   app.on('sketch:plane', (d) => enterSketch(d));
   app.on('sketch:exit', () => exitSketch());
+  app.on('sketch:finish', () => finishPlacing());
   app.on('sketch:enter', refreshToolbar);
   app.on('sketch:exit:done', () => { refreshToolbar(); refreshViewport(); });
   app.on('sketch:tool', refreshToolbar);
@@ -1403,6 +1405,7 @@ function blockBrowserChrome() {
   window.addEventListener('dragover', (e) => e.preventDefault());
   window.addEventListener('drop', (e) => {
     if (!e.defaultPrevented) e.preventDefault();
+    if ([...(e.dataTransfer?.files || [])].some((f) => fileToSketch(f) || dxfDropped(f))) return;     // a drawing or a picture to trace
     for (const f of e.dataTransfer?.files || []) {
       const ext = (/\.([a-z0-9]+)$/i.exec(f.name) || [])[1]?.toLowerCase();
       if (FILE_DROPS.some((h) => h.exts.includes(ext) && h.drop(activeTab(), f) !== false)) return;
@@ -1410,6 +1413,19 @@ function blockBrowserChrome() {
     const file = [...(e.dataTransfer?.files || [])].find((f) => /\.(step|stp|iges|igs|brep|brp|stl|obj|3mf|ply|off|amf)$/i.test(f.name));
     if (file) importDropped(file);
   });
+}
+
+// a DXF dropped on a Part Design starts a sketch for it, on the Top plane unless the user picks another one
+function dxfDropped(file) {
+  if (!/\.(dxf|dwg)$/i.test(file.name)) return false;
+  const t = activeTab();
+  if (t?.type !== 'partStudio') { toast('Open a Part Design to import a drawing into a sketch'); return true; }
+  activeDialog()?.cancel();
+  hideWelcome();
+  startFeature('sketch', t, { plane: 'Top' });
+  fileToSketch(file);
+  toast('The drawing goes on the Top plane. Pick another plane in the dialog if you like', 5000);
+  return true;
 }
 
 // a model file dropped on the window becomes an Import feature in the open Part Design

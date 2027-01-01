@@ -63,6 +63,7 @@ class SketchBuilder:
             self.points.update(ex.get("points", {}))
             self.curves, self.cons = ex.get("curves", []), ex.get("cons", [])
             self.located = {k: True for k in self.points}
+        self.more = {"pictures": ex["pictures"]} if existing and ex.get("pictures") else {}      # pictures behind it, to trace
 
     # -- primitives
     def pt(self, x, y):
@@ -556,7 +557,7 @@ class SketchBuilder:
         self.fitted(pts, cons, False, dict(e, generator="function"), e.get("as") == "polyline")
 
     def result(self):
-        return {"points": self.points, "curves": self.curves, "cons": self.cons}
+        return {"points": self.points, "curves": self.curves, "cons": self.cons, **self.more}
 
 
 # ======================================================================== agent context
@@ -1390,6 +1391,8 @@ def t_upsketch(host, a):
             b.add(e)
     old = f["sketch"]
     new = b.result()
+    if old.get("pictures"):
+        new["pictures"] = old["pictures"]
     use_edges(s, dict(f, sketch=new), a["entities"])
     # keep construction lines other features use (e.g. a revolve axis), with their own constraints
     used = set()
@@ -5572,4 +5575,5 @@ def tool_list():
 
 
 import agentview  # noqa: E402,F401   the tools for what is on screen; it needs everything above
+import agentsketch  # noqa: E402,F401   DXF drawings and pictures in sketches
 import commenttools  # noqa: E402,F401   the tools for the comments pinned in the window

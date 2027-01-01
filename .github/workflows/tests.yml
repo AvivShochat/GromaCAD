@@ -35,6 +35,8 @@ jobs:
         run: node tests/solver.test.mjs
       - name: Sketch fillets, chamfers and text box
         run: node tests/sketch_corners.test.mjs
+      - name: DXF drawings into sketches
+        run: python tests/dxf_test.py
       - name: Sketches made by AI agents
         run: node tests/sketch_agent.test.mjs
       - name: Every wait says what the user waits for
@@ -93,7 +95,7 @@ jobs:
         with:
           python-version: "3.11"
       - name: Install Playwright (drives the runner's Google Chrome)
-        run: pip install playwright
+        run: pip install playwright pillow
       - name: Start the mock engine
         run: |
           nohup python engine/server.py --mock > mock-engine.log 2>&1 &
@@ -125,6 +127,8 @@ jobs:
         run: python tests/part_tools_smoke.py shots
       - name: UI - sketch fillet, chamfer and text
         run: python tests/sketch_corners_smoke.py shots
+      - name: UI - DXF drawings and pictures to trace in sketches
+        run: python tests/sketch_trace_smoke.py shots && python tests/sketch_trace_agent.py shots
       - name: UI - an AI agent works the window
         run: python tests/agent_view_smoke.py shots
       - name: UI - measure the selection (Part Design and assembly)
@@ -224,6 +228,8 @@ jobs:
         run: $PY tests/transform_smoke.py
       - name: Sketch text
         run: $PY tests/sketch_text_engine.py
+      - name: DXF drawings as sketches, extruded
+        run: $PY tests/sketch_dxf_engine.py
       - name: Sheet metal and foam board
         run: $PY tests/sheetmetal_engine.py
       - name: Surfaces, Helix and Thicken

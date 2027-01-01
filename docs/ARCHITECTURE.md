@@ -119,6 +119,18 @@ Points + curves + constraints, solved in the browser by a minimum-change Newton 
 (SolveSpace-style). A DOF analysis (RREF of the constraint Jacobian) colours each entity
 black (fully defined) or blue. The engine only ever sees plain curves (`toEngineEntities`).
 
+Parts of a sketch that share no point or constraint are solved on their own, and large ones with sparse matrices, so
+a sketch with thousands of imported lines still drags at full speed. sketch.js keeps each curve's drawn shape until it changes.
+
+**DXF** (engine/dxf.py, ui/js/sketchdxf.js). The file goes to the engine as it is (`/api/sketch/dxf`), which answers with its
+layers, units and size. `/api/sketch/dxf/lines` turns the chosen layers into sketch points, curves and constraints, again for
+every change in the dialog. Other splines are followed by the sketcher's own kind to 0.002% of their size. The file is
+untrusted: only text DXF is read, with limits on size, depth of blocks and number of curves. Agents use import_dxf.
+
+**Pictures to trace** (ui/js/sketchpicture.js). `sketch.pictures` holds where each one lies. The file is stored like an
+imported model, drawn again first so that nothing hidden in a photo is kept. They are shown only while their sketch is
+open and the engine never uses them. Agents use trace_picture (engine/agentsketch.py).
+
 ## Expressions (ui/js/mathx.js, engine/mathx.py)
 
 Variables and `=expr` number fields with units. The language is written twice, once per side, and

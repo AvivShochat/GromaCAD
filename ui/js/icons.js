@@ -118,6 +118,8 @@ export const icons = {
   polygon: wrap(`<path d="M12 3l7.8 4.5v9L12 21l-7.8-4.5v-9z" stroke="${A}" stroke-width="1.8"/><circle cx="12" cy="12" r="1.3" fill="#fff"/>`),
   skFillet: wrap(`<path d="M5 21V13a8 8 0 0 1 8-8h8" /><path d="M5 13a8 8 0 0 1 8-8" stroke="${A}" stroke-width="2.2"/><path d="M5 11V5h6" stroke-dasharray="1.5 2"/><circle cx="5" cy="13" r="1.4" fill="#fff"/><circle cx="13" cy="5" r="1.4" fill="#fff"/>`),
   skChamfer: wrap(`<path d="M5 21v-8l8-8h8" /><path d="M5 13l8-8" stroke="${A}" stroke-width="2.2"/><path d="M5 11V5h6" stroke-dasharray="1.5 2"/><circle cx="5" cy="13" r="1.4" fill="#fff"/><circle cx="13" cy="5" r="1.4" fill="#fff"/>`),
+  skDxf: wrap(`<path d="M5 3h9l5 5v13H5z" fill="${F}"/><path d="M14 3v5h5"/><path d="M8 17.5v-4h5a2.5 2.5 0 0 1 2.5 2.5v1.5z" stroke="${A}" stroke-width="1.7"/>`),
+  skPicture: wrap(`<rect x="3" y="4" width="18" height="15" fill="${F}" stroke-dasharray="2.4 1.8"/><circle cx="8" cy="8.5" r="1.6"/><path d="M5.5 16.5l4.5-5 3 3 2.5-3 3 5" stroke="${A}" stroke-width="1.9"/>`),
   skText: wrap(`<path d="M6 17L12 4l6 13M8.3 12h7.4" stroke="${A}" stroke-width="2"/><path d="M3 20.5h18" stroke-dasharray="2 2"/>`),
   circle3: wrap(`<circle cx="12" cy="12" r="8" stroke="${A}" stroke-width="1.8"/><circle cx="12" cy="4" r="1.6" fill="#fff"/><circle cx="5" cy="16" r="1.6" fill="#fff"/><circle cx="19" cy="16" r="1.6" fill="#fff"/>`),
   alignedRect: wrap(`<path d="M3 13L14 4l6 7-11 9z" stroke="${A}" stroke-width="1.8"/><circle cx="3" cy="13" r="1.6" fill="#fff"/><circle cx="9" cy="20" r="1.6" fill="#fff"/><circle cx="20" cy="11" r="1.6" fill="#fff"/>`),
