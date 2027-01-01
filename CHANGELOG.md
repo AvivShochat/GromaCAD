@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.38-dev, "0.38 Experimental" — not released yet
+## v0.38-dev, "0.38 Experimental" — 2027-01-02
 - **Work on while AI agents work.** Your window no longer jumps to the project or tab an agent is working in. Open and build what you
   like meanwhile. Several agents can work at the same time, each in its own project.
   - A dot on a project's tab shows where an agent is. Click it to go there, or to follow the agent as it works.
