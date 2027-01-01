@@ -484,7 +484,10 @@ class Finder:
                 self.rough_flats()
             self.prune()
         self.pipes()
-        if not auto:
+        self.swallow()
+        if auto:
+            self.pairs_of_left()
+        else:
             self.slivers()
 
     # -- triangles in one plane -> facets
@@ -1073,6 +1076,43 @@ class Finder:
             mem = np.concatenate((mem, q))
         self.parts[k] = (mem, self.region[mem].copy())
         self.region[mem] = k
+
+    def swallow(self):
+        """A small find that lies on the larger round surface beside it as well belongs to that one."""
+        n = len(self.surfs)
+        if not n:
+            return
+        count = np.bincount(self.region[self.region >= 0], minlength=n)
+        a, b = self.region[self.la], self.region[self.lb]
+        m = (a >= 0) & (b >= 0) & (a != b)
+        near = {}
+        for x, y in np.unique(np.sort(np.stack((a[m], b[m]), 1), axis=1), axis=0).tolist():
+            near.setdefault(x, []).append(y)
+            near.setdefault(y, []).append(x)
+        for x in sorted(near, key=lambda x: (count[x], x)):
+            if count[x] > 40 or x in self.parts:
+                continue
+            mem = np.nonzero(self.region == x)[0]
+            for y in sorted(near[x], key=lambda y: (-count[y], y)):
+                own = np.nonzero(self.region == y)[0]
+                s = self.surfs[y]
+                if len(own) < 2 * len(mem) or s.kind == "plane" or y in self.parts:
+                    continue
+                if self.fits(s, mem, 4 * float(self.sagitta(s, own).max()) + self.tol).all():
+                    self.region[mem] = y
+                    break
+
+    def pairs_of_left(self):
+        """Single triangles left beside each other outside free-form areas: one flat face when they nearly share a plane."""
+        left = (self.region < 0) & (self.ntri == 1) & ~self.thin & ~self.free()
+        for f in np.nonzero(left)[0][np.argsort(-self.farea[left], kind="stable")].tolist():
+            if left[f] and left[self.nb[f]].any():
+                g = self.grow(Surf("plane", self.fc[f], self.fn[f]), np.array([f]), left & (self.region < 0))
+                if g and len(g[1]) > 1:
+                    if g[0].a @ self.fn[f] < 0:
+                        g[0].a = -g[0].a
+                    self.accept(*g)
+                    left[g[1]] = False
 
     def rough_flats(self):
         """Flat areas of a rough mesh: triangles that turn a little but stay within the tolerance of one plane."""
@@ -1966,7 +2006,7 @@ def misfits(shape, body, who, fine=()):
     for f, r in zip(shape.Faces, who):
         if r is not None and r not in fine:
             area[r] = area.get(r, 0.0) + f.Area
-    return [r for r, a in area.items() if abs(a - body.area[r]) > (0.02 if body.surfs[r].kind == "plane" else 0.1) * body.area[r] + 1e-3]
+    return [r for r, a in area.items() if abs(a - body.area[r]) > (0.02 if body.surfs[r].kind == "plane" else 0.2) * body.area[r] + 0.01 * min(body.area[r], 1) + 1e-3]
 
 
 def loosen(shape, whole=True):
@@ -2175,11 +2215,10 @@ def open_sides(shape, body):
     seen = {}
     for f in shape.Faces:
         for e in f.Edges:
-            k = e.hashCode()
-            seen.setdefault(k, [0, e])[0] += 1
+            seen.setdefault(e.hashCode(), [0, e, f])[0] += 1
     out = set()
-    for n, e in seen.values():
-        if n == 1 and not e.Degenerated and len(out) < 50:
+    for n, e, f in seen.values():
+        if n == 1 and not e.Degenerated and not e.isSeam(f) and len(out) < 50:
             at = []
             for v in e.Vertexes:
                 c = int(np.argmin(np.linalg.norm(body.P - np.array(tuple(v.Point)), axis=1)))
@@ -2308,6 +2347,10 @@ def convert_piece(P, T, shell_of, tol, eps, most=None, tick=None):
             slack = 0.02 * abs(net.volume) + float(net.area.sum()) * (0.02 * size if full >= 8 else 0.005 * size)
             if closed and (v <= 0 or abs(v - net.volume) > slack):
                 raise MeshProblem("the volume came out wrong")
+            if closed and full < 6 and not shape.isValid():
+                wrong = [(f, r) for f, r in zip(shape.Faces, regions_of(shape, body)) if r is not None and not f.isValid()]
+                if wrong:
+                    raise Bad(wrong, body)
             break
         except TooMany:
             raise

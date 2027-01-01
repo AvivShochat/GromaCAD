@@ -85,13 +85,50 @@ def wavy():
     return Part.makeBox(80, 60, 30).cut(s.toShape().extrude(V(0, 0, 30))).cut(Part.makeCylinder(4, 60, V(20, 20, -1)))
 
 
+def tight_corners():
+    """The top fillet is larger than half the corner radius it goes round: R < r."""
+    b = Part.makeBox(30, 20, 10)
+    b = b.makeFillet(4, [e for e in b.Edges if abs(e.BoundBox.ZLength) > 5])
+    return b.makeFillet(3, [e for e in b.Edges if e.BoundBox.ZMin > 9.99])
+
+
+def many_sided():
+    """Flat walls and chamfers that turn 60 degrees from one to the next."""
+    c = [V(15 * math.cos(math.radians(a)), 15 * math.sin(math.radians(a)), 0) for a in range(0, 361, 60)]
+    b = Part.Face(Part.makePolygon(c)).extrude(V(0, 0, 10))
+    return b.makeChamfer(1, [e for e in b.Edges if e.BoundBox.ZMin > 9.99])
+
+
+def curved_edge(n=40, m=10):
+    """A bar with a quarter round along an elliptic edge, as triangles ring by ring."""
+    rings = []
+    for t in np.linspace(0, 1.4, n):
+        c = np.array([30 * math.cos(t), 20 * math.sin(t), 0])
+        out = np.array([20 * math.cos(t), 30 * math.sin(t), 0])
+        out /= np.linalg.norm(out)
+        a = np.linspace(0, math.pi / 2, m)
+        rings.append(np.concatenate(([c], c + 2 * (np.cos(a)[:, None] * out + np.sin(a)[:, None] * [0, 0, 1]))))
+    k = m + 1
+    P = np.concatenate(rings).astype("<f4").astype(float)
+    T = []
+    for i in range(n - 1):
+        for j in range(k):
+            a, b, c, d = i * k + j, i * k + (j + 1) % k, (i + 1) * k + j, (i + 1) * k + (j + 1) % k
+            T += [(a, c, b), (b, c, d)]
+    for j in range(1, k - 1):
+        T += [(0, j, j + 1), ((n - 1) * k, (n - 1) * k + j + 1, (n - 1) * k + j)]
+    T = np.array(T)
+    v = (P[T[:, 0]] * np.cross(P[T[:, 1]], P[T[:, 2]])).sum() / 6
+    return P, T if v > 0 else T[:, ::-1], abs(v)
+
+
 groups = []
 group = lambda fn: groups.append(fn) or fn
 
 
 @group
 def exact():
-    for make in (bracket, rounded_box, boss, pipes):
+    for make in (bracket, rounded_box, boss, pipes, tight_corners, many_sided):
         s = make()
         for fine in (0.2, 0.03):
             P, T = mesh_of(s, fine)
@@ -100,6 +137,16 @@ def exact():
             check(n + ": a valid solid", x.ShapeType == "Solid" and x.isValid())
             check(n + ": the original faces", kinds(x) == kinds(s) and rep["mesh"] == 0, kinds(x))
             near(n + ": the original volume", x.Volume, s.Volume, 2e-5)
+
+
+@group
+def fillet_along_a_curve():
+    P, T, v = curved_edge()
+    (x, ks, rep), = meshfaces.convert(P, T)
+    k = kinds(x)
+    check("a round along a curved edge is one face, not a row of strips", k.get("BSplineSurface") == 1 and sum(n for t, n in k.items() if t != "Plane") < 10, k)
+    check("  a valid solid", x.ShapeType == "Solid" and x.isValid())
+    near("  the same volume", x.Volume, v, 0.02)
 
 
 @group
