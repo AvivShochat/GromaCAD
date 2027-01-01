@@ -118,7 +118,7 @@ import later  # noqa: E402   slow answers that are fetched later, so they hold n
 import progress  # noqa: E402   how far a request is, and stopping it
 import plugins  # noqa: E402   plugin host (engine/plugins.py, docs/PLUGINS.md)
 plugins.ENGINE_LOCK = ENGINE_LOCK
-plugins.ENGINE_INFO.update(mock=MOCK, name=ENGINE_NAME)
+plugins.ENGINE_INFO.update(mock=MOCK, name=ENGINE_NAME, files=os.path.join(DOC_DIR, "_files"))
 
 # ---------------------------------------------------------------- documents, live sync, agent host
 DOC_REV = {}          # name -> {"rev": n, "writer": client id}
@@ -727,6 +727,7 @@ def json_result(res):
 
 
 IMPORT_EXTS = {"step", "stp", "iges", "igs", "brep", "brp", "stl", "obj", "3mf", "ply", "off", "amf"}
+PICTURE_EXTS = {"png"}        # the Photos plugin turns every other picture format into PNG first
 
 
 def store_import(name, data):
@@ -734,7 +735,7 @@ def store_import(name, data):
     file is stored once. Returns the name a feature refers to."""
     import hashlib
     ext = os.path.splitext(name)[1].lower()
-    if ext.lstrip(".") not in IMPORT_EXTS:
+    if ext.lstrip(".") not in IMPORT_EXTS | PICTURE_EXTS:
         raise BadInput("Can't import %s files. Use STEP, IGES, BREP, STL, OBJ, 3MF or PLY." % (ext or "these"))
     if len(data) > 300 * 1024 * 1024:
         raise BadInput("That file is over 300 MB")

@@ -32,7 +32,7 @@ import { activeMateDialog, assemblyHandlers, bakePlacements, drawConnectors, pic
 import { activeJointDialog, animating, startAnimate, startJoint } from './motion.js';
 import { answerAsk, initAgentView } from './agentview.js';
 import { sleep } from './ticker.js';
-import { CORE_TAB_TYPES, MENU_ITEMS, PLUGIN_ACTIONS, TAB_KINDS, loadPlugins, setCoreHooks } from './plugins.js';
+import { CORE_TAB_TYPES, FILE_DROPS, MENU_ITEMS, PLUGIN_ACTIONS, TAB_KINDS, loadPlugins, setCoreHooks } from './plugins.js';
 
 // ------------------------------------------------------------ mode helpers
 const mode = () => (TAB_KINDS[activeTab().type] ? TAB_KINDS[activeTab().type].toolset || activeTab().type
@@ -1354,6 +1354,10 @@ function blockBrowserChrome() {
   window.addEventListener('dragover', (e) => e.preventDefault());
   window.addEventListener('drop', (e) => {
     if (!e.defaultPrevented) e.preventDefault();
+    for (const f of e.dataTransfer?.files || []) {
+      const ext = (/\.([a-z0-9]+)$/i.exec(f.name) || [])[1]?.toLowerCase();
+      if (FILE_DROPS.some((h) => h.exts.includes(ext) && h.drop(activeTab(), f) !== false)) return;
+    }
     const file = [...(e.dataTransfer?.files || [])].find((f) => /\.(step|stp|iges|igs|brep|brp|stl|obj|3mf|ply|off|amf)$/i.test(f.name));
     if (file) importDropped(file);
   });

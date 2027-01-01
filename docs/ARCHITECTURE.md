@@ -56,8 +56,20 @@ trimSurface, deleteFace, fillet, chamfer, hole, draft, rib (these three and the 
 ui/js/partTools.js; hole sizes: ui/data/hole_sizes.json), shell, plane, mirror, linearPattern, circularPattern,
 curvePattern, sketchPattern, fillPattern, curvePoints, projectCurve, intersectCurve, moveFace, thread, wrap, transform,
 boolean, split, derived, import, custom, plus variable and configuration (resolved before the rebuild). Plugins add
-more: standard (Libraries), sheetBase, sheetFlange, sheetBend, flatPattern (Sheet metal, plugins/sheetmetal). The fields of each are easiest to read from its
+more: standard (Libraries), sheetBase, sheetFlange, sheetBend, flatPattern (Sheet metal, plugins/sheetmetal),
+photo (Photos, plugins/photos: see "Photos on parts"). The fields of each are easiest to read from its
 `defaults()` in dialogs.js.
+
+### Photos on parts
+
+The window turns any picture into a PNG (plugins/photos/ui/main.js) that is stored like an imported model. The engine
+(plugins/photos/engine/builder.py) lays it on a face with a `Map`: straight along a direction, or unrolled from a cylinder
+or cone. A relief is one smooth spline surface over a grid of heights, closed to a block that starts a little inside the
+part, so only its side walls cross the part and the boolean stays quick. Outlines (ovals, see-through parts, cut-outs, the
+edges of the face) are traced from the picture and drawn on the surface, because cutting such a surface with the kernel
+takes minutes. Dense grid faces get their triangles from engine/gridmesh.py, for the view and for STL files, not from the
+kernel's mesher. Each part in a rebuild carries `pictures`: where a picture lies, which ui/js/pictures.js draws with a
+shader on a copy of the part's mesh. The same shader puts a side light on reliefs, which are too shallow to see head-on.
 
 References are geometric signatures, resolved to the nearest entity on every regen:
 `{kind:'region', sketch, c}`, `{kind:'face', part, c, n}`, `{kind:'edge', part, c}`.
