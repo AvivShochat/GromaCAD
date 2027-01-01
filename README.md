@@ -125,6 +125,7 @@ python tests/plugin_contract_test.py # plugin API: names, SDK, a third-party plu
 python tests/plugin_updates_test.py # official plugin updates: signatures, install, rollback, a core update that breaks a plugin
 python tests/codex_setup_test.py    # adding Groma to AI apps: their settings files stay intact and private
 node tests/organic_clay.test.mjs   # the sculpting engine of the Organic shapes plugin
+python tests/organic_gpu_smoke.py  # its brushes on the graphics card (Chrome only, no engine)
 python tests/closed_window_test.py # closing the window mid-answer is not an engine error
 python tests/own_page_only_test.py # other web sites can't use the engine; the window, AI apps and server mode can
 ```

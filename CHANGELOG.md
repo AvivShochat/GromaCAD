@@ -10,6 +10,12 @@
 - Sculpting tried on 13 downloaded STEP and mesh parts (0.2.2): parts with small faults of their own can be sculpted, a check
   looks only at the faces near the strokes (up to 5 times faster on parts with hundreds of faces), and a sculpt the kernel
   would have dropped, or cut up into a solid no hole goes through, is refused with a message.
+- **Much finer sculpting** (0.3.0): two new Detail levels, Ultra and Finest, up to 4 times finer each way than before. On fine
+  grids the brushes run on the graphics card (WebGPU, in Chrome and Edge; nothing to install): a big brush at Finest takes
+  12 ms a frame instead of 192 (Apple card on GitHub's Mac). Coarse grids and computers without a usable card stay on the
+  processor, with the same surface. Fine grids are laid in about a second and finished sculpts show much sooner, because their
+  triangles come from the grid (engine/netmesh.py). Choosing a Detail before the first stroke no longer stops the brushes.
+  Tests: tests/organic_gpu_smoke.py (and on a real card: .github/workflows/gpu-brushes.yml).
 
 ## Unreleased (develop)
 - **Security: only GromaCAD's own window and your own programs can use the engine.** Requests made by other web pages open in

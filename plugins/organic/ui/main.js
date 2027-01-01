@@ -545,7 +545,8 @@ const organic = {
     if (key !== 'cells') return;
     d.f.cells = +d.f.cells;
     // the engine lays new grids, then the sculpt is put on them
-    S.from = d.f.patches; S.undo = []; S.redo = [];
+    S.from = d.f.faces.length ? d.f.patches : null;          // nothing sculpted yet: nothing to wait for
+    S.undo = []; S.redo = [];
     S.lays = S.lays.map((l) => (l?.error ? l : null));
     d.f.patches = d.f.faces.map(() => ({}));
     tell();

@@ -446,9 +446,10 @@ n_ = face.normalAt(*[(a + b) / 2 for a, b in zip(face.ParameterRange[::2], face.
 X, N, T = netmesh.triangles(face, 0.05, tuple(n_))
 area = np.linalg.norm(np.cross(X[T[:, 1]] - X[T[:, 0]], X[T[:, 2]] - X[T[:, 0]]), axis=1).sum() / 2
 check("its net gives the face's triangles", abs(area / face.Area - 1) < 2e-3, (area, face.Area))
-m = X[T].mean(axis=1)[:: max(1, len(T) // 300)]
-gap = max(face.distToShape(Part.Vertex(*p))[0] for p in m)
-check("  close to the surface", gap < 0.08, gap)
+m = X[T].mean(axis=1)
+m = m[(m[:, 0] > 2) & (m[:, 0] < 98) & (m[:, 1] > 2) & (m[:, 1] < 58)]         # the rim holds still, so there the shape is another
+gap = np.abs(m[:, 2] - 20 - 2 * np.sin(m[:, 0] / 4) * np.sin(m[:, 1] / 5)).max()
+check("  close to the shape that was sculpted", gap < 0.02, gap)
 W = np.cross(X[T[:, 1]] - X[T[:, 0]], X[T[:, 2]] - X[T[:, 0]])
 check("  facing out, with normals that agree", (W[:, 2] > 0).all() and ((W * N[T[:, 0]]).sum(1) > 0).all())
 st, h = run(box + [fine, {"id": "S2", "type": "sketch", "plane": "Top", "entities": [{"id": "c", "type": "circle", "c": [50, 30], "r": 8}]},

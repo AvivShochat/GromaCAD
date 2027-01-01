@@ -189,6 +189,9 @@ with sync_playwright() as p:
         ev("const { startFeature } = await import('/js/dialogs.js'); startFeature('organic', %s)" % STUDIO)
         wait("activeDialog()?.lastResult", "the dialog is ready again")
         h = (eye[0] ** 2 + eye[1] ** 2) ** 0.5
+        pg.locator(".fdialog select").select_option("32")          # before the first stroke
+        pg.locator(".fdialog select").select_option("64")
+        time.sleep(0.5)
         front = lambda a, z: [200 + 20 * (-eye[0] * c(a) + eye[1] * s_(a)) / h, 20 * (-eye[1] * c(a) - eye[0] * s_(a)) / h, z]
         stroke("clay", [front(-0.8, 30), front(0, 30), front(0.8, 30), front(0, 30)])
         p0 = ev(f"return {F}.patches[0]")

@@ -103,6 +103,15 @@ smooth surface.
 - **Edges that may move** (`softEdges`): two grids whose side rows are the same points share that row. Everything else
   about them is separate.
 - A sculpt that crosses itself or the rest of the part is refused by the kernel's self-intersection check.
+- **Graphics card:** ui/claygpu.js has the same brushes in WebGPU. They take over when a face has 40,000 points or more (a
+  detail of about 200 cells), no two faces share an edge that may move, and the browser offers a real card. During a stroke
+  the points live on the card; each frame the drawn points come back, and the control points follow when the stroke ends.
+  If the card fails, the stroke is taken back and the processor goes on. Below that size it gains nothing: one trip to the
+  card takes about 2 ms. WebGPU and not GPU code in the engine, because it needs no driver, download or library.
+- **Triangles of a sculpted face** (engine/netmesh.py): a large net that no hole or fillet cuts is meshed from its own knots;
+  any other face by the kernel. STL export still uses the kernel's mesher.
+- **Why Find faces has no GPU version** (measured 2027-01-01 on four printer parts): over 90% of its distance tests are on fewer
+  than 100 points and take 0.008 ms each, and about two thirds of the time is the kernel reading and checking faces.
 
 While the dialog is open the feature has `live: {have: [keys]}`: the engine only checks the sculpt and returns the grids it
 does not have yet (`patterns[<feature id>]` of the rebuild), and the window draws those faces itself, so strokes never wait.
