@@ -46,7 +46,7 @@ Check 'its command exists' ((Get-Item "$alias\gromacad.exe" -ErrorAction Silentl
 
 # start it. The window doesn't ask about AI apps here
 New-Item -ItemType Directory "$hm\settings" -Force | Out-Null
-[IO.File]::WriteAllText("$hm\settings\agents.json", '{"ask_new": false}')
+[IO.File]::WriteAllText("$hm\settings\agents.json", '{"ask_new": false, "rules": {"edit": "allow", "new": "allow", "remove": "allow", "files": "allow"}}')
 $env:GROMA_COPY_DESIGNS = '1'; $env:GROMA_ALLOW_AGENT_ACTIONS_WITHOUT_WINDOW = '1'
 Start-Process "$alias\gromacad.exe"
 $s = WaitEngine
@@ -73,6 +73,9 @@ Check 'modeling, drawings, export and simulation work' ($LASTEXITCODE -eq 0)
 if ($LASTEXITCODE) { Select-String -Path "$Dir\exercise.txt" -Pattern 'FAIL|Error' | Select-Object -First 20 }
 Remove-Item Env:GROMA_URL
 Note "in ${hm}: $((Get-ChildItem $hm).Name -join ', ')"
+
+$f = Invoke-RestMethod http://127.0.0.1:8775/api/sim/openfoam
+Note "OpenFOAM setup, seen from the package: $($f | ConvertTo-Json -Depth 5 -Compress)"
 
 # adding GromaCAD to AI apps writes their settings files: are they where the AI app looks?
 foreach ($id in 'claude', 'vscode', 'codex') {
@@ -128,6 +131,9 @@ Note "the normal setup (Python inside the package folder) from an AI app: exit $
 StopStore
 Start-Process "shell:AppsFolder\$($pkg.PackageFamilyName)!GromaCAD"
 Check 'the Start menu entry starts it' ((WaitEngine).engine -eq 'freecad')
+StopStore
+Start-Process "$Dir\probe.groma"
+Check 'double-clicking a .groma file starts it' ((WaitEngine).engine -eq 'freecad')
 $k = Get-ChildItem 'HKCU:\Software\Classes' -ErrorAction SilentlyContinue | Where-Object { (Get-ItemProperty "$($_.PSPath)\Application" -ErrorAction SilentlyContinue).ApplicationName -like '*GromaCAD*' -or $_.PSChildName -eq '.groma' }
 Note ".groma registration: $($k.PSChildName -join ', ')"
 
