@@ -126,7 +126,11 @@ def write_shape(shape, fmt, path):
         shape.exportStep(path)
     else:
         import MeshPart
-        mesh = MeshPart.meshFromShape(Shape=shape, LinearDeflection=0.05, AngularDeflection=0.2)
+        import gridmesh
+        fast = gridmesh.solid_mesh(shape)       # a photo relief: its fine face would take the mesher a minute
+        if fast:
+            return gridmesh.stl(*fast, path)
+        mesh = MeshPart.meshFromShape(Shape=shape, LinearDeflection=0.05, AngularDeflection=gridmesh.angle(shape))
         mesh.write(path)
 
 
@@ -261,11 +265,25 @@ def check_moving(req):
     return out
 
 
+def plain(features):
+    """features as a document saves them (sketches as constraint models) -> as the rebuild reads them"""
+    return [dict(f, entities=engine.sketch_to_entities(f["sketch"])) if f.get("type") == "sketch" and "sketch" in f else f
+            for f in features]
+
+
+class ModelHost:
+    """What agent.asm_bodies needs of its host to list and place the parts of an assembly."""
+    def regen(self, features, rollback):
+        return engine.regenerate(plain(features), rollback)
+
+
 class ModelShapes:
-    """The "geometry" service of the plugins: rebuilt Part Designs and placed shapes (the Drawings plugin's views)."""
+    """The "geometry" service of the plugins: rebuilt Part Designs and placed shapes (the Drawings plugin's views), and
+    the host of agent.py's assembly helpers. Plugins are updated on their own: what is here stays."""
+    host = ModelHost()
+
     def studio(self, features):
-        return built([dict(f, entities=engine.sketch_to_entities(f["sketch"])) if f.get("type") == "sketch" and "sketch" in f else f
-                      for f in features])
+        return built(plain(features))
 
     def place(self, shape, m):
         return placed(shape, m, False)

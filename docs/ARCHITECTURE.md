@@ -56,12 +56,38 @@ trimSurface, deleteFace, fillet, chamfer, hole, draft, rib (these three and the 
 ui/js/partTools.js; hole sizes: ui/data/hole_sizes.json), shell, plane, mirror, linearPattern, circularPattern,
 curvePattern, sketchPattern, fillPattern, curvePoints, projectCurve, intersectCurve, moveFace, reverseFillet, thread, wrap, transform,
 boolean, split, derived, import, custom, plus variable and configuration (resolved before the rebuild). Plugins add
-more: standard (Libraries), sheetBase, sheetFlange, sheetBend, flatPattern (Sheet metal, plugins/sheetmetal). The fields of each are easiest to read from its
+more: standard (Libraries), sheetBase, sheetFlange, sheetBend, flatPattern (Sheet metal, plugins/sheetmetal),
+photo (Photos, plugins/photos: see "Photos on parts"). The fields of each are easiest to read from its
 `defaults()` in dialogs.js.
+
+### Photos on parts
+
+The window turns any picture into a PNG (plugins/photos/ui/main.js) that is stored like an imported model. The engine
+(plugins/photos/engine/builder.py) lays it on a face with a `Map`: straight along a direction, or unrolled from a cylinder
+or cone. A relief is one smooth spline surface over a grid of heights, closed to a block that starts a little inside the
+part, so only its side walls cross the part and the boolean stays quick. Outlines (ovals, see-through parts, cut-outs, the
+edges of the face) are traced from the picture and drawn on the surface, because cutting such a surface with the kernel
+takes minutes. Dense grid faces get their triangles from engine/gridmesh.py, for the view and for STL files, not from the
+kernel's mesher. Each part in a rebuild carries `pictures`: where a picture lies, which ui/js/pictures.js draws with a
+shader on a copy of the part's mesh. The same shader puts a side light on reliefs, which are too shallow to see head-on.
 
 References are geometric signatures, resolved to the nearest entity on every regen:
 `{kind:'region', sketch, c}`, `{kind:'face', part, c, n}`, `{kind:'edge', part, c}`.
 Part ids are `<creating feature id>.<n>`, so they survive edits.
+
+### Comments
+
+`doc.comments` holds what people and AI agents pinned to the model:
+`{id, n, tab, text, by: 'user'|'agent', sig, time, edited, changed, status: 'open'|'done', anchors: [...], view, picture, replies: [...]}`.
+They are outside the undo history and are not stored in versions, so undoing a change keeps the comment and its answer.
+
+- Window: ui/js/comments.js (pins, panel, picture), ui/js/commentmath.js (pure: following a face, edge or corner through a
+  rebuild, merging two sets of comments by id; tests/comments.test.mjs).
+- Engine: engine/comments.py (pictures in `documents/_files/`, signatures), engine/commenttools.py (agent tools).
+- The window and the engine can both change comments at the same time. Neither sends "the whole list wins": saves are merged
+  by comment id, so an agent's answer is never lost to a window that saves a moment later.
+- `sig` is made with a key that stays on this computer. A comment without a valid one came in a file from somewhere else;
+  agents are told to ask the user before acting on it.
 
 ## Sketches (ui/js/solver.js, ui/js/sketch.js)
 
@@ -156,7 +182,8 @@ never builds: engine/builder.py hands every rebuild, check, export and measureme
 (engine/builder_process.py, geometry jobs in engine/geomjobs.py), passes its messages on and always answers. Imported meshes
 are converted in engine/meshjobs.py. Stop asks first and ends the process when it stays inside the kernel; checkpoints
 (engine/shapestore.py) keep what was built before, and a stopped or crashed feature is not tried again until something changes
-or the user picks Build again. Without room for the process (`GROMA_BUILDER=0`, little memory) the engine builds itself.
+or the user picks Build again. Stopped while the 3D view is made (no feature is at fault), the answer says `stopped`, and the window
+keeps what it shows with a "Build stopped" line and Build again (`app.stopped` in ui/js/state.js). Without room for the process (`GROMA_BUILDER=0`, little memory) the engine builds itself.
 A browser has six connections for all its windows, so a request that takes longer than half a second is answered with
 "later" and its answer fetched when it is ready (engine/later.py, ui/js/later.js). A window that closes stops its work.
 
