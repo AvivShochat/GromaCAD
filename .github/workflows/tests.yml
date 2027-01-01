@@ -222,6 +222,8 @@ jobs:
         run: $PY tests/outline_engine.py
       - name: The engine always answers, shows its progress and can be stopped
         run: $PY tests/always_answers_engine.py
+      - name: Drawings of assemblies
+        run: $PY tests/assembly_drawing_engine.py
       - name: Long feature lists stay fast
         run: $PY tests/long_feature_list_engine.py
       - name: Saved models (opening a document without rebuilding)

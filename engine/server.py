@@ -2631,6 +2631,8 @@ if not MOCK:
 
     class _Shapes(geomjobs.ModelShapes):
         """here, other threads may be using the kernel"""
+        host = HOST
+
         def studio(self, features):
             with ENGINE_LOCK:
                 return super().studio(features)
