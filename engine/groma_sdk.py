@@ -15,7 +15,7 @@ NAMES = {
     "UserError": "usererror",           # anywhere else: a plain message, no error report
     "report_progress": "progress",      # report_progress(done, total, "view"): real progress of the present work; also where Stop ends it
     # geometry (FreeCAD only)
-    "V": "regen", "vec": "regen", "is_planar": "regen", "part_size": "regen", "plane_frame_from_face": "regen", "set_face_colours": "regen",
+    "V": "regen", "vec": "regen", "is_planar": "regen", "part_size": "regen", "plane_frame_from_face": "regen", "set_face_colours": "regen", "files_dir": "regen",
     # custom features (Groma Script): check code without running it
     "describe_script": "featlang",
     # agent tools: fn(host, args)

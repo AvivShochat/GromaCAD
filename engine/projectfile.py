@@ -5,7 +5,7 @@ Layout of a .groma file (a plain zip; see docs/PROJECT_FORMAT.md):
 
     manifest.json        format name + version, app version, document id/name, times, list of entries
     document.json        the document exactly as the app keeps it (tabs, features, versions, folders ...)
-    assets/<file>        imported model files (STEP, STL ...) that Import features refer to, by file name
+    assets/<file>        imported model files (STEP, STL ...) and pictures that Import and Photo features refer to, by file name
     refs/<name>.json     other documents that Derived features take parts from (one level of copies)
     results/<tab>.json   stored simulation / generative results of this document's tabs (optional)
     results/fields/<f>   generative density fields the results point at
@@ -25,6 +25,8 @@ import re
 import time
 import uuid
 import zipfile
+
+import comments
 
 FORMAT = "groma-project"
 FORMAT_VERSION = 1          # bump when the layout or the document schema changes in a way old readers misread
@@ -85,8 +87,9 @@ def _all_features(doc):
 
 
 def imported_files(doc):
-    return sorted({os.path.basename(f["file"]) for f in _all_features(doc)
-                   if f.get("type") == "import" and isinstance(f.get("file"), str) and f["file"]})
+    """files in documents/_files the document needs: imported models, and the pictures kept with its comments"""
+    return sorted(comments.pictures(doc) | {os.path.basename(f["file"]) for f in _all_features(doc)
+                   if f.get("type") in ("import", "photo") and isinstance(f.get("file"), str) and f["file"]})
 
 
 def derived_docs(doc):
@@ -149,6 +152,7 @@ def pack(doc, name, files_dir, read_doc=None, sim_file=None, field_dir=None, thu
                 missing.append({"kind": "document", "name": other})
                 continue
             od.pop("_rev", None)
+            od.pop("comments", None)          # notes about that document are not part of what this one uses
             refs[other] = od
             put("refs/%s.json" % other, json.dumps(od).encode("utf-8"), "ref", name=other)
 

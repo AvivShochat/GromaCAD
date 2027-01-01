@@ -71,6 +71,7 @@ OFFICIAL_CATALOG = {      # plugin id -> {"name": ..., "features": [...], "tabs"
                              "get_generative_part", "export_generative_part"]},
     "sheetmetal": {"name": "Sheet metal", "features": ["sheetBase", "sheetFlange", "sheetBend", "flatPattern"], "tabs": [],
                    "tools": ["sheet_metal_base", "edge_flange", "fold", "flat_pattern", "export_flat_pattern"]},
+    "photos": {"name": "Photos", "features": ["photo"], "tabs": [], "tools": ["add_photo"]},
     "partslist": {"name": "Parts lists", "features": [], "tabs": [],
                   "tools": ["get_parts_list", "set_parts_list", "set_part_details", "export_parts_list"]},
 }
@@ -158,7 +159,7 @@ SERVICES = {}      # name -> (plugin id, object): what a plugin offers the core 
 PLUGINS = {}       # plugin id -> PluginInfo, in discovery order
 LOCK = threading.Lock()
 ENGINE_LOCK = None  # set by server.py: plugins take it for geometry work (groma.engine_lock)
-ENGINE_INFO = {"mock": False, "name": None}   # set by server.py
+ENGINE_INFO = {"mock": False, "name": None, "files": None}   # set by server.py
 _ROOT = [None]
 
 
@@ -401,6 +402,11 @@ class Groma:
     def engine_lock(self):
         """Hold it for any geometry work outside a feature build (OpenCASCADE is not thread-safe)."""
         return ENGINE_LOCK
+
+    @property
+    def files_dir(self):
+        """Where model files and pictures the user added are kept (documents/_files)."""
+        return ENGINE_INFO.get("files") or ""
 
     @property
     def data_dir(self):

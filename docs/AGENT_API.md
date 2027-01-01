@@ -72,12 +72,15 @@ command-line tools send no `Origin` header and are not affected. Call it as `127
 Modelling: list_documents, create_document, get_document, get_part_geometry, get_feature,
 create_sketch, update_sketch, extrude, revolve, hole, draft, rib, fillet, chamfer, max_edge_size, shell, transform, import_model, derive_parts, create_plane (6 types),
 curve_through_points, project_curve, intersection_curve, linear_pattern, circular_pattern, curve_pattern,
-sketch_pattern, fill_pattern, mirror (parts or features), move_face, thread, wrap, boolean, split, sweep, loft, helix, thicken, offset_surface,
+sketch_pattern, fill_pattern, mirror (parts or features), move_face, thread, wrap, add_photo, boolean, split, sweep, loft, helix, thicken, offset_surface,
 fill_surface, knit, delete_face, trim_surface (extrude/revolve/sweep/loft also take body "surface"),
 sheet_metal_base, edge_flange, fold, flat_pattern, export_flat_pattern (sheet metal and foam board), update_feature,
 delete_feature, move_feature, set_rollback, set_part_properties, export_part, screenshot (any tab).
 
 Checks: check_design (with `overlaps: true` also overlaps and collisions while moving), measure, read_log.
+
+Comments the user pinned to the model (and yours): list_comments, get_comment_picture, answer_comment, add_comment,
+edit_comment, delete_comment, show_comment. Comments are not part of Undo.
 
 The window the user looks at: get_view (what is on screen and what they have selected), set_view (tab, camera, exploded view,
 section, result shown), select, set_visibility, play_motion, run_window_command and list_window_commands (toolbar buttons, menus,

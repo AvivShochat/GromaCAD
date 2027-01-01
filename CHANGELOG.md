@@ -11,6 +11,21 @@
   - AI agents: get_parts_list, set_part_details, set_parts_list, export_parts_list. New guide: Parts lists.
   - For developers: plugins/partslist, tests/partslist_engine.py, tests/partslist_smoke.py. Plugin API 1.3: `MATERIALS`,
     `part_size`, `find_asm`, `studio_parts`, `config_*` in groma_sdk. Rebuild results have each part's exact `size`.
+- **Show your AI what to change, without screenshots.** Select something and say "make this thicker": a connected AI agent reads what
+  is selected, and it stays selected through the change, so "a bit more" works too.
+- **Comments.** Press M, select faces, edges, parts, features or sketch items, and write what should change. Each comment gets a
+  numbered pin and keeps a picture. They need no internet and no AI running: later, tell your AI to work through them. It makes the
+  changes, answers under each comment and marks it done. Pins follow the model, and say so when what they were on is gone. Comments
+  are saved in the document and in project files. Ones from someone else's file are marked, and the AI asks before acting on them.
+  - New agent tools: list_comments, get_comment_picture, answer_comment, add_comment, edit_comment, delete_comment, show_comment.
+  - (ui/js/comments.js, ui/js/commentmath.js, engine/comments.py, engine/commenttools.py, tests/comments_smoke.py, tests/comments.test.mjs)
+- **Photos and logos on parts.** The new Photo tool puts a PNG, JPG, WebP or SVG on a face: as a relief for 3D printing
+  (shades become heights), as a sharp cut-out for logos and line art, or just as a picture on the surface. Raise it or engrave
+  it. It rolls around cylinders and cones or goes on straight, on free-form faces too. Drag it on the model to move it, pull a
+  corner to resize it, turn it with the orange dot. Drop a picture on the window to start. See-through parts of a PNG stay
+  empty, "Dark is high" makes a lithophane. The picture is saved in the project file. AI agents use add_photo.
+  - A picture rolled all the way round leaves a small gap at the back. Patterned or mirrored copies keep the relief, not the colors.
+  - (plugins/photos, engine/gridmesh.py, ui/js/pictures.js, plugin API 1.2.0, tests/photos_engine.py, photos_smoke.py, photos_agent.py)
 - **AI agents can work the window too.** An agent can now open tabs, turn and zoom the view, pull an assembly apart, cut it open,
   hide and show things, select and highlight, play a mechanism, press any toolbar button, undo and redo. It also sees what you
   have selected, so "round this edge" works. A dialog or sketch you have open is left alone, and with several windows open it
