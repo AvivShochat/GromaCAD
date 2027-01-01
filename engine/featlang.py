@@ -1824,6 +1824,11 @@ def _volume(shape):
     return regen.part_volume(shape)
 
 
+def _area(face):
+    import regen
+    return regen.part_area(face)
+
+
 def _faces_list(shape, pid, ctx):
     return [FaceH(f, pid, ctx) for f in shape.Faces]
 
@@ -1959,7 +1964,7 @@ MEMBERS = {
     FaceH: {
         "normal": ("prop", lambda f, c: _face_normal(f.face)),
         "center": ("prop", lambda f, c: _face_center(f.face)),
-        "area": ("prop", lambda f, c: Q(f.face.Area, (2, 0))),
+        "area": ("prop", lambda f, c: Q(_area(f.face), (2, 0))),
         "planar": ("prop", lambda f, c: _is_planar(f.face)),
         "part": ("prop", lambda f, c: PartH(f.pid, c)),
         "edges": ("prop", lambda f, c: _edges_list(f.face, f.pid, c)),
@@ -1996,7 +2001,7 @@ MEMBERS = {
         "mirrored": ("method", lambda s, c, fr: _mirrored(s, c, fr)),
     },
     RegionH: {
-        "area": ("prop", lambda r, c: Q(r.face.Area, (2, 0))),
+        "area": ("prop", lambda r, c: Q(_area(r.face), (2, 0))),
         "center": ("prop", lambda r, c: _face_center(r.face)),
         "normal": ("prop", lambda r, c: vec_of(r.normal)),
     },

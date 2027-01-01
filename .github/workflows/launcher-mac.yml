@@ -1,0 +1,23 @@
+# The Linux / macOS launcher on a Mac, when another copy of GromaCAD is already running (tests.yml runs the same test on Linux).
+# About a minute. Runs when the launcher changes, and by hand.
+name: Launcher on macOS
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["**"]
+    paths: ["scripts/gromacad", "engine/othercopy.py", "tests/launcher_test.py", ".github/workflows/launcher-mac.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  launcher:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python tests/launcher_test.py

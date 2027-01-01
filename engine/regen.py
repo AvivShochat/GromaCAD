@@ -3416,6 +3416,12 @@ def tessellate_part(shape, level="fine"):
         except Exception:
             pass
         faces.append(frec)
+    vol = None
+    if level != "draft":          # exact numbers for what has spline faces or edges (the kernel's are a little off there)
+        vol, areas = part_measure(shape)
+        for m, rec in zip(meshed, faces):
+            if not (some and m[0] in some[0]):
+                rec["area"] = round(areas[m[0]], 4)
     edges = []
     # outlines: a chord-height limit alone left a small hole as an 8-sided polygon at the part's tolerance, so
     # also limit the turn between segments (about 64 per full circle when fine); a straight edge stays 2 points
@@ -3460,7 +3466,7 @@ def tessellate_part(shape, level="fine"):
         edges.append(info)
     bb = shape.BoundBox
     return {"verts": verts, "norms": norms, "idx": idx, "groups": groups, "faces": faces, "edges": edges,
-            "volume": round(shape.Volume if level == "draft" else part_volume(shape), 4), "size": part_size(shape),
+            "volume": round(shape.Volume if vol is None else vol, 4), "size": part_size(shape),
             "bbox": [bb.XMin, bb.YMin, bb.ZMin, bb.XMax, bb.YMax, bb.ZMax]}
 
 
@@ -3468,6 +3474,24 @@ def part_volume(shape):
     """mm3. Shape.Volume is off when a part has spline faces or edges (engine/volume.py)."""
     import volume
     return volume.volume(shape)
+
+
+def part_measure(shape):
+    """-> mm3, [mm2 of each of shape.Faces]. Shape.Area and Face.Area are off in the same way."""
+    import volume
+    return volume.measure(shape)
+
+
+def part_area(shape):
+    """mm2 of a part, or of one face"""
+    import volume
+    return volume.face_area(shape) if shape.ShapeType == "Face" else volume.area(shape)
+
+
+def part_center(shape):
+    """The centre of mass as a vector. CenterOfGravity is off in the same way."""
+    import volume
+    return volume.center(shape)
 
 
 def part_size(shape):
@@ -3572,11 +3596,12 @@ def regenerate(features, rollback=None, detail="fine", on_step=None):
             k = ("r", id(face))
             hit = _MESH.get(k)
             if hit is not None and hit[0] is face:
-                verts, idx = hit[1]
+                verts, idx, area = hit[1]
             else:
                 progress.report(len(regs), len(sk["regions"]), "sketch region")
                 verts, idx = tessellate_face_flat(face)
-                _MESH[k] = (face, (verts, idx))
+                area = part_area(face)
+                _MESH[k] = (face, (verts, idx, area))
             regs.append({"c": arr(center), "a": round(area, 4), "verts": verts, "idx": idx})
         out = {"id": sid, "frame": {"o": arr(o), "x": arr(x, 6), "y": arr(y, 6), "n": arr(n, 6)}, "regions": regs}
         if sk.get("helix") or sk.get("curve3d"):       # a 3D curve (Helix and the curve features): drawn and picked as a polyline in world space

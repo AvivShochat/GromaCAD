@@ -38,6 +38,15 @@
   - A fillet that gets stuck is given up after 20 seconds instead of 45, and the next ones are still tried.
   - Still hard: free-form fillets along curved edges, and crowded or ragged spots on meshes.
     (engine/unfillet.py, tests/reverse_fillet_engine.py)
+- **Exact surface areas and centres of mass** on freeform parts, in Measure, for sketch areas, in Groma Script and for AI agents. They were up to 1 %
+  off on parts with spline faces or outlines, as volumes were before 0.33. Nothing changes on other parts.
+  (engine/volume.py, tests/volume_engine.py)
+- **Linux and Mac: an older copy no longer opens instead of the new one.** When GromaCAD from another folder, or the version from before an
+  update, is still running in the background, starting GromaCAD asks, closes it and opens the right one. If the new copy has no
+  designs yet, those of the other one are copied into it; the originals stay. Windows has had this since 0.34.
+  (scripts/gromacad, engine/othercopy.py, tests/launcher_test.py)
+- **Linux: an AI app you allowed is no longer asked about again** when it happens to close a file at that moment. (engine/caller.py)
+- AI agents: create_tab refuses a tab type that doesn't exist and names the ones that do. It made an assembly tab before.
 
 ## v0.37-dev, "0.37 Experimental" — 2027-01-01
 - **One window after an update (Windows).** When GromaCAD is open while Setup installs over it, that window continues in the

@@ -3111,16 +3111,24 @@ def find_tab(s, sel, typ=None):
     raise AgentError("Tab %r not found. Tabs: %s" % (sel, ", ".join(t["name"] for t in s.doc["tabs"])))
 
 
+# also as the window calls them
+TAB_TYPES = {"partstudio": "part_studio", "partdesign": "part_studio", "assembly": "assembly", "library": "library"}
+
+
 @tool("create_tab", "Add a Part Design, Assembly or Library tab (simulations: create_simulation). folder: put it in this tab folder "
       "(created if needed).",
       {"type": {"type": "string", "enum": ["part_studio", "assembly", "library"]}, "name": {"type": "string"}, "folder": {"type": "string"}}, ["type"])
 def t_newtab(host, a):
+    typ = TAB_TYPES.get(re.sub(r"[^a-z]", "", str(a.get("type")).lower()))
+    if typ is None:          # before the document is touched
+        raise AgentError("There is no tab type %r. type: part_studio (a Part Design), assembly or library. Other tabs have their own tools: "
+                         "create_drawing, create_simulation, create_generative_part." % (a.get("type"),))
     s = Session(host, a)
-    if a["type"] == "part_studio":
+    if typ == "part_studio":
         n = sum(1 for t in s.doc["tabs"] if t["type"] == "partStudio") + 1
         t = {"id": uid("T"), "type": "partStudio", "name": a.get("name") or "Part Design %d" % n, "features": [], "rollback": None,
              "partNames": {}, "partColors": {}, "hidden": {}}
-    elif a["type"] == "library":
+    elif typ == "library":
         t = {"id": uid("T"), "type": "library", "name": a.get("name") or "Library", "items": []}
     else:
         n = sum(1 for t in s.doc["tabs"] if t["type"] == "assembly") + 1

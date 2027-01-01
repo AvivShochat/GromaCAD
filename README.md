@@ -130,6 +130,7 @@ python tests/agent_parity_test.py   # every button, shortcut and menu entry has 
 python tests/agent_security_test.py # downloads stay on the public internet; expert simulation settings stay plain text
 python tests/remote_keys_test.py    # server mode: each agent's own key works and can be removed on its own
 python tests/caller_test.py        # which program sent a request, on this system
+python tests/launcher_test.py      # starting GromaCAD while another copy runs (Linux, macOS)
 python tests/agent_gate_test.py     # a new agent and risky actions need a real Allow; no answer or no window never counts as yes
 python tests/plugin_contract_test.py # plugin API: names, SDK, a third-party plugin, what bundled plugins may import
 python tests/plugin_updates_test.py # official plugin updates: signatures, install, rollback, a core update that breaks a plugin

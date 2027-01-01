@@ -49,10 +49,15 @@ def _linux_pid(port, server_port):
     for pid in filter(str.isdigit, os.listdir("/proc")):
         d = "/proc/%s/fd" % pid
         try:
-            if any(os.readlink(os.path.join(d, n)) == want for n in os.listdir(d)):
-                return int(pid)
-        except OSError:
+            names = os.listdir(d)
+        except OSError:            # another user's program, or one that just ended
             continue
+        for n in names:
+            try:
+                if os.readlink(os.path.join(d, n)) == want:
+                    return int(pid)
+            except OSError:        # a file it closed since the list was made: the others still count
+                continue
     return None
 
 
