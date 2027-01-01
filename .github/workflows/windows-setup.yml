@@ -108,6 +108,11 @@ jobs:
             Start-Process "$t\sysfc\bin\python.exe" -ArgumentList $arg -WindowStyle Hidden
             Check "${case}: it runs" (WaitEngine "*$o\engine*")
             $env:GROMA_SWITCH = '1'
+            if ($case -eq 'oldcopy') {      # Setup asks by itself, before it opens anything
+              $old = (Engine).ProcessId
+              $code = Setup 'switch.log'
+              Check "${case}: Setup closes it (exit code $code)" (($code -eq 0) -and -not (Get-Process -Id $old -ErrorAction SilentlyContinue) -and -not (Engine))
+            }
             Start-Process wscript.exe -ArgumentList "`"$dest\Groma.vbs`""
             Check "${case}: the shortcut switches to the installed one" (WaitEngine "*$dest\engine*")
             Check "${case}: its designs come along" ((Test-Path "$dest\documents\My design.json") -and (Test-Path "$dest\documents\_files\part.bin"))

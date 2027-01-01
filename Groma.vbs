@@ -202,11 +202,15 @@ If Not fso.FileExists(root & "\setup.json") Then
 End If
 On Error GoTo 0
 
-Dim openPath
+Dim openPath, switchOnly
 openPath = ""
-If WScript.Arguments.Count > 0 Then openPath = fso.GetAbsolutePathName(WScript.Arguments(0))
+switchOnly = False
+If WScript.Arguments.Count > 0 Then switchOnly = (WScript.Arguments(0) = "/switch")
+If WScript.Arguments.Count > 0 And Not switchOnly Then openPath = fso.GetAbsolutePathName(WScript.Arguments(0))
 
 If EngineUp() Then SwitchFromOtherCopy
+' Setup runs "Groma.vbs /switch": only the question about another running copy, nothing is opened
+If switchOnly Then WScript.Quit 0
 
 If Not EngineUp() Then
   ' Packaged installs: scripts\update.ps1 finishes an update the user accepted in the window (swaps in a staged

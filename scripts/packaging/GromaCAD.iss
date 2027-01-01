@@ -279,6 +279,19 @@ begin
   SaveStringToFile(App + '\freecad\runtime-id.txt', RuntimeId, False);
 end;
 
+// A copy in another folder that is still running (an AI app can keep it alive without a window) would answer instead of
+// this one: Groma.vbs asks, closes it and brings its designs along. A silent Setup can't ask, so it leaves it.
+procedure SwitchFromOtherCopy();
+var
+  Code: Integer;
+begin
+  if WizardSilent and (GetEnv('GROMA_SWITCH') <> '1') then
+    Exit;
+  WizardForm.StatusLabel.Caption := 'Looking for another running copy of GromaCAD...';
+  Exec(ExpandConstant('{sys}\wscript.exe'), '"' + ExpandConstant('{app}\Groma.vbs') + '" /switch', ExpandConstant('{app}'),
+    SW_SHOWNORMAL, ewWaitUntilTerminated, Code);
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   Engine: String;
@@ -293,6 +306,7 @@ begin
     SaveStringToFile(ExpandConstant('{app}\setup.json'),
       '{"setup": "{#Build}", "engine": "' + Engine + '", "desktop": ' + JsonBool(WizardIsTaskSelected('desktopicon')) +
       ', "file_type": ' + JsonBool(WizardIsTaskSelected('fileassoc')) + '}', False);
+    SwitchFromOtherCopy();
   end;
 end;
 

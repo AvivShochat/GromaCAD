@@ -2,8 +2,8 @@
 
 ## v0.34-dev, "0.34 Preview" — 2027-01-01
 - **Fixed: after installing on Windows, an older copy could open instead.** When another GromaCAD from a different folder was
-  still running in the background (an AI app connected to it keeps it running), the new one opened a window onto it. Now it
-  asks, closes the other copy, and brings its designs along if the new one has none. The originals stay where they are.
+  still running in the background (an AI app connected to it keeps it running), the new one opened a window onto it. Setup
+  and the shortcut now ask, close the other copy, and bring its designs along if the new one has none. The originals stay where they are.
   (Groma.vbs, scripts/packaging/GromaCAD.iss, tested by .github/workflows/windows-setup.yml)
 
 ## v0.33-dev, "0.33 Preview" — 2027-01-01
