@@ -91,6 +91,7 @@ def load_freecad():
 
 import agent  # noqa: E402
 import windows  # noqa: E402
+import comments  # noqa: E402   comments pinned to the model (doc["comments"])
 import codexconfig  # noqa: E402   Groma in ~/.codex/config.toml
 import hostos  # noqa: E402
 from usererror import BadInput, UserError  # noqa: E402   problems the user fixes: plain notices
@@ -244,12 +245,29 @@ class Host:
         return read_doc(name)
 
     def save_document(self, name, doc):
-        if read_doc(name) is None:
-            check_new_name(name)
         doc["name"] = name
-        rev = write_doc(name, doc, "agent")
+        with DOC_LOCK:
+            cur = read_doc(name)
+            if cur is None:
+                check_new_name(name)
+            elif cur.get("comments") or doc.get("comments"):
+                doc["comments"] = cur.get("comments") or []     # the user may have written one while the tool worked (engine/comments.py)
+            rev = write_doc(name, doc, "agent")
         logs.log("debug", "agent saved [%s] rev %d", name, rev)
         FOLLOW.update(doc=name, t=time.time())
+
+    def edit_comments(self, name, change):
+        """change(doc) edits doc["comments"] and returns the tool's result; nothing else can write in between"""
+        with DOC_LOCK:
+            doc = read_doc(name)
+            if doc is None:
+                raise agent.AgentError("Document %r not found" % name)
+            out = change(doc)
+            write_doc(name, doc, "agent")
+        return out
+
+    def comment_picture(self, name):
+        return comments.read_picture(name, os.path.join(DOC_DIR, "_files"))
 
     def set_default_document(self, name):
         DEFAULT_DOC[0] = name
@@ -763,6 +781,7 @@ def agent_call(name, args):
 
 UNLOCKED_TOOLS = ("screenshot", "run_simulation", "build_propeller", "run_generative_part", "check_design", "read_log",
                   "get_view", "set_view", "select", "play_motion", "run_window_command", "list_window_commands", "rename_document",
+                  "get_comment_picture", "answer_comment", "edit_comment", "delete_comment", "show_comment",
                   "save_project_file", "open_project_file", "export_simulation_results", "import_simulation_results")  # (file dialogs)
 
 
@@ -789,6 +808,8 @@ def _agent_call(name, args):
 def json_result(res):
     """Tool result -> plain JSON (images become base64)."""
     if isinstance(res, dict) and "__image__" in res:
+        if res.get("mime") == "image/jpeg":
+            return {"image_jpeg_base64": base64.b64encode(res["__image__"]).decode()}
         return {"image_png_base64": base64.b64encode(res["__image__"]).decode()}
     return res
 
@@ -1927,7 +1948,7 @@ def mcp_handle(msg):
         if not good:
             return ok({"content": [{"type": "text", "text": "Error: " + res}], "isError": True})
         if isinstance(res, dict) and "__image__" in res:
-            return ok({"content": [{"type": "image", "data": base64.b64encode(res["__image__"]).decode(), "mimeType": "image/png"}]})
+            return ok({"content": [{"type": "image", "data": base64.b64encode(res["__image__"]).decode(), "mimeType": res.get("mime") or "image/png"}]})
         return ok({"content": [{"type": "text", "text": json.dumps(res, indent=1)}], "structuredContent": res if isinstance(res, dict) else {"result": res}})
     if method in ("resources/list", "prompts/list"):
         return ok({method.split("/")[0]: []})
@@ -1939,6 +1960,8 @@ MCP_INSTRUCTIONS = (
     "Start with get_document. Build parts the way a person would: create_sketch on a plane or face, then extrude/revolve, "
     "then fillet/chamfer/shell/pattern. Everything you create is a normal editable feature with real sketch dimensions; "
     "change things later with update_feature / update_sketch instead of rebuilding. "
+    "When the user says 'this' or 'here', get_view has what they selected in the window. They may also have pinned comments to the model for you "
+    "(list_comments): work through them when asked to, and answer each with answer_comment. "
     "Check your work with check_design (failed features, mate problems) and measure (clearances) instead of screenshots; it tests "
     "for overlapping parts only with overlaps: true, which is slow in a big model: do that when the user asks for it. Screws, nuts, washers and electronics come from Library tabs "
     "(list_library, create_library_item, add_instance library_item + parameters). import_model imports STEP/STL files, "
@@ -2215,6 +2238,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(recent_projects())
             if u.path == "/api/project/results":
                 return self.send_json(results_summary((q.get("name") or [""])[0]))
+            if u.path == "/api/comments/picture":
+                jpg = comments.read_picture((q.get("file") or [""])[0], os.path.join(DOC_DIR, "_files"))
+                if not jpg:
+                    return self.send_json({"error": "no picture"}, 404)
+                self.send_response(200)
+                self.send_header("Content-Type", "image/jpeg")
+                self.send_header("Content-Length", str(len(jpg)))
+                self.end_headers()
+                self.wfile.write(jpg)
+                return
             if u.path == "/api/project/thumbnail":
                 png = projectfile.read_thumbnail((q.get("path") or [""])[0])
                 if not png:
@@ -2674,6 +2707,16 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json({"ok": True})
                 windows.answer(req.get("id"), {"result": req.get("result"), "error": req.get("error")})
                 return self.send_json({"ok": True})
+            if u.path == "/api/comments/sign":      # the user wrote (or approved) these words in this computer's window
+                return self.send_json({"sigs": [comments.sign(x.get("id"), x.get("text")) for x in self.read_json().get("items") or []]})
+            if u.path == "/api/comments/check":     # which of these were: [true, false, ...]
+                return self.send_json({"here": [comments.written_here(x) for x in self.read_json().get("items") or []]})
+            if u.path == "/api/comments/picture":
+                try:
+                    data = base64.b64decode(str(self.read_json().get("jpeg") or "").split(",", 1)[-1])
+                    return self.send_json({"file": comments.store_picture(data, os.path.join(DOC_DIR, "_files"))})
+                except ValueError as e:
+                    return self.send_json({"error": str(e)}, 400)
             if u.path == "/api/ui/shot":
                 req = self.read_json()
                 with SHOT_LOCK:

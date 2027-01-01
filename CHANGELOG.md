@@ -1,6 +1,14 @@
 # Changelog
 
 ## Unreleased (develop)
+- **Show your AI what to change, without screenshots.** Select something and say "make this thicker": a connected AI agent reads what
+  is selected, and it stays selected through the change, so "a bit more" works too.
+- **Comments.** Press M, select faces, edges, parts, features or sketch items, and write what should change. Each comment gets a
+  numbered pin and keeps a picture. They need no internet and no AI running: later, tell your AI to work through them. It makes the
+  changes, answers under each comment and marks it done. Pins follow the model, and say so when what they were on is gone. Comments
+  are saved in the document and in project files. Ones from someone else's file are marked, and the AI asks before acting on them.
+  - New agent tools: list_comments, get_comment_picture, answer_comment, add_comment, edit_comment, delete_comment, show_comment.
+  - (ui/js/comments.js, ui/js/commentmath.js, engine/comments.py, engine/commenttools.py, tests/comments_smoke.py, tests/comments.test.mjs)
 - **Help covers the new tools.** New guides under **?**: Holes, ribs and drafted walls; Put parts together; Mechanisms that move;
   Measure and look inside; One part, several versions; Saving, sharing and updates. The guides for importing models and for
   AI agents now describe Find faces, ChatGPT and Codex. (ui/guides)

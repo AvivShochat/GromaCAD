@@ -78,6 +78,9 @@ delete_feature, move_feature, set_rollback, set_part_properties, export_part, sc
 
 Checks: check_design (with `overlaps: true` also overlaps and collisions while moving), measure, read_log.
 
+Comments the user pinned to the model (and yours): list_comments, get_comment_picture, answer_comment, add_comment,
+edit_comment, delete_comment, show_comment. Comments are not part of Undo.
+
 Library (standard parts): list_library, create_library_item, set_library_parameters.
 
 Math: compute (sandboxed calculations), set_variable (#variables usable as "=expr" in any number

@@ -13,9 +13,9 @@ A plain zip (deflate). Media type: `application/vnd.gromacad.project+zip`.
 | Entry | What |
 |-------|------|
 | `manifest.json` | format name and version, app version, document id and name, created / modified (UTC ISO 8601), list of entries with size + SHA-1, anything that was missing when it was saved |
-| `document.json` | the document exactly as the app keeps it: tabs (Part Designs, assemblies, Library, simulations, generative parts), features incl. configurations, variables and custom (script) features, folders, versions |
-| `assets/<file>` | model files that Import features use, under the content-named file name the feature already stores (`<sha1-10>_<name>.<ext>`) |
-| `refs/<name>.json` | other documents that Derived features take parts from (one level), with their imported files in `assets/` |
+| `document.json` | the document exactly as the app keeps it: tabs (Part Designs, assemblies, Library, simulations, generative parts), features incl. configurations, variables and custom (script) features, folders, versions, comments |
+| `assets/<file>` | model files that Import features use, under the content-named file name the feature already stores (`<sha1-10>_<name>.<ext>`), and the pictures kept with comments (`<sha1-10>_comment.jpg`) |
+| `refs/<name>.json` | other documents that Derived features take parts from (one level), with their imported files in `assets/` and without their comments |
 | `results/<tab>.json` | stored simulation / generative results of this document's tabs (only when "Include simulation results" is ticked; off by default) |
 | `results/fields/<file>` | generative density fields those results point at |
 | `thumbnail.png` | a 320 px picture of the model (optional) |

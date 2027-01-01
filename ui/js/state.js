@@ -2,6 +2,7 @@
 import { api, clone, debounce, uid } from './util.js';
 import { log, setLogClient } from './log.js';
 import { solve, toEngineEntities } from './solver.js';
+import { mergeComments } from './commentmath.js';
 import { configEnv, evaluateAny, refreshDimValues, variablesBefore } from './mathx.js';
 
 export const app = {
@@ -174,6 +175,19 @@ export function partName(st, pid, result) {
   return p ? p.defaultName : pid;
 }
 
+// ---- comments (ui/js/comments.js, engine/comments.py) are kept in the document but are not steps of its history: undoing a
+// change an AI agent made for a comment must not take the comment or the answer with it.
+const unsaved = new Map();       // comment id -> count of the changes made here; until they are saved they win over the saved ones
+export function commentsChanged(...ids) {
+  for (const id of ids) unsaved.set(id, (unsaved.get(id) || 0) + 1);
+  scheduleSave();
+  app.emit('comments');
+}
+function withComments(d) {
+  if (app.doc.comments) d.comments = app.doc.comments; else delete d.comments;
+  return d;
+}
+
 // ---- undo / redo: whole-document snapshots (documents are small JSON)
 export function commit(mutate, { regen = true } = {}) {
   app.undoStack.push(JSON.stringify(app.doc));
@@ -187,7 +201,7 @@ export function commit(mutate, { regen = true } = {}) {
 export function undo() {
   if (!app.undoStack.length) return;
   app.redoStack.push(JSON.stringify(app.doc));
-  app.doc = JSON.parse(app.undoStack.pop());
+  app.doc = withComments(JSON.parse(app.undoStack.pop()));
   if (!tabById(app.activeTabId)) app.activeTabId = app.doc.tabs[0].id;
   afterChange(true);
 }
@@ -195,7 +209,7 @@ export function undo() {
 export function redo() {
   if (!app.redoStack.length) return;
   app.undoStack.push(JSON.stringify(app.doc));
-  app.doc = JSON.parse(app.redoStack.pop());
+  app.doc = withComments(JSON.parse(app.redoStack.pop()));
   afterChange(true);
 }
 
@@ -437,7 +451,12 @@ async function runRegen(st, body, sig, preview, job) {
 /** is the shown result of a Part Design (or Library size) the document's present state, whole and without errors? */
 export function resultCurrent(id) {
   const st = tabById(id), res = app.results[id];
-  if (!st || !res || Object.keys(res.errors || {}).length || rollbackIndex(st) < st.features.length) return false;
+  return !!st && !!res && !Object.keys(res.errors || {}).length && rollbackIndex(st) >= st.features.length && resultLatest(id);
+}
+/** is it at least what the document builds now, maybe rolled back or with failed features? */
+export function resultLatest(id) {
+  const st = tabById(id);
+  if (!st || !app.results[id]) return false;
   return built[id] === JSON.stringify({ features: engineFeatures(st.features), rollback: rollbackIndex(st) });
 }
 
@@ -483,11 +502,12 @@ const sameDoc = (name, seq) => name === app.docName && seq === docSeq;
 
 export const scheduleSave = debounce(async () => {
   app.emit('save', 'saving');
-  const name = app.docName, seq = docSeq;
+  const name = app.docName, seq = docSeq, sent = [...unsaved];
   try {
     const r = await api(`/api/doc?name=${encodeURIComponent(name)}&client=${app.clientId}&base=${app.rev}`, app.doc);
     if (!sameDoc(name, seq)) { log('info', `save of "${name}" finished after another document was opened; its revision is not used`); app.emit('save', 'saved'); return; }
     if (r.rev) app.rev = r.rev;
+    for (const [id, n] of sent) if (unsaved.get(id) === n) unsaved.delete(id);
     setLink(r.link);
     localStorage.setItem('groma.lastDoc', name);
     app.emit('save', 'saved');
@@ -529,7 +549,13 @@ export async function pullExternal() {
   setLink(d._link);
   delete d._rev; delete d._link;
   for (const t of d.tabs) for (const f of [...(t.features || []), ...(t.items || []).flatMap((i) => i.features || [])]) if (f.type === 'sketch') migrate(f);
-  if (JSON.stringify(d) !== JSON.stringify(app.doc)) {
+  const said = d.comments, mine = app.doc.comments;
+  if (said || mine) d.comments = mergeComments(said, mine, unsaved);
+  const model = ({ comments, ...rest }) => JSON.stringify(rest);
+  if (model(d) === model(app.doc)) {        // only comments: nothing to rebuild, no step to undo
+    if (JSON.stringify(d.comments) !== JSON.stringify(mine)) { app.doc.comments = d.comments; app.emit('comments', true); }
+  } else {
+    app.emit('external:before');
     app.undoStack.push(JSON.stringify(app.doc));
     if (app.undoStack.length > 200) app.undoStack.shift();
     app.redoStack = [];
@@ -544,6 +570,7 @@ export async function pullExternal() {
     await regenAll();
   }
   app.rev = rev;
+  if (unsaved.size) scheduleSave();
 }
 
 export function setDoc(d, name) {
@@ -553,6 +580,7 @@ export function setDoc(d, name) {
   for (const k of Object.keys(requested)) delete requested[k];
   for (const k of Object.keys(cold)) delete cold[k];
   sweep = [];
+  unsaved.clear();
   app.emit('newdoc');
   app.doc = d;
   app.docName = name;

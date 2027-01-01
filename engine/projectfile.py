@@ -26,6 +26,8 @@ import time
 import uuid
 import zipfile
 
+import comments
+
 FORMAT = "groma-project"
 FORMAT_VERSION = 1          # bump when the layout or the document schema changes in a way old readers misread
 MIN_READER_VERSION = 1      # oldest reader that can still open what this version writes
@@ -85,7 +87,8 @@ def _all_features(doc):
 
 
 def imported_files(doc):
-    return sorted({os.path.basename(f["file"]) for f in _all_features(doc)
+    """files in documents/_files the document needs: imported models, and the pictures kept with its comments"""
+    return sorted(comments.pictures(doc) | {os.path.basename(f["file"]) for f in _all_features(doc)
                    if f.get("type") == "import" and isinstance(f.get("file"), str) and f["file"]})
 
 
@@ -149,6 +152,7 @@ def pack(doc, name, files_dir, read_doc=None, sim_file=None, field_dir=None, thu
                 missing.append({"kind": "document", "name": other})
                 continue
             od.pop("_rev", None)
+            od.pop("comments", None)          # notes about that document are not part of what this one uses
             refs[other] = od
             put("refs/%s.json" % other, json.dumps(od).encode("utf-8"), "ref", name=other)
 
