@@ -121,9 +121,19 @@ with sync_playwright() as p:
     pg.screenshot(path=os.path.join(OUT, "partslist-2-filled.png"))
 
     # layout
-    pg.locator("#bomPanel th").filter(has_text="Qty").click()
-    pg.locator("#bomPanel th").filter(has_text="Qty").click()
-    settled("document.querySelector('#bomPanel td[data-key=name]').innerText === 'Post'", "sorting renumbers: most first after two clicks")
+    # a click sorts fewest first, or most first when they are in that order already (the mock engine's two rows are)
+    qty = pg.locator("#bomPanel th").filter(has_text="Qty")
+    first, second = ("1,2,3", "3,2,1") if REAL else ("3,1", "1,3")
+    shows = "[...document.querySelectorAll('#bomPanel td[data-key=qty]')].map(x => x.innerText).join() === '%s'"
+    qty.click()
+    settled(shows % first, "sorting by quantity")
+    qty.click()
+    settled(shows % second, "another click sorts the other way round")
+    order = "JSON.stringify(groma.app.doc.tabs.find(t => t.type === 'assembly').bom.order)"
+    was = pg.evaluate(order)
+    pg.evaluate("for (let i = 0; i < 2; i++) [...document.querySelectorAll('#bomPanel th')].find(x => x.innerText === 'Qty').click()")
+    check("two clicks at once turn it round twice", pg.evaluate(order) == was, (was, pg.evaluate(order)))
+    settled(shows % second, "and the list shows that")
     pg.locator("#bomPanel tbody tr").filter(has_text="Part Design 1").click(button="right", position={"x": 20, "y": 8})
     pg.locator(".ctx .mi").filter(has_text="Leave out").click()
     settled("document.querySelectorAll('#bomPanel tbody tr').length === %d && document.querySelector('#bomPanel').innerText.includes('1 item is left out')" % (n - 1), "leave a part out")
