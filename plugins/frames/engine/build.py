@@ -5,7 +5,7 @@ import zlib
 
 import FreeCAD as App
 import Part
-from groma_sdk import FeatureError, V, report_progress
+from groma_sdk import FeatureError, V, part_volume, report_progress
 
 from . import plan, profiles
 
@@ -47,7 +47,7 @@ def f_beamFrame(ctx, f):
         ctx.add_part(pid, solid)
         ctx.part_default_names[pid] = "%s (%d)" % (pr["name"], b.n + 1)
         ends = [b.ends[b.start], b.ends[1 - b.start]]
-        vol = solid.Volume
+        vol = part_volume(solid)
         ctx.set_part_info(pid, {"beam": {
             "profile": pr["name"], "kind": pr["kind"], "size": pr["size"], "standard": pr["standard"], "material": material,
             "length": round(b.cut, 3), "angles": [None if e.shaped else round(e.angle, 2) for e in ends], "bent": not b.straight,

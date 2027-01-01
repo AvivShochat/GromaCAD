@@ -463,7 +463,7 @@ class Viewport {
       const geo = edgeGeos[i];
       const l = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: THEME.edge }));
       l.userData = { kind: 'edge', ...ident, edgeIndex: i, c: e.c, key: `e|${ident.inst || ident.part}|${i}`, baseColor: THEME.edge,
-        curve: e.kind, center: e.center, axis: e.axis, r: e.r, a: e.a, b: e.b, len: e.len };
+        curve: e.kind, center: e.center, axis: e.axis, r: e.r, a: e.a, b: e.b, m: e.m, arc: e.arc, len: e.len };
       l.renderOrder = 2;
       g.add(l);
     });
@@ -535,7 +535,7 @@ class Viewport {
     const l = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: THEME.edge, clippingPlanes: this.clipList() }));
     const ident = { part: g.userData.part, ...(g.userData.inst ? { inst: g.userData.inst, studio: g.userData.studio } : {}) };
     l.userData = { kind: 'edge', ...ident, edgeIndex: ei, c: e.c, key, baseColor: THEME.edge, proxy: true,
-      curve: e.kind, center: e.center, axis: e.axis, r: e.r, a: e.a, b: e.b, len: e.len };
+      curve: e.kind, center: e.center, axis: e.axis, r: e.r, a: e.a, b: e.b, m: e.m, arc: e.arc, len: e.len };
     l.renderOrder = 3;
     l.visible = false;
     g.add(l);

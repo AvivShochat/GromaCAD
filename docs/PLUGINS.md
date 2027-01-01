@@ -41,7 +41,7 @@ update. When a plugin needs something more from the core, add it to the SDK (a m
 the module. Some bundled plugins still reach into a few core modules; tests/plugin_contract_test.py lists them, and
 that list may only get shorter.
 
-Added in 1.3: `part_size`, `find_asm`, `studio_parts`, `config_inputs`, `config_values`, `config_id` and `MATERIALS` in `groma_sdk`, and each
+Added in 1.3: `part_size`, `part_volume`, `find_asm`, `studio_parts`, `config_inputs`, `config_values`, `config_id` and `MATERIALS` in `groma_sdk`, and each
 part's exact `size` in rebuild results. Added in 1.2: `describe_script` (check Groma Script code) and `tab_folder` in `groma_sdk`.
 
 ## A plugin folder

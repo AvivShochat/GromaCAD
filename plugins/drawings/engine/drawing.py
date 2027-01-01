@@ -1321,12 +1321,12 @@ def parts_list_items(doc, tab, views, order, ctx=None, lists=None):
     if lists is not None:
         def parts_of(sid):
             import agent
-            from groma_sdk import part_size
+            from groma_sdk import part_size, part_volume
             st = ctx.studio(agent.studio_by_id(doc, sid)["features"])
 
             def facts(pid):
                 sh = st.parts[pid]
-                return {"id": pid, "defaultName": st.part_default_names.get(pid, pid), "volume": sh.Volume if sh.Solids else 0.0,
+                return {"id": pid, "defaultName": st.part_default_names.get(pid, pid), "volume": part_volume(sh) if sh.Solids else 0.0,
                         "size": part_size(sh), "info": (getattr(st, "part_info", None) or {}).get(pid)}
             return [facts(pid) for pid in st.part_order]
         out = lists.build(doc, v.spec["source"]["tab"] if v.kind == "base" else root_source(v, views), parts_of)

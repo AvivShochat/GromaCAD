@@ -3452,8 +3452,14 @@ def tessellate_part(shape, level="fine"):
         edges.append(info)
     bb = shape.BoundBox
     return {"verts": verts, "norms": norms, "idx": idx, "groups": groups, "faces": faces, "edges": edges,
-            "volume": round(shape.Volume, 4), "size": part_size(shape),
+            "volume": round(shape.Volume if level == "draft" else part_volume(shape), 4), "size": part_size(shape),
             "bbox": [bb.XMin, bb.YMin, bb.ZMin, bb.XMax, bb.YMax, bb.ZMax]}
+
+
+def part_volume(shape):
+    """mm3. Shape.Volume is off when a part has spline faces or edges (engine/volume.py)."""
+    import volume
+    return volume.volume(shape)
 
 
 def part_size(shape):
