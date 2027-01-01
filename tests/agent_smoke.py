@@ -120,12 +120,14 @@ def main():
         pg.wait_for_timeout(1500)   # autosave of the undo goes back to disk
         assert call("get_feature", feature="Extrude 1")["depth"] == 10
 
-        # the agent starts a new document: the window follows it
+        # the agent starts a new document: the window stays, and its tab shows where the agent is
         call("create_document", name=DOC + " B")
         call("create_sketch", plane="Front", entities=[{"type": "polygon", "cx": 0, "cy": 20, "r": 15, "sides": 6}])
-        pg.wait_for_timeout(2500)
-        assert pg.evaluate("groma.app.docName") == DOC + " B", pg.evaluate("groma.app.docName")
-        pg.screenshot(path=os.path.join(OUT, "04_followed.png"))
+        assert call("get_document")["document"] == DOC + " B"
+        pg.wait_for_timeout(1500)
+        assert pg.evaluate("groma.app.docName") == DOC, pg.evaluate("groma.app.docName")
+        assert pg.locator(f'[data-project="{DOC} B"] .pagent').count() == 1
+        pg.screenshot(path=os.path.join(OUT, "04_works_elsewhere.png"))
         b.close()
     os.remove(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "documents", DOC + " B.json"))
     errs = [e for e in errors if "favicon" not in e]

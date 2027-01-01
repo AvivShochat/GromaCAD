@@ -1,7 +1,7 @@
 // The live demos shown in Help: each one runs in its own "GromaCAD demo" document and drives the real
 // app through tour.js (real clicks, keys and typing on the real controls, with a spotlight).
 // The AI demo is listed only when an AI app has Groma added (Connect an AI agent…).
-import { activeTab, app, displayResult, loadDoc, newDoc, scheduleSave, setDoc } from './state.js';
+import { activeTab, app, displayResult, loadDoc, newDoc, remember, scheduleSave, setDoc } from './state.js';
 import { sketch } from './sketch.js';
 import { vp } from './viewport.js';
 import { api, el, soon, toast } from './util.js';
@@ -37,7 +37,7 @@ async function openDemoDoc(t) {
   await scheduleSave.flush();
   let rev = 0;
   try { rev = (await api(`/api/doc?name=${encodeURIComponent(DEMO_DOC)}`))._rev || 0; } catch { /* new */ }
-  setDoc(newDoc(DEMO_DOC), DEMO_DOC);
+  setDoc(newDoc(DEMO_DOC), DEMO_DOC, { fresh: true });
   app.rev = rev;   // overwrite the previous demo instead of loading it back as a conflict
   await scheduleSave.flush();
   vp.setView('iso', false);
@@ -82,7 +82,7 @@ function backButtons(close) {
   if (prevDoc && prevDoc !== DEMO_DOC) {
     const name = prevDoc;
     out.push(el('button', { class: 'btn primary', onclick: async () => {
-      close(); await scheduleSave.flush(); await loadDoc(name); localStorage.setItem('groma.lastDoc', name); prevDoc = null;
+      close(); await scheduleSave.flush(); await loadDoc(name); remember(name); prevDoc = null;
     } }, `Back to “${name}”`));
   }
   return out;
@@ -142,18 +142,14 @@ const firstPart = {
     await t.click(okBtn);
     await t.until(() => !sketch.active, { what: 'the sketch to close' });
 
-    await t.say('Turn the view to see it in 3D: <b>Shift+7</b> is the isometric view. The view cube and its menu do the same.', { at: '#viewcube' });
-    await t.key('Shift+7');
-    await t.sleep(500);
+    await t.sleep(400);
+    await t.say('The view turns back to 3D by itself. The view cube and its menu show any other side.', { at: '#viewcube' });
 
     await t.say('Click <b>Extrude</b> (<b>Shift+E</b>) to turn the sketch into a solid.', { at: tool('tool.extrude') });
     await t.click(tool('tool.extrude'));
     await t.until(dialog, { what: 'the Extrude dialog' });
-    const sk = activeTab().features.find((f) => f.type === 'sketch');
-    const P = Object.entries(sk.sketch.points).filter(([k]) => k !== 'O').map(([, p]) => p);
-    const mid = [P.reduce((s, p) => s + p.x, 0) / P.length, P.reduce((s, p) => s + p.y, 0) / P.length, 0];
-    await t.say('Click the area inside the sketch. It turns blue and a preview appears.', { at: dialog, spot: false });
-    await t.clickView(mid);
+    await t.until(() => activeDialog()?.f.regions?.length, { what: 'the area of the sketch' });
+    await t.say('The sketch has one area, so it is picked already and a preview appears. With more areas, click the one you want.', { at: dialog, spot: false });
     await t.say('Set the <b>depth</b>: type 20 and press <b>Enter</b>.', { at: field('Depth') });
     await t.type(field('Depth'), '20');
     await t.sleep(600);

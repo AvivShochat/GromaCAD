@@ -184,7 +184,16 @@
   "view.iso": "set_view",
   "view.left": "set_view",
   "view.right": "set_view",
-  "view.top": "set_view"
+  "view.top": "set_view",
+  "project.close": "run_window_command",
+  "project.next": [
+   "run_window_command",
+   "set_view"
+  ],
+  "project.previous": [
+   "run_window_command",
+   "set_view"
+  ]
  },
  "menus": {
   "Cut list…": "get_cut_list",
@@ -283,7 +292,6 @@
   "Edit in place": "edit_in_place",
   "Hide others": "set_visibility",
   "Hide part": "set_visibility",
-  "Hide sketch": "set_visibility",
   "How custom features work": "get_feature_language",
   "Import a copy of a project file…": "open_project_file",
   "Import a feature file…": "create_custom_feature",
@@ -355,7 +363,6 @@
   "Show": "set_visibility",
   "Show all": "set_visibility",
   "Show all parts": "set_visibility",
-  "Show sketch": "set_visibility",
   "Split": "update_sketch",
   "Stop saving to the project file": "stop_project_file",
   "Suppress": [
@@ -392,7 +399,27 @@
   "View normal to sketch plane": "set_view",
   "Where is it saved?": "project_file_status",
   "Write a new feature…": "create_custom_feature",
-  "Zoom to fit": "set_view"
+  "Zoom to fit": "set_view",
+  "Close tab": "run_window_command",
+  "Close the other tabs": "run_window_command",
+  "Go to its tab": "set_view",
+  "Follow it as it works": {
+   "user": "The user decides whether their window goes along with an agent; an agent shows something with set_view and show_user"
+  },
+  "Stop following": {
+   "user": "The user decides whether their window goes along with an agent"
+  },
+  "Export / 3D print…": [
+   "export_part",
+   "open_in_slicer"
+  ],
+  "Export 3MF…": "export_part",
+  "Save as 3MF (for a slicer)…": "export_part",
+  "Save as STL (for a slicer)…": "export_part",
+  "Save as STEP…": "export_part",
+  "How to 3D print a part…": {
+   "user": "a guide for the user to read"
+  }
  },
  "asks_first": [
   "call_tool",

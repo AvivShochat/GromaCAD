@@ -45,16 +45,18 @@ Every non-construction curve divides the areas it crosses: draw a line through a
 
 ## 4. Finish the sketch
 
-Press **Enter** (or the ✓ in the sketch dialog).
+Press **Enter** (or the ✓ in the sketch dialog). The view turns back to 3D.
 
 ## 5. Extrude
 
 1. Click **Extrude** (**Shift+E**).
-2. Click the area inside your sketch (it highlights).
+2. If the sketch has one area, it is picked already. Otherwise click the area you want (it highlights).
 3. Type the **depth** and press **Enter**.
+
+The sketch steps out of the way once it is used. Point at its row in the list to see it, or click its eye to keep it on screen.
 
 You now have a part. It appears in the **Parts** list at the bottom of the left panel.
 
-Next: [holes for screws, ribs and other ways to end an extrude](#holes-ribs), or [put parts together](#assembly).
+Next: [holes for screws, ribs and other ways to end an extrude](#holes-ribs), [3D print it](#print), or [put parts together](#assembly).
 
 > Tip: draw a circle inside a circle and extrude the ring between them to get a tube.

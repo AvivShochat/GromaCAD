@@ -24,10 +24,12 @@ sessionStorage.setItem('groma.opened', '1');
     <div class="tb-left">
       <div class="logo" title="Groma"></div>
       <button class="icon-btn" id="docMenuBtn" title="Document menu"></button>
-      <div id="docName" class="doc-name" title="Rename document" tabindex="0">Untitled document</div>
+      <div id="projects"><div id="docName" class="doc-name">Untitled document</div></div>
       <span id="saveState" class="save-state"></span>
     </div>
     <div class="tb-right">
+      <button class="text-btn" id="exportBtn" title="Export or 3D print: open in a slicer, or save as 3MF, STL or STEP"></button>
+      <span id="followChip" class="follow-chip" hidden></span>
       <span id="backChip" class="back-chip" title="Tabs you haven't opened yet are built in the background. Open one and it goes first." hidden></span>
       <span id="engineStatus" class="engine-pill">Connecting…</span>
       <button class="text-btn" id="commentsBtn" title="Comments: say what should change, pinned to what you select, for your AI to do (M)"></button>

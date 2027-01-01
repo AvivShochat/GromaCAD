@@ -26,6 +26,7 @@ AI agents (see /llms.txt and docs/AGENT_API.md):
 Run with FreeCAD's Python (see scripts/run.bat) or `python server.py --mock`.
 """
 import base64
+import contextlib
 import gzip
 import hashlib
 import json
@@ -37,6 +38,7 @@ import threading
 import time
 import traceback
 import types
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -97,6 +99,8 @@ import hostos  # noqa: E402
 import incontext  # noqa: E402   parts fitted to their neighbours in an assembly
 from usererror import BadInput, UserError  # noqa: E402   problems the user fixes: plain notices
 import report  # noqa: E402   error reports for GitHub issues (scrubbed logs)
+import agentdesk  # noqa: E402   which AI agents are at work, each with its own default document
+import docmerge  # noqa: E402   the user's and an agent's changes to one document put together
 import caller  # noqa: E402   which program on this computer a request comes from
 import permissions  # noqa: E402   what AI agents may do without asking
 import remote  # noqa: E402   server mode (--remote): other computers on the network, behind an access code
@@ -127,7 +131,7 @@ plugins.ENGINE_INFO.update(mock=MOCK, name=ENGINE_NAME, files=os.path.join(DOC_D
 # ---------------------------------------------------------------- documents, live sync, agent host
 DOC_REV = {}          # name -> {"rev": n, "writer": client id}
 UI_CLIENTS = windows.CLIENTS       # client id -> {"doc": name, "seen": t, ...}
-DEFAULT_DOC = [None]
+HISTORY = docmerge.History()       # the last versions of each document
 SHOTS = {}            # id -> {"doc", "view", "event", "png", "taken"}
 SHOT_LOCK = threading.Lock()
 
@@ -161,8 +165,14 @@ def _write_doc(name, doc, writer):
     os.makedirs(DOC_DIR, exist_ok=True)
     p = doc_file(name)
     tmp = p + ".%d.tmp" % threading.get_ident()
+    text = json.dumps(doc, indent=1)
+    try:
+        with open(p, "r", encoding="utf-8") as fh:
+            before = fh.read()
+    except OSError:
+        before = "{}"
     with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(doc, fh, indent=1)
+        fh.write(text)
     for k in range(40):        # Windows: the file may be open for reading in another thread for a moment
         try:
             os.replace(tmp, p)
@@ -172,7 +182,9 @@ def _write_doc(name, doc, writer):
                 raise
             time.sleep(0.05)
     r = DOC_REV.setdefault(name, {"rev": 0, "writer": None})
+    HISTORY.put(name, r["rev"], before)
     r["rev"] += 1
+    HISTORY.put(name, r["rev"], text)
     r["writer"] = writer
     note_saved(name, writer)
     return r["rev"]
@@ -190,10 +202,8 @@ def rename_doc(old, new):
             os.replace(src, dst)
             DOC_REV[new] = DOC_REV.pop(old, {"rev": 0, "writer": None})
             rename_link(old, new)
-            if DEFAULT_DOC[0] == old:
-                DEFAULT_DOC[0] = new
-            if FOLLOW["doc"] == old:
-                FOLLOW["doc"] = None
+            HISTORY.rename(old, new)
+            agentdesk.renamed(old, new)
     return True
 
 
@@ -211,7 +221,9 @@ def open_in_ui():
     return next((c["doc"] for _, c in windows.live() if os.path.exists(doc_file(c["doc"]))), None)
 
 
-FOLLOW = {"doc": None, "t": 0}   # document the agent is working in; open windows switch to it
+def user_tab(doc):
+    """the tab the user has open in this document, as its window last said"""
+    return windows.tab_of(doc)
 
 
 def to_engine(features):
@@ -229,14 +241,35 @@ class Host:
     """What agent.py needs from the server."""
 
     def active_document(self):
-        # a document the agent created (until the user opens another one), else the one open in the window
-        if DEFAULT_DOC[0] and os.path.exists(doc_file(DEFAULT_DOC[0])):
-            return DEFAULT_DOC[0]
+        """The document of a call that names none: where this agent works (not where another one does, and not where the
+        user went meanwhile), else the one open in the window."""
+        desk = _desk()
         ui = open_in_ui()
-        if ui:
-            return ui
-        docs = list_docs()
-        return docs[0] if docs else None
+        if desk and desk.doc and os.path.exists(doc_file(desk.doc)):
+            moved = ui and ui != desk.doc and ui != desk.user_doc
+            if moved and time.time() - desk.t > agentdesk.PAUSE:      # after a pause it could mean either: wrong is worse than asking
+                raise agent.AgentError("Say which document: you last worked in %r, and the user has opened %r since. Pass document." % (desk.doc, ui))
+            if moved:
+                _CALL.note = "This was about %r, where you work. The user has opened %r: pass document to work there." % (desk.doc, ui)
+            name = desk.doc
+        else:
+            docs = [] if ui else list_docs()
+            name = ui or (docs[0] if docs else None)
+        if desk:
+            _CALL.used = name
+        return name
+
+    def active_tab(self, name, doc):
+        """Id of the tab a call is about that names none: the one that was open when this agent began to work in the document.
+        The user can go to another tab meanwhile. After a pause it is again the one the user has open."""
+        desk, now = _desk(), doc.get("activeTab")
+        if desk is None:
+            return now
+        mine, shown = desk.tabs.get(name), user_tab(name)
+        if mine and any(t["id"] == mine for t in doc["tabs"]) and (shown == desk.user_tabs.get(name) or time.time() - desk.t < agentdesk.PAUSE):
+            return mine
+        desk.tabs[name] = now
+        return now
 
     def list_documents(self):
         return list_docs()
@@ -261,19 +294,43 @@ class Host:
         return open_in_ui()
 
     def load_document(self, name):
-        return read_doc(name)
+        with DOC_LOCK:
+            doc = read_doc(name)
+            bases = getattr(_CALL, "bases", None)
+            if doc is not None and bases is not None:      # what this call starts from (kept with the document itself, so its id stays its own)
+                bases[id(doc)] = (doc, json.loads(json.dumps(doc)))
+        return doc
 
     def save_document(self, name, doc):
         doc["name"] = name
+        desk, bases = _desk(), getattr(_CALL, "bases", None)
+        base = (bases or {}).get(id(doc), (None, None))[1]
+        mine = json.loads(json.dumps(doc)) if desk else None
+        if desk and base and doc.get("activeTab") != base.get("activeTab"):        # a tool opened a tab (create_drawing): the agent's, not the user's
+            desk.tabs[name] = doc.get("activeTab")
         with DOC_LOCK:
             cur = read_doc(name)
+            out = doc
             if cur is None:
                 check_new_name(name)
-            elif cur.get("comments") or doc.get("comments"):
-                doc["comments"] = cur.get("comments") or []     # the user may have written one while the tool worked (engine/comments.py)
-            rev = write_doc(name, doc, "agent")
+            else:
+                if base:               # the user, or another agent, may have saved since this call read it
+                    out = docmerge.merge(base, cur, doc)
+                    shown = cur.get("activeTab")
+                    if user_tab(name) and any(t["id"] == shown for t in out["tabs"]):
+                        out["activeTab"] = shown
+                if cur.get("comments") or doc.get("comments"):
+                    out = dict(out, comments=cur.get("comments") or [])     # the user may have written one while the tool worked (engine/comments.py)
+            rev = write_doc(name, out, "agent")
+        if bases is not None:
+            bases[id(doc)] = (doc, mine)         # the same call may go on with this one and save again
         logs.log("debug", "agent saved [%s] rev %d", name, rev)
-        FOLLOW.update(doc=name, t=time.time())
+        if desk:
+            _CALL.saved = name
+            t = docmerge.changed_tab(base or {}, mine)
+            if t or not desk.at or desk.at[0] != name:
+                t = t or mine["tabs"][0]
+                desk.at = (name, t["id"], t.get("name"))
 
     def edit_comments(self, name, change):
         """change(doc) edits doc["comments"] and returns the tool's result; nothing else can write in between"""
@@ -289,7 +346,8 @@ class Host:
         return comments.read_picture(name, os.path.join(DOC_DIR, "_files"))
 
     def set_default_document(self, name):
-        DEFAULT_DOC[0] = name
+        if _desk():
+            _CALL.used = name
 
     # project files for agents: paths come from the user (given in the chat) or from the dialog the user answers
     def project_path(self, path, kind, name=None, results=False, overwrite=False):
@@ -302,9 +360,11 @@ class Host:
     def project_open(self, path, link):
         with _user_errors():
             r = open_project(path, link=link)
-        DEFAULT_DOC[0] = r["name"]
-        FOLLOW.update(doc=r["name"], t=time.time())      # the window switches to it
-        return r
+        self.set_default_document(r["name"])
+        if _desk():
+            doc = read_doc(r["name"])
+            _desk().at = (r["name"], doc["tabs"][0]["id"], doc["tabs"][0].get("name"))
+        return dict(r, note="The user's window stays where it is. set_view with document and show_user: true opens it there.") if open_in_ui() != r["name"] else r
 
     def project_status(self, name):
         return {"document": name, "project_file": link_info(name), "stored_results": results_summary(name),
@@ -413,7 +473,7 @@ class Host:
                 return path
             os.makedirs(EXPORT_DIR, exist_ok=True)
             path = os.path.join(EXPORT_DIR, re.sub(r"[^\w\- ]", "_", name) + "." + fmt)
-            if not geometry("export_part", to_engine(features), pid, fmt, path):
+            if not geometry("export_part", to_engine(features), pid, fmt, path, name):
                 raise agent.AgentError("Part not found")
             return path
 
@@ -523,16 +583,60 @@ class Host:
             raise agent.AgentError(str(e))
 
     # the open windows (engine/windows.py)
-    def window(self, op, args, doc=None, window=None):
+    def window(self, op, args, doc=None, window=None, show_user=False):
+        """Ask a window. The user's own window is never taken to another document or tab, unless the user asked for it
+        (show_user) or follows this agent: views, selections and motions then happen in the agent's background view."""
+        desk, user = _desk(), windows.pick(doc)
+        move = bool(show_user) or desk is None or (user and windows.CLIENTS[user].get("follows") == desk.id)
+        own = op in ("view", "select", "motion") or (op in ("state", "commands") and doc)
         try:
-            return windows.ask(op, args, doc, window)
+            if desk and move:
+                desk.away = None
+            if desk and args.get("tab") and doc:        # what it shows is what it works on next
+                desk.tabs[doc] = args["tab"]
+            if own and desk and desk.away == doc and desk.away and not window:
+                return self._background(desk, op, args, doc)
+            try:
+                return windows.ask(op, args, doc, window, move=move)
+            except windows.Elsewhere as e:
+                if op not in ("view", "select", "motion"):
+                    raise agent.AgentError("%s. Going there would take the user away from what they do. Pass show_user: true if they "
+                                           "asked you to, otherwise leave it" % e)
+                return self._background(desk, op, args, doc)
         except (windows.NoWindow, ValueError) as e:
             raise agent.AgentError(str(e))
+
+    def _background(self, desk, op, args, doc):
+        cid = self._background_window(desk, doc, args.get("tab"))
+        if op == "motion" and args.get("action") == "keep":
+            raise agent.AgentError("This motion plays in your background view, which saves nothing: use edit_assembly or set_joint_value")
+        r = windows.ask(op, args, doc, cid, move=True)
+        desk.away = doc
+        r["shown_to_user"] = False
+        r["note"] = ((r.get("note") or "") + " The user works elsewhere and did not see this: it is in a view of your own, which screenshot "
+                     "with view 'current' shows. Pass show_user: true when they asked to see it.").strip()
+        return r
+
+    def _background_window(self, desk, doc, tab=None):
+        """the agent's own view, a hidden copy of the app in the user's window -> its window id"""
+        cid = "bg-" + desk.id
+        with desk.lock:
+            if not windows.alive(cid, 5):
+                windows.ask("background", {"id": cid, "doc": doc, "tab": tab}, timeout=40, move=False)
+                end = time.time() + 40
+                while not windows.alive(cid, 5):
+                    if time.time() > end:
+                        raise windows.NoWindow("The background view did not open within 40 s")
+                    time.sleep(0.05)
+        return cid
 
     def windows(self):
         return windows.listing()
 
     def window_tab(self, doc, window=None):
+        desk = _desk()
+        if desk and desk.away == doc and not window and windows.alive("bg-" + desk.id):
+            return windows.tab_of(doc, "bg-" + desk.id)
         return windows.tab_of(doc, window)
 
     def rename_document(self, old, new):
@@ -544,17 +648,38 @@ class Host:
     def screenshot(self, doc, view, tab=None, sim_view=None, section=None, surface=None):
         if not any(time.time() - c["seen"] < 10 for c in UI_CLIENTS.values()):
             raise agent.AgentError("No Groma window is open. Open Groma (the app or http://127.0.0.1:%d) to take screenshots." % PORT)
+        desk, user = _desk(), windows.pick(doc, only_showing=True)
+        if desk and desk.away == doc and windows.alive("bg-" + desk.id):       # its last view is in the background
+            user = None
+        try:
+            if user and (not tab or tab == windows.tab_of(doc, user)):
+                try:
+                    return self._shot(user, doc, view, tab, sim_view, section, surface)
+                except windows.Elsewhere:       # the user opened another tab just now
+                    pass
+            if desk is None:
+                raise agent.AgentError("The document is not open in a GromaCAD window")
+            cid = self._background_window(desk, doc, tab)
+            windows.ask("view", {"tab": tab} if tab else {}, doc, cid, move=True)       # the right document and tab, and everything built
+            return self._shot(cid, doc, view, tab, sim_view, section, surface)
+        except (windows.NoWindow, ValueError) as e:
+            raise agent.AgentError(str(e))
+
+    def _shot(self, cid, doc, view, tab, sim_view, section, surface):
         sid = agent.uid("s")
         ev = threading.Event()
         with SHOT_LOCK:
-            SHOTS[sid] = {"window": windows.pick(doc, only_showing=True), "doc": doc, "view": view, "tab": tab, "simView": sim_view, "section": section, "surface": surface, "event": ev, "png": None, "taken": False}
+            SHOTS[sid] = {"window": cid, "doc": doc, "view": view, "tab": tab, "simView": sim_view, "section": section, "surface": surface, "event": ev, "png": None, "taken": False}
         try:
             if not ev.wait(300 if surface else 25):      # the walls are measured first
                 raise agent.AgentError("The Groma window did not answer the screenshot request")
-            png = SHOTS[sid]["png"]
-            if not png:
-                raise agent.AgentError(SHOTS[sid].get("error") or "Screenshot failed")
-            return png
+            r = SHOTS[sid]
+            if r.get("elsewhere"):
+                raise windows.Elsewhere()
+            if not r["png"]:
+                raise agent.AgentError(r.get("error") or "Screenshot failed")
+            _CALL.shows = r.get("shows")
+            return r["png"]
         finally:
             with SHOT_LOCK:
                 SHOTS.pop(sid, None)
@@ -733,11 +858,33 @@ def agent_call(name, args):
     what = "agent %s%s" % (name, " -> %s" % inner if inner else "")
     doc = (args or {}).get("document") or ((args or {}).get("arguments") or {}).get("document") if isinstance(args, dict) else None
     ok, res = False, "not run"
+    who = getattr(_CALL, "who", None)
+    demo = (who or {}).get("own_page") and doc == DEMO_DOC       # the live demos: not an agent, they run in the window
+    desk = None if who is None or demo else agentdesk.get(who, who.get("session"))
+    _CALL.desk, _CALL.used, _CALL.saved, _CALL.note, _CALL.shows, _CALL.bases = desk, None, None, None, None, {}
+    if desk:
+        desk.busy += 1
     try:
         ENGINE_LOCK.label(what)
         ok, res = _agent_call(name, args)
+        if ok and isinstance(res, dict):
+            if _CALL.note:
+                res = dict(res, document_note=_CALL.note)
+            if _CALL.shows and "__image__" in res:
+                res = dict(res, shows=_CALL.shows)
         return ok, res
     finally:
+        if desk:
+            desk.busy -= 1
+            desk.t = time.time()
+            # where its next call goes when that names no document: what it built in or showed, not what it only read by name
+            at = _CALL.used or _CALL.saved or (doc if name == "set_view" else None)
+            if ok and at and name != "list_documents" and os.path.exists(doc_file(at)):
+                desk.doc = at
+            if desk.doc:
+                desk.user_doc = open_in_ui()
+                desk.user_tabs[desk.doc] = user_tab(desk.doc)
+        _CALL.desk, _CALL.bases = None, None
         BUSY[0] -= 1
         last_ping[0] = time.time()
         dt = time.time() - t0
@@ -765,6 +912,11 @@ _ALLOW_RISKY_WITHOUT_WINDOW = os.environ.get("GROMA_ALLOW_AGENT_ACTIONS_WITHOUT_
 DEMO_DOC = "GromaCAD demo"         # ui/js/demos.js
 ASK_LOCK = threading.Lock()       # one question at a time: a yes to the first can answer the next (allowed for an hour)
 _CALL = threading.local()         # .who: the app behind the agent call this thread runs (_who), None for the engine's own
+#                                   .desk: that agent (agentdesk.Agent). .used, .saved, .note, .shows, .bases: see agent_call
+
+
+def _desk():
+    return getattr(_CALL, "desk", None)
 
 
 def _ask_window_approve(title, detail, **more):
@@ -803,7 +955,8 @@ def _who(handler):
         c = caller.find(handler.client_address[1], PORT)
         claimed = handler.headers.get("X-Groma-Client") or permissions.NAMES.get(c["pid"])
         who = permissions.app_of(c["program"], claimed)
-        who["pid"] = c["pid"]
+        who["pid"], who["app_pid"] = c["pid"], c["app_pid"]
+    who["session"] = re.sub(r"[^\w-]", "", handler.headers.get("X-Groma-Session") or handler.headers.get("Mcp-Session-Id") or "")[:64] or None
     who["own_page"] = remote.own_page(handler)
     return who
 
@@ -874,6 +1027,20 @@ def _gate_agent(name, args, who=None):
                                "Open GromaCAD and try again." % tool)
 
 
+_TURNS = {}          # document -> lock
+
+
+def _turn(doc):
+    with DOC_LOCK:
+        return _TURNS.setdefault(doc, threading.RLock())
+
+
+def _let_go():
+    """While the builder works on an agent's model, the engine lock is free for other agents (builder.LET_GO). Only around an
+    agent's tool: other holders of the lock count on nothing changing in between."""
+    return ENGINE_LOCK.let_go() if getattr(_CALL, "lets_go", False) else contextlib.nullcontext()
+
+
 def _agent_call(name, args):
     try:
         _gate_agent(name, args, getattr(_CALL, "who", None))
@@ -882,8 +1049,15 @@ def _agent_call(name, args):
         inner = (args or {}).get("name") if name == "call_tool" and isinstance(args, dict) else None
         if name in UNLOCKED_TOOLS or inner in UNLOCKED_TOOLS:
             return True, agent.call(HOST, name, args)
-        with ENGINE_LOCK:
-            return True, agent.call(HOST, name, args)
+        # agents in one project take turns (two would give their sketches the same name); in different ones they don't
+        doc = (args or {}).get("document") or ((args or {}).get("arguments") or {}).get("document") if isinstance(args, dict) else None
+        desk = _desk()
+        with _turn(str(doc or (desk and desk.doc) or open_in_ui() or "")), ENGINE_LOCK:
+            _CALL.lets_go = desk is not None
+            try:
+                return True, agent.call(HOST, name, args)
+            finally:
+                _CALL.lets_go = False
     except (agent.AgentError, UserError) as e:
         return False, str(e)
     except (KeyError, TypeError, ValueError, IndexError) as e:
@@ -900,7 +1074,7 @@ def json_result(res):
     if isinstance(res, dict) and "__image__" in res:
         if res.get("mime") == "image/jpeg":
             return {"image_jpeg_base64": base64.b64encode(res["__image__"]).decode()}
-        return {"image_png_base64": base64.b64encode(res["__image__"]).decode()}
+        return dict({"image_png_base64": base64.b64encode(res["__image__"]).decode()}, **({"shows": res["shows"]} if res.get("shows") else {}))
     return res
 
 
@@ -1939,7 +2113,9 @@ def mcp_handle(msg):
         if not good:
             return ok({"content": [{"type": "text", "text": "Error: " + res}], "isError": True})
         if isinstance(res, dict) and "__image__" in res:
-            return ok({"content": [{"type": "image", "data": base64.b64encode(res["__image__"]).decode(), "mimeType": res.get("mime") or "image/png"}]})
+            words = " ".join(x for x in (res.get("shows"), res.get("document_note")) if x)
+            return ok({"content": [{"type": "image", "data": base64.b64encode(res["__image__"]).decode(), "mimeType": res.get("mime") or "image/png"}]
+                       + ([{"type": "text", "text": words}] if words else [])})
         return ok({"content": [{"type": "text", "text": json.dumps(res, indent=1)}], "structuredContent": res if isinstance(res, dict) else {"result": res}})
     if method in ("resources/list", "prompts/list"):
         return ok({method.split("/")[0]: []})
@@ -1961,6 +2137,9 @@ MCP_INSTRUCTIONS = (
     "(tab, camera, exploded view, section), select highlights, set_visibility hides and shows, play_motion moves mechanisms. "
     "If Groma has no tool for a shape (airfoils, gears, lattices), add one with create_custom_feature: a general feature with inputs, "
     "not one fixed shape (get_feature_language first). If a tool named in the guide is missing from your list, run it with call_tool. "
+    "The user and other AI agents may work at the same time, in other projects and tabs or in the same one. Name document (and part_studio or "
+    "assembly) in your calls: without it a call goes where you worked last. The user's window stays where the user is; what you look at elsewhere "
+    "opens in a background view of your own. Pass show_user: true only when they asked to see something. "
     "The user decides what you may change without asking: a call can wait for their answer in the window. When they say no, don't "
     "retry or work around it; ask them. You can't change these settings. "
     "Read /llms-full.txt on the server for the full guide.")
@@ -2099,6 +2278,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def end_headers(self):
         self.send_header("Content-Security-Policy", "frame-ancestors 'self'")   # no other site shows the app inside its page
+        if getattr(self, "_session", None):
+            self.send_header("Mcp-Session-Id", self._session)
+            self._session = None
         super().end_headers()
 
     def refuse_foreign(self):
@@ -2144,6 +2326,7 @@ class Handler(BaseHTTPRequestHandler):
                                        "busy": (ENGINE_LOCK.what or ENGINE_LOCK.owner or (work and work[0]) or "the engine") if since else None,
                                        "busy_s": round(time.time() - since, 1) if since else 0,
                                        "simulations": sum(1 for j in list(sim.JOBS.values()) if j.state == "running"),
+                                       "windows": sum(1 for c in list(UI_CLIENTS.values()) if time.time() - c.get("seen", 0) < 5),     # Groma.vbs
                                        "remote": remote.ENABLED, "errors": logs.error_count(),
                                        "build": {"front": 3, "back": 1} if MOCK else buildpool.slots(),
                                        "crashed": report.previous_crashed(ROOT)})
@@ -2334,32 +2517,31 @@ class Handler(BaseHTTPRequestHandler):
         name = (q.get("doc") or [""])[0]
         if cid:
             prev = UI_CLIENTS.get(cid, {}).get("doc")
-            if prev and prev != name and name != DEFAULT_DOC[0]:
-                DEFAULT_DOC[0] = None      # the user opened another document: agents follow the window again
             if cid not in UI_CLIENTS:
                 logs.info("window %s connected (document %r)", cid, name)
             elif prev != name:
                 logs.info("window %s opened document %r", cid, name)
             idle = (q.get("idle") or [""])[0]
             windows.seen(cid, name, hidden=bool(q.get("hidden")), idle=float(idle) if re.match(r"^\d+(\.\d+)?$", idle) else None,
-                         can=bool(q.get("agent")), tab=(q.get("tab") or [None])[0])
+                         can=bool(q.get("agent")), tab=(q.get("tab") or [None])[0], background=bool(q.get("background")),
+                         follows=(q.get("follows") or [None])[0], projects=(q.get("projects") or [""])[0].split("|")[:40] if q.get("projects") else None)
+        background = bool(q.get("background"))
         shot = None
         with SHOT_LOCK:
             for sid, r in SHOTS.items():
                 # the window an agent's other calls go to, while it is there; else any that shows the document
-                mine = r.get("window") in (None, cid) or time.time() - UI_CLIENTS.get(r["window"], {}).get("seen", 0) > 3
+                mine = r["window"] == cid or (not background and not r["window"].startswith("bg-") and time.time() - UI_CLIENTS.get(r["window"], {}).get("seen", 0) > 3)
                 if not r["taken"] and mine and (not r["doc"] or r["doc"] == name):
                     r["taken"] = True
-                    shot = {"id": sid, "view": r["view"], "tab": r.get("tab"), "simView": r.get("simView"), "section": r.get("section"), "surface": r.get("surface")}
+                    shot = {"id": sid, "doc": r["doc"], "view": r["view"], "tab": r.get("tab"), "simView": r.get("simView"), "section": r.get("section"), "surface": r.get("surface")}
                     break
         r = DOC_REV.get(name, {"rev": 0, "writer": None})
-        follow = FOLLOW["doc"] if FOLLOW["doc"] and FOLLOW["doc"] != name and time.time() - FOLLOW["t"] < 30 \
-            and os.path.exists(doc_file(FOLLOW["doc"])) else None
+        agents = [] if background else agentdesk.listing(lambda d: os.path.exists(doc_file(d)))
         sims = {tab: jid for (doc, tab), jid in SIM_RUNS.items() if doc == name}
         ask = windows.take(cid) if cid else None
-        return self.send_json({"rev": r["rev"], "writer": r["writer"], "shot": shot, "ask": ask, "open": follow, "sims": sims, "boot": BOOT_ID,
+        return self.send_json({"rev": r["rev"], "writer": r["writer"], "shot": shot, "ask": ask, "agents": agents, "sims": sims, "boot": BOOT_ID,
                                "errors": logs.error_count(), "last_error": report.scrub(logs.last_error(), ROOT),
-                              "link": link_info(name) if name else None, "open_project": None if ask else take_launch()})     # one thing at a time: it comes with the next poll
+                              "link": link_info(name) if name else None, "open_project": None if ask or background else take_launch()})     # one thing at a time: it comes with the next poll
 
     def serve_file(self, full, ctype):
         if not os.path.isfile(full):
@@ -2635,16 +2817,20 @@ class Handler(BaseHTTPRequestHandler):
                     if not os.path.exists(doc_file(name)):
                         check_new_name(name)      # a new document
                     cur = DOC_REV.get(name) if os.path.exists(doc_file(name)) else None
-                    # the window was editing an older copy than an agent just wrote: don't clobber it
-                    if base is not None and cur and cur["writer"] != client and int(base[0]) < cur["rev"]:
-                        self._note = " [%s] %s had rev %s, %s wrote rev %s: not saved" % (name, client, base[0], cur["writer"], cur["rev"])
-                        return self.send_json({"error": "conflict", "rev": cur["rev"]}, 409)
                     doc.pop("_rev", None)
                     doc.pop("_link", None)
-                    rev = write_doc(name, doc, client)
+                    # the window was editing an older copy than an agent just wrote: both changes are kept
+                    merged = False
+                    if base is not None and cur and cur["writer"] != client and int(base[0]) < cur["rev"]:
+                        began = HISTORY.get(name, int(base[0]))
+                        if began is None:      # too long ago to tell who changed what
+                            self._note = " [%s] %s had rev %s, %s wrote rev %s: not saved" % (name, client, base[0], cur["writer"], cur["rev"])
+                            return self.send_json({"error": "conflict", "rev": cur["rev"]}, 409)
+                        doc, merged = docmerge.merge(began, doc, read_doc(name)), True
+                    rev = write_doc(name, doc, "merge" if merged else client)
                     self._note = " [%s] rev %d by %s (base %s)" % (name, rev, client, base[0] if base else "none")
                 plugins.emit("doc_saved", name=name, doc=doc)
-                return self.send_json({"ok": True, "rev": rev, "link": link_info(name)})
+                return self.send_json(dict({"ok": True, "rev": rev, "link": link_info(name)}, **({"merged": doc} if merged else {})))
             if u.path == "/api/engine/restart":
                 req = self.read_json()
                 return self.send_json(restart_engine(str(req.get("why") or "")[:200]))
@@ -2831,7 +3017,7 @@ class Handler(BaseHTTPRequestHandler):
                     if no:
                         windows.answer(req.get("id"), {"result": {"ok": False}, "error": None})
                         return self.send_json({"error": no}, 403)
-                windows.answer(req.get("id"), {"result": req.get("result"), "error": req.get("error")})
+                windows.answer(req.get("id"), {"result": req.get("result"), "error": req.get("error"), "elsewhere": bool(req.get("elsewhere"))})
                 return self.send_json({"ok": True})
             if u.path == "/api/comments/sign":      # the user wrote (or approved) these words in this computer's window
                 return self.send_json({"sigs": [comments.sign(x.get("id"), x.get("text")) for x in self.read_json().get("items") or []]})
@@ -2851,6 +3037,7 @@ class Handler(BaseHTTPRequestHandler):
                         data = req.get("png") or ""
                         r["png"] = base64.b64decode(data.split(",", 1)[-1]) if data else None
                         r["error"] = req.get("error")
+                        r["elsewhere"], r["shows"] = bool(req.get("elsewhere")), req.get("shows")
                         r["event"].set()
                 return self.send_json({"ok": True})
             if u.path == "/api/rename":
@@ -2879,6 +3066,8 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return self.send_json({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}, 400)
         _CALL.who = _who(self)
+        if not _CALL.who["session"] and isinstance(msg, dict) and msg.get("method") == "initialize":
+            self._session = uuid.uuid4().hex       # the app sends it back with every call: that keeps its conversations apart
         out = [r for r in (mcp_handle(m) for m in msg) if r] if isinstance(msg, list) else mcp_handle(msg)
         if not out:
             self.send_response(202)
@@ -2944,11 +3133,11 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
-        ext = {"step": ".step", "stl": ".stl"}[fmt]
+        ext = {"step": ".step", "stl": ".stl", "3mf": ".3mf"}[fmt]
         fd, path = tempfile.mkstemp(suffix=ext)
         os.close(fd)
         try:
-            if not geometry("export_part", req.get("features", []), req.get("part"), fmt, path):
+            if not geometry("export_part", req.get("features", []), req.get("part"), fmt, path, req.get("name") or "Part"):
                 return self.send_json({"error": "Part not found"}, 404)
             with open(path, "rb") as fh:
                 body = fh.read()
@@ -3001,6 +3190,7 @@ plugins.load_all(ROOT)
 if not MOCK:
     buildpool.setup(ROOT, DOC_DIR)
     builder.setup(ROOT, DOC_DIR)
+    builder.LET_GO = _let_go
     engine.ELSEWHERE = builder
     meshjobs.setup(ROOT, DOC_DIR)
     savedmodels.setup(DOC_DIR, ENGINE_VERSION, os.path.dirname(os.path.abspath(__file__)),

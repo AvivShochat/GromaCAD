@@ -19,7 +19,7 @@ NAMES = {
     # custom features (Groma Script): check code without running it
     "describe_script": "featlang",
     # agent tools: fn(host, args)
-    "AgentError": "agent", "Session": "agent", "uid": "agent", "next_name": "agent", "find_tab": "agent", "tab_folder": "agent",
+    "AgentError": "agent", "Session": "agent", "uid": "agent", "next_name": "agent", "find_tab": "agent", "active_tab": "agent", "tab_folder": "agent",
     "studio_by_id": "agent", "studio_parts": "agent", "find_asm": "agent", "library_items": "agent", "curve_refs": "agent", "describe_load": "agent",
     # configurations: the inputs of a Part Design or Library item, their values for a studio id, and those values as text (1.3)
     "config_inputs": "agent", "config_values": "agent", "config_id": "agent",

@@ -10,6 +10,7 @@ export const KEYMAP = {
     'escape': 'escape', 'enter': 'accept',
     's': 'skey', 'm': 'comments', '?': 'help', 'shift+?': 'help',
     'ctrl+s': 'save', 'ctrl+shift+s': 'project.saveAs', 'ctrl+o': 'project.open',
+    'alt+pagedown': 'project.next', 'alt+pageup': 'project.previous', 'alt+w': 'project.close',
   },
   partStudio: {
     'shift+s': 'tool.sketch', 'shift+e': 'tool.extrude', 'shift+w': 'tool.revolve',
@@ -52,7 +53,7 @@ export const SHORTCUT_HELP = [
     ['Dimension between two items', 'D, then Shift+click, click'], ['Edit a dimension', 'Double-click it'], ['Show / hide constraints', 'Shift+K'], ['Show / hide dimensions', 'Shift+D'], ['Finish tool', 'Esc'], ['Accept sketch', 'Enter']]],
   ['Assembly', [['Insert', 'I'], ['Fastened mate', 'J'], ['Transform', 'T'], ['Move a part', 'Left drag it'],
     ['Rotate / slide a mated part', 'Left drag it']]],
-  ['Document', [['Comments for your AI', 'M'], ['Undo / Redo', 'Ctrl+Z / Ctrl+Y'], ['Save now', 'Ctrl+S'], ['Save as project file', 'Ctrl+Shift+S'], ['Open project file', 'Ctrl+O']]],
+  ['Document', [['Comments for your AI', 'M'], ['Undo / Redo', 'Ctrl+Z / Ctrl+Y'], ['Save now', 'Ctrl+S'], ['Save as project file', 'Ctrl+Shift+S'], ['Open project file', 'Ctrl+O'], ['Next / previous project', 'Alt+Page Down / Page Up'], ['Close the project tab', 'Alt+W']]],
 ];
 
 export function keyName(e) {

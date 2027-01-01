@@ -1,13 +1,14 @@
 // Groma — app bootstrap and wiring.
 import { showPermissions } from './permissions.js';
-import { CURVE_FEATURES, activeTab, app, commit, displayResult, loadDoc, newDoc, pullExternal, partName, redo, buildOpenTab, neededIds, regenAll, regenStudio, warmActive,
+import { CURVE_FEATURES, planeShown, sketchShown, usedSketches, activeTab, app, commit, displayResult, loadDoc, newDoc, pullExternal, partName, redo, buildOpenTab, neededIds, regenAll, remember, regenStudio, warmActive,
   scheduleSave, setDoc, setLink, setMigrator, studios, tabById, undo } from './state.js';
 import './partTools.js';
 import { activeDialog, editFeature, FeatureDialog, refFromHit, startFeature, uploadModel } from './dialogs.js';
 import './advanced.js';      // registers the advanced feature dialogs
 import { deleteFeatures, instanceMenu, partMenu, renderPanel } from './featurePanel.js';
 import { acceptPlacing, dimensionRole, enterSketch, exitSketch, fileToSketch, finishPlacing, frameFromRef, migrateSketch, setDatumLookup, sketch, sketchState, sketchTool, toEngineEntities } from './sketch.js';
-import { renderToolbar, showSKey } from './toolbar.js';
+import { renderToolbar, setSearchExtras, showSKey } from './toolbar.js';
+import { openExportMenu } from './exportmenu.js';
 import { bindShortcuts } from './shortcuts.js';
 import { openHelp, closeHelp, helpOpen, loadIndex } from './help.js';
 import { initViewCube } from './viewcube.js';
@@ -37,6 +38,7 @@ import { activeJointDialog, animating, startAnimate, startJoint } from './motion
 import { answerAsk, initAgentView } from './agentview.js';
 import { commentOn, initComments, toggleComments } from './comments.js';
 import { sleep } from './ticker.js';
+import { agentsAt, agentsInTab, closeProject, goTo, initProjects, nextProject, openProjects, projectRenamed, workingText } from './projects.js';
 import { CORE_TAB_TYPES, FILE_DROPS, MENU_ITEMS, PLUGIN_ACTIONS, TAB_KINDS, loadPlugins, setCoreHooks } from './plugins.js';
 
 // ------------------------------------------------------------ mode helpers
@@ -85,8 +87,9 @@ function refreshViewport() {
   }
   const res = displayResult(t.id);
   const d = activeDialog();
+  const used = usedSketches(t, res?.errors);
   const ents = (f) => (f.sketch ? toEngineEntities(f.sketch) : f.entities || []);
-  const sketches = t.features.filter((f) => f.type === 'sketch' || CURVE_FEATURES.has(f.type)).map((f) => ({ id: f.id, name: f.name, entities: CURVE_FEATURES.has(f.type) ? [] : ents(f), visible: f.visible !== false }));
+  const sketches = t.features.filter((f) => f.type === 'sketch' || CURVE_FEATURES.has(f.type)).map((f) => ({ id: f.id, name: f.name, entities: CURVE_FEATURES.has(f.type) ? [] : ents(f), visible: sketchShown(f, used), aside: true }));
   if (d && CURVE_FEATURES.has(d.f.type) && !sketches.some((x) => x.id === d.f.id)) sketches.push({ id: d.f.id, name: d.f.name, entities: [], visible: true });
   if (d && d.f.type === 'sketch') {
     const s = sketches.find((x) => x.id === d.f.id);
@@ -98,11 +101,27 @@ function refreshViewport() {
   const jd = activeJointDialog();
   vp.setStudio(res, { colors: t.partColors, hidden: { ...t.hidden, ...around.elsewhere }, sketches, datumNames,
     matrices: studioPoseMats(jd && jd.st.id === t.id ? jd.previewStudio() : t, res?.parts, jd && jd.st.id === t.id ? jd.previewValues() : null) });
-  const hp = t.hiddenPlanes || {};
-  vp.setPlanesVisible({ Top: !hp.Top, Front: !hp.Front, Right: !hp.Right });
+  shownNow = { t, res, used };
+  syncShown();
   const look = lookOf(t.id);
   showStandins(t, around.standins);
-  if (firstFit && (res || look)) { if (res) firstFit = false; if ((res || look).parts?.length) vp.fit(false); }
+  if (firstFit && (res || look)) { if (res) firstFit = false; if ((res || look).parts?.length || !t.features.length) vp.fit(false); }
+}
+
+// Used sketches and the planes are out of the way (state.js usedSketches, planeShown) until something needs them: the open
+// dialog is built from the sketch or asks for a plane, or the row in the feature list is pointed at or selected.
+let shownNow = null, pointedRow = null;
+function syncShown() {
+  const t = activeTab();
+  if (!shownNow || shownNow.t.id !== t.id || t.type !== 'partStudio') return;
+  const { res, used } = shownNow, d = activeDialog();
+  const wanted = new Set([pointedRow, ...app.selection.flatMap((s) => [s.key, s.sketch && 'F|' + s.sketch])]);
+  const js = d && d.studio?.id === t.id && used.size ? JSON.stringify(d.f) : '';
+  const byId = new Map(t.features.map((f) => [f.id, f]));
+  vp.setSketchesVisible((id) => { const f = byId.get(id); return !f || sketchShown(f, used) || d?.f.id === id || wanted.has('F|' + id) || js.includes(`"${id}"`); });
+  const ask = !sketch.active && vp.hoverFilter?.includes('plane');
+  vp.setPlanesVisible(Object.fromEntries(['Top', 'Front', 'Right'].map((n) => [n,
+    planeShown(t, n, res) || (t.hiddenPlanes?.[n] == null && ask) || wanted.has('p|' + n)])));
 }
 
 /** what is being built, beside or instead of the model of this Part Design */
@@ -112,6 +131,7 @@ function showStandins(t, others = aroundView(t).standins) {
 }
 
 let asmHandlers = null;
+let inserted = null;         // the assembly that just got new parts: they have to be in view
 function refreshAssembly(as) {
   const missing = [...new Set(as.instances.map((i) => i.studio))].filter((sid) => !app.results[sid] && tabById(sid));
   missing.forEach((sid) => regenStudio(tabById(sid), { unchanged: true }));
@@ -127,6 +147,7 @@ function refreshAssembly(as) {
   vp.setStandins(!missing.length ? [] : src.instances.filter((i) => !i.hidden && !i.suppressed && !app.results[i.studio]).flatMap((i) => standinsFor(i).map((s) => ({ ...s, id: `${i.id}/${s.data?.id}`, m: mats.get(i.id) }))));
   // fit when something shows first and again when everything is there; in between it would only jump about
   if (firstFit && !(missing.length && firstFit === as.id)) { vp.fit(false); firstFit = missing.length && (vp.asm.children.length || vp.standins.children.length) ? as.id : !!missing.length; }
+  if (inserted === as.id && !missing.length) { inserted = null; vp.fitIfOutside(); }
   if (!sketch.active) vp.handlers = asmHandlers ||= assemblyHandlers(onPick);
   const md = activeMateDialog();
   if (md) drawConnectors([md.m.a, md.m.b, app.asmHoverConnector], mats);
@@ -190,6 +211,8 @@ function moveTab(id, { before = null, folder }) {
 function tabChip(t, inFolder) {
   const tab = el('div', { class: 'tab' + (isActiveChip(t) ? ' active' : '') + (inFolder ? ' infolder' : ''), draggable: 'true' },
     el('span', { html: tabIcon(t), style: { display: 'inline-flex' } }), t.name);
+  const as = agentsInTab(t.id);
+  if (as.length) tab.append(el('i', { class: 'agentdot', title: workingText(as) }));
   tab.addEventListener('click', () => switchTab(t.id));
   tab.addEventListener('dblclick', () => renameTab(t));
   tab.addEventListener('dragstart', (e) => { dragTab = t.id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', t.name); });
@@ -620,10 +643,13 @@ function run(action, e) {
     case 'save': scheduleSave.flush(); toast(app.link ? `Saved to ${fileName(app.link.path)}` : 'Saved'); return true;
     case 'project.saveAs': saveProject(true); return true;
     case 'project.open': openProject(true); return true;
+    case 'project.next': return nextProject(1);
+    case 'project.previous': return nextProject(-1);
+    case 'project.close': if (openProjects().length < 2) return false; closeProject(); return true;
     case 'toggle.planes': {
-      const hp = t.hiddenPlanes || {};
-      const allHidden = hp.Top && hp.Front && hp.Right;
-      commit(() => { tabById(t.id).hiddenPlanes = allHidden ? {} : { Top: true, Front: true, Right: true }; }, { regen: false });
+      const res = displayResult(t.id), names = ['Top', 'Front', 'Right'];
+      const show = !names.some((n) => planeShown(t, n, res));
+      commit(() => { tabById(t.id).hiddenPlanes = show && !res?.parts?.length ? {} : Object.fromEntries(names.map((n) => [n, !show])); }, { regen: false });
       return true;
     }
     case 'delete': {
@@ -694,13 +720,9 @@ function openDocMenu(r, ready) {
   const { docs, recent } = known;
   docs.sort((a, b) => b.modified - a.modified);
   return contextMenu(r.left, r.bottom + 2, [
-    { label: 'New document', icon: 'plus', action: async () => {
-      const n = await askDocName('New document name', 'Untitled document');
-      if (!n) return;
-      if (docs.some((d) => d.name === n)) { toast(`A document called “${n}” already exists`, 4000); return; }
-      setDoc(newDoc(n), n); scheduleSave.flush();
-    } },
+    { label: 'New document', icon: 'plus', action: () => newDocument(docs) },
     { label: 'Rename document', icon: 'rename', action: () => renameDoc() },
+    { label: 'Export / 3D print…', icon: 'print', action: () => setTimeout(showExport) },
     { label: 'Create version…', icon: 'versions', action: () => createVersion() },
     { label: 'Connect an AI agent…', icon: 'sparkle', action: () => showAgentSetup() },
     ...(ON_THIS_COMPUTER ? [{ label: 'AI agent permissions…', icon: 'sparkle', action: () => showPermissions() }] : []),
@@ -721,8 +743,41 @@ function openDocMenu(r, ready) {
     { header: ready || known.asked ? 'Recent documents' : 'Recent documents: loading…' },
     ...docs.slice(0, 12).map((d) => ({ label: d.path ? `${d.name}  ·  ${fileName(d.path)}` : d.name,
       icon: d.path ? 'folder' : 'partStudio', disabled: d.name === app.docName,
-      action: async () => { await scheduleSave.flush(); await loadDoc(d.name); } })),
+      action: () => goTo(d.name) })),
   ]);
+}
+
+// Before another project opens: a sketch is kept as it is, any other dialog closes without its changes, as with tabs.
+function leaveProject() {
+  const d = activeDialog();
+  if (d && sketch.active) d.ok(); else d?.cancel();
+  app.miniDialog?.cancel?.();
+  app.simDialog?.cancel?.();
+  sectionDialog()?.ok();
+}
+
+// The + after the project tabs: what was open lately, a new one, or a file
+async function projectMenu(r) {
+  let docs = known.docs;
+  const get = api('/api/docs').then((d) => { known.docs = docs = d; return true; }, () => true);
+  const show = (ready) => contextMenu(r.left, r.bottom + 2, [
+    { label: 'New document', icon: 'plus', action: () => newDocument(docs) },
+    { label: 'Open project file…', icon: 'folder', kbd: 'Ctrl+O', action: () => openProject(true) },
+    '-',
+    { header: ready ? 'Recent documents' : 'Recent documents: loading…' },
+    ...docs.sort((a, b) => b.modified - a.modified).filter((d) => !openProjects().includes(d.name)).slice(0, 15).map((d) => ({ label: d.name, icon: 'partStudio', action: () => goTo(d.name) })),
+  ]);
+  const ready = await soon(get, false), m = show(ready);
+  if (!ready) get.then(() => { if (m.isConnected) show(true); });
+}
+async function newDocument(docs) {
+  const n = await askDocName('New document name', 'Untitled document');
+  if (!n) return;
+  if (docs.some((d) => d.name === n)) { toast(`A document called “${n}” already exists`, 4000); return; }
+  leaveProject();
+  await scheduleSave.flush();
+  setDoc(newDoc(n), n); scheduleSave.flush();
+  vp.setView('iso', false); vp.fit(false);      // not where the last project was looked at
 }
 
 // ------------------------------------------------------------ project files (.groma)
@@ -799,9 +854,8 @@ async function openProject(link, path) {
   await scheduleSave.flush();
   const r = await projectCall('/api/project/open', path ? { path, link } : { link }, link ? 'Open project file' : 'Import a copy');
   if (!r) return;
-  await loadDoc(r.name);
-  localStorage.setItem('groma.lastDoc', r.name);
-  vp.setView('iso', false); vp.fit(false);
+  if (r.name === app.docName) await loadDoc(r.name);
+  else await goTo(r.name);
   if (r.warnings?.length) {
     modal(`Opened “${r.name}”`, el('div', {}, el('p', {}, link ? `Changes save back to ${r.path}.` : 'This is a copy in your documents; the file is not changed.'),
       el('ul', {}, r.warnings.map((w) => el('li', {}, w)))));
@@ -1053,8 +1107,9 @@ async function renameDoc() {
 async function renameTo(n) {
   await scheduleSave.flush?.();
   await api(`/api/rename?from=${encodeURIComponent(app.docName)}&to=${encodeURIComponent(n)}`, {});
+  projectRenamed(app.docName, n);
   app.docName = n; app.doc.name = n;
-  localStorage.setItem('groma.lastDoc', n);
+  remember(n);
   scheduleSave();
   refreshAll();
 }
@@ -1143,10 +1198,47 @@ function setupFullscreen() {
   show();
 }
 
+const showExport = () => openExportMenu(document.getElementById('exportBtn').getBoundingClientRect());
+
+// what the tool search finds besides the toolbar
+function searchExtras() {
+  const t = activeTab(), model = !sketch.active && (t.type === 'partStudio' || t.type === 'assembly');
+  const say = (text) => toast(text, 5000);
+  return [
+    ...(model ? [
+      { name: 'Export STL or 3MF', help: 'Save a part for a 3D printer, or open it in a slicer', words: '3d print printing slicer save download', icon: 'print', action: showExport },
+      { name: 'Export STEP', help: 'Save a part for another CAD program', words: 'save download', icon: 'export', action: showExport },
+      { name: 'Section view', help: 'Cut the model open to look inside; nothing is changed', words: 'cut cross inside slice', icon: 'section', action: () => run('view.section') },
+      { name: 'Measure', help: 'Select edges, faces or corners: their sizes show at the bottom right', words: 'size length distance angle volume weight mass ruler', icon: 'dimension', action: () => say('Click an edge, face or corner to see its size. Shift+click a second one for the distance between them') },
+    ] : []),
+    ...(t.type === 'partStudio' && !sketch.active ? [{ name: 'Show or hide planes', help: 'Top, Front and Right', words: 'datum', icon: 'plane', kbd: 'Y', action: () => run('toggle.planes') }] : []),
+    { name: 'Zoom to fit', help: 'See everything', words: 'view center centre lost find', icon: 'fit', kbd: 'F', action: () => run('fit') },
+    { name: 'Comments', help: 'Say what should change, for your AI to do', words: 'note ai', icon: 'comment', kbd: 'M', action: () => run('comments') },
+    { name: 'Help', help: 'Guides, live demos and shortcuts', words: 'guide how manual tutorial', icon: 'help', kbd: '?', action: () => run('help') },
+  ];
+}
+
+// The example on the start card: a bracket with its assembly, drawing and strength test (ui/examples/bracket.json)
+async function openExample() {
+  const name = 'Example: bracket';
+  if ((await api('/api/docs')).some((d) => d.name === name)) { await goTo(name); return; }
+  const r = await fetch('examples/bracket.json');
+  if (!r.ok) throw new Error('The example is missing from this copy of GromaCAD');
+  const doc = await r.json();
+  leaveProject();
+  await scheduleSave.flush();
+  setDoc({ ...doc, name }, name); scheduleSave.flush();
+  remember(name);
+  vp.setView('iso', false); vp.fit(false);
+}
+
 function setupTopbar() {
   const btn = (id, icon) => { document.getElementById(id).innerHTML = icons[icon]; };
   btn('docMenuBtn', 'menu'); btn('helpBtn', 'help'); btn('addTabBtn', 'plus'); btn('tabListBtn', 'list');
   document.getElementById('viewMenuBtn').innerHTML = icons.caret;
+  document.getElementById('exportBtn').innerHTML = icons.print + '<span>Export<span class="more"> / 3D print</span></span>';
+  document.getElementById('exportBtn').addEventListener('click', showExport);
+  setSearchExtras(searchExtras);
   document.getElementById('versionsBtn').innerHTML = icons.versions + '<span>Versions</span>';
   document.getElementById('docMenuBtn').addEventListener('click', docMenu);
   document.getElementById('helpBtn').addEventListener('click', () => (helpOpen() ? closeHelp() : openHelp()));
@@ -1181,8 +1273,6 @@ function setupTopbar() {
         ...(sectionOf(activeTab().id) ? [{ label: 'Exit section view', icon: 'xs', action: () => exitSection(activeTab()) }] : [])] : []),
     ]);
   });
-  const dn = document.getElementById('docName');
-  dn.addEventListener('click', renameDoc);
 }
 
 function setEnginePill(msg) {
@@ -1198,7 +1288,9 @@ function setEnginePill(msg) {
   } else if (app.engine === 'down') {
     p.classList.add('down'); p.textContent = 'Engine offline';
     b.className = 'err'; b.hidden = false;
-    b.textContent = 'Lost connection to the engine. ' + (msg || '');
+    // the browser's own words for it (Failed to fetch) say nothing to anyone
+    const why = msg && !/fetch|network|load failed|abort/i.test(msg) ? ` (${msg})` : '';
+    b.textContent = `GromaCAD's engine isn't answering${why}. Trying again by itself. If this stays, close GromaCAD and start it again.`;
   }
 }
 
@@ -1225,6 +1317,15 @@ async function boot() {
   app.on('tab', () => { firstFit = !keepCamera; buildOpenTab(); warmActive(); refreshAll(); findLooks(); });
   for (const e of ['pointerdown', 'wheel']) document.getElementById('viewport').addEventListener(e, () => { firstFit = false; }, { capture: true, passive: true });
   app.on('newdoc', forgetLooks);
+  app.viewNow = () => ({ q: vp.camera.quaternion.toArray(), t: vp.target.toArray(), h: vp.viewHeight / vp.camera.zoom });
+  app.on('view:back', (v) => {
+    firstFit = false;
+    vp.target.fromArray(v.t);
+    vp.camera.zoom = vp.viewHeight / v.h;
+    vp.camera.updateProjectionMatrix();
+    vp.placeCamera(vp.camera.quaternion.clone().fromArray(v.q));
+  });
+  app.on('agents', renderTabs);
   app.on('ghost', (id) => {
     const t = activeTab();
     if (id !== t.id || t.type !== 'partStudio') return;
@@ -1233,7 +1334,9 @@ async function boot() {
     ghosted = ghostsOf(id).length > 0;
   });
   app.on('look', (id) => { if (id === activeTab().id) refreshViewport(); else { shownArrived = true; asmSoon(); } });
-  app.on('selection', () => { renderPanel(); vp.applyHighlight(); updateSelCount(); });
+  app.on('pointed', (key) => { pointedRow = key; syncShown(); });
+  app.on('asks', syncShown);
+  app.on('selection', () => { renderPanel(); syncShown(); vp.applyHighlight(); updateSelCount(); });
   initRebuildLine();
   app.watchBuild = watchBuild;
   app.watchMesh = watchMesh;
@@ -1287,6 +1390,7 @@ async function boot() {
     if (msg && msg !== lastLinkError) toast(msg, 8000);
     lastLinkError = msg;
   });
+  app.on('inserted', (id) => { inserted = id; if (activeTab().id === id) refreshViewport(); });
   app.on('sketch:plane', (d) => enterSketch(d));
   app.on('sketch:exit', () => exitSketch());
   app.on('sketch:finish', () => finishPlacing());
@@ -1307,17 +1411,19 @@ async function boot() {
     const st = await api('/api/status');
     app.engine = st.engine; app.engineVersion = st.version;
     if (st.build) app.slots = st.build;
-    if (st.crashed) engineCrashed(st.boot);
+    if (st.crashed && !app.background) engineCrashed(st.boot);
   } catch { app.engine = 'down'; }
   setEnginePill();
-  startUpdateChecks();
+  if (!app.background) startUpdateChecks();
   loadIndex();
   opening('Loading plugins');
   await loadPlugins();          // before the document opens: plugin features and tabs show from the first paint
 
   let docs = [];
   try { docs = await api('/api/docs'); } catch { /* ignore */ }
-  const last = localStorage.getItem('groma.lastDoc') ?? localStorage.getItem('strata.lastDoc');
+  const wanted = app.background && new URLSearchParams(location.search).get('doc');
+  const last = wanted || (localStorage.getItem('groma.lastDoc') ?? localStorage.getItem('strata.lastDoc'));
+  initProjects({ leave: leaveProject, home: () => { vp.setView('iso', false); vp.fit(false); }, rename: renameDoc, recent: projectMenu, switchTab, nameNode: document.getElementById('docName') }, docs.map((d) => d.name));
   const pick = docs.find((d) => d.name === last) || docs.sort((a, b) => b.modified - a.modified)[0];
   if (pick) {
     opening(`Opening ${pick.name}`);
@@ -1326,18 +1432,18 @@ async function boot() {
     setDoc(newDoc(), 'Untitled document');
     scheduleSave();
   }
-  showWelcome(docs.length, { run, openProject });
+  if (!app.background) showWelcome(docs.length, { run, openProject, openExample });
   // the opening screen stays long enough to read, counted from when the window opened
   setTimeout(() => document.getElementById('splash')?.classList.add('done'), document.documentElement.classList.contains('reopened') ? 0 : Math.max(0, 1500 - performance.now()));
   loadSlicers();
   loadSimCatalog().then(() => { if (activeTab().type === 'simulation') renderPanel(); });
   app.switchTab = switchTab;
-  window.groma = { app, vp, run, sketch }; // handy for debugging in the console
+  window.groma = { app, vp, run, sketch, idle: () => performance.now() - askedAt }; // handy for debugging in the console
   blockBrowserChrome();
   initEngineControls();
   // Live sync with AI agents (also the heartbeat: the engine stops itself when nothing talks to it)
   app.isEditing = () => !!activeDialog() || !!sketchState();
-  app.on('external', () => toast('Updated by an AI agent — Ctrl+Z to undo'));
+  app.on('external', (here) => { if (here) toast('Updated by an AI agent — Ctrl+Z to undo'); });
   initAgentView({ switchTab, run, mode, contexts, onPick, itemOf, rename: renameTo, toggleVersions, freeCamera: () => { firstFit = false; } });
   initComments({ freeCamera: () => { firstFit = false; } });
   for (const e of ['pointerdown', 'keydown', 'wheel']) addEventListener(e, () => { touched = performance.now(); }, { capture: true, passive: true });
@@ -1347,7 +1453,7 @@ async function boot() {
 
 // once a second; for a few seconds after an AI agent asked this window for something much more often, so that its next
 // request doesn't wait. The ticks go on in a minimized or covered window (ticker.js).
-let touched = 0, askedAt = -1e9;
+let touched = 0, askedAt = app.background ? performance.now() : -1e9;
 async function pollLoop() {
   for (;;) {
     await pollEngine();
@@ -1357,30 +1463,22 @@ async function pollLoop() {
 
 let ghosted = false;
 let polling = false;
-let followed = null;
 async function pollEngine() {
   if (polling || !app.doc) return;
   polling = true;
+  const asked = app.docName;
   try {
-    const r = await api(`/api/ui/poll?client=${app.clientId}&doc=${encodeURIComponent(app.docName)}&agent=1&tab=${encodeURIComponent(activeTab()?.id || '')}&idle=${((performance.now() - touched) / 1000).toFixed(1)}${document.hidden ? '&hidden=1' : ''}`);
+    const r = await api(`/api/ui/poll?client=${app.clientId}&doc=${encodeURIComponent(app.docName)}&agent=1&tab=${encodeURIComponent(activeTab()?.id || '')}&idle=${((performance.now() - touched) / 1000).toFixed(1)}${document.hidden ? '&hidden=1' : ''}${app.background ? '&background=1' : `&projects=${encodeURIComponent(openProjects().slice(0, 40).join('|'))}${app.following ? `&follows=${app.following.id}` : ''}`}`);
     if (r.ask) askedAt = performance.now();
-    if (r.open && !r.ask && r.open !== followed && !app.isEditing()) {   // an agent is building in another document: show it
-      followed = r.open;
-      scheduleSave.flush();
-      await loadDoc(r.open);
-      vp.setView('iso', false); vp.fit(false);
-      localStorage.setItem('groma.lastDoc', r.open);
-      toast(`An AI agent is working in “${r.open}”`);
-      polling = false;
-      return;
-    }
-    if ('link' in r) setLink(r.link);
+    if (!app.background) await agentsAt(r.agents || []);
+    const same = asked === app.docName;       // not when another project was opened meanwhile: this is about the old one
+    if (same && 'link' in r) setLink(r.link);
     if (r.open_project) {          // a .groma file was double-clicked on the desktop
       polling = false;
       await openProject(true, r.open_project);
       return;
     }
-    if (r.rev > app.rev && r.writer !== app.clientId && !app.isEditing()) await pullExternal();
+    if (same && r.rev > app.rev && r.writer !== app.clientId && !app.isEditing()) await pullExternal();
     if (r.boot) {   // the engine restarted with new code: reload the window too (once nothing is being edited)
       app.engineBoot ||= r.boot;
       if (r.boot !== app.engineBoot && !r.ask && !app.isEditing()) {
@@ -1389,13 +1487,13 @@ async function pollEngine() {
         return;
       }
     }
-    engineErrors(r.errors, r.last_error, r.boot);
-    if (r.sims) {
+    if (!app.background) engineErrors(r.errors, r.last_error, r.boot);
+    if (same && r.sims) {
       adoptSimJobs(r.sims);
       for (const [tid, jid] of Object.entries(r.sims)) TAB_KINDS[tabById(tid)?.type]?.adoptJob?.(tid, jid);   // a plugin tab's running job
     }
     if (r.ask) answerAsk(r.ask).finally(() => { askedAt = performance.now(); });       // polls go on meanwhile
-    if (r.shot) await answerShot(r.shot);
+    if (r.shot) { askedAt = performance.now(); await answerShot(r.shot); }
   } catch { /* engine restarting */ }
   polling = false;
 }
@@ -1404,17 +1502,18 @@ async function pollEngine() {
 async function answerShot(req) {
   const body = { id: req.id };
   try {
-    if (req.tab && req.tab !== app.activeTabId && tabById(req.tab)) {   // the agent asked to look at another tab
-      switchTab(req.tab);
-      await sleep(900);
+    if ((req.doc && req.doc !== app.docName) || (req.tab && req.tab !== activeTab().id && req.tab !== app.activeTabId)) {   // the agent asked to look at another tab
+      body.elsewhere = true;          // the user's window stays where it is (agentview.js)
+      throw new Error('another tab is open');
     }
     if (req.simView && activeTab().type === 'simulation') { setSimView(req.simView); app.emit('simjob'); await sleep(400); }
     const st = activeTab();
     if (st.type === 'partStudio' && !app.results[st.id]) await regenStudio(st);
+    body.shows = `“${st.name}” in “${app.docName}”`;
+    const unpaint = req.surface ? await surfaceShot(st, req.surface) : null;       // first, it can take long and the view must not move meanwhile
     const saved = { q: vp.camera.quaternion.clone(), t: vp.target.clone(), h: vp.viewHeight, z: vp.camera.zoom, sec: vp.section };
     if (req.view && req.view !== 'current') { vp.setView(req.view, false); vp.fit(false); }
     if (req.section) vp.setSection(req.section === 'off' ? null : sectionFromSpec(req.section, st));   // only for this picture
-    const unpaint = req.surface ? await surfaceShot(st, req.surface) : null;
     try { vp.renderer.render(vp.scene, vp.camera); } finally { if (req.section) vp.setSection(saved.sec); }
     vp.updateLabels?.();
     const c2 = document.createElement('canvas');

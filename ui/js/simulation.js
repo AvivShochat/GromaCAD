@@ -289,6 +289,9 @@ function renderLegend(t, min, max) {
     el('option', { value: '1', selected: ui.scale === 1 }, 'Deformed (true scale)'),
     el('option', { value: '0', selected: ui.scale === 0 }, 'Undeformed'));
   box.innerHTML = '';
+  const fos = results[t.id]?.result.summary?.minFos;
+  if (kind === 'structural' && fos != null) box.append(el('div', { class: 'legend-fos ' + (fos < 1 ? 'bad' : fos < 2 ? 'warn' : 'good'), title: 'How many times the load could grow before the weakest spot fails' },
+    el('span', {}, 'Safety factor'), el('b', {}, fmt(fos, 2))));
   box.append(sel, el('div', { class: 'legend-body' },
     el('div', { class: 'bar', style: { background: `linear-gradient(to bottom, ${stops.join(',')})` } }),
     el('div', { class: 'ticks' }, ...ticks)), el('div', { class: 'unit' }, F.unit), kind === 'structural' ? scaleSel : '',
@@ -562,7 +565,7 @@ export function renderSimPanel(t, p) {
   body.append(el('div', { class: 'sim-sec' }, 'Run'));
   if (job && job.state === 'running') {
     const pct = Math.round(job.progress * 100);
-    body.append(el('div', { class: 'sim-progress' },
+    body.append(el('div', { class: 'sim-progress', 'data-at': 'progress' },
       el('div', { class: 'sim-stage' }, el('span', {}, job.stage), el('b', {}, pct + '%')),
       el('div', { class: 'bar' }, el('div', { class: 'fill', style: { width: pct + '%' } })),
       el('div', { class: 'sim-live' }, ...liveRows(job)),
@@ -588,7 +591,7 @@ export function renderSimPanel(t, p) {
   }
   if (r) {
     const s = r.result.summary;
-    body.append(el('div', { class: 'sim-sec' }, 'Results' + (stale ? ' (out of date — run again)' : '')));
+    body.append(el('div', { class: 'sim-sec', 'data-at': 'results' }, 'Results' + (stale ? ' (out of date — run again)' : '')));
     if (r.result.kind === 'structural') {
       const fosClass = s.minFos == null ? '' : s.minFos < 1 ? 'bad' : s.minFos < 2 ? 'warn' : 'good';
       body.append(el('div', { class: 'sim-summary' },
@@ -642,6 +645,11 @@ export function renderSimPanel(t, p) {
         el('button', { class: 'btn', title: 'Open the OpenFOAM case folder (open case.foam in ParaView for any other view)', onclick: () => api(`/api/sim/open_folder?job=${encodeURIComponent(jobs[t.id]?.id || '')}&doc=${encodeURIComponent(app.docName)}&tab=${t.id}`, {}).catch((e) => toast(e.message)) }, 'Open case folder')));
     }
     body.append(el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: ui.showResults, onchange: (e) => { ui.showResults = e.target.checked; refreshSimViewport(t); renderNow(t); } }), 'Show results on the model'));
+  }
+  // Run was pressed, or the run finished: bring that part of the panel into view once
+  if (bring?.tab === t.id) {
+    const at = bring.to;
+    setTimeout(() => { const e = document.querySelector(`#leftPanel .sim-panel [data-at="${at}"]`); if (e && bring?.to === at) { bring = null; e.scrollIntoView({ block: at === 'results' ? 'start' : 'nearest' }); } });
   }
 }
 
@@ -763,6 +771,7 @@ function residualChart(series) {
 
 // ------------------------------------------------------------ running
 const pollTimers = {};
+let bring = null;      // { tab, to: 'progress' | 'results' }
 export async function runSim(t) {
   if (jobs[t.id]?.state === 'running') return;
   const st = tabById(t.studio);
@@ -784,6 +793,7 @@ export async function runSim(t) {
   try {
     const j = await api('/api/sim/run', req);
     jobs[t.id] = { ...j, sig };
+    bring = { tab: t.id, to: 'progress' };
     app.emit('simjob');
     poll(t.id);
   } catch (e) { toast(e.message); }
@@ -800,6 +810,7 @@ async function poll(tabId) {
       results[tabId] = { result: s.result, sig: j.sig };
       delete jobs[tabId].result;
       ui.showResults = true;
+      bring = { tab: tabId, to: 'results' };
       ui.field = s.result.kind === 'fluid' ? 'pressure' : 'stress';
       toast('Simulation finished');
     }

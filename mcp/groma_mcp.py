@@ -23,6 +23,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import uuid
 
 # Renamed from Strata: launchers, Claude extensions and MCP configs made before the rename still set STRATA_*.
 for _k, _v in list(os.environ.items()):
@@ -36,6 +37,7 @@ if REMOTE_URL.endswith("/mcp"):
 URL = REMOTE_URL or "http://127.0.0.1:%d" % PORT
 CODE = (os.environ.get("GROMA_ACCESS_CODE") or "").strip()
 HEADERS = {"Authorization": "Bearer " + CODE} if CODE else {}
+HEADERS["X-Groma-Session"] = uuid.uuid4().hex      # keeps the agents apart that work at the same time (engine/agentdesk.py)
 CTX = None
 if URL.startswith("https:"):
     import ssl

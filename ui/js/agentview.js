@@ -3,7 +3,7 @@
 // {id, op, args, doc} and the answer goes to /api/ui/answer. Everything here goes through the same functions as the
 // user's own clicks, and nothing throws away a dialog or sketch the user has open.
 import * as THREE from 'three';
-import { activeTab, app, displayResult, loadDoc, neededIds, partName, scheduleSave, tabById } from './state.js';
+import { activeTab, app, displayResult, loadDoc, neededIds, partName, planeShown, remember, scheduleSave, tabById, usedSketches } from './state.js';
 import { api, el, modal } from './util.js';
 import { sleep } from './ticker.js';
 import { vp } from './viewport.js';
@@ -23,6 +23,8 @@ import { commentsOpen, paintedNow, showComment } from './comments.js';
 import { KEYMAP } from './shortcuts.js';
 import { buildAgain, canBuildAgain, stopBuild, stoppedBuild } from './rebuildline.js';
 import { TOOLSETS } from './toolbar.js';
+import { openBackground } from './background.js';
+import { openProjects } from './projects.js';
 
 let h = {};           // from main.js: {switchTab, run, mode, contexts, onPick, itemOf, rename, toggleVersions}
 let building = 0;
@@ -33,19 +35,29 @@ export function initAgentView(hooks) {
 
 // ------------------------------------------------------------ requests, one after another
 let line = Promise.resolve();
+// The user's window stays at its document and tab, unless the request may move it (the user asked to see it, or follows this
+// agent). Otherwise the answer is "elsewhere" and the engine uses the agent's background view (background.js).
+let stay = false;
+class Elsewhere extends Error {}
+function mayGo() { if (stay) throw new Elsewhere(`The user is looking at “${activeTab().name}” in “${app.docName}”`); }
 export function answerAsk(ask) {
   line = line.then(async () => {
     const body = { id: ask.id };
+    const own = ['approve', 'rename', 'background'].includes(ask.op);
+    stay = !ask.move && !app.background;
+    app.byAgent = !!ask.move;
     try {
-      if (ask.doc && ask.doc !== app.docName) {
+      if (!own && ask.doc && ask.doc !== app.docName) {
+        mayGo();
         notBusy(`open “${ask.doc}”`);
         await scheduleSave.flush?.();
         await loadDoc(ask.doc);
-        localStorage.setItem('groma.lastDoc', ask.doc);
+        remember(ask.doc);
         vp.setView('iso', false); vp.fit(false);
       }
       body.result = await OPS[ask.op](ask.args || {});
-    } catch (e) { body.error = String(e.message || e); }
+    } catch (e) { body.error = String(e.message || e); body.elsewhere = e instanceof Elsewhere; }
+    stay = app.byAgent = false;
     await api('/api/ui/answer', body).catch(() => {});
   });
   return line;
@@ -66,7 +78,7 @@ async function approve({ title, detail, program, claimed, project, hour }) {
   return { ok: r === 'yes' || r === 'hour', hour: r === 'hour' };
 }
 
-const OPS = { state: () => state(), view: setView, select, motion, command, commands: () => commands(), approve, comment: async ({ id }) => { await showComment(id); return state(); }, rename: async ({ name }) => { await h.rename(name); return state(); } };
+const OPS = { background: openBackground, state: () => state(), view: setView, select, motion, command, commands: () => commands(), approve, comment: async ({ id }) => { await showComment(id); return state(); }, rename: async ({ name }) => { await h.rename(name); return state(); } };
 
 // ------------------------------------------------------------ what the user is in the middle of
 const dialogTitle = () => document.querySelector('#dialogHost .fdialog .fd-title')?.textContent || null;
@@ -86,6 +98,7 @@ export async function showTab(id) {
   const own = it?.lib && app.doc.tabs.find((t) => (t.items || []).some((i) => i.id === it.id));
   if (!it) throw new Error('That tab is not in the document this window shows');
   if (id === activeTab().id || (!own && id === app.activeTabId && !app.libEdit)) return false;
+  mayGo();
   notBusy('switch tabs');
   if (own) {
     if (own.id !== app.activeTabId) h.switchTab(own.id);
@@ -162,6 +175,8 @@ const readings = () => {
 function state(extra = {}) {
   const t = activeTab(), sec = sectionOf(t.id), ss = sketchState(), kind = TAB_KINDS[t.type];
   const out = { window: app.clientId, document: app.docName, tab: { name: t.name, type: t.type, id: t.id } };
+  if (!app.background) out.open_projects = [...openProjects()];
+  if (app.following) out.following_agent = app.following.name;
   if (!kind?.ownsView) out.camera = camera();
   const at = app.inPlace && tabById(app.inPlace.asm);
   if (at) out.edited_in_place = { assembly: at.name, instance: at.instances.find((i) => i.id === app.inPlace.inst)?.name, others_hidden: app.inPlace.hide };
@@ -175,8 +190,9 @@ function state(extra = {}) {
     const hid = t.instances.filter((i) => i.hidden).map((i) => i.name);
     if (hid.length) out.hidden = { instances: hid };
   } else if (t.type === 'partStudio') {
-    const parts = Object.keys(t.hidden || {}).filter((p) => t.hidden[p]).map((p) => partName(t, p)), planes = Object.keys(t.hiddenPlanes || {}).filter((p) => t.hiddenPlanes[p]);
-    const sk = t.features.filter((f) => f.visible === false).map((f) => f.name);
+    const parts = Object.keys(t.hidden || {}).filter((p) => t.hidden[p]).map((p) => partName(t, p)), planes = ['Top', 'Front', 'Right'].filter((p) => !planeShown(t, p, displayResult(t.id)));
+    const used = usedSketches(t, displayResult(t.id)?.errors);      // a sketch a feature uses is hidden until someone shows it
+    const sk = t.features.filter((f) => f.visible === false || used.has(f.id)).map((f) => f.name);
     if (parts.length || planes.length || sk.length) out.hidden = { parts, planes, sketches_and_planes: sk };
   }
   out.selection = app.selection.map((s) => described(s, t));
@@ -458,7 +474,7 @@ async function command(a) {
     await sleep(100);
     return state();
   }
-  const keeps = /^(sk|view|rotate)\.|^(accept|escape|fit|normalTo|help|save|comments|toggle\.planes)$/.test(c);      // what leaves an open dialog alone, or is about it
+  const keeps = /^(sk|view|rotate)\.|^(accept|escape|fit|normalTo|help|save|comments|project\.(next|previous|close)|toggle\.planes)$/.test(c);      // what leaves an open dialog alone, or is about it
   if (!keeps) { if (!['undo', 'redo'].includes(c) || !sketchState()) notBusy(`run ${c}`); }
   await settled();
   if (h.run(c) === false) throw new Error(`“${c}” does nothing here now (tab ${t.name}, ${h.mode()})`);
@@ -478,5 +494,5 @@ function known() {
   return [...out.values()];
 }
 const NAMES = { accept: 'Accept the open dialog or sketch', escape: 'Cancel the open dialog, or clear the selection', fit: 'Zoom to fit', normalTo: 'Look straight at the selected face or plane',
-  help: 'Open / close Help', comments: 'Open / close the Comments panel', save: 'Save now', 'toggle.planes': 'Show / hide Top, Front and Right', undo: 'Undo', redo: 'Redo', 'sk.undo': 'Undo in the sketch', 'sk.redo': 'Redo in the sketch' };
+  help: 'Open / close Help', comments: 'Open / close the Comments panel', save: 'Save now', 'project.next': 'Go to the next open project', 'project.previous': 'Go to the previous open project', 'project.close': 'Close the tab of this project (it stays saved)', 'toggle.planes': 'Show / hide Top, Front and Right', undo: 'Undo', redo: 'Redo', 'sk.undo': 'Undo in the sketch', 'sk.redo': 'Redo in the sketch' };
 const commands = () => ({ document: app.docName, tab: { name: activeTab().name, type: activeTab().type, id: activeTab().id }, toolset: h.mode(), commands: known() });

@@ -45,8 +45,19 @@ The agent can work the window as well as the model. Ask for example:
 
 It won't close a dialog or sketch you have open. With several Groma windows open, it uses the one you touched last.
 
+## Work on something else meanwhile
+
+Your window stays where you are. While an agent works in one project, you can build in another, or in another tab of the same one. Several agents can work at the same time, each in its own project.
+
+- The tabs at the top are your open projects. A dot on one shows that an agent is working there.
+- Click the dot to **go to its tab**, or to **follow it as it works**. Following ends as soon as you go somewhere else.
+- Ask the agent to show you something and your window does go there: *"Show me the lid."*
+- If you and an agent change the same project, both changes are kept. Where you both changed the same value, yours stays. **Ctrl+Z** takes back your own step and leaves what agents did in other tabs.
+
+> Chats in one app can count as a single agent. If two of them get in each other's way, name the project in your request: *"In Gearbox, …"*
+
 ## While it works
 
-You can watch it work in the window, and undo anything it did with **Ctrl+Z**.
+You can watch it work in its tab, and undo what it did there with **Ctrl+Z**.
 
 > Once Groma is added to an AI app, **Help (?) › Live demos** also has **What your AI agent can do here**: it sends the same tool calls an agent sends and you watch the part being built live, then copy a prompt to try with your own agent.

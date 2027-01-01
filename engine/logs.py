@@ -364,6 +364,13 @@ class WatchedLock:
             self.owner = self.what = self.since = None
         self._l.release()
 
+    def let_go(self):
+        """Context manager: this thread gives the lock away, if it has it, and takes it back at the end."""
+        return _LetGo(self)
+
+    def mine(self):
+        return self._l._is_owned()
+
     __enter__ = acquire
 
     def __exit__(self, *a):
@@ -380,6 +387,23 @@ class WatchedLock:
                     warn("engine lock held for %.0fs by %s (%s): rebuilds and agent edits are waiting. Thread stacks:\n%s",
                          time.time() - s, self.what or "?", self.owner, stacks())
         threading.Thread(target=run, name="lock-watch", daemon=True).start()
+
+
+class _LetGo:
+    def __init__(self, lock):
+        self.lock, self.n = lock, 0
+
+    def __enter__(self):
+        if self.lock.mine():
+            self.what, self.n = self.lock.what, self.lock.depth
+            for _ in range(self.n):
+                self.lock.release()
+
+    def __exit__(self, *a):
+        if self.n:
+            self.lock.label(self.what)
+            for _ in range(self.n):
+                self.lock.acquire()
 
 
 def rss_mb():

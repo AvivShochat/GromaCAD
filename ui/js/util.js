@@ -25,9 +25,10 @@ export const ico = (name, cls = 'ico') => el('span', { class: cls, html: icons[n
 
 export function debounce(fn, ms) {
   let t;
-  const d = (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
-  d.flush = (...a) => { clearTimeout(t); return fn(...a); };
-  d.cancel = () => clearTimeout(t);
+  const d = (...a) => { clearTimeout(t); t = setTimeout(() => { t = 0; fn(...a); }, ms); };
+  d.flush = (...a) => { clearTimeout(t); t = 0; return fn(...a); };
+  d.cancel = () => { clearTimeout(t); t = 0; };
+  d.waiting = () => !!t;
   return d;
 }
 
@@ -116,7 +117,10 @@ window.addEventListener('mousedown', (e) => { if (openMenu && !openMenu.contains
 export function modal(title, body, buttons = [{ label: 'Close', primary: true }]) {
   return new Promise((resolve) => {
     const back = el('div', { class: 'modal-back' });
-    const close = (v) => { back.remove(); resolve(v); };
+    const close = (v) => { removeEventListener('keydown', esc, true); back.remove(); resolve(v); };
+    // Esc closes the newest window only, and the app under it doesn't see the key
+    const esc = (e) => { if (e.key !== 'Escape' || [...document.querySelectorAll('.modal-back')].pop() !== back) return; e.preventDefault(); e.stopPropagation(); close(null); };
+    addEventListener('keydown', esc, true);
     const foot = el('div', { class: 'mfoot' }, buttons.map((b) =>
       el('button', { class: 'btn' + (b.primary ? ' primary' : ''), onclick: () => close(b.value ?? b.label) }, b.label)));
     back.append(el('div', { class: 'modal' }, el('h3', {}, title), el('div', { class: 'mbody' }, body), foot));

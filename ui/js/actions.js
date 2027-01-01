@@ -9,10 +9,12 @@ export async function exportPart(st, pid, format) {
     const r = await engineFetch('/api/export', { features: engineFeatures(st.features), part: pid, format, name: partName(st, pid) });
     if (!r.ok) { const j = await r.json().catch(() => ({})); if (!j.stopped) toast(j.error || 'Export failed'); return; }
     const blob = await r.blob();
-    const ext = { step: 'step', stl: 'stl', dxf: 'dxf', svg: 'svg' }[format] || 'stl';
-    const a = el('a', { href: URL.createObjectURL(blob), download: `${partName(st, pid)}${format === 'dxf' || format === 'svg' ? ' flat' : ''}.${ext}` });
+    const ext = { step: 'step', stl: 'stl', '3mf': '3mf', dxf: 'dxf', svg: 'svg' }[format] || 'stl';
+    const file = `${partName(st, pid)}${format === 'dxf' || format === 'svg' ? ' flat' : ''}.${ext}`;
+    const a = el('a', { href: URL.createObjectURL(blob), download: file });
     document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    toast(`Saved “${file}” in your Downloads folder`, 5000);
   } catch (e) { toast('Export failed: ' + e.message); }
 }
 
@@ -172,6 +174,7 @@ export function startInsert(as) {
         k++;
       }
     }, { regen: false });
+    app.emit('inserted', as.id);
   });
 }
 

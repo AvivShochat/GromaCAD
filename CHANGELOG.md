@@ -1,5 +1,41 @@
 # Changelog
 
+## v0.38-dev, "0.38 Experimental" — not released yet
+- **Work on while AI agents work.** Your window no longer jumps to the project or tab an agent is working in. Open and build what you
+  like meanwhile. Several agents can work at the same time, each in its own project.
+  - A dot on a project's tab shows where an agent is. Click it to go there, or to follow the agent as it works.
+  - Agents take their pictures in a view of their own. They still show you something when you ask them to.
+  - You and an agent can change the same project at the same moment: both changes are kept. Ctrl+Z takes back your step and
+    leaves what agents did in other tabs.
+  - A long step of an agent no longer holds up your edits or other agents. In our test another project's edit waited 9 seconds
+    for a 10 second step before, and under half a second now. Computers with one core or little free memory still take turns.
+  - AI agents: show_user on set_view, select, play_motion, show_comment and run_window_command. (engine/agentdesk.py, engine/docmerge.py,
+    engine/builder.py, ui/js/background.js, tests/work_alongside_smoke.py, side_by_side_engine.py, docmerge_test.py)
+- **Tabs for your open projects** in the top bar. Each keeps its view, tab and undo steps, and they are there again after a
+  restart. Alt+Page Up / Page Down go through them, Alt+W closes one. (ui/js/projects.js)
+- **Easier to look at and to find your way in**, after a design review of the whole app.
+  - Finished parts look solid: a sketch hides once a feature uses it, and the planes hide once there is a part. Point at one in the
+    list to see it, or click its eye to keep it shown. (showUsed on a sketch, state.js)
+  - The toolbar fits small windows. What does not fit is under **More**, and the tool search is always there. It lists matching
+    tools, menu entries and guides as you type. (ui/js/toolbar.js, toolsearch.js)
+  - **Export / 3D print** is a button in the top bar, with 3MF added to the formats, a message that says what was saved, and a guide.
+    AI agents: format "3mf" in export_part. (ui/js/exportmenu.js, engine/threemf.py, ui/guides/print.md)
+  - After a sketch the view turns back to 3D. Extrude and Revolve take the area by themselves when there is only one, and the green
+    check waits, and says why, until something is picked.
+  - Edges you point at or pick are thicker. Hints and errors are easier to read, and hints in empty panels are buttons.
+  - Simulation scrolls to its progress and results, and the legend shows the safety factor. After Insert the view zooms out when
+    something lies outside it.
+  - **Open an example** on the welcome card: a bracket with an assembly and a simulation. (ui/examples/bracket.json)
+  - Small fixes: the size label no longer covers the box you type in; Undo in the toolbar works while drawing; Esc closes every
+    box; the chosen option is always highlighted; a number that can't be used says why; "N" sits inside the force box; the boxes for
+    the base views of a drawing; the run icon; a clear message when the engine stops; opening a sketch shows all of its picture.
+  - Tests: tests/design_smoke.py.
+
+## v0.37-dev, "0.37 Experimental" — 2027-01-01
+- **One window after an update (Windows).** When GromaCAD is open while Setup installs over it, that window continues in the
+  new version and no second one opens. Also when you update from an older version. With no window open, a new one opens as before.
+  (Groma.vbs, scripts/show-window.ps1, .github/workflows/windows-setup.yml)
+
 ## v0.36-dev, "0.36 Experimental" — 2027-01-01
 - **More ways to point in Comments.**
   - An × on each selected item takes it out of the selection.

@@ -3,7 +3,7 @@ add_drawing_dimension, add_drawing_note, add_balloons, delete_drawing_item, move
 Moved from engine/agent.py unchanged; register() in __init__.py hands them to the plugin host."""
 import math
 
-from groma_sdk import AgentError, Session, find_tab, library_items, studio_by_id, uid
+from groma_sdk import AgentError, Session, active_tab, find_tab, library_items, studio_by_id, uid
 
 TOOLS = []
 
@@ -24,7 +24,7 @@ def find_drawing(s, sel):
     if not ds:
         raise AgentError("This document has no Drawing. Call create_drawing.")
     if sel in (None, ""):
-        act = next((t for t in ds if t["id"] == s.doc.get("activeTab")), None)
+        act = next((t for t in ds if t["id"] == active_tab(s)), None)
         return act or ds[-1]
     return find_tab(s, sel, "drawing")
 

@@ -120,7 +120,7 @@ export function enterSketch(d) {
   migrateSketch(d.f);
   const prev = sketch.active && sketch.active.d === d ? sketch.active : null;
   sketch.active = { d, frame, tool: prev?.tool || null, pts: [], cursor: null, selected: new Set(), hover: null,
-    drag: null, dxf: prev?.dxf || null, picture: prev?.picture || null, undo: prev?.undo || [], redo: prev?.redo || [], analysis: null };
+    view: prev?.view || vp.camera.quaternion.clone(), drag: null, dxf: prev?.dxf || null, picture: prev?.picture || null, undo: prev?.undo || [], redo: prev?.redo || [], analysis: null };
   d.f.editing = true;
   d.paintFields?.();
   vp.handlers = handlers;
@@ -129,6 +129,16 @@ export function enterSketch(d) {
   const hasExpr = (d.f.sketch?.cons || []).some((k) => k.expr);
   if (hasExpr) { const err = refreshDimValues(d.f.sketch, d.env?.() || {}); if (err) toast(err, 4000); }
   resolveAndDraw(hasExpr);
+  // a picture to trace is shown only now, so the view so far did not allow for it: show all of it, once the view has turned
+  if (!prev && d.f.sketch?.pictures?.length) setTimeout(() => { if (sketch.active?.d === d) vp.fitIfOutside([vp.backdrop]); }, 320);
+}
+
+// Leaving a sketch turns the view back to where it was before, unless the user has turned it since. It was flat on the
+// sketch already: the 3D view, or the next step (an extrude) could not be seen.
+function turnBack({ frame, view }) {
+  const n = vp.frameBasis(frame).n, flat = (q) => Math.abs(new n.constructor(0, 0, 1).applyQuaternion(q).dot(n)) > 0.999;
+  if (!flat(vp.camera.quaternion)) return;
+  if (flat(view)) vp.setView('iso'); else vp.animateTo(view, true);
 }
 
 export function exitSketch() {
@@ -137,6 +147,7 @@ export function exitSketch() {
   closePicture();
   showPictures(null);
   delete sketch.active.d.f.editing;
+  turnBack(sketch.active);
   sketch.active = null;
   vp.handlers = null;
   closeDimInput();
@@ -157,6 +168,7 @@ function snapshot() {
   const s = S();
   s.undo.push(JSON.stringify(SK()));
   // (an imported drawing can be a megabyte a step)
+  setTimeout(() => S() === s && app.emit('sketch:tool'), 0);       // the Undo button
   if (s.undo.length > 200 || (s.undo.length > 20 && s.undo.length * s.undo[s.undo.length - 1].length > 6e7)) s.undo.shift();
   s.redo = [];
 }
@@ -1077,7 +1089,12 @@ function constraintToolClick(raw) {
 
 // ------------------------------------------------------------ dimensions
 let dimInput = null;
-function closeDimInput() { dimInput?.remove(); dimInput = null; }
+function closeDimInput() {
+  if (!dimInput) return;
+  const id = dimInput.dataset.con;
+  dimInput.remove(); dimInput = null;
+  labelEls.find((l) => l.dataset.con === id)?.style.removeProperty('visibility');
+}
 
 const DIM_TEXT = {
   distance: (k) => dimText(k), hDistance: (k) => dimText(k), vDistance: (k) => dimText(k),
@@ -1247,6 +1264,8 @@ function editDim(k, ev, isNew) {
   dimInput.style.top = (ev ? ev.clientY - r.top : sp.y) + 'px';
   document.getElementById('labels').append(dimInput);
   const inp = dimInput;
+  inp.dataset.con = k.id;
+  labelEls.find((l) => l.dataset.con === k.id)?.style.setProperty('visibility', 'hidden');      // its number would lie over what is typed
   setTimeout(() => { if (document.activeElement !== inp) { inp.focus(); inp.select(); } }, 30);
   const apply = () => {
     const pr = parseField(inp.value, dimKind(k), sketchEnv());
@@ -1556,6 +1575,8 @@ function drawDimensions(g, previewOnly) {
     const sel = s.selected.has('cn:' + k.id);
     const lab = el('div', { class: 'dim-label' + (sel ? ' sel' : '') + (k.id === 'preview' ? ' preview' : '') + (k.driven ? ' driven' : ''), title: k.driven ? 'Reference dimension: shows a size the sketch already fixes' : 'Drag to move, double-click to edit' }, DIM_TEXT[k.type](k));
     lab.style.left = sp.x + 'px'; lab.style.top = sp.y + 'px';
+    lab.dataset.con = k.id;
+    if (dimInput?.dataset.con === k.id) lab.style.visibility = 'hidden';
     if (k.id === 'preview') { host.append(lab); labelEls.push(lab); continue; }
     lab.addEventListener('mousedown', (ev) => {
       ev.stopPropagation(); ev.preventDefault();

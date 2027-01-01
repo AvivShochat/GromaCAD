@@ -103,6 +103,65 @@ Sub SwitchFromOtherCopy()
   If copyDocs Then sh.Run "robocopy " & Q(other & "\documents") & " " & Q(root & "\documents") & " /E /XC /XN /XO /R:2 /W:1", 0, True
 End Sub
 
+Function OpenWindowPid()
+  ' The browser process that runs GromaCAD's own window (its separate profile is in the command line), 0 when there is none
+  Dim p, cmd
+  OpenWindowPid = 0
+  On Error Resume Next
+  For Each p In GetObject("winmgmts:\\.\root\cimv2").ExecQuery("SELECT ProcessId, CommandLine FROM Win32_Process WHERE Name='chrome.exe' OR Name='msedge.exe'")
+    cmd = ""
+    cmd = p.CommandLine & ""
+    If InStr(1, cmd, profile, vbTextCompare) > 0 And InStr(1, cmd, "--type=", vbTextCompare) = 0 Then OpenWindowPid = p.ProcessId
+  Next
+  On Error GoTo 0
+End Function
+
+Function WindowConnected()
+  ' True when a window has just talked to the engine
+  Dim h, m
+  WindowConnected = False
+  On Error Resume Next
+  Set h = CreateObject("MSXML2.ServerXMLHTTP.6.0")
+  h.setTimeouts 1000, 1000, 2000, 2000
+  h.open "GET", url & "api/status", False
+  h.send
+  If Err.Number = 0 Then
+    m = InStr(h.responseText, """windows"":")
+    If m > 0 Then WindowConnected = (Val1(Mid(h.responseText, m + 10)) > 0)
+  End If
+  On Error GoTo 0
+End Function
+
+Function Val1(s)
+  ' The whole number at the start of s
+  Dim t
+  t = LTrim(s)
+  Val1 = 0
+  Do While Len(t) > 0
+    If InStr("0123456789", Left(t, 1)) = 0 Then Exit Do
+    Val1 = Val1 * 10 + CInt(Left(t, 1))
+    t = Mid(t, 2)
+  Loop
+End Function
+
+Function ReuseWindow()
+  ' The engine was just started, but a window can still be open from before: Setup or an update stopped the engine under
+  ' it. That window finds the new engine, saves, and reloads into the new version by itself (ui/js/main.js pollEngine),
+  ' so a second one is not opened. False when no window turns up.
+  Dim pid, i
+  ReuseWindow = False
+  pid = OpenWindowPid()
+  If pid = 0 Then Exit Function
+  If sh.Run("powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File " & Q(root & "\scripts\show-window.ps1") & " -Id " & pid, 0, True) <> 0 Then Exit Function
+  For i = 1 To 50
+    If WindowConnected() Then
+      ReuseWindow = True
+      Exit Function
+    End If
+    WScript.Sleep 300
+  Next
+End Function
+
 Function FindFreeCAD()
   Dim c, cands, pf, la
   ' A packaged install carries its own trimmed FreeCAD in .\freecad
@@ -202,9 +261,11 @@ If Not fso.FileExists(root & "\setup.json") Then
 End If
 On Error GoTo 0
 
-Dim openPath, switchOnly
+Dim openPath, switchOnly, profile, reused
+profile = sh.ExpandEnvironmentStrings("%LOCALAPPDATA%") & "\Groma\window"
 openPath = ""
 switchOnly = False
+reused = False
 If WScript.Arguments.Count > 0 Then switchOnly = (WScript.Arguments(0) = "/switch")
 If WScript.Arguments.Count > 0 And Not switchOnly Then openPath = fso.GetAbsolutePathName(WScript.Arguments(0))
 
@@ -236,6 +297,7 @@ If Not EngineUp() Then
     MsgBox "The Groma engine didn't start." & vbCrLf & "Details are in " & root & "\engine.log", vbExclamation, "Groma"
     WScript.Quit 1
   End If
+  reused = ReuseWindow()
 End If
 
 If openPath <> "" Then
@@ -247,10 +309,10 @@ If openPath <> "" Then
     WScript.Quit 0
   End If
 End If
+If reused Then WScript.Quit 0
 
 ' Open the app window (Chrome, then Edge app mode; separate profile so it behaves like its own app)
-Dim browser, profile, cands, c
-profile = sh.ExpandEnvironmentStrings("%LOCALAPPDATA%") & "\Groma\window"
+Dim browser, cands, c
 ' The window profile used to live under Strata\window: copy it once (the old folder is left as it was)
 If Not fso.FolderExists(profile) And fso.FolderExists(sh.ExpandEnvironmentStrings("%LOCALAPPDATA%") & "\Strata\window") Then
   On Error Resume Next

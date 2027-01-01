@@ -241,7 +241,8 @@ begin
   if Result <> '' then
     Exit;
   if EngineRunning() then begin
-    if SuppressibleMsgBox('GromaCAD is running. Setup will close it to continue (your designs are saved automatically).',
+    if SuppressibleMsgBox('GromaCAD is running. Setup will stop it while it installs. Your designs are saved automatically, and a window ' +
+        'that is open can stay open: it continues in the new version.',
         mbConfirmation, MB_OKCANCEL, IDOK) = IDOK then
       StopEngine()
     else

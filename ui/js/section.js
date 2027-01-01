@@ -128,6 +128,7 @@ class SectionDialog {
     host.append(this.root);
     app.sectionDialog = this;
     vp.hoverFilter = this.filter = ['plane', 'face'];
+    app.emit('asks');
     if (!hooked) { hooked = true; app.on('dialog', (d) => { if (d && dlg) dlg.ok(); }); }   // a feature dialog took the dialog area
     this.update();
   }
