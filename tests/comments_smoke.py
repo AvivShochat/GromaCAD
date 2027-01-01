@@ -213,6 +213,9 @@ with sync_playwright() as p:
     # ---- as a project file, from someone else
     pg.wait_for_timeout(1500)
     f = os.path.join(tempfile.mkdtemp(), "sent.groma")
+    # the window asks before an agent saves or opens a file (tests/agent_allow_smoke.py checks the question): say Allow
+    pg.evaluate("""() => setInterval(() => [...document.querySelectorAll('.modal')].find((m) => m.textContent.includes('Allow this agent action?'))
+        ?.querySelector('.btn.primary').click(), 100) && 0""")
     call("save_project_file", path=f, link=False)
     import zipfile
     g = f.replace("sent", "other")
