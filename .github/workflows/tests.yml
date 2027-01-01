@@ -135,13 +135,10 @@ jobs:
         run: python tests/part_tools_smoke.py shots
       - name: UI - sketch fillet, chamfer and text
         run: python tests/sketch_corners_smoke.py shots
-<<<<<<< HEAD
       - name: UI - DXF drawings and pictures to trace in sketches
         run: python tests/sketch_trace_smoke.py shots && python tests/sketch_trace_agent.py shots
-=======
       - name: UI - the window asks before AI agents may act (own mock engine on port 8782)
         run: python tests/agent_allow_smoke.py shots
->>>>>>> 1e52f3472081a7f55fd04b6e4bf1737b6e6ba69f
       - name: UI - an AI agent works the window
         run: python tests/agent_view_smoke.py shots
       - name: UI - measure the selection (Part Design and assembly)
