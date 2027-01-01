@@ -24,12 +24,11 @@
   the builds of the one you left, so it starts right away. Very large assemblies stay easier to use while their parts arrive.
   (ui/js/later.js, tests/opening_smoke.py)
 - **Choose what AI agents may change without asking.** New under **☰ › AI agent permissions…**: ask before every change, ask
-  before big steps (new projects, deleting, files), ask only about files and programs outside GromaCAD (as before, and how
-  it starts), or allow everything. Or choose for each kind of change. A question can be answered with **Allow for an hour**.
+  before big steps (new projects, deleting, files), ask only about files, downloads and other programs (how it starts), or allow everything. Or choose for each kind of change. A question can be answered with **Allow for an hour**.
   - **Each AI app is asked about by itself**, with the program that is really asking and where it is. Apps you allowed are
     listed, can have their own setting, and can be removed. An app you allowed in 0.35 is asked about once more.
   - AI agents can't change these settings or answer for you. Importing a DXF or a picture to trace from a file on your
-    computer now asks too.
+    computer now asks too, and so does downloading a model or picture from the internet.
   - (engine/permissions.py, engine/caller.py, ui/js/permissions.js, tests/agent_gate_test.py, caller_test.py, agent_allow_smoke.py)
 
 ## v0.35-dev, "0.35 Preview" — 2027-01-01

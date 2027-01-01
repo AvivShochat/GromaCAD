@@ -6,13 +6,13 @@ const KINDS = [
   ['edit', 'Change designs', 'Sketches, features, assemblies, drawings, simulations'],
   ['new', 'New projects', 'Create a project, or rename one'],
   ['remove', 'Delete and restore', 'Delete a tab, version, comment or saved feature, or go back to an older version'],
-  ['files', 'Files and programs outside GromaCAD', 'Save a file, open or import one by its location, open your slicer'],
+  ['files', 'Files, downloads and other programs', 'Save a file, open or import one by its location, download from the internet, open your slicer'],
 ];
 const LEVELS = [
   ['all', 'Ask before every change', 'Looking at your designs never asks. You can allow an app for an hour when a question comes.', ['edit', 'new', 'remove', 'files']],
   ['big', 'Ask before big steps', 'New projects, deleting and restoring, and anything outside GromaCAD. Other changes go ahead, and Ctrl+Z undoes them.', ['new', 'remove', 'files']],
-  ['files', 'Ask only about files and programs outside GromaCAD', 'AI agents build and change designs freely.', ['files']],
-  ['none', 'Allow everything', 'Never asks, also not for files and other programs. An agent that is misled by something it reads could then save or read files without you noticing.', []],
+  ['files', 'Ask only about files, downloads and other programs', 'AI agents build and change designs freely.', ['files']],
+  ['none', 'Allow everything', 'Never asks, also not for files and other programs. An agent that is misled by something it reads could then save, read or download files without you noticing.', []],
 ];
 const asks = (rules) => KINDS.filter(([k]) => rules[k] !== 'allow').map(([k]) => k).join();
 const levelOf = (rules) => LEVELS.find((l) => l[3].join() === asks(rules))?.[0] || 'own';

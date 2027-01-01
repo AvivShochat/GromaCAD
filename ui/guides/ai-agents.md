@@ -24,8 +24,8 @@ The first time an AI app connects, Groma asks you, and shows which program it is
 | Setting | Groma asks before |
 |---|---|
 | **Ask before every change** | anything that changes a design, a project or a file |
-| **Ask before big steps** | new or renamed projects, deleting tabs, versions, comments and saved features, going back to an older version, files and other programs |
-| **Ask only about files and programs outside GromaCAD** | saving a file, reading one by its location, opening your slicer. This is how it starts |
+| **Ask before big steps** | new or renamed projects, deleting tabs, versions, comments and saved features, going back to an older version, files, downloads and other programs |
+| **Ask only about files, downloads and other programs** | saving a file, reading one by its location, downloading from the internet, opening your slicer. This is how it starts |
 | **Allow everything** | nothing |
 
 Looking at your designs never asks. **Choose for each kind of change** mixes these, and each app you allowed can have its own setting. **Remove** an app and Groma asks about it again.
