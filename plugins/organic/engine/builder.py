@@ -12,6 +12,8 @@ itself. live.have: keys of the grids the window already has, whose points are no
 import base64
 import hashlib
 import math
+import re
+from collections import Counter
 
 import numpy as np
 import FreeCAD  # noqa: F401  (before Part)
@@ -22,6 +24,8 @@ from . import grid
 
 SIDE_TOL = 1e-6
 FIT_TOL = 0.02          # how far (mm) the grid's own surface may be from a curved face before it is refused
+CROSSES = "The sculpted surface runs through itself or another face of the part. Undo the last stroke or smooth it there"
+LOOSE_TOL = 1e-3        # second try on parts whose edges don't lie exactly on their faces
 MOVED = 1e-6
 
 
@@ -338,15 +342,20 @@ def _link(p, q):
 
 
 # ------------------------------------------------------------------ into the solid
+def _triangles(face):
+    # of a copy: a coarse mesh left on the face itself would make its bounding box rough
+    return face.copy().tessellate(max(face.BoundBox.DiagonalLength / 200.0, 1e-4))
+
+
 def _pieces(face, edges, tol):
     """The face split by edges."""
     _, m = face.generalFuse(edges, tol)
-    return [x for p in m[0] for x in p.Faces] if m else []
+    return [x for p in m[0] for x in p.Faces if _triangles(x)[1]] if m else []
 
 
 def _inner(piece):
     """A point well inside a piece of a face: the middle of its biggest triangle."""
-    pts, tri = piece.tessellate(max(piece.BoundBox.DiagonalLength / 200.0, 1e-4))
+    pts, tri = _triangles(piece)
     best = max(tri, key=lambda t: (pts[t[1]] - pts[t[0]]).cross(pts[t[2]] - pts[t[0]]).Length)
     return (pts[best[0]] + pts[best[1]] + pts[best[2]]) * (1 / 3.0)
 
@@ -377,12 +386,13 @@ def new_faces(p, P, box, tol):
         cuts = [c.toShape() for k, c in enumerate(iso) if not full[k // 2] and not (on_side[k] and p.cover[k] > 1 - 1e-6)]
         if not cuts:
             return new_faces(p, P, None, tol)
-        for x in _pieces(face, cuts, tol):
+        cut = _pieces(face, cuts, tol)
+        for x in cut:
             a, b = p.sheet.param(_inner(x)) * [su, sv]
             a, b = (a0 + (a - a0) % su if p.wrap[0] else a), (b0 + (b - b0) % sv if p.wrap[1] else b)
             if not (a0 < a < a1 and b0 < b < b1):
                 keep.append(x)
-        if not keep:
+        if not keep or len(keep) == len(cut):    # nothing cut out: the sculpt would be lost without a word
             raise FeatureError("The sculpted area could not be cut out of the face")
         if len(keep) > 1 + any(full):            # it would leave the face in crumbs
             return new_faces(p, P, None, tol)
@@ -405,8 +415,9 @@ def new_faces(p, P, box, tol):
     return keep + got
 
 
-def swap_faces(solid, swaps, tol):
-    """The solid with faces replaced: swaps = [(face, its new faces)], which have the same outlines."""
+def swap_faces(solid, swaps, tol, fuse=True):
+    """The solid with faces replaced: swaps = [(face, its new faces)], which have the same outlines.
+    fuse: when sewing leaves it open, spend the time on a general fuse."""
     shells = []
     for sh in solid.Shells:
         rest, new = list(sh.Faces), []
@@ -418,9 +429,12 @@ def swap_faces(solid, swaps, tol):
         if new:
             c = Part.makeCompound(rest + new)
             c.sewShape(tol)
-            if len(c.Shells) != 1 or not c.Shells[0].isClosed():
+            if fuse and (len(c.Shells) != 1 or not c.Shells[0].isClosed()):
                 # sewing can't join two rims that are each one closed edge (the end of a tube); a general fuse can
-                c = Part.makeCompound(new[0].generalFuse(new[1:] + rest, tol)[0].Faces)
+                c, pieces = new[0].generalFuse(new[1:] + rest, tol)
+                if any(len(m) != 1 for m in pieces):        # faces that cross come out cut up, and sew into a broken solid
+                    raise FeatureError(CROSSES)
+                c = Part.makeCompound(c.Faces)
                 c.sewShape(tol)
             if len(c.Shells) != 1 or not c.Shells[0].isClosed():
                 raise FeatureError("The sculpted surface does not close the part")
@@ -469,30 +483,69 @@ def sculpt(solid, patches):
                 a[...] = m
                 b[...] = m[::-1] if rev else m
     tol = max([1e-5] + [3 * p.err for p in patches])
+    whole = [None] * len(patches)
     boxes = _boxes(patches)
-    tries = [boxes, [None] * len(patches)] if any(boxes) else [boxes]
-    for k, bx in enumerate(tries):
+    tries = [(boxes, tol), (whole, tol)] if any(boxes) else [(whole, tol)]
+    if tol < LOOSE_TOL:              # imported parts: a face's edges can lie further off it than that
+        tries += [(bx, LOOSE_TOL) for bx, _ in tries]
+    for k, (bx, t) in enumerate(tries):
+        last = k == len(tries) - 1
         try:
-            s = swap_faces(solid, [(p.sheet.face, new_faces(p, P, b, tol)) for p, P, b in zip(patches, nets, bx)], tol)
-            if s.isValid() or k == len(tries) - 1:
+            s = swap_faces(solid, [(p.sheet.face, new_faces(p, P, b, t)) for p, P, b in zip(patches, nets, bx)], t,
+                           last or bx is whole or any(any(p.wrap) for p in patches))
+            if s.isValid() or last:
                 return s
         except Exception as e:       # the kernel could not cut the sculpted area out: swap the whole face
-            if k == len(tries) - 1:
+            if last:
                 if isinstance(e, FeatureError):
                     raise
                 raise FeatureError("The sculpted surface could not be fitted to the part here")
 
 
-def check(solid):
-    """Refuse a sculpt that passes through itself or through the rest of the part."""
-    bad = "The sculpted surface runs through itself or another face of the part. Undo the last stroke or smooth it there"
-    if not solid.isValid() or solid.Volume < 1e-9:
-        raise FeatureError(bad)
+def _faults(solid, box):
+    """{kind: how many} of what the kernel's checker finds on the faces that reach into the box."""
+    fs = [f for f in solid.Faces if f.BoundBox.intersect(box)]
     try:
-        solid.check(True)
+        Part.makeCompound(fs).check(True)
+        return {}
     except Exception as e:
-        if "SelfIntersect" in str(e):
-            raise FeatureError(bad)
+        return Counter(re.findall(r"BOPAlgo[_ ](\w+)", str(e))) or Counter(["other"])
+
+
+def check(solid, was=None, patches=()):
+    """Refuse a sculpt that passes through itself or through the rest of the part. Only the faces near the sculpted area are
+    looked at, and imported parts often have faults of their own there: those don't count against the sculpt."""
+    if not solid.isValid() or solid.Volume < 1e-9:
+        raise FeatureError(CROSSES)
+    box = solid.BoundBox
+    if patches:
+        box = FreeCAD.BoundBox()
+        for p in patches:            # the surface stays inside the hull of its control points
+            m = np.abs(p.disp).max(axis=2) > MOVED
+            if not m.any():
+                continue
+            k = [np.flatnonzero(m.any(axis=1 - ax)) for ax in (0, 1)]
+            a, b = (slice(None) if w else slice(max(x[0] - 3, 0), x[-1] + 4) for x, w in zip(k, p.wrap))
+            pts = grid.net(p.base, p.frame, p.disp)[a, b].reshape(-1, 3)
+            box.add(V(*pts.min(axis=0)))
+            box.add(V(*pts.max(axis=0)))
+        if not box.isValid():
+            return
+        box.enlarge(1e-3)
+    for f in solid.Faces:            # a broken solid can pass for a valid one, but it has no inside next to its faces
+        if f.Surface.TypeId == "Part::GeomBSplineSurface" and f.BoundBox.intersect(box):
+            at = _inner(f)
+            n = f.normalAt(*f.Surface.parameter(at)) * 2e-3
+            at = f.Surface.value(*f.Surface.parameter(at))
+            if solid.isInside(at + n, 1e-6, False) == solid.isInside(at - n, 1e-6, False):
+                raise FeatureError(CROSSES)
+    new = _faults(solid, box)
+    if new and was is not None:
+        old = _faults(was, box)
+        new = {k: n for k, n in new.items() if n > old.get(k, 0)}
+    if "SelfIntersect" in new:
+        raise FeatureError(CROSSES)
+    if new:
         raise FeatureError("The sculpted surface does not make a clean solid here. Undo the last stroke or smooth it a little")
 
 
@@ -523,7 +576,7 @@ def _built(solid, patches):
         if key == h.digest() and was.isSame(solid):
             return done
     s = sculpt(solid, patches)
-    check(s)
+    check(s, solid, patches)
     _LAST.append((solid, h.digest(), s))
     del _LAST[:-4]
     return s

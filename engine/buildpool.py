@@ -1,20 +1,19 @@
 """Builds several Part Designs at the same time when a document opens.
 
 OpenCASCADE and Python only use one processor core per engine process, so a document's Part Designs used to be built one
-after another. Here they are handed to a few helper processes (build_worker.py), which answer with the finished
+after another. Here they are handed to a few helper processes (builder_process.py), which answer with the finished
 full-detail result as gzipped JSON, the same bytes savedmodels keeps. The shapes stay in the helper: the engine builds
 its own when a Part Design is opened for editing (/api/regen/warm), as it does for a model that came from disk.
 
 The helpers stop after IDLE seconds. GROMA_BUILD_WORKERS sets how many (0 turns this off)."""
-import json
+import gzip
 import os
 import shutil
-import subprocess
-import sys
 import tempfile
 import threading
 import time
 
+import builder
 import hostos
 
 WORKERS = 0        # how many now; decided each time a document needs them (how_many)
@@ -27,51 +26,56 @@ def how_many(cores=None, free_mb=None):
     """One core stays free for the window. A computer with two cores or little free memory gets no helpers."""
     if os.environ.get("GROMA_BUILD_WORKERS"):
         return int(os.environ["GROMA_BUILD_WORKERS"])
-    n = min(6, (cores or os.cpu_count() or 2) - 1)
+    n = min(6, (cores or hostos.cores()) - 1)
     free_mb = hostos.free_memory_mb() if free_mb is None else free_mb
     if free_mb is not None:
         n = min(n, int((free_mb - SPARE_MB) // WORKER_MB))
     return n if n > 1 else 0
 
 
+def slots(cores=None, free_mb=None):
+    """How many helpers the window may ask for at once (/api/status): "front" for the parts of the open assembly, which
+    the engine builds along with them, "back" for tabs nobody looks at. One helper is worth it on two cores as well: it
+    runs at low priority. 0: not enough memory for one; the engine then builds everything, one after another, and the
+    other tabs while the user pauses."""
+    cores = cores or hostos.cores()
+    free_mb = hostos.free_memory_mb() if free_mb is None else free_mb
+    n = how_many(cores, free_mb)
+    forced = os.environ.get("GROMA_BUILD_WORKERS")
+    if forced:
+        return {"front": min(3, n), "back": min(n, max(1, min(3, cores // 4)))}
+    front = 2 if free_mb is None or free_mb >= SPARE_MB + 2 * WORKER_MB else 1      # they give way, so two on two cores too
+    room = cores > 1 and (free_mb is None or free_mb >= SPARE_MB + WORKER_MB)
+    return {"front": max(front, min(3, n)), "back": min(max(n, 1), max(1, min(3, cores // 4)))} if room else {"front": 0, "back": 0}
+
+
 _ROOT = _DOCS = None
 _free, _all = [], set()
 _cv = threading.Condition()
 _last = [0.0]
+_least = [1]         # helpers allowed where how_many says none (slots)
 _reaper = [None]
 
 
 class _Worker:
     def __init__(self):
-        env = dict(os.environ, GROMA_SYSPATH=json.dumps([p for p in sys.path if p]), GROMA_WORKER_ROOT=_ROOT, GROMA_WORKER_DOCS=_DOCS)
         self.tmp = tempfile.mkdtemp(prefix="groma-build-")
-        self.p = subprocess.Popen([sys.executable, "-u", os.path.join(os.path.dirname(os.path.abspath(__file__)), "build_worker.py")],
-                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env,
-                                  text=True, encoding="utf-8", bufsize=1, **hostos.no_window())
+        self.p = builder.Proc(self.tmp, give_way=True)
 
-    def ask(self, job):
+    def ask(self, job, follow=None):
         """-> (gzipped JSON answer, whether it has errors)"""
-        out = os.path.join(self.tmp, "result.json.gz")
-        self.p.stdin.write(json.dumps(dict(job, out=out)) + "\n")
-        self.p.stdin.flush()
+        self.p.send(dict(job, op="regen", detail="fine", once=True))
         while True:
-            line = self.p.stdout.readline()
-            if not line:
-                raise RuntimeError("build worker stopped")
-            if line.startswith("@@"):
-                break
-        ans = json.loads(line[2:])
-        if ans.get("error"):
-            raise RuntimeError(ans["error"])
-        with open(out, "rb") as fh:
-            return fh.read(), bool(ans["errors"])
+            head, body = self.p.frame()
+            if head["t"] == "done":
+                return gzip.compress(body[:-1] + b',"saved":true}', 1), bool(head["errors"])
+            if head["t"] == "error":
+                raise RuntimeError(head["error"])
+            if follow is not None and head["t"] == "step":
+                follow.step(head["i"], head["n"], head["feature"])
 
     def kill(self):
-        try:
-            self.p.kill()
-            self.p.wait(5)
-        except Exception:
-            pass
+        self.p.kill()
         shutil.rmtree(self.tmp, ignore_errors=True)
 
 
@@ -80,22 +84,26 @@ def setup(root, doc_dir):
     _ROOT, _DOCS = root, doc_dir
 
 
-def available():
+def available(one=False):
+    """one: the window asked for a helper (slots), a single one is enough"""
     global WORKERS
     if _ROOT is None:
         return False
     with _cv:
         if not _all:          # helpers that already run keep their number
             WORKERS = how_many()
-        return WORKERS > 0
+            if one and not WORKERS and _ROOT is not None and slots()["back"]:
+                _least[0] = slots()["front"]
+                return True
+        return WORKERS > 0 or (one and bool(_all))
 
 
-def build(features, rollback, stale=None):
+def build(features, rollback, stale=None, follow=None):
     """The full-detail result of a Part Design from a helper process: (gzipped JSON, has errors), or None when the
     request was replaced by a newer one while it waited (stale() is true). Raises when the helper failed: the caller
     then builds it in the engine itself."""
     with _cv:
-        while not _free and len(_all) >= WORKERS:
+        while not _free and len(_all) >= max(WORKERS, _least[0]):
             _cv.wait()
         w = _free.pop() if _free else None
         if w is None:
@@ -106,7 +114,7 @@ def build(features, rollback, stale=None):
         if stale is not None and stale():
             ok = True
             return None
-        r = w.ask({"features": features, "rollback": rollback})
+        r = w.ask({"features": features, "rollback": rollback}, follow)
         ok = True
         return r
     finally:

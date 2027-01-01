@@ -5,6 +5,7 @@
 // changelogs (engine/pluginupdates.py via /api/plugin-updates/*). Nothing installs without a click; plugin changes
 // take effect when the engine restarts.
 import { scheduleSave } from './state.js';
+import { begin } from './activity.js';
 import { api, el, modal, toast } from './util.js';
 
 const POLL_MS = 30 * 60 * 1000;
@@ -57,16 +58,18 @@ async function offer() {
 async function installCore(st) {
   try { await scheduleSave.flush(); } catch { /* nothing to save */ }
   try {
-    await api('/api/update/apply', {});
-  } catch (e) { toast('Update failed: ' + e.message, 5000); return; }
+    const r = await api('/api/update/apply', {});       // downloads first, with its own line and Stop
+    if (r.error) throw new Error(r.error);
+  } catch (e) { toast(e.stopped ? 'Update stopped. Nothing was changed' : 'Update failed: ' + e.message, 5000); return; }
+  const wait = begin('Installing the update. The window reloads when it is done', { after: 0 });
   show({ ...st, applying: true, available: true });
-  toast('Updating GromaCAD… the window reloads when it is done', 8000);
   const t0 = Date.now();
   await new Promise((res) => setTimeout(res, 3000));
   while (Date.now() - t0 < 10 * 60 * 1000) {         // a new FreeCAD runtime can take a while to download
     try { const s = await api('/api/status'); if (s.engine) { location.reload(); return; } } catch { /* still restarting */ }
     await new Promise((res) => setTimeout(res, 2000));
   }
+  wait.end();
   toast('The engine did not come back; see update.log in the GromaCAD folder', 8000);
 }
 

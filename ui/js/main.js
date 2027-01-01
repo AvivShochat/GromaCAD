@@ -1,5 +1,5 @@
 // Groma — app bootstrap and wiring.
-import { CURVE_FEATURES, activeTab, app, commit, displayResult, loadDoc, newDoc, pullExternal, partName, redo, regenAll, regenStudio, warmActive,
+import { CURVE_FEATURES, activeTab, app, commit, displayResult, loadDoc, newDoc, pullExternal, partName, redo, buildOpenTab, neededIds, regenAll, regenStudio, warmActive,
   scheduleSave, setDoc, setLink, setMigrator, studios, tabById, undo } from './state.js';
 import './partTools.js';
 import { activeDialog, editFeature, FeatureDialog, refFromHit, startFeature, uploadModel } from './dialogs.js';
@@ -24,6 +24,9 @@ import { engineCrashed, engineErrors } from './report.js';
 import { exitSection, sectionDialog, sectionFromSpec, sectionOf, startSection, syncSection } from './section.js';
 import { adoptSimJobs, setSimView, loadSimCatalog, newSimTab, refreshSimViewport, simAction, simHover } from './simulation.js';
 import { followConnectors } from './connectors.js';
+import { watchMesh } from './meshlive.js';
+import { findLooks, forgetLooks, ghostsOf, lookOf, standinsFor, watchBuild } from './standins.js';
+import { initRebuildLine } from './rebuildline.js';
 import { removeInstances, startExplode, startPattern } from './asmpattern.js';
 import { activeMateDialog, assemblyHandlers, bakePlacements, drawConnectors, pickConnector, flatInstances, nodeOf, solveAssembly, startMate, startRelation, studioPoseMats } from './assembly.js';
 import { activeJointDialog, animating, startAnimate, startJoint } from './motion.js';
@@ -50,6 +53,7 @@ function refreshToolbar() {
 }
 
 // ------------------------------------------------------------ viewport sync
+// the view fits what is shown after a tab was opened, and again as more of it arrives, until the user takes the camera
 let firstFit = true;
 function refreshViewport() {
   const t = activeTab();
@@ -60,6 +64,7 @@ function refreshViewport() {
   if (t.type !== 'simulation' && !kind?.simView) { document.getElementById('simLegend')?.remove(); clearFlow(); }
   if (t.type === 'assembly') { vp.setSimResult(null); vp.setSimGlyphs([]); refreshAssembly(t); return; }
   if (vp.handlers === asmHandlers) vp.handlers = null;
+  vp.setStandins([]);
   if (t.type === 'simulation') { refreshSimViewport(t); return; }
   if (kind?.simView) { clearFlow(); kind.refresh(t); return; }      // a plugin tab drawn like a simulation (a Generative Part)
   vp.setSimResult(null); vp.setSimGlyphs([]);
@@ -85,7 +90,15 @@ function refreshViewport() {
     matrices: studioPoseMats(jd && jd.st.id === t.id ? jd.previewStudio() : t, res?.parts, jd && jd.st.id === t.id ? jd.previewValues() : null) });
   const hp = t.hiddenPlanes || {};
   vp.setPlanesVisible({ Top: !hp.Top, Front: !hp.Front, Right: !hp.Right });
-  if (firstFit && res) { firstFit = false; if (res.parts?.length) vp.fit(false); }
+  const look = lookOf(t.id);
+  showStandins(t);
+  if (firstFit && (res || look)) { if (res) firstFit = false; if ((res || look).parts?.length) vp.fit(false); }
+}
+
+/** what is being built, beside or instead of the model of this Part Design */
+function showStandins(t) {
+  const show = sketch.active ? [] : [...(lookOf(t.id)?.parts || []), ...ghostsOf(t.id)];
+  vp.setStandins(show.filter((p) => !t.hidden?.[p.id]).map((data) => ({ id: data.id, data })));
 }
 
 let asmHandlers = null;
@@ -100,6 +113,9 @@ function refreshAssembly(as) {
     const p = app.results[inst.studio]?.parts?.find((x) => x.id === inst.part);
     return p ? { data: p, color: st?.partColors?.[inst.part] } : null;
   }, mats);
+  vp.setStandins(!missing.length ? [] : src.instances.filter((i) => !i.hidden && !i.suppressed && !app.results[i.studio]).flatMap((i) => standinsFor(i).map((s) => ({ ...s, id: `${i.id}/${s.data?.id}`, m: mats.get(i.id) }))));
+  // fit when something shows first and again when everything is there; in between it would only jump about
+  if (firstFit && !(missing.length && firstFit === as.id)) { vp.fit(false); firstFit = missing.length && (vp.asm.children.length || vp.standins.children.length) ? as.id : !!missing.length; }
   if (!sketch.active) vp.handlers = asmHandlers ||= assemblyHandlers(onPick);
   const md = activeMateDialog();
   if (md) drawConnectors([md.m.a, md.m.b, app.asmHoverConnector], mats);
@@ -809,7 +825,7 @@ function showAbout() {
   const td = (c, cls) => el('td', { class: cls || '', style: { padding: '3px 10px 3px 0', verticalAlign: 'top' } }, c);
   const row = (name, ver, lic, use) => el('tr', {}, td(el('b', {}, name)), td(ver), td(lic), td(use, 'muted'));
   const body = el('div', { style: { maxWidth: '620px' } },
-    el('p', {}, el('b', {}, 'GromaCAD'), ' (Groma) is free, open-source parametric CAD software, licensed under the GNU General Public License v3.0 or later, with one added term: programs built from its code must credit GromaCAD (LICENSE-TERMS.md). The designs you make with it are yours. Copyright © 2026 Aviv Shochat and contributors. It comes with no warranty.'),
+    el('p', {}, el('b', {}, 'GromaCAD'), ' (Groma), made by Aviv Shochat, is free, open-source parametric CAD software, licensed under the GNU General Public License v3.0 or later, with one added term: programs built from its code must credit GromaCAD (LICENSE-TERMS.md). The designs you make with it are yours. Copyright © 2026 Aviv Shochat and contributors. It comes with no warranty.'),
     el('p', {}, el('b', {}, 'Experimental software:'), ' expect bugs and changes between versions. Keep backups of your designs, and do not rely on simulation results for safety-critical work.'),
     el('div', { class: 'sim-sec' }, 'Open-source software it uses'),
     el('table', { style: { borderCollapse: 'collapse', fontSize: '12px' } },
@@ -1102,36 +1118,46 @@ async function boot() {
   setCoreHooks({ renderPanel, refreshToolbar, refreshViewport, refreshAll });
 
   app.on('doc', () => { followConnectors(); refreshAll(); });
-  app.on('tab', () => { firstFit = true; warmActive(); refreshAll(); if (activeTab().type === 'assembly') setTimeout(() => vp.fit(false), 60); });
-  app.on('selection', () => { renderPanel(); vp.applyHighlight(); updateSelCount(); });
-  // rebuild indicator: shows after a short moment so quick rebuilds don't flicker
-  let busyN = 0, busyT0 = 0, busyTimer = null;
-  const chip = document.getElementById('rebuildChip');
-  const paintBusy = () => {
-    const secs = (Date.now() - busyT0) / 1000;
-    chip.hidden = !(busyN > 0 && secs > 0.25);
-    chip.querySelector('.txt').textContent = secs < 2 ? 'Rebuilding…' : `Rebuilding… ${secs.toFixed(0)} s`;
-    document.body.classList.toggle('rebuilding', !chip.hidden);
-  };
-  app.on('busy', (on) => {
-    if (on) { if (busyN++ === 0) { busyT0 = Date.now(); clearInterval(busyTimer); busyTimer = setInterval(paintBusy, 250); } }
-    else if (--busyN <= 0) { busyN = 0; clearInterval(busyTimer); }
-    paintBusy();
+  app.on('tab', () => { firstFit = true; buildOpenTab(); warmActive(); refreshAll(); findLooks(); });
+  for (const e of ['pointerdown', 'wheel']) document.getElementById('viewport').addEventListener(e, () => { firstFit = false; }, { capture: true, passive: true });
+  app.on('newdoc', forgetLooks);
+  app.on('ghost', (id) => {
+    const t = activeTab();
+    if (id !== t.id || t.type !== 'partStudio') return;
+    showStandins(t);
+    if (!ghosted && ghostsOf(id).length && !displayResult(id)?.parts?.length) vp.fit(false);     // the first thing in an empty Part Design
+    ghosted = ghostsOf(id).length > 0;
   });
+  app.on('look', (id) => { if (id === activeTab().id) refreshViewport(); else { shownArrived = true; asmSoon(); } });
+  app.on('selection', () => { renderPanel(); vp.applyHighlight(); updateSelCount(); });
+  initRebuildLine();
+  app.watchBuild = watchBuild;
+  app.watchMesh = watchMesh;
+  const backChip = document.getElementById('backChip');
+  app.on('background', (n) => { backChip.hidden = !n; backChip.textContent = `Preparing ${n} other tab${n === 1 ? '' : 's'}`; });
   // while a big assembly opens, its Part Designs arrive one after another: redraw a few times a second, not for each
-  let asmTimer = 0, asmDrawn = 0;
+  // (and those built in the background for other tabs change nothing on screen)
+  let asmTimer = 0, asmDrawn = 0, shownArrived = false;
+  // (less often where a redraw takes long: at most about a sixth of the time goes into it)
+  let redrawMs = 0;
   const asmSoon = () => {
     if (asmTimer) return;
     asmTimer = setTimeout(() => {
       asmTimer = 0;
       followConnectors();          // parts were rebuilt: mates stay on their faces and edges
-      if (activeTab().type === 'assembly') { refreshViewport(); renderPanel(); scheduleMeasure(); }
+      const t0 = performance.now();
+      if (shownArrived) { refreshViewport(); renderPanel(); scheduleMeasure(); redrawMs = performance.now() - t0; }
+      shownArrived = false;
       asmDrawn = performance.now();
-    }, performance.now() - asmDrawn > 600 ? 20 : 300);
+    }, performance.now() - asmDrawn > 600 + 6 * redrawMs ? 20 : Math.min(2000, 300 + 5 * (redrawMs + (vp.frameMs || 0))));
   };
   app.on('results', (id) => {
     const t = activeTab();
-    if (t.type === 'assembly' && id !== t.id) { asmSoon(); return; }
+    if (id !== t.id && tabById(id)?.features && t.studio !== id) {
+      if (neededIds().has(id) || TAB_KINDS[t.type]?.refreshOn?.includes('results')) shownArrived = true;
+      asmSoon();
+      return;
+    }
     if (tabById(id)?.type !== 'assembly') followConnectors();
     if (id === t.id || t.type === 'assembly' || TAB_KINDS[t.type]?.refreshOn?.includes('results') || (t.type === 'simulation' && t.studio === id)) { refreshViewport(); renderPanel(); scheduleMeasure(); }
   });
@@ -1164,13 +1190,17 @@ async function boot() {
     drawConnectors([md.m.a, md.m.b, app.asmHoverConnector], app.asmMats || new Map());
   });
 
+  const opening = (text) => { const e = document.getElementById('splashNow'); if (e) e.textContent = text; };
+  opening('Looking for the engine');
   try {
     const st = await api('/api/status');
     app.engine = st.engine; app.engineVersion = st.version;
+    if (st.build) app.slots = st.build;
     if (st.crashed) engineCrashed(st.boot);
   } catch { app.engine = 'down'; }
   setEnginePill();
   startUpdateChecks();
+  opening('Loading plugins');
   await loadPlugins();          // before the document opens: plugin features and tabs show from the first paint
 
   let docs = [];
@@ -1178,12 +1208,15 @@ async function boot() {
   const last = localStorage.getItem('groma.lastDoc') ?? localStorage.getItem('strata.lastDoc');
   const pick = docs.find((d) => d.name === last) || docs.sort((a, b) => b.modified - a.modified)[0];
   if (pick) {
+    opening(`Opening ${pick.name}`);
     try { await loadDoc(pick.name); } catch { setDoc(newDoc(), 'Untitled document'); }
   } else {
     setDoc(newDoc(), 'Untitled document');
     scheduleSave();
   }
   showWelcome(docs.length, { run, openProject });
+  // the opening screen stays long enough to read, counted from when the window opened
+  setTimeout(() => document.getElementById('splash')?.classList.add('done'), document.documentElement.classList.contains('reopened') ? 0 : Math.max(0, 1500 - performance.now()));
   loadSlicers();
   loadSimCatalog().then(() => { if (activeTab().type === 'simulation') renderPanel(); });
   app.switchTab = switchTab;
@@ -1196,6 +1229,7 @@ async function boot() {
   setInterval(pollEngine, 1000);
 }
 
+let ghosted = false;
 let polling = false;
 let followed = null;
 async function pollEngine() {
@@ -1301,14 +1335,12 @@ function blockBrowserChrome() {
 async function importDropped(file) {
   const t = activeTab();
   if (TAB_KINDS[t?.type]?.dropFile) {     // a plugin tab takes the file (the Library adds it as an item)
-    toast(`Uploading ${file.name}…`, 6000);
     try { toast(await TAB_KINDS[t.type].dropFile(t, file, uploadModel) || `Added ${file.name}`); } catch (err) { toast('Could not import: ' + err.message, 5000); }
     return;
   }
   if (!t || t.type !== 'partStudio') { toast(TAB_KINDS.library ? 'Open a Part Design or a Library to import a 3D model' : 'Open a Part Design to import a 3D model'); return; }
   const d = activeDialog();
   if (d) { if (d.f.type === 'sketch' && sketch.active) d.ok(); else d.cancel(); }
-  toast(`Uploading ${file.name}…`, 6000);
   try {
     const up = await uploadModel(file);
     startFeature('import', t, { file: up.file, label: up.name, name: up.name.replace(/\.[^.]+$/, '') });

@@ -50,6 +50,8 @@ def main():
             pg = window()
             card = pg.locator("#welcome")
             assert card.count() == 1, "no start card on a new install"
+            assert "Made by Aviv Shochat" in pg.locator("#splash").text_content()
+            pg.wait_for_function("getComputedStyle(document.querySelector('#splash')).visibility === 'hidden'", timeout=5000)
             pg.screenshot(path=os.path.join(OUT, "welcome.png"))
             pg.locator(".wc-item", has_text="Start a sketch").click()
             pg.wait_for_selector("#dialogHost .fdialog")

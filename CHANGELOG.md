@@ -7,14 +7,67 @@
   rest keeps its exact surface. Edges and holes hold still, and **Let edges between faces move** frees the edges.
   Holes and fillets work after it, and a resized part stretches the sculpt. STL is watertight and STEP keeps a smooth
   surface. Tests: tests/organic_clay.test.mjs, tests/organic_engine.py (real kernel), tests/organic_smoke.py (browser).
+- Sculpting tried on 13 downloaded STEP and mesh parts (0.2.1): parts with small faults of their own can be sculpted, a check
+  looks only at the faces near the strokes (up to 5 times faster on parts with hundreds of faces), and a sculpt the kernel
+  would have dropped, or cut up into a solid no hole goes through, is refused with a message.
 
 ## Unreleased (develop)
+- **Security: only GromaCAD's own window and your own programs can use the engine.** Requests made by other web pages open in
+  your browser are refused, and other sites can't show GromaCAD inside their pages. AI apps, scripts, the phone viewer and
+  server mode work as before. (engine/remote.py foreign(), tests/own_page_only_test.py)
+- **Nothing gets stuck any more.** Building happens beside the app, so menus, help, tabs and saving answer at once, however
+  heavy the model is. (Before, one fillet of a plate with 900 holes froze everything for almost a minute.) Closing or
+  reloading a window in the middle of a build no longer makes the next one wait.
+- **You see what is being built.** A line at the top says what the app is doing, how far it really is and for how long, with
+  a **Stop** button; the feature list ticks along, and the edges being worked on light up. A new part appears as it is built
+  and fills up with finished faces. A feature you stopped is marked; change it, or right-click it and choose **Build again**.
+- **STEP and IGES files show right away**: first all their edges, then the finished faces, then the part.
+- Checks, exports, measurements, drawings and updates show their progress too, and can be stopped.
+- Fillets and chamfers of hundreds of edges take about half as long.
+  - For developers: the rule and how to follow it are in docs/ARCHITECTURE.md, "Always show what is happening". Plugin API
+    1.2: `report_progress`, routes with `geometry=True`, `engineFetch`. Tests: tests/always_answers_engine.py, tests/waits.test.mjs.
+- **Help covers the new tools.** New guides under **?**: Holes, ribs and drafted walls; Put parts together; Mechanisms that move;
+  Measure and look inside; One part, several versions; Saving, sharing and updates. The guides for importing models and for
+  AI agents now describe Find faces, ChatGPT and Codex. (ui/guides)
+  - Tables in the guides show all their rows; most were left out, such as the mouse buttons in Getting around Groma.
+- **Importing a mesh never holds you up.** The mesh shows right away, and the faces found in it light up as they come: blue
+  for flat, green for round. A card below says what happens now and how much of the surface is found. Other Part Designs keep
+  updating meanwhile. "Keep triangles" on the card ends the search at any moment, and closing the dialog stops it.
+  - Sculpted shapes are recognized in about a second and keep their triangles: a sculpt of a million triangles comes in after
+    about 25 seconds instead of 9 minutes. "Keep triangles" is much faster too, and damaged meshes no longer hang.
+  - If the geometry kernel stops on a mesh, only the import is affected: it comes in as triangles.
+  - (engine/meshjobs.py, engine/mesh_worker.py, ui/js/meshlive.js, /api/mesh/live, tests/mesh_live_engine.py)
+- **STEP files keep their colors on Linux.** The Linux version lacked FreeCAD's material cards, so colored STEP parts came in
+  grey. This needs the next release with a new Linux runtime. (scripts/packaging/build_runtime_posix.py, tests/step_colours_engine.py)
+- **Selecting a plane no longer breaks the Measure panel.** Picking Top, Front, Right or a plane of your own raised an error,
+  so the panel stayed as it was. With a face or point picked too, it shows the distance to the plane again.
+- **Something to see while parts are built.** An assembly shows a box in place of every part right away, and each real part
+  as soon as it is ready, quickest first. After an update that builds shapes in a new way you see the parts as they were
+  last time, faded, instead of boxes. A Part Design that takes long is shown growing, feature by feature. The note at the
+  top says how far it is ("Building parts: 43 of 60 ready", "Building Fillet 3, 14 of 40"). None of these stand-ins can be
+  picked, mated or measured, and the view now fits everything from the start instead of jumping.
+- **Updating GromaCAD no longer rebuilds your projects**, unless the update changes how shapes are built. (Before, any
+  change in the app did.) The first update to this version still rebuilds once.
+- **Big assemblies are lighter to draw**: with more than 60 parts, each part is drawn as one piece instead of one piece per
+  face and edge.
+  - (ui/js/standins.js, ui/js/viewport.js bigGeometry, engine/savedmodels.py, /api/regen/progress, /api/regen/look,
+    tests/standins_smoke.py)
+- **The open tab is ready first.** Opening a document builds the tab you see right away; the other tabs are built after it,
+  a few at a time, by helper processes that give way to the window and the engine. A small note at the top says how many
+  are left. Open a tab that isn't built yet and it goes first; an assembly gets its own parts first. In a test document
+  with 60 Part Designs the open one can be edited after about 1.5 s, on two cores too (it was 5 s, and 16 s on two cores).
+  - Insert parts lists designs that are still being built and fills in as they arrive.
+  - (ui/js/state.js "what is built when", engine/buildpool.py slots, tests/open_tab_smoke.py)
+- **An opening screen.** GromaCAD shows its name and "Made by Aviv Shochat" while a window opens; the start card and About say it too.
 - **Imported meshes can be edited.** Importing an STL, OBJ, 3MF or PLY now finds the flat and round faces in it (cylinders,
   holes, countersinks, balls, fillets), so you can sketch on them, extrude, move or fillet them like on any part. The dialog
-  says how many were found and how closely they fit, and "Color what was found" shows it on the part. Free-form areas stay
-  triangles. "Tolerance" helps with scans and rough meshes. Imports made before keep their triangles: edit one and choose
+  says how many were found and how closely they fit, and "Color what was found" shows it on the part. Smooth blends become
+  curved faces; finely sculpted areas stay triangles. "Tolerance" helps with scans and rough meshes. Imports made before keep their triangles: edit one and choose
   "Find faces" to switch it over.
   - Dense meshes come in much faster, and a mesh whose parts touch along an edge or that is hollow inside becomes proper solids.
+  - Fillets along curved edges, fillets around tight corners, flat chamfers and flat walls next to fillets each become one face.
+  - Smooth areas where fillets run together become curved faces instead of triangles or many small pieces.
+  - Finding the faces of a very dense mesh (60,000 triangles, 800 round faces) takes about half the time it did at first.
   - AI agents: import_model has `faces` and `tolerance`. Engine: engine/meshfaces.py. Tests: tests/mesh_faces_engine.py.
 
 ## v0.32-dev, "0.32 Preview" — 2026-12-31
@@ -144,6 +197,9 @@ Everything in 0.30 Preview, v0.29-dev.2 and v0.29-dev.1 below, now on master, pl
     Its plumb lines are simulated pendulums, and the staff springs when the load changes.
     An Airflow view shows a real OpenFOAM result, with smoke lines at any height.
     The groma follows the finger or pointer when turned, and its weights sway in the wind.
+    In Stress test you can pull a weight that hangs from the cross, or the groma itself; the bend and the colours follow.
+    The slider's force can also act sideways or up, and your own pull has its own number.
+    In Model you can pick up each weight and let it swing, or swing them all with a button. The page switches to a newer version of itself when it opens.
 - **Tangent mate.** Two faces stay in touch and roll or slide on each other: a roller or ball on a flat face, a pin in
   a slot, a follower on a cam. It is with the other mates in the assembly toolbar; pick a face of each part.
   - Touching pairs: flat, round (outside or inside of a hole), ball, cone on flat, a sharp straight edge, and any

@@ -46,4 +46,5 @@ The result is a smooth surface, not triangles. **STL** gives a watertight mesh f
 - Each face is a stretched sheet: it can bulge and lean over, but can't grow arms or holes of its own.
 - The sculpted area has a thin outline in the 3D view, where it meets the exact part of the face.
 - The tip of a cone and the poles of a ball can't be sculpted.
-- A sculpt that runs through itself or through another face of the part is refused.
+- A sculpt that runs through itself or through another face of the part is refused. This happens most with strong strokes right next to an edge, on both sides of it: use less strength there, or a smaller brush.
+- A thin rim or narrow step may need a higher **Detail** before it can be sculpted.

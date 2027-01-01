@@ -1,6 +1,8 @@
 import { parseValue } from './mathx.js';
 import { icons } from './icons.js';
 import { log } from './log.js';
+import { follow, label } from './activity.js';
+import { send } from './later.js';
 
 export function el(tag, attrs = {}, ...children) {
   const e = document.createElement(tag);
@@ -34,8 +36,9 @@ export const uid = (p = 'F') => p + Math.random().toString(36).slice(2, 9);
 export const clone = (o) => JSON.parse(JSON.stringify(o));
 
 // Engine calls are logged (ui/js/log.js -> logs/engine.log) when they fail or take long; polls only when they fail.
-const QUIET = ['/api/ui/poll', '/api/sim/job', '/api/gen/result', '/api/gen/preview'];
-export async function api(path, body) {
+const QUIET = ['/api/ui/poll', '/api/regen/progress', '/api/progress', '/api/regen/look', '/api/mesh/live', '/api/regen/drop', '/api/sim/job', '/api/gen/result', '/api/gen/preview'];
+// opt.what: what the user is waiting for, when activity.js WAITS doesn't say it well enough
+export async function api(path, body, { what } = {}) {
   const opt = body === undefined ? {} :
     { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
   const t0 = performance.now();
@@ -43,7 +46,8 @@ export async function api(path, body) {
   const slow = setTimeout(() => log('warn', `${short} still waiting for the engine after 15 s`), 15000);
   let r;
   try {
-    r = await fetch(path, opt);
+    r = await follow(path, (h) => (opt.headers ? send(path, { ...opt, headers: { ...opt.headers, ...h } }) : fetch(path)),
+      { what: what || label(path, body !== undefined), post: body !== undefined });
   } catch (e) {
     if (!QUIET.includes(short) || !api.offline) log('error', `${short} could not reach the engine after ${((performance.now() - t0) / 1000).toFixed(1)} s: ${e.message}`);
     if (QUIET.includes(short)) api.offline = true;
@@ -58,13 +62,17 @@ export async function api(path, body) {
   if (!ct.includes('json')) return r;
   const j = await r.json();
   if (!r.ok) {
-    if (r.status !== 409) log(r.status >= 500 ? 'error' : 'warn', `${short} -> ${r.status}: ${j.error || r.statusText}`);
+    if (r.status !== 409 && !j.stopped) log(r.status >= 500 ? 'error' : 'warn', `${short} -> ${r.status}: ${j.error || r.statusText}`);
     const err = new Error(j.error || r.statusText);
+    err.stopped = !!j.stopped;
     err.status = r.status;     // 4xx: something the user can fix (log.js shows it as a notice, not an error report)
     throw err;
   }
   return j;
 }
+
+/** POST to the engine for an answer that isn't JSON (a file): like fetch, with a line that says what is happening */
+export const engineFetch = (path, body, what) => follow(path, (h) => send(path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...h }, body: JSON.stringify(body) }), what ? { what } : {});
 
 let toastT;
 export function toast(msg, ms = 2200) {

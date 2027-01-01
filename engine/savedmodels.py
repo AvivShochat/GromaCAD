@@ -1,12 +1,18 @@
 """Built models kept on disk, so opening a document doesn't rebuild what was already built (documents/_built/).
 
 An entry is the finished answer to one full-detail /api/regen, gzipped, under a hash of everything that decides it:
-the feature list, the rollback position, the imported files, the FreeCAD version and the engine's and plugins' own
-code. Change any of those and the hash is another one, so an entry is never out of date, only unused; the ones
-used longest ago go first when the folder reaches its limit. Deleting the folder is always safe.
+the feature list, the rollback position, the imported files, the FreeCAD version and the code that builds shapes: the
+engine modules regen.py can reach (model_code), and the plugins when the list has a plugin's feature. An update that
+only changes the window, simulations or anything else keeps every entry. Change any of those and the hash is another one,
+so an entry is never out of date, only unused; the ones used longest ago go first when the folder reaches its limit.
+Deleting the folder is always safe.
+
+When the building code did change, look() still finds the model the previous version built of the same features. The
+window shows it, faded, until the new one is ready. It is never an answer to /api/regen.
 
 Not kept: a result with errors (the next try may work), a dialog's preview, and Part Designs with a Derived feature
 (they read other documents). GROMA_SAVED_MODELS=0 turns it off."""
+import ast
 import gzip
 import hashlib
 import json
@@ -20,30 +26,61 @@ MAX_AGE_DAYS = 60
 ENABLED = os.environ.get("GROMA_SAVED_MODELS", "1") != "0"
 
 DIR = None
-_CODE = ""
+_CODE = _PLUGIN_CODE = ""
+_PLUGIN_FEATURE = lambda ftype: False
+NOT_MODELS = {"logs", "hostos", "progress", "builder"}     # regen.py uses these, but no shape depends on them
 _QUEUE = queue.Queue(maxsize=64)
 _LOG = lambda msg: None
 
 
-def setup(doc_dir, version, code_dirs, log=None):
-    """code_dirs: the folders whose .py files build models (the engine and the loaded plugins)."""
-    global DIR, _CODE, _LOG
+def model_code(engine_dir, start="regen"):
+    """The engine modules that build models: regen.py and everything it imports, directly or not."""
+    have = {f[:-3] for f in os.listdir(engine_dir) if f.endswith(".py")}
+    seen, todo = set(), [start]
+    while todo:
+        m = todo.pop()
+        if m in seen or m not in have or m in NOT_MODELS:
+            continue
+        seen.add(m)
+        with open(os.path.join(engine_dir, m + ".py"), encoding="utf-8") as fh:
+            tree = ast.parse(fh.read())
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Import):
+                todo += [a.name.split(".")[0] for a in n.names]
+            elif isinstance(n, ast.ImportFrom) and n.module:
+                todo.append(n.module.split(".")[0])
+    return sorted(seen)
+
+
+class Key(str):
+    """An entry name; look: the name under which any version's model of the same features is found."""
+    look = None
+
+
+def setup(doc_dir, version, engine_dir, plugin_dirs=(), plugin_feature=None, log=None):
+    """plugin_dirs: the loaded plugins' folders. plugin_feature(type): is this feature type built by a plugin?"""
+    global DIR, _CODE, _PLUGIN_CODE, _PLUGIN_FEATURE, _LOG
     if log:
         _LOG = log
-    h = hashlib.sha1(("1|" + version).encode())
-    for d in code_dirs:
+    _PLUGIN_FEATURE = plugin_feature or _PLUGIN_FEATURE
+    h = hashlib.sha1(("2|" + version).encode())
+    for m in model_code(engine_dir):
+        with open(os.path.join(engine_dir, m + ".py"), "rb") as fh:
+            h.update(m.encode() + fh.read())
+    hp = hashlib.sha1()
+    for d in plugin_dirs:
         for base, sub, files in os.walk(d):
             sub[:] = sorted(s for s in sub if s != "__pycache__")
             for f in sorted(files):
                 if f.endswith(".py"):
-                    h.update(f.encode())
+                    hp.update(f.encode())
                     with open(os.path.join(base, f), "rb") as fh:
-                        h.update(fh.read())
+                        hp.update(fh.read())
     sizes = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ui", "data", "hole_sizes.json")   # the Hole feature builds from this table
     if os.path.exists(sizes):
         with open(sizes, "rb") as fh:
             h.update(fh.read())
-    _CODE = h.hexdigest()
+    _CODE, _PLUGIN_CODE = h.hexdigest(), hp.hexdigest()
     DIR = os.path.join(doc_dir, "_built")
     threading.Thread(target=_writer, name="saved-models", daemon=True).start()
 
@@ -64,8 +101,11 @@ def key(features, rollback, files_dir=None):
             except OSError:
                 return None
     n = len(features) if rollback is None else int(rollback)
-    text = json.dumps([_CODE, n, files, features], sort_keys=True, default=str)
-    return hashlib.sha1(text.encode()).hexdigest()
+    text = json.dumps([n, files, features], sort_keys=True, default=str)
+    code = _CODE + (_PLUGIN_CODE if any(_PLUGIN_FEATURE(f.get("type")) for f in features) else "")
+    k = Key(hashlib.sha1((code + text).encode()).hexdigest())
+    k.look = hashlib.sha1(text.encode()).hexdigest()
+    return k
 
 
 def _path(k):
@@ -86,6 +126,33 @@ def load(k):
         return None
 
 
+def _look_path(lk):
+    return os.path.join(DIR, "looks", lk[:2], lk)
+
+
+def look(k):
+    """The model an earlier version built of the same features (gzipped JSON), or None."""
+    if not k or not getattr(k, "look", None):
+        return None
+    try:
+        with open(_look_path(k.look)) as fh:
+            old = fh.read().strip()
+    except OSError:
+        return None
+    return load(old) if len(old) == 40 and old.isalnum() else None
+
+
+def _note_look(k):
+    """remember which entry shows these features (a small file with its name)"""
+    if getattr(k, "look", None):
+        p = _look_path(k.look)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        tmp = "%s.%d.tmp" % (p, os.getpid())
+        with open(tmp, "w") as fh:
+            fh.write(k)
+        os.replace(tmp, p)
+
+
 def store(k, res):
     """Keep a finished result; it is written by a background thread, so the window never waits for the disk."""
     if not k or res.get("errors"):
@@ -97,7 +164,7 @@ def store(k, res):
 
 
 def store_bytes(k, data):
-    """Keep an answer that is already gzipped (from a build worker)."""
+    """Keep an answer that is already gzipped (from a build worker), or a function that makes it."""
     if not k:
         return
     try:
@@ -120,11 +187,12 @@ def _writer():
         tmp = "%s.%d.tmp" % (p, os.getpid())
         try:
             if not os.path.exists(p):
-                data = res if isinstance(res, bytes) else gzip.compress(json.dumps(res, separators=(",", ":")).encode(), 1)
+                data = res() if callable(res) else res if isinstance(res, bytes) else gzip.compress(json.dumps(res, separators=(",", ":")).encode(), 1)
                 os.makedirs(os.path.dirname(p), exist_ok=True)
                 with open(tmp, "wb") as fh:
                     fh.write(data)
                 os.replace(tmp, p)       # an entry is there completely or not at all
+                _note_look(k)
                 since_prune += len(data)
         except Exception as e:           # a full disk, a read-only folder: the model is simply rebuilt next time
             _LOG("saved models: not kept (%s)" % e)
@@ -140,7 +208,10 @@ def prune(limit_mb=None):
     """Drop entries not used for MAX_AGE_DAYS, then the ones used longest ago until the folder fits the limit."""
     limit = (LIMIT_MB if limit_mb is None else limit_mb) * 1e6
     items, now = [], time.time()
+    looks = os.path.join(DIR, "looks")
     for base, _, files in os.walk(DIR):
+        if base.startswith(looks):
+            continue
         for f in files:
             p = os.path.join(base, f)
             if not f.endswith((".json.gz", ".tmp")):
@@ -157,6 +228,15 @@ def prune(limit_mb=None):
             try:
                 os.remove(p)
                 total -= size
+            except OSError:
+                pass
+    for base, _, files in os.walk(looks):         # and the pointers to entries that are gone
+        for f in files:
+            p = os.path.join(base, f)
+            try:
+                with open(p) as fh:
+                    if not os.path.exists(_path(fh.read().strip() or "-")):
+                        os.remove(p)
             except OSError:
                 pass
     return total

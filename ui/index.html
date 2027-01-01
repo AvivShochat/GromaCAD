@@ -6,14 +6,19 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="css/app.css">
 <link rel="stylesheet" href="css/engine.css">
+<link rel="stylesheet" href="css/work.css">
 <link rel="icon" href="groma.png">
 <script>
 // A phone gets the touch viewer (mobile.html, view only) unless it chose the desktop window in this tab.
 if (matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) <= 600
     && !sessionStorage.getItem('groma.desktop') && !/[?&]desktop\b/.test(location.search)) location.replace('mobile.html' + location.hash);
+// The opening screen shows once per window, not when the window reloads itself.
+if (sessionStorage.getItem('groma.opened')) document.documentElement.classList.add('reopened');
+sessionStorage.setItem('groma.opened', '1');
 </script>
 </head>
 <body>
+<div id="splash"><div class="logo"></div><b>GromaCAD</b><span>Made by Aviv Shochat</span><span id="splashNow"></span></div>
 <div id="app">
   <header id="topbar">
     <div class="tb-left">
@@ -23,7 +28,7 @@ if (matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.hei
       <span id="saveState" class="save-state"></span>
     </div>
     <div class="tb-right">
-      <span id="rebuildChip" class="rebuild-chip" hidden><span class="spin"></span><span class="txt">Rebuilding…</span></span>
+      <span id="backChip" class="back-chip" title="Tabs you haven't opened yet are built in the background. Open one and it goes first." hidden></span>
       <span id="engineStatus" class="engine-pill">Connecting…</span>
       <button class="text-btn" id="versionsBtn" title="Versions and history"></button>
       <button class="icon-btn" id="fullscreenBtn" title="Full screen" hidden></button>
@@ -39,6 +44,7 @@ if (matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.hei
       <div id="dialogHost"></div>
       <div id="viewcube"><canvas id="cubeGl" width="220" height="220"></canvas><button id="viewMenuBtn" title="View options"></button></div>
       <div id="banner" hidden></div>
+      <div id="work"><div id="rebuildChip" class="work-row" hidden></div></div>
       <div id="selCount" hidden></div>
       <div id="measure" hidden></div>
     </section>
