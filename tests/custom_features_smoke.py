@@ -230,6 +230,43 @@ feature "Plate" icon box {
     ok(80 * 80 * 10 - 6 * hole + 2000 < parts["T.0"].Volume < 80 * 80 * 10 - 6 * hole + 2600, "plate volume %.0f" % parts["T.0"].Volume)
     ok(abs(parts["T.1"].Volume - math.pi * (35 ** 2 - 30 ** 2) * 10) < 1, "revolved ring volume")
     ok(abs(parts["T.2"].BoundBox.Center.x - 10) < 1e-6, "moved solid")
+    coil = """
+let c = helix(vec(5, 0, 0), X, 10 mm, 4 mm, 20 mm)
+step("Line", c)
+let s = sweep(profile(c.start_frame).circle(vec(0, 0), 1 mm), c)
+step("Coil", s, [origin, X])
+new_part(s)
+new_part(sweep(profile(path([origin, vec(0, 0, 50)]).start_frame).circle(vec(0, 0), 5).circle(vec(0, 0), 4), path([origin, vec(0, 0, 50)])), "Tube")
+let bend = path([origin, vec(0, 0, 30), vec(30, 0, 30)], smooth: false)
+print(bend.length)
+let p = profile(top)
+p.move(vec(10, 0)).spline([vec(0, 10), vec(-10, 0)]).close()
+new_part(extrude(p, 2 mm))"""
+    out = run(feat(coil))
+    ps = list(out["parts"].values())
+    want = math.pi * math.hypot(20 * math.pi, 4) * 5
+    ok(abs(ps[0].Volume - want) < want * 0.01 and ps[0].BoundBox.XMin < 5.1 and ps[0].BoundBox.XMax > 24.9, "helix and sweep: volume %.1f, by hand %.1f" % (ps[0].Volume, want))
+    ok(abs(ps[1].Volume - math.pi * 9 * 50) < 1, "a swept profile keeps its hole: %.1f" % ps[1].Volume)
+    ok(out["log"] == ["60 mm"] and ps[2].isValid() and ps[2].Volume > 200, "straight paths and spline outlines")
+    ok(out["build_steps"] == ["Line", "Coil"], "build steps are named")
+    for n, count in ((1, 1), (2, 2), (9, 3)):          # the line; the coil and its points; past the end: everything
+        r2 = {}
+
+        class St:
+            parts, part_order, part_default_names = r2, [], {}
+
+            def add_part(self, pid, shape):
+                r2[pid] = shape
+        F.run_feature(St(), {"id": "T", "code": feat(coil), "fn": "a", "showStep": n})
+        ok(len(r2) == count and all(s.isValid() for s in r2.values()), "showStep %d shows %d" % (n, len(r2)))
+    import progress
+    seen = []
+    with progress.listen(lambda *r: seen.append(r), lambda: len(seen) > 0):
+        try:
+            run(feat("for i in 1 .. 50 { new_part(box(i, 1, 1)) }"))
+            ok(False, "Stop ends a build")
+        except progress.Stopped:
+            ok(True, "Stop ends a build, and it says how far it is: %s" % (seen[0],))
     m = err_of(feat("box(0, 1, 1)")) or ""
     ok("greater than zero" in m, "bad sizes are refused: " + m)
     m = err_of(feat("let b = box(1, 1, 1)\nwhile true { b = b.moved(vec(1, 0, 0)) }"), solids=200) or ""

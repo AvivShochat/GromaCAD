@@ -126,7 +126,11 @@ def write_shape(shape, fmt, path):
         shape.exportStep(path)
     else:
         import MeshPart
-        mesh = MeshPart.meshFromShape(Shape=shape, LinearDeflection=0.05, AngularDeflection=0.2)
+        import gridmesh
+        fast = gridmesh.solid_mesh(shape)       # a photo relief: its fine face would take the mesher a minute
+        if fast:
+            return gridmesh.stl(*fast, path)
+        mesh = MeshPart.meshFromShape(Shape=shape, LinearDeflection=0.05, AngularDeflection=gridmesh.angle(shape))
         mesh.write(path)
 
 
@@ -247,6 +251,21 @@ def check(req):
     return out
 
 
+def check_surface(req):
+    """/api/check/surface, and the agents' check_surfaces: {features, rollback, part, what: thickness | draft | smoothness, min (mm or
+    deg), direction, picture} -> the findings of surfacecheck.py, with picture also a mesh to colour"""
+    import surfacecheck
+    shape = built(req.get("features", []), req.get("rollback")).parts.get(req.get("part"))
+    if shape is None:
+        raise agent.AgentError("The part is gone")
+    what, least, picture = req.get("what"), req.get("min"), bool(req.get("picture"))
+    if what == "draft":
+        return surfacecheck.draft(shape, req.get("direction") or (0, 0, 1), 1.0 if least is None else float(least))
+    if what == "smoothness":
+        return surfacecheck.smoothness(shape, picture)
+    return surfacecheck.thickness(shape, 0.8 if least is None else float(least), picture)
+
+
 def check_moving(req):
     """/api/check/motion: the same through the motion of joints and mates"""
     meshes = [] if req.get("meshes") else None
@@ -261,11 +280,25 @@ def check_moving(req):
     return out
 
 
+def plain(features):
+    """features as a document saves them (sketches as constraint models) -> as the rebuild reads them"""
+    return [dict(f, entities=engine.sketch_to_entities(f["sketch"])) if f.get("type") == "sketch" and "sketch" in f else f
+            for f in features]
+
+
+class ModelHost:
+    """What agent.asm_bodies needs of its host to list and place the parts of an assembly."""
+    def regen(self, features, rollback):
+        return engine.regenerate(plain(features), rollback)
+
+
 class ModelShapes:
-    """The "geometry" service of the plugins: rebuilt Part Designs and placed shapes (the Drawings plugin's views)."""
+    """The "geometry" service of the plugins: rebuilt Part Designs and placed shapes (the Drawings plugin's views), and
+    the host of agent.py's assembly helpers. Plugins are updated on their own: what is here stays."""
+    host = ModelHost()
+
     def studio(self, features):
-        return built([dict(f, entities=engine.sketch_to_entities(f["sketch"])) if f.get("type") == "sketch" and "sketch" in f else f
-                      for f in features])
+        return built(plain(features))
 
     def place(self, shape, m):
         return placed(shape, m, False)

@@ -47,21 +47,55 @@ doc = { format: 'groma/1', name, activeTab, versions: [...],
 | drawing | Drawings plugin: plugins/drawings/ui (drawing.js, drawing.css) | plugins/drawings/engine (drawing.py: TechDraw hidden-line views → SVG / PDF / DXF; agent_tools.py) |
 | generative | Generative plugin: plugins/generative/ui (generative.js) | plugins/generative/engine (generative.py, topopt.py; run and stored as a job by server.py start_gen, /api/gen/*) |
 | library (standard parts) | Libraries plugin: plugins/libraries/ui (library items in the model: libitems.js) | plugins/libraries/engine (standards.py) |
-| customFeatures (Groma Script) | customFeatures.js | featlang.py (a small sandboxed language, not Python) |
+| customFeatures (Groma Script) | Custom features plugin: plugins/custom-features/ui (editor.js, features.js) | engine/featlang.py (a small sandboxed language, not Python), plugins/custom-features/engine (saved features, agent tools, the check that a new feature is general). A `custom` feature carries its `code`, so it rebuilds anywhere; the tab in `def.tab` is where the code is edited |
 
 Part Design feature types (one `f_<type>` method each in engine/regen.py, and a `FEATURES.<type>` dialog in
-ui/js/dialogs.js; 3D curves, patterns, moveFace, thread and wrap are in engine/advanced.py, a mixin of Studio with
+ui/js/dialogs.js; 3D curves, patterns, moveFace, reverseFillet, thread and wrap are in engine/advanced.py, a mixin of Studio with
 its surface maths in engine/skin.py, and ui/js/advanced.js): sketch, extrude, revolve, sweep, loft, helix, thicken, offsetSurface, fillSurface, knit,
 trimSurface, deleteFace, fillet, chamfer, hole, draft, rib (these three and the extrude end options: engine/parttools.py,
 ui/js/partTools.js; hole sizes: ui/data/hole_sizes.json), shell, plane, mirror, linearPattern, circularPattern,
-curvePattern, sketchPattern, fillPattern, curvePoints, projectCurve, intersectCurve, moveFace, thread, wrap, transform,
+curvePattern, sketchPattern, fillPattern, curvePoints, projectCurve, intersectCurve, moveFace, reverseFillet, thread, wrap, transform,
 boolean, split, derived, import, custom, plus variable and configuration (resolved before the rebuild). Plugins add
-more: standard (Libraries), sheetBase, sheetFlange, sheetBend, flatPattern (Sheet metal, plugins/sheetmetal). The fields of each are easiest to read from its
+more: standard (Libraries), sheetBase, sheetFlange, sheetBend, flatPattern (Sheet metal, plugins/sheetmetal),
+photo (Photos, plugins/photos: see "Photos on parts"), beamFrame (Frames, plugins/frames: see "Frames"). The fields of each are easiest to read from its
 `defaults()` in dialogs.js.
+
+### Frames
+
+The plugin plugins/frames builds a part per beam along sketch lines and edges. plan.py (plain Python) decides how the beams stand and
+where each end is cut, build.py makes the solids with the kernel, profiles.py holds the sizes of the standard profiles and
+cutlist.py counts equal pieces and places them on stock bars. Each beam's part has `info.beam` (set with
+`ctx.set_part_info`): profile, material, length, angles of the saw, weight. The cut list and the parts list of an assembly
+read it from there. A beam's part id comes from its sketch line, so it stays the same when other lines are removed.
+
+### Photos on parts
+
+The window turns any picture into a PNG (plugins/photos/ui/main.js) that is stored like an imported model. The engine
+(plugins/photos/engine/builder.py) lays it on a face with a `Map`: straight along a direction, or unrolled from a cylinder
+or cone. A relief is one smooth spline surface over a grid of heights, closed to a block that starts a little inside the
+part, so only its side walls cross the part and the boolean stays quick. Outlines (ovals, see-through parts, cut-outs, the
+edges of the face) are traced from the picture and drawn on the surface, because cutting such a surface with the kernel
+takes minutes. Dense grid faces get their triangles from engine/gridmesh.py, for the view and for STL files, not from the
+kernel's mesher. Each part in a rebuild carries `pictures`: where a picture lies, which ui/js/pictures.js draws with a
+shader on a copy of the part's mesh. The same shader puts a side light on reliefs, which are too shallow to see head-on.
 
 References are geometric signatures, resolved to the nearest entity on every regen:
 `{kind:'region', sketch, c}`, `{kind:'face', part, c, n}`, `{kind:'edge', part, c}`.
 Part ids are `<creating feature id>.<n>`, so they survive edits.
+
+### Comments
+
+`doc.comments` holds what people and AI agents pinned to the model:
+`{id, n, tab, text, by: 'user'|'agent', sig, time, edited, changed, status: 'open'|'done', anchors: [...], view, picture, replies: [...]}`.
+They are outside the undo history and are not stored in versions, so undoing a change keeps the comment and its answer.
+
+- Window: ui/js/comments.js (pins, panel, picture), ui/js/commentmath.js (pure: following a face, edge or corner through a
+  rebuild, merging two sets of comments by id; tests/comments.test.mjs).
+- Engine: engine/comments.py (pictures in `documents/_files/`, signatures), engine/commenttools.py (agent tools).
+- The window and the engine can both change comments at the same time. Neither sends "the whole list wins": saves are merged
+  by comment id, so an agent's answer is never lost to a window that saves a moment later.
+- `sig` is made with a key that stays on this computer. A comment without a valid one came in a file from somewhere else;
+  agents are told to ask the user before acting on it.
 
 ## Sketches (ui/js/solver.js, ui/js/sketch.js)
 
@@ -148,6 +182,22 @@ triangle (`/api/mesh/data`) and draws them (ui/js/meshlive.js). If the helper di
 sculpture only exact faces are looked for, and below 3% of the surface it just stays triangles. "Keep triangles" uses
 `meshfaces.triangles` for more than 6,000 triangles, because the kernel's own conversion takes minutes or never ends.
 
+## Reverse fillet
+
+engine/unfillet.py works from the shape alone, so it needs no record of how a fillet was made. `Fillets` goes through the
+faces: one that is round, and runs on smoothly into the faces on both of its long sides, is a `Blend`. `chain` follows a
+fillet along its edge at the same radius and stops where three meet in a corner. `remove_one` takes one off. Fillets that
+end at it (a small one around the rim of a big one) come off first and are put back afterwards with the kernel's fillet.
+`WAYS` are tried in turn until `good` accepts one: the result must be valid, the fillet faces gone, and the volume changed
+by about what a corner of that radius holds.
+- `build_corner`: a block per fillet face, made of the carried-on neighbours, the planes at its ends and its chord. Those
+  cross each other clearly, so this also works on slightly inexact models (meshes). "loose" is the same with a tolerance.
+- `fill_corner`: the gap between the fillet itself and its neighbours.
+- the kernel's own defeaturing, last: it follows free-form neighbours, but can hang.
+
+All this runs in unfillet_worker.py, which is stopped after `PATIENCE` seconds without an answer. Free-form fillets and
+free-form neighbours are where it fails most.
+
 ## Engine API (engine/server.py)
 
 Main endpoints:
@@ -155,6 +205,7 @@ Main endpoints:
 - `POST /api/export {features, part, format: step|stl}` → file
 - `GET/POST /api/doc?name=`, `GET /api/docs`, `POST /api/rename?from=&to=`, `GET /api/status`
 - `POST /api/check`, `/api/check/motion` (overlaps, collisions), `/api/sim/*`, `/api/gen/*` (drawings: `/api/p/drawings/render`, `/api/p/drawings/export`)
+- `POST /api/check/surface` (thickness or smoothness of one part with a mesh to colour: engine/surfacecheck.py, ui/js/surfacecheck.js)
 - `GET /api/ui/poll` (open windows pick up agent edits), `GET /api/log`, `GET /api/report`
 - AI agents: `POST /mcp`, `GET /api/agent/tools`, `POST /api/agent/call` (see docs/AGENT_API.md)
 - Plugin updates: `POST /api/plugin-updates/check | install | rollback | remove | cancel | settings` (engine/pluginupdates.py)
@@ -164,6 +215,7 @@ The HTTP server is threaded, but all geometry work runs under one lock (`ENGINE_
 not thread-safe. When a document opens with several Part Designs that were never built,
 helper processes build them side by side (engine/buildpool.py). The open tab is built first, by the builder process, so it can be edited at once; tabs nobody looks at follow one or a few at a time in helpers at low priority (ui/js/state.js "what is built when"). An open assembly gets its parts quickest first, and only quick ones from the builder. Until a part is ready the window draws a stand-in that can't be picked (ui/js/standins.js): a box, the model an earlier version built (`/api/regen/look`), or the open Part Design as far as it is built (`/api/regen/progress`). Built models are kept in `documents/_built` under a hash of the features and of the code that builds shapes: regen.py and what it imports, so a new module that shapes depend on must be imported from there (engine/savedmodels.py). Document saves carry a revision number, so a window never overwrites a newer agent edit.
 Server mode (engine/remote.py) lets other computers use the engine with an access code (docs/REMOTE.md).
+What an AI agent does in an open window (view, selection, motion, commands) goes through engine/windows.py and ui/js/agentview.js (docs/AGENT_API.md).
 Operating-system differences live in engine/hostos.py, self-update in engine/updater.py, logs in engine/logs.py.
 
 ## Always show what is happening
@@ -175,7 +227,8 @@ never builds: engine/builder.py hands every rebuild, check, export and measureme
 (engine/builder_process.py, geometry jobs in engine/geomjobs.py), passes its messages on and always answers. Imported meshes
 are converted in engine/meshjobs.py. Stop asks first and ends the process when it stays inside the kernel; checkpoints
 (engine/shapestore.py) keep what was built before, and a stopped or crashed feature is not tried again until something changes
-or the user picks Build again. Without room for the process (`GROMA_BUILDER=0`, little memory) the engine builds itself.
+or the user picks Build again. Stopped while the 3D view is made (no feature is at fault), the answer says `stopped`, and the window
+keeps what it shows with a "Build stopped" line and Build again (`app.stopped` in ui/js/state.js). Without room for the process (`GROMA_BUILDER=0`, little memory) the engine builds itself.
 A browser has six connections for all its windows, so a request that takes longer than half a second is answered with
 "later" and its answer fetched when it is ready (engine/later.py, ui/js/later.js). A window that closes stops its work.
 
@@ -201,7 +254,7 @@ engine/modeloutline.py next to the kernel. ui/js/standins.js draws all of it, an
    `d.seg / d.select / d.number / d.checkbox / d.selField`.
 4. ui/js/toolbar.js: `['tool.<type>', icon, 'Label', 'shortcut']`; the icon in ui/js/icons.js (and its
    `featureIcon` map); a shortcut, if any, in ui/js/shortcuts.js.
-5. engine/agent.py: an `@tool(...)` so AI agents can make it too. Describe it in docs/llms-guide.md, then run
+5. engine/agent.py: an `@tool(...)` so AI agents can make it too, and its line in tests/agent_parity.json (the test fails without one). Describe it in docs/llms-guide.md, then run
    `python scripts/gen_llms.py` to regenerate docs/llms-full.txt.
 6. Tests: the mock UI (tests/*_smoke.py with Playwright) and the real kernel (like tests/chamfer_smoke.py,
    run with FreeCAD's Python). Add a CHANGELOG.md entry.

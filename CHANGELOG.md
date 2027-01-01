@@ -20,7 +20,77 @@
   triangles come from the grid (engine/netmesh.py). Choosing a Detail before the first stroke no longer stops the brushes.
   Tests: tests/organic_gpu_smoke.py (and on a real card: .github/workflows/gpu-brushes.yml).
 
-## Unreleased (develop)
+## v0.33-dev, "0.33 Preview" — 2027-01-01
+- **Parts lists for assemblies.** The new **Parts list** button opens a table under the model: every different part with its
+  number, count, size, material and mass, and the total mass. Type a material, part number or description right in the table,
+  sort it, leave parts out, or add columns of your own such as Supplier. Screws, nuts and bearings come with their size,
+  standard and usual material. Click a row to see its parts in the model, and the other way round.
+  - **Export** to Excel or CSV, or copy it. Drawings show the same list with the columns you choose, and balloons keep
+    pointing at the right number when the list changes order.
+  - Right-click a part in a Part Design for **Material and part number…**. Every assembly that uses the part knows them.
+  - AI agents: get_parts_list, set_part_details, set_parts_list, export_parts_list. New guide: Parts lists.
+  - For developers: plugins/partslist, tests/partslist_engine.py, tests/partslist_smoke.py. Plugin API 1.3: `MATERIALS`,
+    `part_size`, `find_asm`, `studio_parts`, `config_*` in groma_sdk. Rebuild results have each part's exact `size`.
+- **Check surfaces: see in colour what is too thin, too steep or not smooth.** A new button beside Check design. **Thickness**
+  marks every wall thinner than you allow in red (0.8 mm to start with, for 3D printing) and lists the thin places; **Draft**
+  shows faces that would stick in a mould; **Smoothness** shows zebra stripes or how tightly the surface bends, and finds edges
+  that are almost but not quite smooth. Point at the part to read the value there. There is a guide under **?**.
+  - AI agents: `check_surfaces`, and `surface_check` in `screenshot` for the picture.
+  - (engine/surfacecheck.py, ui/js/surfacecheck.js, /api/check/surface, tests/surface_check_engine.py, tests/surface_check_smoke.py)
+- **Frames from standard beams.** Draw the lines of a frame, pick a profile, and every line becomes a beam: square,
+  rectangular and round tubes, angles, channels, I-beams, aluminium slot profiles, bars, timber, or a profile you sketch.
+  Edges of parts work too. Corners are mitred or one beam runs past the other; click a corner to change only that one.
+  Beams that meet another beam or part end on its face, and tubes that meet a round tube are shaped to fit it.
+  - **Cut list**: every piece with its length, the angles to saw and its weight, and how many bars to buy and how to cut
+    them. Save it as CSV.
+  - AI agents: add_frame, get_cut_list, list_beam_profiles. Guide: **?** > Frames from standard beams.
+  - For developers: a feature can note facts about a part (`set_part_info`). (plugins/frames, tests/frames_test.py,
+    tests/frames_engine.py, tests/frames_smoke.py)
+- **Reverse fillet.** Click a rounded edge and it turns sharp again: the faces beside it run on until they meet. For models
+  that weren't drawn here, such as STEP files. One click takes the whole edge, a smaller fillet around it is put back along
+  the new corner, and "Also every fillet they connect to" clears everything connected. If a corner can't be made sharp, it
+  says why and the part stays as it was.
+  - Mainly meant for STEP files. On meshes (STL, OBJ, 3MF, PLY) the result is approximate and some corners may not work.
+  - AI agents: reverse_fillet. Engine: engine/unfillet.py, in a helper process (unfillet_worker.py) that is stopped when a
+    fillet takes too long. Tests: tests/reverse_fillet_engine.py.
+- **Show your AI what to change, without screenshots.** Select something and say "make this thicker": a connected AI agent reads what
+  is selected, and it stays selected through the change, so "a bit more" works too.
+- **Comments.** Press M, select faces, edges, parts, features or sketch items, and write what should change. Each comment gets a
+  numbered pin and keeps a picture. They need no internet and no AI running: later, tell your AI to work through them. It makes the
+  changes, answers under each comment and marks it done. Pins follow the model, and say so when what they were on is gone. Comments
+  are saved in the document and in project files. Ones from someone else's file are marked, and the AI asks before acting on them.
+  - New agent tools: list_comments, get_comment_picture, answer_comment, add_comment, edit_comment, delete_comment, show_comment.
+  - (ui/js/comments.js, ui/js/commentmath.js, engine/comments.py, engine/commenttools.py, tests/comments_smoke.py, tests/comments.test.mjs)
+- **Photos and logos on parts.** The new Photo tool puts a PNG, JPG, WebP or SVG on a face: as a relief for 3D printing
+  (shades become heights), as a sharp cut-out for logos and line art, or just as a picture on the surface. Raise it or engrave
+  it. It rolls around cylinders and cones or goes on straight, on free-form faces too. Drag it on the model to move it, pull a
+  corner to resize it, turn it with the orange dot. Drop a picture on the window to start. See-through parts of a PNG stay
+  empty, "Dark is high" makes a lithophane. The picture is saved in the project file. AI agents use add_photo.
+  - A picture rolled all the way round leaves a small gap at the back. Patterned or mirrored copies keep the relief, not the colors.
+  - (plugins/photos, engine/gridmesh.py, ui/js/pictures.js, plugin API 1.2.0, tests/photos_engine.py, photos_smoke.py, photos_agent.py)
+- **AI agents can work the window too.** An agent can now open tabs, turn and zoom the view, pull an assembly apart, cut it open,
+  hide and show things, select and highlight, play a mechanism, press any toolbar button, undo and redo. It also sees what you
+  have selected, so "round this edge" works. A dialog or sketch you have open is left alone, and with several windows open it
+  uses the one you touched last. Tools: get_view, set_view, select, set_visibility, play_motion, run_window_command,
+  list_window_commands.
+  - Agents can also insert derived parts (derive_parts), rename documents, rename, sort, copy and delete Library models, reorder
+    tabs, bring back deleted pattern copies, and stop saving to a project file.
+  - A test now fails when a button, shortcut or menu entry has no agent tool (tests/agent_parity_test.py).
+  - The exploded view stays apart when the document changes while it is open.
+  - (engine/agentview.py, engine/windows.py, ui/js/agentview.js, ui/js/ticker.js, /api/ui/answer, tests/agent_view_smoke.py)
+- **Features GromaCAD doesn't have: an AI agent can add them, and so can you.** The new **Custom features** button in the Part
+  Design toolbar holds features written in Groma Script, a small safe language. They have a dialog with a live preview,
+  rebuild like any other feature, and can be used by you and by the agent, in every document. Three examples come with it:
+  Airfoil wing (NACA sections with chord, thickness, camber, sweep and twist), Coil spring and Bolt circle.
+  - **See how a shape is made.** The dialog lists the build steps (Airfoil points, Root section, Tip section, Wing); click one
+    and the model shows it. **Show the code** opens the script in a tab, where you can change it.
+  - **Tools, not one-off shapes.** What an agent adds is checked first: it has to build, every input has to change the model,
+    its build has to be in steps, and long tables of fixed numbers are refused without a reason.
+  - Write your own, save it for all documents, and export or import it as a file. Guides under **?**.
+  - New in Groma Script: `step`, `sweep`, `path`, `helix` and smooth outlines (`spline`).
+  - (plugins/custom-features, engine/featlang.py, plugin API 1.2, agent tools get_feature_language, list_custom_features,
+    get_custom_feature, create_custom_feature, add_custom_feature, remove_saved_feature; tests/custom_features_agent.py,
+    tests/custom_features_ui_smoke.py)
 - **Security: only GromaCAD's own window and your own programs can use the engine.** Requests made by other web pages open in
   your browser are refused, and other sites can't show GromaCAD inside their pages. AI apps, scripts, the phone viewer and
   server mode work as before. (engine/remote.py foreign(), tests/own_page_only_test.py)

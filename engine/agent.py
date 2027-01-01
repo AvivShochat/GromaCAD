@@ -1133,6 +1133,10 @@ def studio_by_id(doc, sid):
 TOOLS = []
 
 
+def strip_none(d):
+    return {k: v for k, v in d.items() if v is not None}
+
+
 def tool(name, description, props, required=()):
     def deco(fn):
         TOOLS.append({"name": name, "description": description,
@@ -1190,6 +1194,11 @@ def _doc_name(host, a):
       "which tabs have stored simulation results, and recently used project files.", {})
 def t_project_status(host, a):
     return host.project_status(_doc_name(host, a))
+
+
+@tool("stop_project_file", "Stop saving a document to its .groma project file. The file stays as it is and the document goes on inside GromaCAD.", {})
+def t_stop_project(host, a):
+    return dict(host.unlink_project(_doc_name(host, a)), document=_doc_name(host, a))
 
 
 @tool("save_project_file", "Save a document as a .groma project file (one file with the document, its imported model files and the "
@@ -1969,6 +1978,23 @@ def t_import(host, a):
     return out
 
 
+@tool("derive_parts", "Bring parts of another document, or of another Part Design of this one, into this Part Design. They stay linked: when "
+      "the source changes, they follow.",
+      {"from_document": {"type": "string", "description": "Default: this document"}, "from_part_studio": {"type": "string", "description": "Name or id. Default: the first one"},
+       "parts": PARTS, "name": {"type": "string"}}, [])
+def t_derive(host, a):
+    s = Session(host, a)
+    src = Session(host, strip_none({"document": a.get("from_document") or s.doc_name, "part_studio": a.get("from_part_studio")}))
+    if src.doc_name == s.doc_name and src.studio["id"] == s.studio["id"]:
+        raise AgentError("Parts can't be derived from the same Part Design: name another from_part_studio or from_document")
+    pids = [r["part"] for r in src.parts_refs(a.get("parts"))]
+    if not pids:
+        raise AgentError("%s has no parts" % src.studio["name"])
+    f = {"id": uid("F"), "type": "derived", "name": a.get("name") or next_name(s.studio, "Derived"), "doc": src.doc_name, "tab": src.studio["id"],
+         "parts": pids, "names": {p: src.part_name(p) for p in pids}}
+    return s.add_feature(f)
+
+
 @tool("split", "Split parts with a plane or planar face.", {"parts": PARTS, "plane": PLANE, "name": {"type": "string"}}, ["parts", "plane"])
 def t_split(host, a):
     s = Session(host, a)
@@ -2147,6 +2173,17 @@ def t_move_face(host, a):
     return s.add_feature(f)
 
 
+@tool("reverse_fillet", "Take fillets off: the faces beside a rounded edge run on until they meet in a sharp corner again. Mainly meant for STEP imports "
+      "and other exact models; on parts from triangle meshes (STL, OBJ, 3MF, PLY) the result is approximate and some corners may not work. "
+      "Give one face of each fillet: the whole rounded edge comes off, and a smaller fillet around it is put back. connected: also every "
+      "fillet they connect to. Not for holes (delete_face) or the rounded ends of slots. What can't come off is left as it was and reported.",
+      {"part": PART, "faces": FACES, "connected": {"type": "boolean"}, "name": {"type": "string"}}, ["faces"])
+def t_reverse_fillet(host, a):
+    s = Session(host, a)
+    return s.add_feature({"id": uid("F"), "type": "reverseFillet", "name": a.get("name") or next_name(s.studio, "Reverse fillet"),
+                          "faces": s.face_refs(a.get("part"), a["faces"]), "connected": bool(a.get("connected"))})
+
+
 @tool("thread", "Cut a real metric thread into a round rod or hole (for 3D printing). The rod's diameter is the thread's outside diameter; a hole is "
       "opened to its thread's core. Threads take seconds to rebuild, so add them last. Printed pairs need about 0.1-0.2 mm clearance on both.",
       {"part": PART, "face": FACES, "size": {"type": "string", "description": "'auto' (nearest coarse size, default), 'M8' ... or 'custom' with pitch"},
@@ -2316,7 +2353,11 @@ def t_export(host, a):
                    "{'plane': 'Top'|'Front'|'Right'|<plane feature name>, 'offset': mm along the plane normal, 'flip': false} or "
                    "{'origin': [x,y,z], 'normal': [x,y,z], 'offset': 0, 'flip': false}. The side the normal points to is cut away "
                    "(flip cuts the other side); cut faces are shown filled. 'off' hides a section the user has on in the window. "
-                   "Use it to see inside: wall thickness, holes, internal clearances, parts hidden inside an assembly."}})
+                   "Use it to see inside: wall thickness, holes, internal clearances, parts hidden inside an assembly."},
+       "surface_check": {"type": "object", "description": "Colour the parts of a Part Design for this picture only: {'show': 'thickness' (red = thinner "
+                         "than 'min_thickness' mm, default 0.8), 'draft' (red = leans less than 'min_draft' deg from 'direction' 'x'|'y'|'z'|[x,y,z]), "
+                         "'stripes' (zebra reflections: a break is a bend in the surface) or 'bend' (orange bulges, blue hollows)}. "
+                         "check_surfaces gives the same as numbers."}})
 def t_shot(host, a):
     name = a.get("document") or host.active_document()
     tab = None
@@ -2329,7 +2370,12 @@ def t_shot(host, a):
     sec = a.get("section")
     if sec is not None and sec != "off" and not isinstance(sec, dict):
         raise AgentError("section must be an object like {'plane': 'Front', 'offset': 0} or 'off'")
-    png = host.screenshot(name, a.get("view", "iso"), tab, a.get("sim_view"), sec)
+    sc = a.get("surface_check")
+    if sc is not None:
+        if not isinstance(sc, dict) or sc.get("show") not in ("thickness", "draft", "stripes", "bend"):
+            raise AgentError("surface_check must be an object like {'show': 'thickness', 'min_thickness': 0.8}; show: thickness, draft, stripes or bend")
+        sc = dict(sc, direction=pull_direction(sc.get("direction")))
+    png = host.screenshot(name, a.get("view", "iso"), tab, a.get("sim_view"), sec, sc)
     return {"__image__": png}
 
 
@@ -3081,9 +3127,11 @@ def tabs_summary(doc):
 
 @tool("edit_tab", "Rename, duplicate (Part Designs) or delete a tab, or organise tabs into folders in the bottom bar: "
       "move_to_folder (folder name; created if needed; \"\" takes it out of its folder), rename_folder (tab = the folder's "
-      "name, name = new name), delete_folder (tab = the folder's name; its tabs stay, outside any folder).",
+      "name, name = new name), delete_folder (tab = the folder's name; its tabs stay, outside any folder), move (put it in front of the tab "
+      "named in before; without before it goes to the end).",
       {"tab": {"type": "string"}, "action": {"type": "string", "enum": ["rename", "duplicate", "delete", "move_to_folder", "rename_folder",
-                                                                       "delete_folder"]},
+                                                                       "delete_folder", "move"]},
+       "before": {"type": "string", "description": "move: tab name or id"},
        "name": {"type": "string"}, "folder": {"type": "string"}},
       ["tab", "action"])
 def t_edittab(host, a):
@@ -3110,6 +3158,16 @@ def t_edittab(host, a):
         else:
             t.pop("folder", None)
         s.save()
+        return tabs_summary(s.doc)
+    if act == "move":
+        other = find_tab(s, a["before"]) if a.get("before") else None
+        if other is not t:
+            s.doc["tabs"].remove(t)
+            s.doc["tabs"].insert(s.doc["tabs"].index(other) if other else len(s.doc["tabs"]), t)
+            t.pop("folder", None)
+            if other and other.get("folder"):
+                t["folder"] = other["folder"]
+            s.save()
         return tabs_summary(s.doc)
     if act == "rename":
         if not a.get("name"):
@@ -3146,6 +3204,7 @@ def t_versions(host, a):
     if act == "create":
         snap = copy.deepcopy(s.doc)
         snap.pop("versions", None)
+        snap.pop("comments", None)        # comments stay as they are when a version is restored
         vs.append({"id": uid("V"), "name": a.get("name") or "V%d" % (len(vs) + 1), "time": int(_t.time() * 1000), "snapshot": snap})
         s.save()
     elif act in ("restore", "delete"):
@@ -3987,7 +4046,8 @@ def apply_pattern(asm, p, doc):
       "count, step or axis, or delete: true, which removes its copies.",
       {"assembly": ASM, "instance": {"type": "string"}, "type": {"type": "string", "enum": ["linear", "circular"]}, "axis": {"type": "object"},
        "count": {"type": "integer", "description": "how many in all, the first one included"}, "step": {"type": "number"}, "name": {"type": "string"},
-       "pattern": {"type": "string", "description": "an existing pattern to change"}, "delete": {"type": "boolean"}}, [])
+       "pattern": {"type": "string", "description": "an existing pattern to change"}, "restore_copies": {"type": "boolean", "description": "with pattern: bring back copies that were deleted one by one"},
+       "delete": {"type": "boolean"}}, [])
 def t_patinst(host, a):
     s = Session(host, a)
     asm = find_asm(s, a.get("assembly"))
@@ -3998,6 +4058,8 @@ def t_patinst(host, a):
             raise AgentError("No pattern '%s'. Patterns: %s" % (a["pattern"], ", ".join(x["name"] for x in pats) or "none"))
         if not any(i["id"] == p["seed"] for i in asm["instances"]):
             raise AgentError("The part this pattern repeats is gone")
+        if a.get("restore_copies"):
+            p.pop("skip", None)
     else:
         lack = [k for k in ("instance", "type", "axis", "count") if not a.get(k)]
         if lack:
@@ -4969,6 +5031,36 @@ def t_libparams(host, a):
     return item_summary(it)
 
 
+@tool("edit_library_item", "Rename, recategorize, duplicate or delete a model of a Library tab.",
+      {"item": {"type": "string", "description": "Name or id"}, "action": {"type": "string", "enum": ["change", "duplicate", "delete"], "description": "Default change"},
+       "name": {"type": "string"}, "category": {"type": "string"}}, ["item"])
+def t_edititem(host, a):
+    s = Session(host, dict(a, part_studio=None))
+    it = library_item(s.doc, a["item"])
+    if it is None:
+        raise AgentError("Library item %r not found" % a["item"])
+    lib = next(t for t in s.doc["tabs"] if t["type"] == "library" and it in (t.get("items") or []))
+    act = a.get("action") or "change"
+    if act == "delete":
+        used = [t["name"] for t in s.doc["tabs"] if t["type"] == "assembly" and any(i["studio"].split("@")[0] == it["id"] for i in t["instances"])]
+        if used:
+            raise AgentError("%s is used in %s; remove those instances first" % (it["name"], ", ".join(used)))
+        lib["items"].remove(it)
+    elif act == "duplicate":
+        c = dict(copy.deepcopy(it), id=uid("L"), name=a.get("name") or it["name"] + " (copy)")
+        c["category"] = a.get("category") or c.get("category")
+        lib["items"].insert(lib["items"].index(it) + 1, c)
+    elif act == "change":
+        if not (a.get("name") or a.get("category")):
+            raise AgentError("Give name or category")
+        it["name"] = a.get("name") or it["name"]
+        it["category"] = a.get("category") or it.get("category")
+    else:
+        raise AgentError("action must be change, duplicate or delete")
+    s.save()
+    return {"library": lib["name"], "items": [item_summary(i) for i in lib["items"]]}
+
+
 # ---------------------------------------------------------------- checks
 def asm_bodies(s, asm):
     mats = solve_assembly(asm, s.doc)
@@ -5060,6 +5152,60 @@ def t_check(host, a):
     return dict(where, ok=not n["error"] and not n["warning"], counts=n, flags=flags, overlaps_tested=test_overlaps)
 
 
+def pull_direction(d):
+    """'z', '-x' or [x, y, z] -> [x, y, z]"""
+    if d is None:
+        return [0, 0, 1]
+    v = AXES.get(str(d).lower()) if isinstance(d, str) else d
+    try:
+        v = [float(x) for x in v]
+    except (TypeError, ValueError):
+        v = []
+    if len(v) != 3 or not norm(v) > 1e-9:
+        raise AgentError("The direction must be 'x', 'y', 'z', '-x', '-y', '-z' or [x, y, z]")
+    return v
+
+
+@tool("check_surfaces", "Check the faces of the parts in a Part Design. thickness: walls thinner than min_thickness, e.g. too thin to 3D "
+      "print (0.8 mm is two lines of a 0.4 mm nozzle): per thin wall its thinnest spot, where, its area and faces; 'tapers' means it runs "
+      "out to a sharp edge. draft: faces that lean less than min_draft from the pull direction, so they stick in a mould. smoothness: the "
+      "tightest bulge and hollow radius, and 'kinks', edges where two faces meet at 0.3 to 10 degrees, almost smooth but not quite. "
+      "faces and edges are index numbers as in get_part_geometry. To see it in colour: screenshot with surface_check.",
+      {"checks": {"type": "array", "items": {"type": "string", "enum": ["thickness", "draft", "smoothness"]}, "description": "Default: thickness only"},
+       "part": {"type": "string", "description": "Part name or id. Default: every part"},
+       "min_thickness": {"type": "number", "description": "mm, default 0.8"},
+       "min_draft": {"type": "number", "description": "Degrees, default 1"},
+       "direction": {"description": "The way the mould opens, for draft: 'x', 'y', 'z' (default), '-x', '-y', '-z' or [x, y, z]"},
+       "part_studio": {"type": "string"}})
+def t_check_surfaces(host, a):
+    from usererror import UserError
+    checks = a.get("checks") or ["thickness"]
+    checks = [checks] if isinstance(checks, str) else checks
+    bad = [c for c in checks if c not in ("thickness", "draft", "smoothness")]
+    if bad:
+        raise AgentError("Unknown check %r: use thickness, draft or smoothness" % bad[0])
+    least = {"thickness": float(a.get("min_thickness") or 0.8), "draft": float(1.0 if a.get("min_draft") is None else a["min_draft"])}
+    if not 0 < least["thickness"] < 1e4 or not 0 <= least["draft"] < 90:
+        raise AgentError("min_thickness must be above 0 mm, and min_draft from 0 to 90 degrees")
+    way = pull_direction(a.get("direction"))
+    s = Session(host, a)
+    parts = [s.find_part(a["part"])] if a.get("part") else s.result()["parts"]
+    if not parts:
+        raise AgentError("There are no parts yet")
+    out, found = [], 0
+    for p in parts:
+        d = {"part": p["id"], "name": s.part_name(p["id"])}
+        for c in checks:
+            try:
+                d[c] = host.check_surface({"features": s.studio["features"], "rollback": s.studio.get("rollback"), "part": p["id"], "what": c,
+                                           "min": least.get(c), "direction": way})
+                found += len(d[c].get({"thickness": "walls", "draft": "faces", "smoothness": "kinks"}[c]) or [])
+            except UserError as e:
+                d[c] = {"note": str(e)}
+        out.append(d)
+    return {"part_studio": s.studio["name"], "ok": not found, "parts": out}
+
+
 @tool("measure", "Exact measurements between parts or assembly instances: minimum distance (clearance; 0 = touching or "
       "overlapping) with the closest points, and each one's volume, area, bounding box and centre of mass.",
       {"a": {"type": "string", "description": "Part name/id (Part Design) or instance name (with assembly)"},
@@ -5148,21 +5294,26 @@ def call(host, name, args):
 # Tools in neither list, and get_* / list_* aside, say nothing, so the app asks: they delete, restore, write files,
 # download, or start other programs.
 READ_TOOLS = {"project_file_status", "get_part_geometry", "max_edge_size", "screenshot", "compute", "design_propeller",
-              "simulation_status", "check_design", "measure", "read_log"}
+              "simulation_status", "check_design", "check_surfaces", "measure", "read_log"}
 EDIT_TOOLS = {   # ordinary edits of the open document: visible in the window and undone with Ctrl+Z
     "create_document", "create_sketch", "update_sketch", "extrude", "revolve", "hole", "draft", "rib", "fillet", "chamfer", "shell",
     "create_plane",
     "linear_pattern", "circular_pattern", "transform", "mirror", "boolean", "split", "sweep", "loft", "helix", "thicken",
     "offset_surface", "fill_surface", "knit", "delete_face", "trim_surface", "curve_through_points", "project_curve",
-    "intersection_curve", "curve_pattern", "sketch_pattern", "fill_pattern", "move_face", "thread", "wrap", "update_feature", "move_feature", "set_rollback",
+    "intersection_curve", "curve_pattern", "sketch_pattern", "fill_pattern", "move_face", "reverse_fillet", "thread", "wrap", "update_feature", "move_feature", "set_rollback",
     "set_part_properties", "set_variable", "set_configuration_inputs", "set_configuration", "build_blade", "build_propeller",
     "create_tab", "add_instance", "transform_instance", "add_mate", "add_mate_relation", "add_joint", "set_joint_value",
     "create_library_item", "set_library_parameters", "create_simulation", "add_simulation_load", "set_flow_openings",
-    "set_spinning_part", "update_simulation", "run_simulation",
+    "set_spinning_part", "update_simulation", "run_simulation", "derive_parts", "rename_document",
+    # the window (engine/agentview.py)
+    "set_view", "select", "set_visibility", "play_motion", "run_window_command",
+    # comments (engine/commenttools.py)
+    "answer_comment", "add_comment", "edit_comment", "show_comment",
     # bundled plugins
-    "sheet_metal_base", "edge_flange", "fold", "flat_pattern", "create_drawing", "set_drawing_sheet", "add_drawing_view",
+    "add_frame", "sheet_metal_base", "edge_flange", "fold", "flat_pattern", "create_drawing", "set_drawing_sheet", "add_drawing_view",
     "add_drawing_dimension", "add_drawing_note", "add_balloons", "move_drawing_item", "create_generative_part",
-    "set_generative_part", "add_generative_load", "run_generative_part"}
+    "set_generative_part", "add_generative_load", "run_generative_part", "create_custom_feature", "add_custom_feature",
+    "set_parts_list", "set_part_details"}
 
 
 def annotations(name):
@@ -5183,3 +5334,7 @@ def tool_list():
             d["annotations"] = a
         out.append(d)
     return out
+
+
+import agentview  # noqa: E402,F401   the tools for what is on screen; it needs everything above
+import commenttools  # noqa: E402,F401   the tools for the comments pinned in the window

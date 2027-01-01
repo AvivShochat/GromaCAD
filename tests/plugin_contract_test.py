@@ -133,6 +133,7 @@ INTERNAL = {
     "drawings": {"agent"},
     "generative": {"sim", "/js/simulation.js", "/js/viewport.js"},
     "libraries": {"/js/state.js", "/js/libitems.js", "/js/assembly.js"},
+    "organic": {"meshfaces"},           # building solids from triangles; to the SDK when sculpting leaves its branch
     "sheetmetal": set(),
 }
 core = {os.path.basename(p)[:-3] for p in glob.glob(os.path.join(ROOT, "engine", "*.py"))} - {"groma_sdk"}

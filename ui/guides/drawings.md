@@ -44,6 +44,9 @@ tangent edges or centre marks, or set its label.
 A drawing of an assembly shows a **parts list** above the title block: one row per different part, with how many there are.
 **Balloon** (**B**): click a part in a view, then where the bubble goes; it gets that part's item number.
 
+- **Double-click the list** to choose its columns, such as material, mass or part number.
+- What the list says comes from the [parts list](#parts-list) of the assembly. Change materials, order or descriptions there, and the drawing and its balloons follow.
+
 ## Export
 
 **PDF** for printing and sending, **DXF** (millimetres, layers for visible, hidden, centre lines, dimensions and text) for

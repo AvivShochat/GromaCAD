@@ -102,6 +102,22 @@ try:
     res = ask("/api/regen", {"features": slowF, "detail": "coarse", "key": "w|a", "seq": 4})
     check("Build again builds it", not res["errors"], res["errors"])
 
+    # Stop while the view is made, when no feature is being built: the window hears that it was stopped, not replaced
+    bare = plate(21, 1)[:2]
+    bare[1]["depth"] = 11
+    got = []
+    th = threading.Thread(target=lambda: got.append(ask("/api/regen", {"features": bare, "detail": "coarse", "key": "w|v", "seq": 1, "grow": True})))
+    th.start()
+    hit = False
+    while th.is_alive():
+        p = ask("/api/regen/progress?key=w%7Cv&rev=0")
+        if not hit and p.get("n") and p["i"] >= p["n"]:
+            hit = ask("/api/stop?id=w%7Cv", {})["ok"]
+        time.sleep(0.02)
+    check("Stop while the view is made is told as stopped", hit and got[0].get("stopped") is True and not got[0]["parts"], (hit, got[0].get("stopped"), got[0]["errors"]))
+    res = ask("/api/regen", {"features": bare, "detail": "coarse", "key": "w|v", "seq": 2})
+    check("and it is built when asked again", len(res["parts"]) == 1 and not res["errors"], res["errors"])
+
     # an answer that takes long holds no connection
     slowF[2]["radius"] = 0.6
     t0 = time.time()

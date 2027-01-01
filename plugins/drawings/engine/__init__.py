@@ -18,7 +18,7 @@ def register(groma):
             raise agent.AgentError("Drawing %r not found" % tab_id)
         if groma.engine_lock is not None:
             groma.engine_lock.label("drawing")
-        return tab, drawing.compose(doc, tab, groma.service("geometry"))
+        return tab, drawing.compose(doc, tab, groma.service("geometry"), lists=groma.service("partslist"))
 
     def file(doc, tab_id, fmt):
         """-> (bytes, file name)"""

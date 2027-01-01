@@ -48,9 +48,11 @@ kernel chamfer_smoke
 kernel transform_smoke
 kernel custom_features_smoke
 kernel sheetmetal_engine
+kernel frames_engine
 kernel surface_features_engine
 kernel step_colours_engine
 kernel advanced_shapes_engine
+kernel surface_check_engine
 run "$PY" tests/measure_engine.py --port "$PORT"
 run "$PY" tests/units_test.py
 run "$PY" tests/math_smoke.py          # known to stop at build_blade on the real engine (written for --mock)

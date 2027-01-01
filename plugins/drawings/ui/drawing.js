@@ -23,7 +23,7 @@ export function newDrawingTab(d) {
   return { id: uid('T'), type: 'drawing', name: `Drawing ${n}`,
     sheet: { size: 'A3', orient: 'landscape', angle: 'first', scale: 'auto', decimals: 1 },
     title: { title: '', number: '', author: '', date: '', material: '', tolerance: 'ISO 2768-m' },
-    views: [], dims: [], notes: [], balloons: [], partsList: { show: false } };
+    views: [], dims: [], notes: [], balloons: [], partsList: { show: false, cols: ['item', 'name', 'qty', 'size', 'material', 'totalMass'] } };
 }
 
 // ------------------------------------------------------------ host element
@@ -121,6 +121,21 @@ export function fit(t = activeTab()) {
   const z = Math.min(bw / r.W, bh / r.H) * 0.94;
   dw.view[t.id] = { W: r.W, H: r.H, z, x: (bw - r.W * z) / 2, y: (bh - r.H * z) / 2 };
   applyView(t);
+}
+
+// get_view / set_view of an AI agent: zoom and centre of the sheet, and what is selected on it
+export function sheetView(t, spec) {
+  if (spec?.fit) fit(t);
+  const v = dw.view[t.id], { h } = parts();
+  if (!v) return { note: 'the sheet is still being drawn' };
+  const bw = h.clientWidth, bh = h.clientHeight, mid = () => [(bw / 2 - v.x) / v.z, (bh / 2 - v.y) / v.z];
+  if (spec?.zoom || spec?.center) {
+    const c = spec.center || mid();
+    v.z = Math.min(Math.max(v.z * (spec.zoom || 1), 0.05), 60);
+    v.x = bw / 2 - c[0] * v.z; v.y = bh / 2 - c[1] * v.z;
+    applyView(t);
+  }
+  return { sheet: [v.W, v.H], center: mid().map((x) => +x.toFixed(1)), mm_top_to_bottom: +(bh / v.z).toFixed(1), selected: dw.sel || null };
 }
 
 function applyView(t) {
@@ -665,7 +680,14 @@ export async function editItem(k) {
   if (kind === 'pl') {
     const views = t.views.filter((v) => v.kind === 'base');
     const vs = sel(t.partsList?.view || '', [['', 'First base view'], ...views.map((v) => [v.id, viewName(t, v)])]);
-    if (await form('Parts list', [['Items from', vs]])) set((x) => { x.partsList = { ...(x.partsList || {}), view: vs.value || undefined }; });
+    const now = t.partsList?.cols || ['item', 'name', 'qty', 'description'];
+    const all = dw.res[t.id]?.items?.[0]?.columns || [];        // none without the Parts lists plugin
+    const boxes = all.map((c) => [c, chk(now.includes(c.key))]);
+    if (await form('Parts list', [['Items from', vs], ...boxes.map(([c, b]) => [c.label, b])])) {
+      const on = boxes.filter(([, b]) => b.checked).map(([c]) => c.key);
+      const cols = [...now.filter((k) => on.includes(k)), ...on.filter((k) => !now.includes(k))];
+      set((x) => { x.partsList = { ...(x.partsList || {}), view: vs.value || undefined, ...(cols.length ? { cols } : {}) }; });
+    }
     return;
   }
   if (kind === 'n') {

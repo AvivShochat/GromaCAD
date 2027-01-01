@@ -1,0 +1,6 @@
+.photo-file { display: flex; gap: 8px; align-items: center; }
+.photo-file .grow { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+.photo-file .fd-note { overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.photo-thumb { width: 56px; height: 56px; object-fit: contain; border: 1px solid var(--border); border-radius: 2px; background: repeating-conic-gradient(#e6e9ed 0 25%, #fff 0 50%) 0 0 / 12px 12px; }
+.photo-row { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.photo-size { color: var(--text-dim); font-size: 11.5px; white-space: nowrap; }

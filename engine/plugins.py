@@ -27,7 +27,7 @@ import sys
 import threading
 import traceback
 
-PLUGIN_API_VERSION = "1.2.0"     # the plugin API, separate from the app version (see docs/PLUGINS.md > Versioning)
+PLUGIN_API_VERSION = "1.3.0"     # the plugin API, separate from the app version (see docs/PLUGINS.md > Versioning)
 
 ID_RE = re.compile(r"^[a-z][a-z0-9-]{1,39}$")
 # ids that are the core's own prefixes for actions ("sk.line") or would read as the core
@@ -53,7 +53,7 @@ CORE_FEATURE_TYPES = (
     "sketch", "extrude", "revolve", "fillet", "chamfer", "plane", "shell", "mirror", "linearPattern", "circularPattern",
     "transform", "boolean", "sweep", "loft", "helix", "thicken", "offsetSurface", "fillSurface", "knit", "deleteFace",
     "trimSurface", "split", "hole", "draft", "rib", "custom", "import", "derived", "curvePoints", "projectCurve", "intersectCurve", "curvePattern",
-    "sketchPattern", "fillPattern", "moveFace", "thread", "wrap",
+    "sketchPattern", "fillPattern", "moveFace", "reverseFillet", "thread", "wrap",
 )
 
 # Official plugins and the feature types / tab kinds they provide, so a document can say which plugin it needs
@@ -63,12 +63,19 @@ OFFICIAL_CATALOG = {      # plugin id -> {"name": ..., "features": [...], "tabs"
     "drawings": {"name": "Drawings", "features": [], "tabs": ["drawing"],
                  "tools": ["create_drawing", "get_drawing", "set_drawing_sheet", "add_drawing_view", "add_drawing_dimension",
                            "add_drawing_note", "add_balloons", "delete_drawing_item", "move_drawing_item", "export_drawing"]},
+    "custom-features": {"name": "Custom features", "features": [], "tabs": ["customFeatures"],
+                        "tools": ["get_feature_language", "list_custom_features", "get_custom_feature", "create_custom_feature",
+                                  "add_custom_feature", "remove_saved_feature"]},
     "generative": {"name": "Generative", "features": [], "tabs": ["generative"],
                    "tools": ["create_generative_part", "set_generative_part", "add_generative_load", "run_generative_part",
                              "get_generative_part", "export_generative_part"]},
     "sheetmetal": {"name": "Sheet metal", "features": ["sheetBase", "sheetFlange", "sheetBend", "flatPattern"], "tabs": [],
                    "tools": ["sheet_metal_base", "edge_flange", "fold", "flat_pattern", "export_flat_pattern"]},
     "organic": {"name": "Organic shapes", "features": ["organic"], "tabs": []},
+    "frames": {"name": "Frames", "features": ["beamFrame"], "tabs": [], "tools": ["add_frame", "get_cut_list", "list_beam_profiles"]},
+    "photos": {"name": "Photos", "features": ["photo"], "tabs": [], "tools": ["add_photo"]},
+    "partslist": {"name": "Parts lists", "features": [], "tabs": [],
+                  "tools": ["get_parts_list", "set_parts_list", "set_part_details", "export_parts_list"]},
 }
 
 # ------------------------------------------------------------------ semantic versions and ranges
@@ -154,7 +161,7 @@ SERVICES = {}      # name -> (plugin id, object): what a plugin offers the core 
 PLUGINS = {}       # plugin id -> PluginInfo, in discovery order
 LOCK = threading.Lock()
 ENGINE_LOCK = None  # set by server.py: plugins take it for geometry work (groma.engine_lock)
-ENGINE_INFO = {"mock": False, "name": None}   # set by server.py
+ENGINE_INFO = {"mock": False, "name": None, "files": None}   # set by server.py
 _ROOT = [None]
 
 
@@ -397,6 +404,11 @@ class Groma:
     def engine_lock(self):
         """Hold it for any geometry work outside a feature build (OpenCASCADE is not thread-safe)."""
         return ENGINE_LOCK
+
+    @property
+    def files_dir(self):
+        """Where model files and pictures the user added are kept (documents/_files)."""
+        return ENGINE_INFO.get("files") or ""
 
     @property
     def data_dir(self):

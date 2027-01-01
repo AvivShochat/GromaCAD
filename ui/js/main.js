@@ -17,6 +17,7 @@ import { api, clone, contextMenu, el, ico, modal, prompt, toast, uid } from './u
 import { loadSlicers, startInsert, startTransform } from './actions.js';
 import { clearFlow } from './flowviz.js';
 import { runCheck } from './checks.js';
+import { openSurface, surfaceShot } from './surfacecheck.js';
 import { startUpdateChecks } from './updates.js';
 import { hideWelcome, showWelcome } from './welcome.js';
 import { initEngineControls } from './enginectl.js';
@@ -27,10 +28,13 @@ import { followConnectors } from './connectors.js';
 import { watchMesh } from './meshlive.js';
 import { findLooks, forgetLooks, ghostsOf, lookOf, standinsFor, watchBuild } from './standins.js';
 import { initRebuildLine } from './rebuildline.js';
-import { removeInstances, startExplode, startPattern } from './asmpattern.js';
+import { keepExploded, removeInstances, startExplode, startPattern } from './asmpattern.js';
 import { activeMateDialog, assemblyHandlers, bakePlacements, drawConnectors, pickConnector, flatInstances, nodeOf, solveAssembly, startMate, startRelation, studioPoseMats } from './assembly.js';
 import { activeJointDialog, animating, startAnimate, startJoint } from './motion.js';
-import { CORE_TAB_TYPES, MENU_ITEMS, PLUGIN_ACTIONS, TAB_KINDS, loadPlugins, setCoreHooks } from './plugins.js';
+import { answerAsk, initAgentView } from './agentview.js';
+import { commentOn, initComments, toggleComments } from './comments.js';
+import { sleep } from './ticker.js';
+import { CORE_TAB_TYPES, FILE_DROPS, MENU_ITEMS, PLUGIN_ACTIONS, TAB_KINDS, loadPlugins, setCoreHooks } from './plugins.js';
 
 // ------------------------------------------------------------ mode helpers
 const mode = () => (TAB_KINDS[activeTab().type] ? TAB_KINDS[activeTab().type].toolset || activeTab().type
@@ -113,6 +117,7 @@ function refreshAssembly(as) {
     const p = app.results[inst.studio]?.parts?.find((x) => x.id === inst.part);
     return p ? { data: p, color: st?.partColors?.[inst.part] } : null;
   }, mats);
+  keepExploded(as);
   vp.setStandins(!missing.length ? [] : src.instances.filter((i) => !i.hidden && !i.suppressed && !app.results[i.studio]).flatMap((i) => standinsFor(i).map((s) => ({ ...s, id: `${i.id}/${s.data?.id}`, m: mats.get(i.id) }))));
   // fit when something shows first and again when everything is there; in between it would only jump about
   if (firstFit && !(missing.length && firstFit === as.id)) { vp.fit(false); firstFit = missing.length && (vp.asm.children.length || vp.standins.children.length) ? as.id : !!missing.length; }
@@ -390,10 +395,24 @@ function onPick(e, hit) {
   if (d) { if (hit) d.acceptPick(hit, e); return; }
   if (app.miniDialog) return;
   const t = activeTab();
+  const item = hit ? itemOf(hit, t, e) : null;
+  // in a Part Design or an assembly every click adds to the selection (a second click on it takes it out,
+  // a click on empty space clears it); elsewhere Shift or Ctrl does
+  const multi = e.shiftKey || e.ctrlKey || ((t.type === 'partStudio' || t.type === 'assembly') && !!item);
+  if (!item) { if (!multi) app.selection = []; }
+  else if (multi) {
+    const i = app.selection.findIndex((s) => s.key === item.key);
+    if (i >= 0) app.selection.splice(i, 1); else app.selection.push(item);
+  } else app.selection = [item];
+  app.emit('selection');
+}
+
+// what a click on something selects (e: the click; an AI agent's selection has none)
+function itemOf(hit, t, e = null) {
   let item = null;
-  if (hit) {
+  {
     // an edge clicked near one of its ends picks that end (a vertex, for measuring)
-    const vx = (t.type === 'partStudio' || t.type === 'assembly') && vertexNear(hit, e.clientX, e.clientY);
+    const vx = (t.type === 'partStudio' || t.type === 'assembly') && e && vertexNear(hit, e.clientX, e.clientY);
     const owner = hit.data.inst || hit.data.part;
     const vkey = vx && `v|${owner}|${vx.local.map((v) => v.toFixed(4)).join(',')}`;
     if (t.type === 'simulation') item = tabById(t.studio) ? refFromHit(hit, tabById(t.studio)) : null;
@@ -407,15 +426,7 @@ function onPick(e, hit) {
     } else if (vx) item = { kind: 'vertex', part: hit.data.part, key: vkey, edgeKey: hit.data.key, local: vx.local, label: `Vertex of ${partName(t, hit.data.part)}` };
     else item = refFromHit(hit, t);
   }
-  // in a Part Design or an assembly every click adds to the selection (a second click on it takes it out,
-  // a click on empty space clears it); elsewhere Shift or Ctrl does
-  const multi = e.shiftKey || e.ctrlKey || ((t.type === 'partStudio' || t.type === 'assembly') && !!item);
-  if (!item) { if (!multi) app.selection = []; }
-  else if (multi) {
-    const i = app.selection.findIndex((s) => s.key === item.key);
-    if (i >= 0) app.selection.splice(i, 1); else app.selection.push(item);
-  } else app.selection = [item];
-  app.emit('selection');
+  return item;
 }
 
 function onContext(e, hit) {
@@ -437,6 +448,7 @@ function onContext(e, hit) {
       { label: 'Toggle construction', icon: 'construction', kbd: 'Q', action: () => sketchTool('construction') },
       { label: 'Delete', icon: 'trash', kbd: 'Del', disabled: !sketch.active.selected.size, action: () => sketchTool('delete') },
       '-',
+      { label: 'Comment…', icon: 'comment', kbd: 'M', action: () => commentOn() },
       { label: 'View normal to sketch plane', icon: 'normal', kbd: 'N', action: () => vp.normalTo(sketch.active.frame) },
     ]);
     return;
@@ -477,6 +489,9 @@ function onContext(e, hit) {
   if (ref && (ref.kind === 'edge' || ref.kind === 'face')) {
     items.push({ label: 'Fillet', icon: 'fillet', action: () => { if (!app.selection.some((s) => s.key === ref.key)) app.selection = [ref]; startFeature('fillet', t); } });
   }
+  if (ref?.kind === 'face' && ref.planar === false) {
+    items.push({ label: 'Reverse fillet', icon: 'reverseFillet', action: () => { if (!app.selection.some((s) => s.key === ref.key)) app.selection = [ref]; startFeature('reverseFillet', t); } });
+  }
   if (ref?.kind === 'region') {
     const i = t.features.findIndex((f) => f.id === ref.sketch);
     if (i >= 0) items.push({ label: 'Edit sketch', icon: 'edit', action: () => editFeature(t, i) });
@@ -490,6 +505,7 @@ function onContext(e, hit) {
     items.push({ label: 'View normal to', icon: 'normal', kbd: 'N', action: () => vp.normalTo(frameFromRef(ref.kind === 'plane' ? ref.name : ref)) });
     items.push({ label: 'Section view', icon: 'section', action: () => startSection(t, ref) });
   }
+  if (ref) items.push({ label: 'Comment…', icon: 'comment', kbd: 'M', action: () => commentOn(ref) });
   if (sectionOf(t.id)) items.push({ label: 'Exit section view', icon: 'xs', action: () => exitSection(t) });
   if (items.length) items.push('-');
   items.push({ label: 'Zoom to fit', icon: 'fit', kbd: 'F', action: () => vp.fit() });
@@ -526,6 +542,12 @@ function run(action, e) {
     if (t.type !== 'partStudio' && t.type !== 'assembly') return false;
     if (d) d.cancel();
     runCheck(t);
+    return true;
+  }
+  if (action === 'check.surface') {
+    if (t.type !== 'partStudio') return false;
+    if (d) d.cancel();
+    openSurface(t);
     return true;
   }
   if (action === 'tool.joint') {
@@ -583,6 +605,7 @@ function run(action, e) {
       return true;
     }
     case 'help': if (helpOpen()) closeHelp(); else openHelp(); return true;
+    case 'comments': toggleComments(); return true;
     case 'save': scheduleSave.flush(); toast(app.link ? `Saved to ${fileName(app.link.path)}` : 'Saved'); return true;
     case 'project.saveAs': saveProject(true); return true;
     case 'project.open': openProject(true); return true;
@@ -950,8 +973,12 @@ async function askDocName(title, value) {
 async function renameDoc() {
   const n = await askDocName('Rename document', app.docName);
   if (!n || n === app.docName) return;
-  const old = app.docName;
-  try { await api(`/api/rename?from=${encodeURIComponent(old)}&to=${encodeURIComponent(n)}`, {}); } catch (err) { toast(err.message); return; }
+  try { await renameTo(n); } catch (err) { toast(err.message); }
+}
+
+async function renameTo(n) {
+  await scheduleSave.flush?.();
+  await api(`/api/rename?from=${encodeURIComponent(app.docName)}&to=${encodeURIComponent(n)}`, {});
   app.docName = n; app.doc.name = n;
   localStorage.setItem('groma.lastDoc', n);
   scheduleSave();
@@ -962,15 +989,17 @@ async function createVersion() {
   const n = await prompt('Version name', `V${(app.doc.versions?.length || 0) + 1}`);
   if (!n) return;
   const snap = clone(app.doc);
-  delete snap.versions;
+  delete snap.versions; delete snap.comments;       // comments stay as they are when a version is restored
   commit((d) => { (d.versions ||= []).push({ id: uid('V'), name: n, time: Date.now(), snapshot: snap }); }, { regen: false });
   toast(`Version "${n}" created`);
-  if (!document.getElementById('rightPanel').hidden) renderVersions();
+  if (versionsOpen()) renderVersions();
 }
 
+const versionsOpen = () => { const rp = document.getElementById('rightPanel'); return !rp.hidden && rp.dataset.panel === 'versions'; };
 function toggleVersions() {
   const rp = document.getElementById('rightPanel');
-  rp.hidden = !rp.hidden;
+  rp.hidden = versionsOpen();
+  rp.dataset.panel = 'versions';
   if (!rp.hidden) renderVersions();
   vp.resize();
 }
@@ -991,7 +1020,7 @@ function renderVersions() {
           const r = await modal('Restore version', el('div', {}, `Replace the current workspace with "${v.name}"? You can undo this.`),
             [{ label: 'Cancel', value: null }, { label: 'Restore', primary: true, value: 'ok' }]);
           if (r !== 'ok') return;
-          commit((d) => { const keep = d.versions; Object.assign(d, clone(v.snapshot)); d.versions = keep; app.activeTabId = d.tabs[0].id; });
+          commit((d) => { const { versions, comments } = d; Object.assign(d, clone(v.snapshot), { versions }); if (comments) d.comments = comments; else delete d.comments; app.activeTabId = d.tabs[0].id; });
         } }, 'Restore'),
         el('a', { onclick: () => commit((d) => { d.versions = d.versions.filter((x) => x.id !== v.id); }, { regen: false }) }, 'Delete'))));
   }
@@ -1226,7 +1255,21 @@ async function boot() {
   // Live sync with AI agents (also the heartbeat: the engine stops itself when nothing talks to it)
   app.isEditing = () => !!activeDialog() || !!sketchState();
   app.on('external', () => toast('Updated by an AI agent — Ctrl+Z to undo'));
-  setInterval(pollEngine, 1000);
+  initAgentView({ switchTab, run, mode, contexts, onPick, itemOf, rename: renameTo, toggleVersions, freeCamera: () => { firstFit = false; } });
+  initComments({ freeCamera: () => { firstFit = false; } });
+  for (const e of ['pointerdown', 'keydown', 'wheel']) addEventListener(e, () => { touched = performance.now(); }, { capture: true, passive: true });
+  addEventListener('pagehide', () => navigator.sendBeacon?.('/api/ui/answer', new Blob([JSON.stringify({ closed: app.clientId })], { type: 'application/json' })));
+  pollLoop();
+}
+
+// once a second; for a few seconds after an AI agent asked this window for something much more often, so that its next
+// request doesn't wait. The ticks go on in a minimized or covered window (ticker.js).
+let touched = 0, askedAt = -1e9;
+async function pollLoop() {
+  for (;;) {
+    await pollEngine();
+    await sleep(performance.now() - askedAt < 6000 ? 120 : 1000);
+  }
 }
 
 let ghosted = false;
@@ -1236,8 +1279,9 @@ async function pollEngine() {
   if (polling || !app.doc) return;
   polling = true;
   try {
-    const r = await api(`/api/ui/poll?client=${app.clientId}&doc=${encodeURIComponent(app.docName)}`);
-    if (r.open && r.open !== followed && !app.isEditing()) {   // an agent is building in another document: show it
+    const r = await api(`/api/ui/poll?client=${app.clientId}&doc=${encodeURIComponent(app.docName)}&agent=1&tab=${encodeURIComponent(activeTab()?.id || '')}&idle=${((performance.now() - touched) / 1000).toFixed(1)}${document.hidden ? '&hidden=1' : ''}`);
+    if (r.ask) askedAt = performance.now();
+    if (r.open && !r.ask && r.open !== followed && !app.isEditing()) {   // an agent is building in another document: show it
       followed = r.open;
       scheduleSave.flush();
       await loadDoc(r.open);
@@ -1256,7 +1300,7 @@ async function pollEngine() {
     if (r.rev > app.rev && r.writer !== app.clientId && !app.isEditing()) await pullExternal();
     if (r.boot) {   // the engine restarted with new code: reload the window too (once nothing is being edited)
       app.engineBoot ||= r.boot;
-      if (r.boot !== app.engineBoot && !app.isEditing()) {
+      if (r.boot !== app.engineBoot && !r.ask && !app.isEditing()) {
         await scheduleSave.flush?.();
         location.reload();
         return;
@@ -1267,6 +1311,7 @@ async function pollEngine() {
       adoptSimJobs(r.sims);
       for (const [tid, jid] of Object.entries(r.sims)) TAB_KINDS[tabById(tid)?.type]?.adoptJob?.(tid, jid);   // a plugin tab's running job
     }
+    if (r.ask) answerAsk(r.ask).finally(() => { askedAt = performance.now(); });       // polls go on meanwhile
     if (r.shot) await answerShot(r.shot);
   } catch { /* engine restarting */ }
   polling = false;
@@ -1278,14 +1323,15 @@ async function answerShot(req) {
   try {
     if (req.tab && req.tab !== app.activeTabId && tabById(req.tab)) {   // the agent asked to look at another tab
       switchTab(req.tab);
-      await new Promise((r) => setTimeout(r, 900));
+      await sleep(900);
     }
-    if (req.simView && activeTab().type === 'simulation') { setSimView(req.simView); app.emit('simjob'); await new Promise((r) => setTimeout(r, 400)); }
+    if (req.simView && activeTab().type === 'simulation') { setSimView(req.simView); app.emit('simjob'); await sleep(400); }
     const st = activeTab();
     if (st.type === 'partStudio' && !app.results[st.id]) await regenStudio(st);
     const saved = { q: vp.camera.quaternion.clone(), t: vp.target.clone(), h: vp.viewHeight, z: vp.camera.zoom, sec: vp.section };
     if (req.view && req.view !== 'current') { vp.setView(req.view, false); vp.fit(false); }
     if (req.section) vp.setSection(req.section === 'off' ? null : sectionFromSpec(req.section, st));   // only for this picture
+    const unpaint = req.surface ? await surfaceShot(st, req.surface) : null;
     try { vp.renderer.render(vp.scene, vp.camera); } finally { if (req.section) vp.setSection(saved.sec); }
     vp.updateLabels?.();
     const c2 = document.createElement('canvas');
@@ -1294,6 +1340,7 @@ async function answerShot(req) {
     g2.fillStyle = '#ffffff'; g2.fillRect(0, 0, c2.width, c2.height);
     g2.drawImage(vp.canvas, 0, 0);
     body.png = c2.toDataURL('image/png');
+    unpaint?.();
     vp.target.copy(saved.t); vp.viewHeight = saved.h; vp.camera.zoom = saved.z;
     vp.camera.updateProjectionMatrix();
     vp.placeCamera(saved.q);
@@ -1326,6 +1373,10 @@ function blockBrowserChrome() {
   window.addEventListener('dragover', (e) => e.preventDefault());
   window.addEventListener('drop', (e) => {
     if (!e.defaultPrevented) e.preventDefault();
+    for (const f of e.dataTransfer?.files || []) {
+      const ext = (/\.([a-z0-9]+)$/i.exec(f.name) || [])[1]?.toLowerCase();
+      if (FILE_DROPS.some((h) => h.exts.includes(ext) && h.drop(activeTab(), f) !== false)) return;
+    }
     const file = [...(e.dataTransfer?.files || [])].find((f) => /\.(step|stp|iges|igs|brep|brp|stl|obj|3mf|ply|off|amf)$/i.test(f.name));
     if (file) importDropped(file);
   });
