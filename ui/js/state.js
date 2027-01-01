@@ -675,7 +675,8 @@ export function setDoc(d, name, { fresh = false } = {}) {
   theirs.clear();
   for (const id of Object.keys(built)) delete built[id];
   app.results = {}; app.stopped = {}; app.preview = null; app.selection = [];
-  const at = k || app.placeOf?.(name);          // where the user was in it, also before a restart
+  let at = k;
+  if (!at) { const p = app.placeOf?.(name); if (p && (app.background || p.tab === app.activeTabId)) at = p; }      // where the user was before a restart
   if (at?.tab && d.tabs.some((t) => t.id === at.tab)) app.activeTabId = at.tab;
   if (k) {
     app.undoStack = k.undo; app.redoStack = k.redo;

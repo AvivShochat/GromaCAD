@@ -29,7 +29,7 @@ ok = [("the program is found", bool(got["program"])),
       ("its process", got["pid"] == child.pid or os.getpid() in [p for p, _ in chain[1:3]]),       # (a Windows venv starts python twice)
       ("its path is a python", bool(exe) and exe[0].startswith("python")),
       ("the process that started it", os.getpid() in [p for p, _ in chain]),
-      ("a port nobody uses: unknown, no error", caller.find(1, port) == {"pid": None, "program": None})]
+      ("a port nobody uses: unknown, no error", caller.find(1, port) == {"pid": None, "program": None, "app_pid": None})]
 
 # the GromaCAD window: a real browser sends a request from a page, and is recognized (engine/server.py _user_only needs it)
 browser = hostos.find_browser()
