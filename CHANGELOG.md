@@ -47,8 +47,8 @@
   the builds of the one you left, so it starts right away. Very large assemblies stay easier to use while their parts arrive.
   (ui/js/later.js, tests/opening_smoke.py)
 ## v0.35-dev, "0.35 Preview" — 2027-01-01
-- **You decide which AI agents may use GromaCAD.** The window now asks before an AI agent may control GromaCAD on
-  this computer, and asks again before an agent does something outside your designs — saving a file on your
+- **You decide whether AI agents may use GromaCAD.** The window now asks the first time an AI agent wants to control
+  GromaCAD on this computer. Allow is remembered and covers all AI agents on it. It asks again each time before an agent does something outside your designs — saving a file on your
   computer, opening your slicer, or reading a file you didn't give it. Normal modeling and viewing keep working.
   If no GromaCAD window is open, those outside-your-designs actions are declined until you open one. In server
   mode GromaCAD doesn't ask: it trusts whoever signs in with the access code or an agent key, and AI agents on the
