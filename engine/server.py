@@ -756,7 +756,7 @@ def json_result(res):
 
 
 IMPORT_EXTS = {"step", "stp", "iges", "igs", "brep", "brp", "stl", "obj", "3mf", "ply", "off", "amf"}
-PICTURE_EXTS = {"png"}        # the Photos plugin turns every other picture format into PNG first
+PICTURE_TYPES = {".png": "image/png", ".jpg": "image/jpeg"}        # the window and the Photos plugin turn every other picture format into one of these
 
 
 def store_import(name, data):
@@ -764,7 +764,7 @@ def store_import(name, data):
     file is stored once. Returns the name a feature refers to."""
     import hashlib
     ext = os.path.splitext(name)[1].lower()
-    if ext.lstrip(".") not in IMPORT_EXTS | PICTURE_EXTS:
+    if ext.lstrip(".") not in IMPORT_EXTS and ext not in PICTURE_TYPES:
         raise BadInput("Can't import %s files. Use STEP, IGES, BREP, STL, OBJ, 3MF or PLY." % (ext or "these"))
     if len(data) > 300 * 1024 * 1024:
         raise BadInput("That file is over 300 MB")
@@ -2011,6 +2011,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(update_status())
             if u.path == "/api/ui/poll":
                 return self.ui_poll(q)
+            if u.path == "/api/picture":       # a picture behind a sketch, by its name in documents/_files
+                name = os.path.basename((q.get("file") or [""])[0])
+                ext = os.path.splitext(name)[1].lower()
+                path = os.path.join(DOC_DIR, "_files", name)
+                if ext not in PICTURE_TYPES or not os.path.isfile(path):
+                    return self.send_json({"error": "No such picture"}, 404)
+                return self.serve_file(path, PICTURE_TYPES[ext])
             if u.path == "/api/fonts":         # fonts for sketch text
                 import textoutline
                 return self.send_json({"fonts": textoutline.fonts()})
@@ -2268,6 +2275,17 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/check/motion":
                 req = self.read_json()
                 return self.send_json(geometry("check_moving", req) if not MOCK else dict(MOCK_CHECK, stats=[], overlaps=[]))
+            if u.path == "/api/sketch/dxf":    # a DXF drawing for a sketch: the file itself -> {id, layers, units, ...}
+                import dxf
+                k, d = dxf.keep(self.read_body())
+                return self.send_json(dict(d.about(), id=k))
+            if u.path == "/api/sketch/dxf/lines":   # that drawing as sketch points, curves and constraints: {id, layers, units, ...}
+                import dxf
+                req = self.read_json()
+                d = dxf.kept(str(req.get("id")))
+                if d is None:
+                    return self.send_json({"gone": True})     # the engine restarted, or other drawings came since: send it again
+                return self.send_json(d.sketch(**{k: req[k] for k in dxf.OPTIONS if k in req}))
             if u.path == "/api/check/surface":     # wall thickness and smoothness of one part, to draw in colour
                 return self.send_json(geometry("check_surface", self.read_json()))
             if u.path == "/api/text":          # outline of a sketch text: {text, font} -> {w, h, c, font}

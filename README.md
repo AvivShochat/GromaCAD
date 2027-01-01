@@ -125,6 +125,7 @@ python tests/openfoam_mac_test.py   # Set up OpenFOAM on a Mac, with a stand-in 
 python tests/custom_features_smoke.py   # Groma Script language (its geometry part needs FreeCAD's Python)
 python tests/custom_features_agent.py   # an AI agent adds a feature (against a running engine, --mock checks less)
 python tests/plugins_test.py        # plugin host: manifests, versions, loading, missing plugins
+python tests/dxf_test.py            # DXF drawings into sketches
 python tests/agent_parity_test.py   # every button, shortcut and menu entry has an AI agent tool
 python tests/plugin_contract_test.py # plugin API: names, SDK, a third-party plugin, what bundled plugins may import
 python tests/plugin_updates_test.py # official plugin updates: signatures, install, rollback, a core update that breaks a plugin
@@ -135,7 +136,7 @@ python tests/own_page_only_test.py # other web sites can't use the engine; the w
 
 With `python engine/server.py --mock` running: `tests/math_smoke.py`, `tests/agent_smoke.py`, `tests/agent_view_smoke.py`, `tests/sim_smoke.py`,
 and the Playwright UI tests (`tests/ui_smoke.py` first, then `asm_smoke.py`, `features_smoke.py`, `derived_smoke.py`,
-`sketch_tools_smoke.py`, `sketch_trim_smoke.py`, `sketch_visibility_smoke.py`, `sketch_points_smoke.py`, `sketch_corners_smoke.py`, `measure_smoke.py`, `surface_check_smoke.py`, `comments_smoke.py`, `advanced_shapes_smoke.py`, `advanced_shapes_agent.py`, `photos_smoke.py`, `photos_agent.py`, `frames_smoke.py`, `frames_test.py` (needs no server), `part_tools_smoke.py`, `assembly_open_smoke.py`, `open_tab_smoke.py`, `mesh_live_smoke.py`, `standins_smoke.py`, `phone_drawing_smoke.py`, `custom_features_ui_smoke.py`, `partslist_smoke.py`; set `CHROME` to your Chrome if it isn't `/usr/bin/google-chrome`).
+`sketch_tools_smoke.py`, `sketch_trim_smoke.py`, `sketch_visibility_smoke.py`, `sketch_points_smoke.py`, `sketch_corners_smoke.py`, `sketch_trace_smoke.py`, `sketch_trace_agent.py`, `measure_smoke.py`, `surface_check_smoke.py`, `comments_smoke.py`, `advanced_shapes_smoke.py`, `advanced_shapes_agent.py`, `photos_smoke.py`, `photos_agent.py`, `frames_smoke.py`, `frames_test.py` (needs no server), `part_tools_smoke.py`, `assembly_open_smoke.py`, `open_tab_smoke.py`, `mesh_live_smoke.py`, `standins_smoke.py`, `phone_drawing_smoke.py`, `custom_features_ui_smoke.py`, `partslist_smoke.py`; set `CHROME` to your Chrome if it isn't `/usr/bin/google-chrome`).
 `fits_smoke.py` tries Edit in place in a real window; it needs a running engine with FreeCAD (`GROMA_PORT`).
 `welcome_smoke.py` checks the start card of a new install on its own mock engine (port 8781).
 `plugins_ui_smoke.py` starts its own mock engine with the test plugins (port 8779), `plugin_updates_ui_smoke.py`
@@ -144,7 +145,7 @@ one with a signed local plugin feed (port 8780). `library_smoke.py` drives the L
 (`GROMA_BUNDLED_PLUGINS=<empty folder>`). `drawing_smoke.py` and `drawing_missing_smoke.py` do the same for the Drawings
 plugin (views are only projected with the FreeCAD engine), and `sheetmetal_smoke.py` / `sheetmetal_missing_smoke.py` for
 the Sheet metal plugin, and `generative_smoke.py` (grows a part with the FreeCAD engine) / `generative_missing_smoke.py`.
-`chamfer_smoke.py`, `transform_smoke.py`, `long_feature_list_engine.py`, `overlap_repeats_engine.py`, `saved_models_engine.py`, `sheetmetal_engine.py`, `frames_engine.py`, `volume_engine.py`, `surface_features_engine.py`, `step_colours_engine.py`, `part_tools_engine.py`, `fits_fields_engine.py`, `surface_check_engine.py`, `advanced_shapes_engine.py`, `reverse_fillet_engine.py`, `photos_engine.py`, `mesh_faces_engine.py`, `mesh_live_engine.py`, `always_answers_engine.py`, `assembly_drawing_engine.py` (progress, Stop, no blocking) and `plugins_engine.py` run with FreeCAD's
+`chamfer_smoke.py`, `transform_smoke.py`, `long_feature_list_engine.py`, `overlap_repeats_engine.py`, `saved_models_engine.py`, `sheetmetal_engine.py`, `frames_engine.py`, `volume_engine.py`, `surface_features_engine.py`, `step_colours_engine.py`, `part_tools_engine.py`, `fits_fields_engine.py`, `surface_check_engine.py`, `advanced_shapes_engine.py`, `reverse_fillet_engine.py`, `photos_engine.py`, `sketch_dxf_engine.py`, `mesh_faces_engine.py`, `mesh_live_engine.py`, `always_answers_engine.py`, `assembly_drawing_engine.py` (progress, Stop, no blocking) and `plugins_engine.py` run with FreeCAD's
 Python against the real kernel; `measure_engine.py` checks exact distances against a running FreeCAD engine, `partslist_engine.py` parts lists (also with `--mock`),
 `arc_edges_smoke.py` Use and length fields on rounded edges (Playwright, FreeCAD engine).
 

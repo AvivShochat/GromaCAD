@@ -70,7 +70,7 @@ command-line tools send no `Origin` header and are not affected. Call it as `127
 ## Tools
 
 Modelling: list_documents, create_document, get_document, get_part_geometry, get_feature,
-create_sketch, update_sketch, extrude, revolve, hole, draft, rib, fillet, chamfer, max_edge_size, shell, transform, import_model, derive_parts, create_plane (6 types),
+create_sketch, update_sketch, import_dxf, trace_picture, extrude, revolve, hole, draft, rib, fillet, chamfer, max_edge_size, shell, transform, import_model, derive_parts, create_plane (6 types),
 curve_through_points, project_curve, intersection_curve, linear_pattern, circular_pattern, curve_pattern,
 sketch_pattern, fill_pattern, mirror (parts or features), move_face, reverse_fillet, thread, wrap, add_photo, add_frame, get_cut_list, list_beam_profiles, boolean, split, sweep, loft, helix, thicken, offset_surface,
 fill_surface, knit, delete_face, trim_surface (extrude/revolve/sweep/loft also take body "surface"),

@@ -24,6 +24,12 @@
     "summary": "Letters to raise, engrave or cut through; rounded and chamfered sketch corners."
   },
   {
+    "id": "sketch-dxf-trace",
+    "group": "Modelling",
+    "title": "Use a DXF drawing or a picture in a sketch",
+    "summary": "Import 2D drawings as lines you can edit, and trace photos and scans at their real size."
+  },
+  {
     "id": "holes-ribs",
     "group": "Modelling",
     "title": "Holes, ribs and drafted walls",

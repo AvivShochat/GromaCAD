@@ -189,6 +189,14 @@ walls, "picture" only shows it. engrave sinks it in. Width in mm; x, y, angle pl
 cylinders and cones it rolls around (style "wrap"), or "project" puts it on straight. For a lithophane use a thin plate,
 invert true, depth 2.5 to 3, lowest 0.6 to 0.8. Change it later with update_feature.
 
+Drawings and pictures in a sketch: import_dxf turns a DXF file (path, url or data_base64 + filename) into real sketch
+geometry, in an existing `sketch` or a new one on `plane`. Call it with look_only true first to see layers, units and
+size, then pick `layers` by name. This geometry keeps its shape but has no dimensions, so unlike your own sketches it is
+not fully defined. If `loose_ends` is more than 0 an outline is open: try a larger `join` (mm). trace_picture puts a PNG or
+JPG behind a sketch as a guide: give `known_length` {from: [px, py], to: [px, py], mm} (pixels from the top left) for its
+real size, and `pixel` + `x`, `y` to put one point of it in place. A pixel (u, v) then lies at top_left + u * mm_per_pixel
+along the picture's width and v * mm_per_pixel down its height. update_sketch replaces the shapes and keeps the picture.
+
 Springs and threads: helix around a sketch circle ({sketch, curve}) or a plane (with radius), two of
 pitch/height/turns; then a profile sketch on a plane through the axis, at the helix start (for a
 helix around Top at radius R: a circle or triangle at x = R on "Front"), and sweep with

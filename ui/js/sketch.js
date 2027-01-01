@@ -11,6 +11,8 @@ import { analyze, curveById, curveDetermined, emptySketch, solve, textRatio, toE
 import { addChamfer, addFillet, chamferGeom, cornerAt, cornerBetween, cornersAmong, dropSizeCons, filletGeom, pruneSharps } from './sketchcorners.js';
 import { focusText, optValue, opts, paintPanel, setOpt, textError } from './sketchpanel.js';
 import { textOutline } from './sketchtext.js';
+import { DxfPlacing, added, chooseFile, isDxf } from './sketchdxf.js';
+import { PICTURES, PictureTool, isPicture, showPictures } from './sketchpicture.js';
 
 const PLANE_FRAMES = {
   Top: { o: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], n: [0, 0, 1] },
@@ -118,7 +120,7 @@ export function enterSketch(d) {
   migrateSketch(d.f);
   const prev = sketch.active && sketch.active.d === d ? sketch.active : null;
   sketch.active = { d, frame, tool: prev?.tool || null, pts: [], cursor: null, selected: new Set(), hover: null,
-    drag: null, undo: prev?.undo || [], redo: prev?.redo || [], analysis: null };
+    drag: null, dxf: prev?.dxf || null, picture: prev?.picture || null, undo: prev?.undo || [], redo: prev?.redo || [], analysis: null };
   d.f.editing = true;
   d.paintFields?.();
   vp.handlers = handlers;
@@ -131,6 +133,9 @@ export function enterSketch(d) {
 
 export function exitSketch() {
   if (!sketch.active) return;
+  dropDxf();
+  closePicture();
+  showPictures(null);
   delete sketch.active.d.f.editing;
   sketch.active = null;
   vp.handlers = null;
@@ -151,7 +156,8 @@ export function sketchState() {
 function snapshot() {
   const s = S();
   s.undo.push(JSON.stringify(SK()));
-  if (s.undo.length > 200) s.undo.shift();
+  // (an imported drawing can be a megabyte a step)
+  if (s.undo.length > 200 || (s.undo.length > 20 && s.undo.length * s.undo[s.undo.length - 1].length > 6e7)) s.undo.shift();
   s.redo = [];
 }
 
@@ -171,6 +177,18 @@ export function sketchTool(name) {
   const s = S();
   if (!s) return;
   closeDimInput();
+  if (name === 'dxf') { chooseFile('.dxf').then((f) => { if (f && S()?.d === s.d) placeDxf(f); }); return; }
+  if (s.tool === 'dxfPlace' && !name.startsWith('toggle') && name !== '__redraw') {
+    // Esc (the tool itself again) and undo leave it out; any other tool means the drawing is fine where it is
+    if (name === 'dxfPlace' || name === 'undo') { dropDxf(); app.emit('sketch:tool'); draw(); return; }
+    addDxf();
+  }
+  if (s.picture && !name.startsWith('toggle') && name !== '__redraw' && name !== 'undo' && name !== 'redo') {
+    if (name === 'picture' && s.picture.mode) { s.picture.measure(s.picture.mode); return; }      // Esc first leaves the two clicks
+    closePicture();
+    if (name === 'picture') { app.emit('sketch:tool'); draw(); return; }
+  }
+  if (name === 'picture') { pictureTool(); return; }
   if (name === 'undo' || name === 'redo') {
     const from = name === 'undo' ? s.undo : s.redo, to = name === 'undo' ? s.redo : s.undo;
     if (!from.length) return;
@@ -178,6 +196,7 @@ export function sketchTool(name) {
     s.d.f.sketch = JSON.parse(from.pop());
     s.selected.clear();
     s.pts = [];
+    if (s.picture) { s.picture.rev++; s.picture.fill(); }
     changed();
     return;
   }
@@ -222,22 +241,42 @@ const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
 function restoreSnapshot() { S().d.f.sketch = JSON.parse(S().undo.pop()); }
 const tolW = (px = 8) => vp.worldPerPixel() * px;
 
-function curvePolyline(c) {
-  const e = toEngineEntities({ points: SK().points, curves: [c] })[0];
-  return e ? entityPolyline(e) : [];
+// What a curve looks like now, worked out again only when one of its points or its radius moved:
+// { e: the curve as the engine gets it, pl: its polyline, pls: what is drawn and clicked (one line, or a text's letters), box }
+const shapes = new WeakMap();
+function shapeOf(c) {
+  const ids = curvePts(c), pts = SK().points, now = [c.r, c.closed, c.outline, ids.length];
+  for (const id of ids) { const p = pts[id]; now.push(p?.x, p?.y); }
+  const old = shapes.get(c);
+  if (old && old.now.length === now.length && old.now.every((v, i) => v === now[i])) return old;
+  const own = {};
+  for (const id of ids) if (pts[id]) own[id] = { x: pts[id].x, y: pts[id].y };
+  const e = toEngineEntities({ points: own, curves: [c] })[0];
+  const pl = e ? entityPolyline(e) : [];
+  const pls = c.type !== 'text' ? [pl] : e ? textLoops(e) : [];
+  const box = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const q of pls) for (const [x, y] of q) { if (x < box[0]) box[0] = x; if (y < box[1]) box[1] = y; if (x > box[2]) box[2] = x; if (y > box[3]) box[3] = y; }
+  const out = { now, e, pl, pls, box };
+  shapes.set(c, out);
+  return out;
 }
-// what is drawn and clicked: one line, or a text's letters
-function curvePolylines(c) {
-  if (c.type !== 'text') return [curvePolyline(c)];
-  const e = curveGeom(c);
-  return e ? textLoops(e) : [];
-}
+const curvePolyline = (c) => shapeOf(c).pl;
+const curvePolylines = (c) => shapeOf(c).pls;
+const inBox = (p, b, tol) => p[0] >= b[0] - tol && p[0] <= b[2] + tol && p[1] >= b[1] - tol && p[1] <= b[3] + tol;
 
 function segDist(p, a, b) {
   const vx = b[0] - a[0], vy = b[1] - a[1];
   const L = vx * vx + vy * vy || 1e-12;
   const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * vx + (p[1] - a[1]) * vy) / L));
   return { d: Math.hypot(p[0] - a[0] - t * vx, p[1] - a[1] - t * vy), q: [a[0] + t * vx, a[1] + t * vy] };
+}
+
+// the points some curve uses, for going through all of them (pointUsed asks about one)
+function usedPoints() {
+  const out = new Set(['O']);
+  for (const c of SK().curves) for (const id of curvePts(c)) out.add(id);
+  for (const [id, p] of Object.entries(SK().points)) if (p.standalone) out.add(id);
+  return out;
 }
 
 // a point is shown and pickable when a curve uses it, or when it was drawn as a point of its own (Point tool)
@@ -248,9 +287,9 @@ function pointUsed(id) {
 function hitPoint(p, exclude) {
   let best = null, bd = tolW(7);
   for (const [id, pt] of Object.entries(SK().points)) {
-    if (exclude?.has(id) || !pointUsed(id)) continue;
+    if (exclude?.has(id)) continue;
     const d = dist(p, [pt.x, pt.y]);
-    if (d < bd) { bd = d; best = id; }
+    if (d < bd && pointUsed(id)) { bd = d; best = id; }
   }
   return best;
 }
@@ -258,7 +297,7 @@ function hitPoint(p, exclude) {
 function hitCurve(p, exclude) {
   let best = null, bd = tolW(6);
   for (const c of SK().curves) {
-    if (exclude?.has(c.id)) continue;
+    if (exclude?.has(c.id) || !inBox(p, shapeOf(c).box, bd)) continue;
     for (const pl of curvePolylines(c)) for (let i = 0; i + 1 < pl.length; i++) {
       const { d, q } = segDist(p, pl[i], pl[i + 1]);
       if (d < bd) { bd = d; best = { c, q }; }
@@ -268,7 +307,7 @@ function hitCurve(p, exclude) {
 }
 
 // ---- curve intersections (for auto-intersection snapping)
-function curveGeom(c) { return toEngineEntities({ points: SK().points, curves: [c] })[0]; }
+const curveGeom = (c) => shapeOf(c).e;
 
 function angleIn(e, t) {
   if (e.type !== 'arc') return true;
@@ -319,7 +358,7 @@ function intersect(e1, e2) {
 }
 
 function intersectionNear(raw, tol, excludeCurves) {
-  const cs = SK().curves.filter((c) => c.type !== 'text' && !excludeCurves?.has(c.id));
+  const cs = SK().curves.filter((c) => c.type !== 'text' && !excludeCurves?.has(c.id) && inBox(raw, shapeOf(c).box, tol));
   const geo = cs.map(curveGeom);
   let best = null, bd = tol;
   for (let i = 0; i < cs.length; i++) for (let j = i + 1; j < cs.length; j++) {
@@ -504,6 +543,8 @@ const handlers = {
   down(e) {
     const s = S();
     const raw = vp.screenToPlane(e.clientX, e.clientY, s.frame);
+    if (s.picture) { s.picture.down(raw); return; }
+    if (s.tool === 'dxfPlace') return;
     if (s.tool === 'dimension') { dimensionClick(raw, e); return; }
     if (s.tool === 'use') { useClick(e); return; }
     if (s.tool === 'mirror') { mirrorClick(raw); return; }
@@ -531,6 +572,8 @@ const handlers = {
     if (!s) return;
     const raw = vp.screenToPlane(e.clientX, e.clientY, s.frame);
     s.mouse = raw;
+    if (s.picture) { s.picture.move(raw, e.shiftKey); return; }
+    if (s.tool === 'dxfPlace') { vp.canvas.style.cursor = 'default'; return; }
     if (s.drag) { dragTo(raw, e.shiftKey); return; }
     if (s.box) { s.box.b = raw; draw(); return; }
     if (DRAW_TOOLS.includes(s.tool)) {
@@ -563,6 +606,7 @@ const handlers = {
   up() {
     const s = S();
     if (!s) return;
+    if (s.picture) { s.picture.up(); return; }
     if (s.box) { finishBox(); return; }
     if (s.drag) {
       const moved = s.drag.moved;
@@ -574,6 +618,7 @@ const handlers = {
   },
   dbl(e) {
     const s = S();
+    if (s.picture || s.dxf) return;
     if (s.tool === 'line') { s.pts = []; s.chainStart = null; draw(); return; }
     if (s.tool === 'spline') { finishSpline(); return; }
     if (!s.tool) {
@@ -841,7 +886,8 @@ function finishBox() {
   if (x1 - x0 < tolW(3) && y1 - y0 < tolW(3)) { draw(); return; }
   const inside = (p) => p[0] >= x0 && p[0] <= x1 && p[1] >= y0 && p[1] <= y1;
   for (const c of SK().curves) if (curvePolyline(c).every(inside)) s.selected.add('cv:' + c.id);
-  for (const [id, p] of Object.entries(SK().points)) if (id !== 'O' && pointUsed(id) && inside([p.x, p.y])) s.selected.add('pt:' + id);
+  const used = usedPoints();
+  for (const [id, p] of Object.entries(SK().points)) if (id !== 'O' && used.has(id) && inside([p.x, p.y])) s.selected.add('pt:' + id);
   draw();
 }
 
@@ -868,7 +914,8 @@ function deleteSelected() {
   }
   for (const c of sk.curves) if (c.box && delCurves.has(c.box)) delCurves.add(c.id); // a text takes its box along
   sk.curves = sk.curves.filter((c) => !delCurves.has(c.id));
-  for (const id of Object.keys(sk.points)) if (id !== 'O' && !pointUsed(id)) delPts.add(id);
+  const used = usedPoints();
+  for (const id of Object.keys(sk.points)) if (id !== 'O' && !used.has(id)) delPts.add(id);
   const refs = (k) => Object.values(k).flat();
   for (const k of sk.cons) if ((k.type === 'fixMarker' || k.type === 'pierce') && delCons.has(k.id)) k.pts.forEach((p) => { if (sk.points[p]) delete sk.points[p].fixed; });
   sk.cons = sk.cons.filter((k) => !delCons.has(k.id) && !refs(k).some((v) => delCurves.has(v) || delPts.has(v)));
@@ -1244,6 +1291,20 @@ function draw() {
   requestAnimationFrame(() => { drawQueued = false; drawNow(); });
 }
 
+// The looks of lines and points are kept from one drawing to the next: with the last of a kind gone, the graphics card
+// would have to prepare its program again at every mouse move.
+const looks = new Map();
+const look = (Kind, color, size) => {
+  const k = `${Kind.name}|${color}|${size || ''}`;
+  let m = looks.get(k);
+  if (!m) {
+    looks.set(k, m = new Kind({ color, depthTest: false, ...(size ? { size, sizeAttenuation: false } : { transparent: true }) }));
+    m.shared = true;       // vp.clearGroup leaves it alone
+  }
+  return m;
+};
+const lineLook = (color, dashed) => (dashed ? Object.assign(look(THREE.LineDashedMaterial, color), { dashSize: tolW(5), gapSize: tolW(4) }) : look(THREE.LineBasicMaterial, color));
+
 function drawNow() {
   const s = S();
   vp.clearGroup(vp.overlay);
@@ -1251,13 +1312,13 @@ function drawNow() {
   if (!s) return;
   const fr = s.frame;
   const sk = SK();
+  showPictures(fr, sk.pictures);
   const det = s.analysis?.determined || new Set();
   const g = new THREE.Group();
   const W = (p) => vp.sk2w(fr, p);
   const basis = vp.frameBasis(fr);
   const addLine = (pts, color, dashed, thick) => {
-    const mat = dashed ? new THREE.LineDashedMaterial({ color, dashSize: tolW(5), gapSize: tolW(4), depthTest: false, transparent: true })
-      : new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true });
+    const mat = lineLook(color, dashed);
     const offs = thick ? [[0, 0], [0.7, 0], [0, 0.7], [-0.7, 0], [0, -0.7]] : [[0, 0]];
     for (const [ox, oy] of offs) {
       const w = tolW(1);
@@ -1268,6 +1329,19 @@ function drawNow() {
       g.add(l);
     }
   };
+  // Curves that aren't hovered or selected are drawn together, one object per colour: thousands of lines stay quick
+  const many = new Map();
+  const o3 = W([0, 0]), lift = (p, out) => out.push(o3.x + p[0] * basis.x.x + p[1] * basis.y.x, o3.y + p[0] * basis.x.y + p[1] * basis.y.y, o3.z + p[0] * basis.x.z + p[1] * basis.y.z);
+  const addMany = (pl, color, dashed) => {
+    const k = `${color}|${!!dashed}`;
+    if (!many.has(k)) many.set(k, { color, dashed, at: [], along: [] });
+    const m = many.get(k);
+    let d = 0;
+    for (let i = 0; i + 1 < pl.length; i++) {
+      lift(pl[i], m.at); lift(pl[i + 1], m.at);
+      if (dashed) { m.along.push(d); d += dist(pl[i], pl[i + 1]); m.along.push(d); }
+    }
+  };
   paintToolPanel();
   const hov = s.hover;
   for (const c of sk.curves) {
@@ -1275,11 +1349,20 @@ function drawNow() {
     let color = c.construction ? SK_COLORS.construction : curveDetermined(sk, c, det) ? SK_COLORS.defined : SK_COLORS.under;
     const sel = s.selected.has(key);
     if (sel) color = SK_COLORS.selected; else if (hov === key) color = SK_COLORS.hover;
-    for (const pl of curvePolylines(c)) addLine(pl, color, c.construction, sel || hov === key);
+    for (const pl of curvePolylines(c)) if (sel || hov === key) addLine(pl, color, c.construction, true); else addMany(pl, color, c.construction);
+  }
+  for (const e of s.dxf?.preview || []) if (e.pl) addMany(e.pl, SK_COLORS.preview, e.dashed);
+  for (const { color, dashed, at, along } of many.values()) {
+    const geo = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(at, 3));
+    if (dashed) geo.setAttribute('lineDistance', new THREE.Float32BufferAttribute(along, 1));
+    const l = new THREE.LineSegments(geo, lineLook(color, dashed));
+    l.renderOrder = 10;
+    g.add(l);
   }
   const ptsDef = [], ptsUnder = [], ptsSel = [], ptsSharp = [];
+  const used = usedPoints();
   for (const [id, p] of Object.entries(sk.points)) {
-    if (!pointUsed(id)) continue;
+    if (!used.has(id)) continue;
     const w = W([p.x, p.y]);
     if (s.selected.has('pt:' + id) || hov === 'pt:' + id) ptsSel.push(w);
     else if (p.sharp) ptsSharp.push(w);
@@ -1287,8 +1370,7 @@ function drawNow() {
   }
   const addPts = (arr, color, size) => {
     if (!arr.length) return;
-    const m = new THREE.Points(new THREE.BufferGeometry().setFromPoints(arr),
-      new THREE.PointsMaterial({ color, size, sizeAttenuation: false, depthTest: false }));
+    const m = new THREE.Points(new THREE.BufferGeometry().setFromPoints(arr), look(THREE.PointsMaterial, color, size));
     m.renderOrder = 11;
     g.add(m);
   };
@@ -1296,6 +1378,16 @@ function drawNow() {
   addPts(ptsDef, SK_COLORS.defined, 5);
   addPts(ptsUnder, SK_COLORS.under, 5);
   addPts(ptsSel, SK_COLORS.selected, 8);
+  if (s.dxf) {
+    addPts(s.dxf.preview.filter((e) => e.p).map((e) => W(e.p)), SK_COLORS.preview, 7);
+    addPts(s.dxf.loose.map(W), SK_COLORS.snap, 8);
+  }
+  const pm = s.picture?.marks();
+  if (pm) {
+    for (const l of pm.lines) addLine(l, pm.colour);
+    addPts(pm.dots.map(W), pm.colour, 9);
+    if (pm.turn) addPts([W(pm.turn)], pm.turnColour, 11);
+  }
 
   const cur = s.cursor?.p;
   if (DRAW_TOOLS.includes(s.tool) && cur && s.pts.length) {
@@ -1541,9 +1633,13 @@ function drawConstraintGlyphs() {
       else if (pts.has(hovId)) hovSet.add(c.id);
     }
   }
+  // in an imported drawing most of hundreds of level and upright marks would cover each other: the short lines get theirs when zoomed in
+  const crowded = sk.cons.length > 150, room = tolW(30), view = vp.canvas.getBoundingClientRect();
+  const curves = new Map(sk.curves.map((c) => [c.id, c]));
   const perAnchor = {};
   const place = (k, anchor, hl) => {
     const sp = vp.project(vp.sk2w(s.frame, anchor));
+    if (crowded && (sp.x < 0 || sp.y < 0 || sp.x > view.width || sp.y > view.height)) return;
     const key = Math.round(sp.x / 8) + ':' + Math.round(sp.y / 8);
     const n = (perAnchor[key] = (perAnchor[key] || 0) + 1) - 1;
     const sel = s.selected.has('cn:' + k.id);
@@ -1559,12 +1655,16 @@ function drawConstraintGlyphs() {
     });
     host.append(gl); labelEls.push(gl);
   };
-  const lineMid = (id) => { const c = curveById(sk, id); return c?.type === 'line' ? mid(P(c.p1), P(c.p2)) : null; };
-  const roundAnchor = (id) => { const c = curveById(sk, id); return c ? P(c.c) : null; };
+  const lineMid = (id) => { const c = curves.get(id); return c?.type === 'line' ? mid(P(c.p1), P(c.p2)) : null; };
+  const roundAnchor = (id) => { const c = curves.get(id); return c ? P(c.c) : null; };
   for (const k of sk.cons) {
     if (isDim(k) || !GLYPH[k.type] || k.quiet) continue;
     const hl = hovSet.size > 0 && [...consRefs(k)].some((x) => hovSet.has(x));
     if (!skVis.constraints && !hl) continue;
+    if (crowded && !hl && k.l && (k.type === 'horizontal' || k.type === 'vertical') && !s.selected.has('cn:' + k.id)) {
+      const c = curves.get(k.l);
+      if (c && dist(P(c.p1), P(c.p2)) < room) continue;
+    }
     let a = null, b = null;
     if (k.type === 'midpoint' && k.pt) a = P(k.pt);
     else if (k.type === 'equalDistance') { a = mid(P(k.p), P(k.q)); b = mid(P(k.p1), P(k.p2)); }
@@ -2468,7 +2568,8 @@ async function textEdited({ text, font }) {
 function paintToolPanel() {
   const s = S(), text = selectedText();
   if (!text) s.textUndo = null;
-  paintPanel(s.d.sketchPanel, { tool: s.tool, text, dof: SK().curves.length || Object.keys(SK().points).length > 1 ? s.analysis?.dof : null, env: sketchEnv,
+  const own = s.dxf || (s.picture && { key: s.picture.key, nodes: () => s.picture.nodes(choosePicture) });
+  paintPanel(s.d.sketchPanel, { own, tool: s.tool, text, dof: SK().curves.length || Object.keys(SK().points).length > 1 ? s.analysis?.dof : null, env: sketchEnv,
     onText: textEdited, onOption: (k) => { if (k !== 'height') s.like = null; draw(); } });
 }
 app.on('sketch:panel', (d) => { if (S()?.d === d) draw(); });
@@ -2533,3 +2634,96 @@ function drawTyped(tool, cur, [a, b = a]) {
   showNewDims();
   changed();
 }
+
+// ============================================================ a DXF drawing, and pictures to trace
+function placeDxf(file) {
+  const s = S();
+  dropDxf();
+  closePicture();
+  s.tool = 'dxfPlace';
+  s.pts = [];
+  s.selected.clear();
+  const mine = s.dxf = new DxfPlacing(file, { env: sketchEnv, add: addDxf, cancel: () => { if (S()?.dxf === mine) sketchTool('dxfPlace'); },
+    changed: (first) => { if (S()?.dxf !== mine) return; drawNow(); if (first) vp.fit(); } });
+  app.emit('sketch:tool');
+  draw();
+}
+function dropDxf() {
+  const s = S();
+  if (!s?.dxf) return;
+  s.dxf.gone = true;
+  s.dxf = null;
+  s.tool = null;
+}
+// Put the drawing into the sketch as it is shown. Nothing when it isn't ready: then there is nothing to see either.
+function addDxf() {
+  const s = S(), b = s?.dxf?.built;
+  if (!s?.dxf) return;
+  dropDxf();
+  if (b) {
+    snapshot();
+    const sk = SK();
+    Object.assign(sk.points, b.sketch.points);
+    sk.curves.push(...b.sketch.curves);
+    sk.cons.push(...b.sketch.cons);
+    changed();
+    added(b.count);
+  }
+  app.emit('sketch:tool');
+  draw();
+}
+/** The sketch is being finished with the check mark: a drawing that is still being placed belongs to it */
+export function finishPlacing() {
+  const x = S()?.dxf;
+  if (x && !x.built && !x.error) throw new Error('The drawing is still being read. Wait a moment, or cancel it above');
+  addDxf();
+}
+/** Enter: take the drawing, or be done with the picture. False when neither is going on */
+export function acceptPlacing() {
+  const s = S();
+  if (s?.dxf) { if (s.dxf.built) addDxf(); return true; }
+  if (s?.picture) { sketchTool('picture'); return true; }
+  return false;
+}
+
+function pictureTool(ask = true) {
+  const s = S();
+  const first = !SK().pictures?.length;
+  s.tool = 'picture';
+  s.pts = [];
+  s.selected.clear();
+  s.picture = new PictureTool({ list: () => SK().pictures || [], keep: (l) => { if (l.length) SK().pictures = l; else delete SK().pictures; }, frame: () => S().frame, env: sketchEnv,
+    step: () => { snapshot(); app.emit('sketch:tool'); }, draw, done: () => sketchTool('picture') });
+  app.emit('sketch:tool');
+  draw();
+  if (first && ask) choosePicture();
+}
+function closePicture() {
+  const s = S();
+  if (!s?.picture) return;
+  s.picture.close();
+  s.picture = null;
+  if (s.tool === 'picture') s.tool = null;
+}
+async function addPicture(file) {
+  const s = S();
+  if (!s.picture) { dropDxf(); pictureTool(false); }
+  try { await S().picture.add(file); } catch (e) { if (e.message !== 'stopped') toast(e.message, 5000); }
+}
+async function choosePicture() {
+  const d = S().d, f = await chooseFile(PICTURES);
+  if (f && S()?.d === d) addPicture(f);
+}
+
+/** A file dropped on the window or pasted while a sketch is open. True when the sketch takes it. */
+export function fileToSketch(file) {
+  if (!S()) return false;
+  if (isDxf(file)) { placeDxf(file); return true; }
+  if (isPicture(file)) { addPicture(file); return true; }
+  return false;
+}
+window.addEventListener('paste', (e) => {
+  if (!S() || ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
+  const f = [...(e.clipboardData?.files || [])].find((x) => isPicture(x) || isDxf(x));
+  if (f && fileToSketch(f)) e.preventDefault();
+});

@@ -66,3 +66,26 @@ analyze(big);
 let t3 = performance.now();
 console.log(`480 vars: solve ${(t1 - t0).toFixed(0)}ms, drag ${(t2 - t1).toFixed(0)}ms, analyze ${(t3 - t2).toFixed(0)}ms`);
 assert(r.ok, 'big sketch solves');
+
+// parts of a sketch that don't touch are solved on their own: dragging one leaves the others exactly where they are
+const two = JSON.parse(JSON.stringify(big)), was = { ...two.points.a9 };
+solve(two, { drag: { pointId: 'b5', x: 300, y: 3 } });
+assert(two.points.a9.x === was.x && two.points.a9.y === was.y && near(two.points.b5.x, 300), 'a drag moves only its own part');
+
+// one large connected part (more than 100 constraints, one of them said twice) goes through the sparse solver
+const chain = emptySketch();
+chain.points.p0 = { x: 0, y: 0, fixed: true };
+for (let i = 1; i <= 150; i++) {
+  chain.points[`p${i}`] = { x: Math.ceil(i / 2) * 10 + 0.3, y: Math.floor(i / 2) * 5 - 0.2 };
+  chain.curves.push({ id: `s${i}`, type: 'line', p1: `p${i - 1}`, p2: `p${i}` });
+  chain.cons.push({ id: `c${i}`, type: i % 2 ? 'horizontal' : 'vertical', l: `s${i}` });
+}
+chain.cons.push({ id: 'again', type: 'horizontal', l: 's1' }, { id: 'len', type: 'distance', p: 'p0', q: 'p1', value: 12 });
+r = solve(chain);
+assert(r.ok && near(chain.points.p1.x, 12) && near(chain.points.p1.y, 0), 'a long chain solves');
+let crooked = 0;
+for (let i = 1; i <= 150; i++) { const k = i % 2 ? 'y' : 'x'; if (!near(chain.points[`p${i}`][k], chain.points[`p${i - 1}`][k])) crooked++; }
+assert(!crooked, 'every step stays level or upright');
+const an2 = analyze(chain);
+assert(an2.dof === 149, 'a chain of 150 steps with one length can move in 149 ways');
+console.log('all passed');
