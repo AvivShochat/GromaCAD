@@ -7,6 +7,9 @@
   rest keeps its exact surface. Edges and holes hold still, and **Let edges between faces move** frees the edges.
   Holes and fillets work after it, and a resized part stretches the sculpt. STL is watertight and STEP keeps a smooth
   surface. Tests: tests/organic_clay.test.mjs, tests/organic_engine.py (real kernel), tests/organic_smoke.py (browser).
+- Sculpting tried on 13 downloaded STEP and mesh parts (0.2.1): parts with small faults of their own can be sculpted, a check
+  looks only at the faces near the strokes (up to 5 times faster on parts with hundreds of faces), and a sculpt the kernel
+  would have dropped, or cut up into a solid no hole goes through, is refused with a message.
 
 ## Unreleased (develop)
 - **Security: only GromaCAD's own window and your own programs can use the engine.** Requests made by other web pages open in

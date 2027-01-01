@@ -359,6 +359,60 @@ s1 = builder.sculpt(solid, [p])
 builder.check(s1)
 check("a flat face found on an imported mesh is sculpted, its hole stays a cylinder", s1.isValid() and s1.Volume > solid.Volume + 300 and "Cylinder" in kinds(s1), (solid.Volume, s1.Volume, kinds(s1)))
 
+# ---- a part with small faults of its own, as imported files often have: they are not the sculpt's fault
+tee = Part.makeCylinder(20, 80).fuse(Part.makeCylinder(15, 40, regen.V(0, 0, 40), regen.V(1, 0, 0)))
+tee = tee.cut(Part.makeCylinder(17, 80)).cut(Part.makeCylinder(12, 40, regen.V(0, 0, 40), regen.V(1, 0, 0))).Solids[0]
+tee.fixTolerance(2e-7)
+try:
+    tee.check(True)
+    faulty = False
+except Exception:
+    faulty = True
+pipe = max((x for x in tee.Faces if x.Surface.TypeId.endswith("Cylinder") and abs(x.Surface.Radius - 20) < 1e-6), key=lambda x: x.Area)
+
+
+def push(h):
+    p, = builder.lay_out([(pipe, {})], {"cells": 48})
+    w = bump((-20, 0, 40), h, 10)(*np.moveaxis(p.base, 2, 0), p.frame[2])
+    d = np.stack(w, -1)
+    p.disp = np.where(p.lock[..., None], 0, np.stack([(d * k).sum(-1) for k in p.frame], -1))
+    x = builder.sculpt(tee, [p])
+    builder.check(x, tee, [p])
+    return x
+
+
+check("a part with faults of its own can be sculpted", tee.isValid() and faulty and push(3).Volume > tee.Volume + 200 and push(-2).Volume < tee.Volume - 100, faulty)
+try:
+    push(-5)
+    check("  but not through its 3 mm wall", False)
+except builder.FeatureError as e:
+    check("  but not through its 3 mm wall", "another face" in str(e), e)
+
+# ---- steep bumps on both sides of a locked edge run into each other. The general fuse would cut them up into a solid that
+# passes for a valid one but that no hole goes through
+tube = Part.makeCylinder(16, 20).fuse(Part.makeCylinder(18, 20, regen.V(0, 0, 20))).cut(Part.makeCylinder(14, 40)).Solids[0]
+sides = [max((x for x in tube.Faces if x.Surface.TypeId.endswith("Cylinder") and abs(x.Surface.Radius - r) < 1e-6), key=lambda x: x.Area) for r in (16, 18)]
+
+
+def lean(h):
+    ps = builder.lay_out([(x, {}) for x in sides], {"cells": 48})
+    for p, up in zip(ps, (1, -1)):
+        d = np.stack(bump((0, -17, 20), h, 7)(*np.moveaxis(p.base, 2, 0), p.frame[2]), -1)
+        d[..., 2] += up * 0.8 * np.linalg.norm(d, axis=-1)
+        p.disp = np.where(p.lock[..., None], 0, np.stack([(d * k).sum(-1) for k in p.frame], -1))
+    x = builder.sculpt(tube, ps)
+    builder.check(x, tube, ps)
+    return x
+
+
+try:
+    x = lean(6)
+    drill = Part.makeCylinder(2, 40, regen.V(0, 0, 24), regen.V(0, -1, 0))
+    got = "no error, a hole takes %.1f" % (x.Volume - x.cut(drill).Volume)
+except builder.FeatureError as e:
+    got = str(e)
+check("sculpts that run into each other across an edge are refused", "another face" in got, got)
+
 # ---- export
 tmp = tempfile.mkdtemp()
 _, h = run(box + [hill_f] + hole)
