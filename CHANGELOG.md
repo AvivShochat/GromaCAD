@@ -10,6 +10,9 @@
 - Sculpting tried on 13 downloaded STEP and mesh parts (0.2.2): parts with small faults of their own can be sculpted, a check
   looks only at the faces near the strokes (up to 5 times faster on parts with hundreds of faces), and a sculpt the kernel
   would have dropped, or cut up into a solid no hole goes through, is refused with a message.
+- **Figures and scans can be sculpted** (0.3.0): parts that stay triangles after import take the same brushes, and exact
+  holes still work on them. STL is watertight; STEP holds the triangles as small flat faces. Tests: tests/organic_mesh.test.mjs,
+  tests/organic_engine.py.
 
 ## Unreleased (develop)
 - **Security: only GromaCAD's own window and your own programs can use the engine.** Requests made by other web pages open in

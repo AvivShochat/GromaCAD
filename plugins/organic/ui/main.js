@@ -8,6 +8,7 @@
 import * as THREE from '../../../vendor/three/three.module.js';
 import { el, vp } from '/js/plugin-sdk.js';
 import { Body, Clay } from './clay.js';
+import { MeshClay } from './meshclay.js';
 import { GpuBrushes } from './claygpu.js';
 
 const BRUSHES = [
@@ -85,6 +86,7 @@ function answer(res) {
   let news = false;
   if (!late) lay.patches.forEach((p, k) => {
     if (p.error) { if (!clays[k]) { S.lays[k] = p; news = true; } return; }
+    if (p.same != null) { S.lays[k] ||= p; return; }           // another triangle of a region that is there already
     if (S.lays[k]?.key === p.key || !p.points) return;
     adopt(k, p);
     news = true;
@@ -104,7 +106,7 @@ function answer(res) {
 }
 
 function adopt(k, p) {
-  const old = S.body.clays[k], c = new Clay(p);
+  const old = S.body.clays[k], c = p.mesh ? new MeshClay(p) : new Clay(p);
   c.dir = p.dir;
   c.drawnBase = c.pos.slice();
   const same = old && old.p.length === c.p.length && old.nu === c.nu && old.base.every((x, i) => Math.abs(x - c.base[i]) < 1e-4);
@@ -114,17 +116,17 @@ function adopt(k, p) {
   else c.load(old ? old.encode() : S.d.f.patches[k]);
   drop(k);
   S.body.clays[k] = c;
-  S.lays[k] = { ...p, points: true };
+  S.lays[k] = { ...p, points: true, tris: null, own: p.own && new Set(new Uint32Array(Uint8Array.from(atob(p.own), (x) => x.charCodeAt(0)).buffer)) };
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(c.pos, 3).setUsage(THREE.DynamicDrawUsage));
   geo.setAttribute('normal', new THREE.BufferAttribute(c.nrm, 3).setUsage(THREE.DynamicDrawUsage));
   const uv = new Float32Array(c.mu * c.mv * 2);
   for (let i = 0, q = 0; i < c.mu; i++) for (let j = 0; j < c.mv; j++) { uv[q++] = i / (c.mu - 1); uv[q++] = j / (c.mv - 1); }
-  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  if (!p.mesh) geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   geo.setIndex(new THREE.BufferAttribute(c.triangles(), 1));
-  const mask = outlineMask(p, [c.mu - 1, c.mv - 1]);
+  const mask = p.mesh ? { map: null, inside: () => true } : outlineMask(p, [c.mu - 1, c.mv - 1]);
   const mesh = new THREE.Mesh(geo, new THREE.MeshPhongMaterial({ color: 0xb8c4d0, shininess: 25, specular: 0x1a1a1a, side: THREE.DoubleSide,
-    polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, alphaMap: mask.map, alphaTest: 0.5 }));
+    polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, ...(mask.map && { alphaMap: mask.map, alphaTest: 0.5 }) }));
   mesh.frustumCulled = false;
   mesh.userData = { mask, clay: k };
   S.meshes[k] = mesh;
@@ -186,8 +188,14 @@ function watch() {
   S.lays.forEach((lay, k) => {
     if (!S.meshes[k]) return;
     const grp = groupOf(lay.part), big = grp?.userData.big;
+    if (big) S.meshes[k].material.color.setHex(grp.userData.capColor);
+    if (lay.mesh) {
+      if (big) S.hidden.push(hideBig(grp, big, lay.own));
+      else for (const o of grp?.children || []) if (o.userData.kind === 'face' && !o.userData.proxy && lay.own.has(o.userData.faceIndex)) { o.visible = false; S.hidden.push(o); S.meshes[k].material.color.setHex(o.userData.baseColor); }
+      return;
+    }
     let face = grp?.children.find((m) => m.userData.kind === 'face' && !m.userData.proxy && m.userData.c && far(m.userData.c, lay.c) < 0.01);
-    if (!face && big) S.hidden.push(hideBig(grp, big, big.p.faces.findIndex((x) => x.c && far(x.c, lay.c) < 0.01)));
+    if (!face && big) S.hidden.push(hideBig(grp, big, [big.p.faces.findIndex((x) => x.c && far(x.c, lay.c) < 0.01)]));
     if (face) { face.visible = false; S.hidden.push(face); S.meshes[k].material.color.setHex(face.userData.baseColor); }
   });
   for (const l of S.lines) {
@@ -199,13 +207,19 @@ function watch() {
   }
   if (S.hidden.length) vp.requestRender();
 }
-// A part with very many faces is drawn as one mesh: take the face's triangles out of it. Undone by .visible = true.
-function hideBig(grp, big, fi) {
-  const idx = big.mesh.geometry.index, [start, count] = big.p.groups[big.byFace.get(fi)] || [0, 0], was = idx.array.slice(start * 3, (start + count) * 3);
-  idx.array.fill(0, start * 3, (start + count) * 3);
+// A part with very many faces is drawn as one mesh: take these faces' triangles out of it. Undone by .visible = true.
+function hideBig(grp, big, fis) {
+  const idx = big.mesh.geometry.index, had = [];
+  for (const fi of fis) {
+    const [start, count] = big.p.groups[big.byFace.get(fi)] || [0, 0];
+    had.push([start * 3, idx.array.slice(start * 3, (start + count) * 3)]);
+    idx.array.fill(0, start * 3, (start + count) * 3);
+  }
   idx.needsUpdate = true;
-  return { parent: grp, set visible(v) { if (v) { idx.array.set(was, start * 3); idx.needsUpdate = true; } } };
+  return { parent: grp, set visible(v) { if (v) { for (const [at, was] of had) idx.array.set(was, at); idx.needsUpdate = true; } } };
 }
+// is this face of a part in a region of triangles that is being sculpted?
+const covered = (part, fi) => S.lays.some((l, k) => l?.own && S.meshes[k] && l.part === part && l.own.has(fi));
 const groupOf = (part) => vp.parts.children.find((g) => g.userData.part === part);
 
 // ------------------------------------------------------------------ what is under the brush
@@ -226,7 +240,7 @@ function hitAt(x, y) {
   if (other && (!best || other.distance < best.t)) {
     const u = other.object.userData, n = other.face.normal.toArray();
     if (other.normal) n.splice(0, 3, ...other.normal.toArray());
-    return { p: other.point.toArray(), n, up: n, part: u.part, ref: { kind: 'face', part: u.part, c: u.c, n: u.n, planar: !!u.planar } };
+    return { p: other.point.toArray(), n, up: n, part: u.part, ref: { kind: 'face', part: u.part, c: u.c, n: u.n, planar: !!u.planar }, fi: u.faceIndex };
   }
   if (!best) return null;
   const { c, a, t } = best;
@@ -239,7 +253,7 @@ function facesNear(part, p, n, r) {
   const out = [], P = V3(p), N = V3(n), tri = new THREE.Triangle(), q = new THREE.Vector3(), m = new THREE.Vector3();
   for (const o of groupOf(part)?.children || []) {
     const u = o.userData;
-    if (u.kind !== 'face' || u.proxy || u.inner || !u.c || S.d.f.faces.some((x) => faceKey(x) === faceKey(u))) continue;
+    if (u.kind !== 'face' || u.proxy || u.inner || !u.c || covered(part, u.faceIndex) || S.d.f.faces.some((x) => faceKey(x) === faceKey(u))) continue;
     const geo = o.geometry, pos = geo.attributes.position, idx = geo.index;
     const { start, count } = geo.drawRange, end = Math.min(start + count, idx ? idx.count : pos.count);
     for (let t = start; t < end; t += 3) {
@@ -318,7 +332,7 @@ function missing(q) {
   if (q.pull) return [];
   const have = new Set(S.d.f.faces.map(faceKey)), out = [];
   const add = (r) => { if (!have.has(faceKey(r))) { have.add(faceKey(r)); out.push(r); } };
-  if (q.ref) add(q.ref);
+  if (q.ref && !covered(q.part, q.fi)) add(q.ref);
   if (S.d.f.softEdges) facesNear(q.part, q.p, q.n, q.r).forEach(add);
   for (const m of mirrored(q).slice(1)) facesNear(q.part, m.p, m.n, S.d.f.softEdges ? q.r : 0.002 * S.scale).forEach(add);
   return out;
@@ -547,7 +561,7 @@ const organic = {
     // the engine lays new grids, then the sculpt is put on them
     S.from = d.f.patches; S.undo = []; S.redo = [];
     S.lays = S.lays.map((l) => (l?.error ? l : null));
-    d.f.patches = d.f.faces.map(() => ({}));
+    d.f.patches = d.f.faces.map((_, k) => (S.from[k]?.mesh ? S.from[k] : {}));       // the engine carries sculpted triangles over
     tell();
   },
   beforeOk(d) {

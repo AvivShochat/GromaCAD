@@ -104,6 +104,11 @@ smooth surface.
   about them is separate.
 - A sculpt that crosses itself or the rest of the part is refused by the kernel's self-intersection check.
 
+- **Meshes** (engine/trimesh.py, ui/meshclay.js): small flat triangles side by side, as an imported figure or scan has, are
+  one region instead of a face each. Its points are the triangles' corners (long edges halved, up to 12,000 triangles), and
+  the brushes move them directly. The engine builds the solid again from them. Real faces next to the region and the region's
+  rim hold still. The moves are stored with the places they were made at, so they are carried over when the mesh changes.
+
 While the dialog is open the feature has `live: {have: [keys]}`: the engine only checks the sculpt and returns the grids it
 does not have yet (`patterns[<feature id>]` of the rebuild), and the window draws those faces itself, so strokes never wait.
 A stroke that reaches a face without a grid is queued until the grid arrives.

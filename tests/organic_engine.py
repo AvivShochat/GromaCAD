@@ -366,6 +366,60 @@ s1 = builder.sculpt(solid, [p])
 builder.check(s1)
 check("a flat face found on an imported mesh is sculpted, its hole stays a cylinder", s1.isValid() and s1.Volume > solid.Volume + 300 and "Cylinder" in kinds(s1), (solid.Volume, s1.Volume, kinds(s1)))
 
+# ---- a free-form mesh (a figure, a scan) stays triangles on import: its triangles are sculpted (engine/trimesh.py)
+trimesh = sys.modules[builder.__name__.rsplit(".", 1)[0] + ".trimesh"]
+pts, tri = Part.makeSphere(20).tessellate(0.1)
+P = np.array([tuple(p) for p in pts])
+P *= (1 + 0.08 * np.sin(P[:, :1] / 4) * np.cos(P[:, 1:2] / 5) + 0.05 * np.sin(P[:, 2:] / 3))
+blob = meshfaces.triangles(P, np.array(tri), False)[0].Solids[0]
+blob = blob.cut(Part.makeCylinder(4, 60, regen.V(0, 0, -30))).cut(Part.makeBox(60, 60, 20, regen.V(-30, -30, -33))).Solids[0]
+
+
+class Ctx:
+    def __init__(self, shape):
+        self.parts, self.tools, self.notes = {"p": shape}, {}, {}
+
+    def resolve_face(self, ref):
+        return min(self.parts[ref["part"]].Faces, key=lambda x: x.CenterOfMass.distanceToPoint(regen.V(*ref["c"])))
+
+    def set_part_result(self, pid, shape):
+        self.parts[pid] = shape
+
+
+def mesh_feature(shape, move, **kw):
+    small = [x for x in shape.Faces if regen.is_planar(x) and x.Area < 20]
+    f = dict({"id": "O", "faces": [{"kind": "face", "part": "p", "c": list(x.CenterOfMass), "n": [0, 0, 1]} for x in (small[3], small[-3])], "cells": 48}, **kw)
+    c = Ctx(shape)
+    builder.f_organic(c, dict(f, patches=[], live={"have": []}))
+    a, b = c.tools["#O"]["patches"]
+    r = trimesh.Region(shape, 0, {}, f["cells"])
+    r.disp = np.where(r.lock[:, None], 0, move(r.P))
+    return dict(f, patches=[r.encode()]), a, b, r
+
+
+push = lambda h: lambda P: np.clip(1 - ((P - [20, 0, 2]) ** 2).sum(1) / 100, 0, 1)[:, None] ** 2 * [h, 0, 0]
+f, a, b, r = mesh_feature(blob, push(5))
+check("a mesh's triangles come as one region, a stroke on a triangle next to the hole too", a.get("mesh") and b == {"same": 0, "part": "p"}, (a.get("mesh"), str(b)[:80]))
+check("  its rim next to exact faces is locked", 20 < int(r.lock.sum()) < len(r.P) / 2, int(r.lock.sum()))
+c = Ctx(blob)
+builder.f_organic(c, f)
+s1 = c.parts["p"]
+check("  sculpted it is a solid, the hole and the flat foot stay exact", s1.isValid() and s1.Volume > blob.Volume + 100 and "Cylinder" in kinds(s1)
+      and abs(max(x.Area for x in s1.Faces if regen.is_planar(x)) - max(x.Area for x in blob.Faces if regen.is_planar(x))) < 1e-6, (blob.Volume, s1.Volume))
+cut = s1.cut(Part.makeCylinder(2, 60, regen.V(-30, 0, 2), regen.V(1, 0, 0)))
+check("  and a hole goes through it", cut.isValid() and cut.Volume < s1.Volume - 200, (s1.Volume, cut.Volume))
+big = blob.copy(); big.scale(1.25)
+c = Ctx(big)
+builder.f_organic(c, dict(f, faces=[dict(x, c=[v * 1.25 for v in x["c"]]) for x in f["faces"]]))
+check("  the sculpt follows a resized mesh", abs((c.parts["p"].Volume - big.Volume) / (s1.Volume - blob.Volume) / 1.25 ** 3 - 1) < 0.05, (c.parts["p"].Volume - big.Volume, s1.Volume - blob.Volume))
+for name, shape, feature, want in (("a dent through the other side", blob, mesh_feature(blob, push(-60))[0], "runs through itself"), ("an open surface", Part.makeCompound([Part.Shell(blob.Faces[:-5])]), f, "not a solid")):
+    try:
+        builder.f_organic(Ctx(shape), feature)
+        got = "no message"
+    except regen.FeatureError as e:
+        got = str(e)
+    check("  %s is refused" % name, want in got, got)
+
 # ---- a part with small faults of its own, as imported files often have: they are not the sculpt's fault
 tee = Part.makeCylinder(20, 80).fuse(Part.makeCylinder(15, 40, regen.V(0, 0, 40), regen.V(1, 0, 0)))
 tee = tee.cut(Part.makeCylinder(17, 80)).cut(Part.makeCylinder(12, 40, regen.V(0, 0, 40), regen.V(1, 0, 0))).Solids[0]

@@ -436,7 +436,13 @@ export class Body {
       const outs = ats.map((at) => {
         const { clay } = at, { p, base, nv } = clay, out = new Float64Array(at.k.length * 3);
         at.k.forEach((k, m) => {
-          const q = k * 3, e = [0, 0, 0], round_ = [clay.beside(k, -1, 0), clay.beside(k, 1, 0), clay.beside(k, 0, -1), clay.beside(k, 0, 1)];
+          const q = k * 3;
+          if (clay.average) {           // a region of triangles (meshclay.js)
+            const d = clay.average(k, full), N = clay.normalAt(k), h = full ? 0 : dot(d, N);
+            for (let a = 0; a < 3; a++) out[m * 3 + a] = p[q + a] + (d[a] - h * N[a]) * s * at.w[m];
+            return;
+          }
+          const e = [0, 0, 0], round_ = [clay.beside(k, -1, 0), clay.beside(k, 1, 0), clay.beside(k, 0, -1), clay.beside(k, 0, 1)];
           if (round_.some((x) => !x)) { out.set([p[q], p[q + 1], p[q + 2]], m * 3); return; }
           // The unsculpted face's own bend (and the uneven spacing at clamped ends) is taken off, so smoothing leads back
           // to the face and not to a flat sheet. On an edge that may move it is not: there Smooth rounds the edge.

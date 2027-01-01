@@ -37,9 +37,18 @@
 - When the part changes size, the sculpt stretches with it. Its height stays the same.
 - When the outline itself changes, for example with a new hole, the sculpt is eased back next to the new edge.
 
+## Figures and scans
+
+An imported STL, OBJ or 3MF without flat or round faces, such as a figure or a scan, stays made of triangles. You sculpt it with the same brushes.
+
+- The mesh must be closed. A scan with gaps comes in as an open surface, which can't be sculpted.
+- **Smooth** also evens out the mesh's own bumps.
+- A higher **Detail** splits long triangles, so that small brushes have something to move.
+- A hole through thousands of triangles can take half a minute. The line at the top shows that it is working.
+
 ## Export
 
-The result is a smooth surface, not triangles. **STL** gives a watertight mesh for 3D printing, and **STEP** keeps the smooth surface for other CAD programs.
+The result is a smooth surface, not triangles, except on figures and scans: those stay triangles in STEP too. **STL** gives a watertight mesh for 3D printing, and **STEP** keeps the smooth surface for other CAD programs.
 
 ## Limits for now
 

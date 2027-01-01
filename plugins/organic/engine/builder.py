@@ -20,7 +20,7 @@ import FreeCAD  # noqa: F401  (before Part)
 import Part
 from groma_sdk import FeatureError, V, is_planar, plane_frame_from_face
 
-from . import grid
+from . import grid, trimesh
 
 SIDE_TOL = 1e-6
 FIT_TOL = 0.02          # how far (mm) the grid's own surface may be from a curved face before it is refused
@@ -587,6 +587,41 @@ def _built(solid, patches):
     return s
 
 
+def _meshed(solid, region):
+    """The same for a region of triangles."""
+    h = hashlib.sha1(region.key().encode() + region.disp.tobytes()).digest()
+    for was, key, done in _LAST:
+        if key == h and was.isSame(solid):
+            return done
+    s = trimesh.sculpt(region.on(solid))
+    _LAST.append((solid, h, s))
+    del _LAST[:-4]
+    return s
+
+
+def _regions(ctx, faces, items, f):
+    """{item number: Region, or the number of the item that has the same region} for the faces that are triangles of a mesh."""
+    out, had = {}, {}
+    for k, (face, (ref, d)) in enumerate(zip(faces, items)):
+        if not is_planar(face):
+            continue
+        start = 0
+        for j, s in enumerate(ctx.parts[ref["part"]].Solids):
+            number = trimesh.region_of(s, face)
+            if number is not None:
+                at = (ref["part"], j, number)
+                if at in had:
+                    out[k] = had[at]
+                    break
+                had[at] = k
+                out[k] = r = trimesh.Region(s, number, d, int(f.get("cells") or 64))
+                r.start = start
+                r.load()
+                break
+            start += len(s.Faces)
+    return out
+
+
 def f_organic(ctx, f):
     items = _patches_of(f)
     if not items:
@@ -597,9 +632,22 @@ def f_organic(ctx, f):
     live = f.get("live")
     have = set(live.get("have") or []) if isinstance(live, dict) else set()
     faces = [ctx.resolve_face(ref) for ref, _ in items]
-    patches = lay_out([(fc, d) for fc, (_, d) in zip(faces, items)], f)
+    for ref, _ in items:
+        if not ctx.parts[ref["part"]].Solids:
+            raise FeatureError("This part is an open surface, not a solid, so it can't be sculpted")
+    regions = _regions(ctx, faces, items, f)
+    at = [k for k in range(len(items)) if k not in regions]
+    patches = [regions.get(k) for k in range(len(items))]
+    for k, p in zip(at, lay_out([(faces[k], items[k][1]) for k in at], f)):
+        patches[k] = p
     shown, eased = [], False
-    for p, (ref, d) in zip(patches, items):
+    for k, (p, (ref, d)) in enumerate(zip(patches, items)):
+        if k in regions:
+            if isinstance(p, int):
+                shown.append({"same": p, "part": ref["part"]})
+            else:
+                shown.append(p.for_window(ref, have, p.start) if live else None)
+            continue
         bad = str(p) if isinstance(p, FeatureError) else "The grid is too coarse for this face: choose a finer detail" if p.lock.all() else None
         if bad:
             if not live and (d.get("disp") or len(items) == 1):
@@ -623,16 +671,21 @@ def f_organic(ctx, f):
     for p, (ref, _) in zip(patches, items):
         if isinstance(p, Patch) and np.abs(p.disp).max() > MOVED:
             by_part.setdefault(ref["part"], []).append(p)
+        elif isinstance(p, trimesh.Region) and p.moved().any():
+            by_part.setdefault(ref["part"], []).append(p)
     for pid, ps in by_part.items():
         part = ctx.parts[pid]
         solids, left = [], list(ps)
         for s in part.Solids:
-            mine = [p for p in left if any(x.isSame(p.sheet.face) for x in s.Faces)]
-            left = [p for p in left if p not in mine]
+            nets = [p for p in left if isinstance(p, trimesh.Region) and p.solid.isSame(s)]
+            mine = [p for p in left if isinstance(p, Patch) and any(x.isSame(p.sheet.face) for x in s.Faces)]
+            left = [p for p in left if p not in mine and p not in nets]
             if mine:
                 s = _built(s, mine)
+            for r in nets:
+                s = _meshed(s, r)
             solids.append(s)
         if left:
-            raise FeatureError("Only solid parts can be sculpted")
+            raise FeatureError("The sculpted face is no longer part of a solid")
         if not live:
             ctx.set_part_result(pid, solids[0] if len(solids) == 1 else Part.makeCompound(solids))

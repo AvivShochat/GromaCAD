@@ -38,7 +38,7 @@ jobs:
       - name: Sketches made by AI agents
         run: node tests/sketch_agent.test.mjs
       - name: Sculpting engine (Edit organically)
-        run: node tests/organic_clay.test.mjs
+        run: node tests/organic_clay.test.mjs && node tests/organic_mesh.test.mjs
       - name: Every wait says what the user waits for
         run: node tests/waits.test.mjs
       - name: Measure panel math
