@@ -1291,6 +1291,7 @@ class Finder:
         m &= ~(slim[self.la] & slim[self.lb]) | (np.abs((way[self.la] * way[self.lb]).sum(1)) > 0.9)
         lab = groups_of(self.nf, self.la[m], self.lb[m])
         todo = [(np.nonzero(part & (lab == g))[0], 0) for g in np.unique(lab[core]).tolist()][::-1]
+        small = (0.005 * float(np.linalg.norm(np.ptp(self.net.P, axis=0)))) ** 2
         while todo:
             mem, cuts = todo.pop()
             long = self.reach[mem] > 5 * float(np.median(self.reach[mem]))       # long triangles are of something else
@@ -1303,7 +1304,7 @@ class Finder:
                     todo += [(mem[long][each == g], cuts + 1) for g in np.unique(each).tolist()]
                 mem = mem[~long]
             P = self.points(mem)
-            if len(mem) < 5 or len(P) < 12 or len(P) > 30000:
+            if len(mem) < 5 or len(P) < 12 or len(P) > 30000 or self.farea[mem].sum() < small:     # (bits of a thread, say)
                 continue
             inside = np.zeros(self.nf, bool)
             inside[mem] = True
@@ -2317,11 +2318,12 @@ def check(shape, body, whole, only=None, fine=()):
 def misfits(shape, body, who, fine=()):
     """Found regions whose kernel face covers a very different area than their triangles do: a border went the wrong way.
     fine: regions that need no look."""
+    strip = 1e-3 * body.area.sum()       # a narrow strip that runs smoothly into a round face: its sides can move a lot
     area = {}
     for f, r in zip(shape.Faces, who):
         if r is not None and r not in fine:
             area[r] = area.get(r, 0.0) + f.Area
-    return [r for r, a in area.items() if abs(a - body.area[r]) > (0.02 if body.surfs[r].kind == "plane" else 0.2) * body.area[r] + 0.01 * min(body.area[r], 1) + 1e-3]
+    return [r for r, a in area.items() if abs(a - body.area[r]) > (0.02 if body.surfs[r].kind == "plane" and body.area[r] > strip else 0.2) * body.area[r] + 0.01 * min(body.area[r], 1) + 1e-3]
 
 
 def loosen(shape, whole=True):
@@ -2737,7 +2739,7 @@ def second_chance(body, net, find, tight, tol, shell_of, drop, leave, fine, agai
     """Several round faces are left out at once when one of them is wrong. See which large ones the kernel takes after
     all, now that the others are gone. Changes drop, fine and again; returns the Body to go on with."""
     area = np.bincount(find.region[find.region >= 0], find.farea[find.region >= 0], len(find.surfs))
-    least = 2e-4 * net.area.sum()
+    least = 1e-4 * net.area.sum()
     some = [(-area[r], 0, r) for r in drop if area[r] > least] + [(-find.farea[f], 1, f) for f in leave if find.farea[f] > least]
     for _, flat, r in sorted(x for x in some if x[1:] not in again)[:12]:
         again.add((flat, r))
