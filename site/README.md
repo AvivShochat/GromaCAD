@@ -27,3 +27,8 @@ For search engines, `index.html` has a canonical link and a description of the a
 there are none), and `sitemap.xml` lists the one page to index. `downloads.html` is `noindex` on purpose. A `robots.txt` only
 works at the root of a domain, not in `/GromaCAD/`, so the sitemap has to be submitted by hand in Google Search Console.
 `googlefe8291734c769d35.html` proves to Google Search Console that the site is Aviv's. Keep it, or Google drops the verification.
+
+The "What's new" section (`#new`) shows features that are only in the experimental version, and says so. When a stable release has
+them, change that sentence. Its pictures (`new-*.webp`) were made in 0.35 from sample parts: the three comments were typed in the
+window and carried out through GromaCAD's agent tools, and the gear tool was written by an AI agent with `create_custom_feature`.
+The cat is "Chelsea" by Stefan van der Walt (CC0, from scikit-image).
