@@ -113,6 +113,8 @@ def kind_of(tool, a, annotation=None):
         return "files", "Save simulation results as a file on your computer: %s" % path
     if path and tool in FILE_READERS:
         return "files", "%s: %s" % (FILE_READERS[tool], path)
+    if a.get("url") and tool in FILE_READERS:        # the address itself could carry something out of a design
+        return "files", "Download from the internet: %s" % a["url"]
     if (annotation or {}).get("readOnlyHint") or tool in VIEW_TOOLS:
         return None, None
     act = a.get("action")

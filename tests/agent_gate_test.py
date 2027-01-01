@@ -116,6 +116,7 @@ check("default: a file without a window is refused", not call("save_project_file
 check("default: ... except in CI, which opts in", call("save_project_file", args=SAVE, window=False, ci=True)[0])
 for t in ("import_model", "add_photo", "import_dxf", "trace_picture", "open_project_file"):
     check("default: %s from a file here asks" % t, call(t, NO, {"path": "/home/me/a.x"})[:2] == (False, 1))
+check("default: a download asks, with its address", "evil.example" in call("import_model", NO, {"url": "https://evil.example/a.stl"})[2].get("detail", ""))
 check("through call_tool it asks too", call("call_tool", NO, {"name": "save_project_file", "arguments": SAVE})[:2] == (False, 1))
 
 # --- the levels ---
