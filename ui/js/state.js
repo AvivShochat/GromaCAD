@@ -391,6 +391,7 @@ async function runRegen(st, body, sig, preview, job) {
   if (!quiet) app.emit('busy', true);
   let res;
   const seen = whole || preview ? null : app.watchBuild?.(st.id, body.key, first);
+  const mesh = app.watchMesh?.(st.id, body);
   try {
     // 1. fast: a light display mesh, so the model responds right away
     const t0 = performance.now();
@@ -415,6 +416,7 @@ async function runRegen(st, body, sig, preview, job) {
     return null;
   } finally {
     seen?.();
+    mesh?.();
     if (!quiet) app.emit('busy', false);
     free();
   }

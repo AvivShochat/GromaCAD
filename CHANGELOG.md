@@ -8,6 +8,13 @@
   empty, "Dark is high" makes a lithophane. The picture is saved in the project file. AI agents use add_photo.
   - A picture rolled all the way round leaves a small gap at the back. Patterned or mirrored copies keep the relief, not the colors.
   - (plugins/photos, engine/gridmesh.py, ui/js/pictures.js, plugin API 1.2.0, tests/photos_engine.py, photos_smoke.py, photos_agent.py)
+- **Importing a mesh never holds you up.** The mesh shows right away, and the faces found in it light up as they come: blue
+  for flat, green for round. A card below says what happens now and how much of the surface is found. Other Part Designs keep
+  updating meanwhile. "Keep triangles" on the card ends the search at any moment, and closing the dialog stops it.
+  - Sculpted shapes are recognized in about a second and keep their triangles: a sculpt of a million triangles comes in after
+    about 25 seconds instead of 9 minutes. "Keep triangles" is much faster too, and damaged meshes no longer hang.
+  - If the geometry kernel stops on a mesh, only the import is affected: it comes in as triangles.
+  - (engine/meshjobs.py, engine/mesh_worker.py, ui/js/meshlive.js, /api/mesh/live, tests/mesh_live_engine.py)
 - **Selecting a plane no longer breaks the Measure panel.** Picking Top, Front, Right or a plane of your own raised an error,
   so the panel stayed as it was. With a face or point picked too, it shows the distance to the plane again.
 - **Something to see while parts are built.** An assembly shows a box in place of every part right away, and each real part

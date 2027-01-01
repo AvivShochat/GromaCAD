@@ -34,7 +34,7 @@ export const uid = (p = 'F') => p + Math.random().toString(36).slice(2, 9);
 export const clone = (o) => JSON.parse(JSON.stringify(o));
 
 // Engine calls are logged (ui/js/log.js -> logs/engine.log) when they fail or take long; polls only when they fail.
-const QUIET = ['/api/ui/poll', '/api/regen/progress', '/api/regen/look', '/api/sim/job', '/api/gen/result', '/api/gen/preview'];
+const QUIET = ['/api/ui/poll', '/api/regen/progress', '/api/regen/look', '/api/mesh/live', '/api/regen/drop', '/api/sim/job', '/api/gen/result', '/api/gen/preview'];
 export async function api(path, body) {
   const opt = body === undefined ? {} :
     { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };

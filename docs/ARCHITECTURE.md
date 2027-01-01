@@ -115,6 +115,15 @@ and triangles in, `(shape, kind of each face, report)` per piece out. Results ar
 Reading STEP is not quite repeatable: the kernel sometimes cuts a good edge short, so `read_step` looks for that and reads
 again.
 
+A conversion can take a minute or more, so it never runs under the engine's lock. Before a rebuild the server asks
+`meshjobs.ready`, which has the missing ones converted in a helper process (mesh_worker.py, low priority) and waits; the
+result is handed over on disk. Everything that rebuilds features outside `/api/regen` should call `meshes_ready` in
+server.py first. Requests for the same mesh share one conversion, and one nobody waits for any more is stopped. The helper
+tells how it goes through a `meshfaces.Watch`; the window asks `/api/mesh/live`, fetches the mesh and the kind of each
+triangle (`/api/mesh/data`) and draws them (ui/js/meshlive.js). If the helper dies, the mesh is kept as triangles. `Finder.sculpted` samples 60 places first: on a
+sculpture only exact faces are looked for, and below 3% of the surface it just stays triangles. "Keep triangles" uses
+`meshfaces.triangles` for more than 6,000 triangles, because the kernel's own conversion takes minutes or never ends.
+
 ## Engine API (engine/server.py)
 
 Main endpoints:

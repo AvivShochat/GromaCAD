@@ -110,6 +110,7 @@ else:
     ENGINE_VERSION = ".".join(FreeCAD.Version()[:3])
 
 import buildpool  # noqa: E402   several Part Designs built at once when a document opens
+import meshjobs  # noqa: E402   imported meshes converted beside the engine, and how far that is
 import savedmodels  # noqa: E402   built models kept on disk, so opening a document doesn't rebuild them
 import plugins  # noqa: E402   plugin host (engine/plugins.py, docs/PLUGINS.md)
 plugins.ENGINE_LOCK = ENGINE_LOCK
@@ -193,6 +194,12 @@ def to_engine(features):
             for f in features]
 
 
+def meshes_ready(features, rollback=None, stale=None, key=None):
+    """Before taking ENGINE_LOCK for a rebuild: converts imported meshes in a helper first (engine/meshjobs.py), which can
+    take minutes. False when the request was replaced meanwhile."""
+    return MOCK or meshjobs.ready(engine, features, rollback, stale, key)
+
+
 class Host:
     """What agent.py needs from the server."""
 
@@ -257,6 +264,7 @@ class Host:
             return import_results(name, path, force)
 
     def regen(self, features, rollback):
+        meshes_ready(to_engine(features), rollback)
         with ENGINE_LOCK:
             return engine.regenerate(to_engine(features), rollback)
 
@@ -290,6 +298,8 @@ class Host:
             raise agent.AgentError("Measuring needs the FreeCAD engine")
         r = lambda v: round(float(v), 4)
         shapes, out = [], {"items": []}
+        for b in sel:
+            meshes_ready(to_engine(b["features"]))
         with ENGINE_LOCK:
             for b in sel:
                 st = engine.Studio(to_engine(b["features"])).run()
@@ -1719,6 +1729,7 @@ def check_studio(features, rollback=None, part_names=None, feature_names=None, o
     if MOCK:
         return [{"severity": "info", "code": "mock", "message": "Design checks need the FreeCAD engine"}]
     import analysis
+    meshes_ready(features, rollback)
     with ENGINE_LOCK:
         st = _check_studio_run(features, rollback)
         flags = analysis.check_studio(st, part_names, overlap, meshes)
@@ -1736,6 +1747,8 @@ def check_bodies(bodies, col_major=True, meshes=None):
         return [{"severity": "info", "code": "mock", "message": "Design checks need the FreeCAD engine"}]
     import analysis
     cache, items, poses = {}, [], {}
+    for b in bodies:
+        meshes_ready(b.get("features", []))
     with ENGINE_LOCK:
         for b in bodies:
             key = json.dumps(b.get("features", []), sort_keys=True)
@@ -1784,6 +1797,8 @@ def check_motion(bodies, doc, asm, motions=None, meshes=None, budget=None):
         return [{"severity": "info", "code": "mock", "message": "Design checks need the FreeCAD engine"}], []
     import motion
     cache, items = {}, []
+    for b in bodies:
+        meshes_ready(b.get("features", []))
     with ENGINE_LOCK:
         for b in bodies:
             key = json.dumps(b.get("features", []), sort_keys=True)
@@ -1803,6 +1818,7 @@ def check_motion_studio(features, rollback, studio, part_names=None, motions=Non
     if MOCK:
         return [{"severity": "info", "code": "mock", "message": "Design checks need the FreeCAD engine"}], []
     import motion
+    meshes_ready(features, rollback)
     with ENGINE_LOCK:
         st = _check_studio_run(features, rollback)
         pn = part_names or {}
@@ -1979,7 +1995,7 @@ class Handler(BaseHTTPRequestHandler):
         return os.path.join(DOC_DIR, name + ".json")
 
     # ---- request log: every API call with its status and time; polls and files only when slow or failing
-    QUIET = ("/api/ui/poll", "/api/regen/progress", "/api/status", "/api/ping", "/api/sim/job", "/api/gen/result", "/api/gen/preview",
+    QUIET = ("/api/ui/poll", "/api/regen/progress", "/api/mesh/live", "/api/mesh/data", "/api/status", "/api/ping", "/api/sim/job", "/api/gen/result", "/api/gen/preview",
              "/api/update/status", "/api/ui/log", "/api/log")
 
     def send_response(self, code, message=None):
@@ -2043,6 +2059,19 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json({"n": 0})
                 return self.send_json({"i": p.i, "n": p.n, "feature": p.feature, "rev": p.rev,
                                        **({"parts": p.parts} if p.rev > int((q.get("rev") or [0])[0]) else {})})
+            if u.path == "/api/mesh/live":            # ?key=<window>|<Part Design>: imported meshes being converted for it
+                return self.send_json({"jobs": meshjobs.live((q.get("key") or [""])[0])})
+            if u.path == "/api/mesh/data":            # ?job=n&name=mesh<n>|kinds: what such a conversion works on (mesh_worker.py)
+                body = meshjobs.data(int((q.get("job") or [0])[0]), (q.get("name") or [""])[0])
+                if body is None:
+                    return self.send_json({"error": "over"}, 404)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(body)
+                return
             if u.path == "/api/log":         # recent engine log lines: ?n=200&level=warn|error&contains=text
                 return self.send_json({"file": logs._state.get("path"),
                                        "lines": logs.tail((q.get("n") or [200])[0], (q.get("level") or [None])[0],
@@ -2290,7 +2319,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(plugin_updates(u.path.rsplit("/", 1)[-1], self.read_json()))
             if u.path == "/api/import/upload":
                 name = (q.get("name") or ["model.stl"])[0]
-                return self.send_json(store_import(name, self.read_body()))
+                up = store_import(name, self.read_body())
+                if not MOCK and engine.mesh_import({"type": "import", "file": up.get("file")}):
+                    meshjobs.warm_up()
+                return self.send_json(up)
             if u.path == "/api/agent/install":
                 cid = (q.get("client") or [""])[0]
                 return self.send_json({"clients": ai_clients(install=cid)})
@@ -2342,6 +2374,8 @@ class Handler(BaseHTTPRequestHandler):
                     self._note = " [saved]"
                     return self.send_gzip_json(hit)
                 stale = lambda: key is not None and seq is not None and REGEN_LATEST.get(key, -1) > seq
+                if not meshes_ready(feats, req.get("rollback"), stale, key):
+                    return self.send_json({"stale": True, "parts": [], "sketches": [], "planes": [], "errors": {}, "engine": ENGINE_NAME})
                 helper = bool(req.get("helper"))
                 if not MOCK and not preview and (helper or int(req.get("missing") or 0) >= 3) and buildpool.available(helper):
                     # a part of the open assembly, side by side with others. Or a tab nobody looks at: built in a
@@ -2373,6 +2407,11 @@ class Handler(BaseHTTPRequestHandler):
                 if res.get("detail") == "fine":
                     savedmodels.store(skey, res)
                 return self.send_json(res)
+            if u.path == "/api/regen/drop":          # a dialog was closed: nobody waits for its preview any more
+                req = self.read_json()
+                with REGEN_LOCK:
+                    REGEN_LATEST[req.get("key")] = max(REGEN_LATEST.get(req.get("key"), -1), float(req.get("seq") or 0))
+                return self.send_json({"ok": True})
             if u.path == "/api/regen/look":
                 # the model an earlier version of GromaCAD built of these features, to show until the new one is ready
                 req = self.read_json()
@@ -2386,6 +2425,8 @@ class Handler(BaseHTTPRequestHandler):
                     if key is not None and seq is not None:
                         with REGEN_LOCK:
                             REGEN_LATEST[key] = max(REGEN_LATEST.get(key, -1), seq)
+                    if not meshes_ready(req.get("features", []), req.get("rollback"), lambda: key is not None and seq is not None and REGEN_LATEST.get(key, -1) > seq):
+                        return self.send_json({"ok": True, "stale": True})
                     with ENGINE_LOCK:
                         if key is not None and seq is not None and REGEN_LATEST.get(key, -1) > seq:
                             return self.send_json({"ok": True, "stale": True})      # another tab was opened meanwhile
@@ -2738,6 +2779,7 @@ except Exception:                           # never stop the engine over this: t
 plugins.load_all(ROOT)
 if not MOCK:
     buildpool.setup(ROOT, DOC_DIR)
+    meshjobs.setup(ROOT, DOC_DIR)
     savedmodels.setup(DOC_DIR, ENGINE_VERSION, os.path.dirname(os.path.abspath(__file__)),
                       sorted(p.path for p in plugins.PLUGINS.values() if p.loaded),
                       lambda t: not plugins.builder_tag(t).startswith("core"), logs.warn)
@@ -2811,6 +2853,7 @@ def main():
         pass
     flush_links(all_now=True)       # linked project files get the last save before the engine stops
     buildpool.stop()
+    meshjobs.stop()
     logs.stopped(why)
     srv.shutdown()
     srv.server_close()
