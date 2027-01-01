@@ -1,6 +1,6 @@
 // Generative plugin, window side: the Generative Part tab kind (its panel, 3D view, picking, menu and toolbar). The
 // engine side (topology optimisation) is plugins/generative/engine; runs and stored results go through /api/gen/*.
-import { adoptGenJob, genAction, genContextMenu, genHover, genPickRef, newGenTab, refreshGenViewport, renderGenPanel } from './generative.js';
+import { adoptGenJob, genAction, genContextMenu, genHover, genPickRef, genView, newGenTab, refreshGenViewport, renderGenPanel } from './generative.js';
 
 export function activate(groma) {
   for (const t of [
@@ -26,6 +26,7 @@ export function activate(groma) {
     pickRef: (hit, t) => genPickRef(hit, t),
     contextMenu: (e, hit, t) => genContextMenu(e, hit, t),
     hover: (x, y) => genHover(x, y),
+    agentView: (t, spec) => genView(t, spec),
     adoptJob: (tabId, jobId) => adoptGenJob(tabId, jobId),
     handle: (action, t) => (action.startsWith('gen.') ? genAction(action, t) : undefined),
     refreshOn: ['results', 'simjob'],

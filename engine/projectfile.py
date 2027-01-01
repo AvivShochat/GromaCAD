@@ -5,7 +5,7 @@ Layout of a .groma file (a plain zip; see docs/PROJECT_FORMAT.md):
 
     manifest.json        format name + version, app version, document id/name, times, list of entries
     document.json        the document exactly as the app keeps it (tabs, features, versions, folders ...)
-    assets/<file>        imported model files (STEP, STL ...) that Import features refer to, by file name, and pictures behind sketches
+    assets/<file>        imported model files (STEP, STL ...) and pictures that Import and Photo features and sketches refer to, by file name
     refs/<name>.json     other documents that Derived features take parts from (one level of copies)
     results/<tab>.json   stored simulation / generative results of this document's tabs (optional)
     results/fields/<f>   generative density fields the results point at
@@ -92,7 +92,7 @@ def traced_pictures(doc):
 
 def imported_files(doc):
     return sorted(traced_pictures(doc) | {os.path.basename(f["file"]) for f in _all_features(doc)
-                   if f.get("type") == "import" and isinstance(f.get("file"), str) and f["file"]})
+                   if f.get("type") in ("import", "photo") and isinstance(f.get("file"), str) and f["file"]})
 
 
 def derived_docs(doc):

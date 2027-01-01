@@ -1,6 +1,39 @@
 # Changelog
 
 ## Unreleased (develop)
+- **Photos and logos on parts.** The new Photo tool puts a PNG, JPG, WebP or SVG on a face: as a relief for 3D printing
+  (shades become heights), as a sharp cut-out for logos and line art, or just as a picture on the surface. Raise it or engrave
+  it. It rolls around cylinders and cones or goes on straight, on free-form faces too. Drag it on the model to move it, pull a
+  corner to resize it, turn it with the orange dot. Drop a picture on the window to start. See-through parts of a PNG stay
+  empty, "Dark is high" makes a lithophane. The picture is saved in the project file. AI agents use add_photo.
+  - A picture rolled all the way round leaves a small gap at the back. Patterned or mirrored copies keep the relief, not the colors.
+  - (plugins/photos, engine/gridmesh.py, ui/js/pictures.js, plugin API 1.2.0, tests/photos_engine.py, photos_smoke.py, photos_agent.py)
+- **AI agents can work the window too.** An agent can now open tabs, turn and zoom the view, pull an assembly apart, cut it open,
+  hide and show things, select and highlight, play a mechanism, press any toolbar button, undo and redo. It also sees what you
+  have selected, so "round this edge" works. A dialog or sketch you have open is left alone, and with several windows open it
+  uses the one you touched last. Tools: get_view, set_view, select, set_visibility, play_motion, run_window_command,
+  list_window_commands.
+  - Agents can also insert derived parts (derive_parts), rename documents, rename, sort, copy and delete Library models, reorder
+    tabs, bring back deleted pattern copies, and stop saving to a project file.
+  - A test now fails when a button, shortcut or menu entry has no agent tool (tests/agent_parity_test.py).
+  - The exploded view stays apart when the document changes while it is open.
+  - (engine/agentview.py, engine/windows.py, ui/js/agentview.js, ui/js/ticker.js, /api/ui/answer, tests/agent_view_smoke.py)
+- **Features GromaCAD doesn't have: an AI agent can add them, and so can you.** The new **Custom features** button in the Part
+  Design toolbar holds features written in Groma Script, a small safe language. They have a dialog with a live preview,
+  rebuild like any other feature, and can be used by you and by the agent, in every document. Three examples come with it:
+  Airfoil wing (NACA sections with chord, thickness, camber, sweep and twist), Coil spring and Bolt circle.
+  - **See how a shape is made.** The dialog lists the build steps (Airfoil points, Root section, Tip section, Wing); click one
+    and the model shows it. **Show the code** opens the script in a tab, where you can change it.
+  - **Tools, not one-off shapes.** What an agent adds is checked first: it has to build, every input has to change the model,
+    its build has to be in steps, and long tables of fixed numbers are refused without a reason.
+  - Write your own, save it for all documents, and export or import it as a file. Guides under **?**.
+  - New in Groma Script: `step`, `sweep`, `path`, `helix` and smooth outlines (`spline`).
+  - (plugins/custom-features, engine/featlang.py, plugin API 1.2, agent tools get_feature_language, list_custom_features,
+    get_custom_feature, create_custom_feature, add_custom_feature, remove_saved_feature; tests/custom_features_agent.py,
+    tests/custom_features_ui_smoke.py)
+- **Security: only GromaCAD's own window and your own programs can use the engine.** Requests made by other web pages open in
+  your browser are refused, and other sites can't show GromaCAD inside their pages. AI apps, scripts, the phone viewer and
+  server mode work as before. (engine/remote.py foreign(), tests/own_page_only_test.py)
 - **Nothing gets stuck any more.** Building happens beside the app, so menus, help, tabs and saving answer at once, however
   heavy the model is. (Before, one fillet of a plate with 900 holes froze everything for almost a minute.) Closing or
   reloading a window in the middle of a build no longer makes the next one wait.

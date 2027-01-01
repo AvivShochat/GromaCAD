@@ -240,6 +240,19 @@ def _as_line_or_arc(P):
     return [("arc", c, r, first, first + turn) if turn > 0 else ("arc", c, r, first + turn, first)]
 
 
+def _off(q, p0, p1, d0, d1, h, t):
+    """How far q is from one span of a sketch spline (its ends, the derivatives there, its length), looking from t on"""
+    best = math.inf
+    for _ in range(6):
+        a, b, c, e = (2 * t - 3) * t * t + 1, ((t - 2) * t + 1) * t * h, (3 - 2 * t) * t * t, (t - 1) * t * t * h
+        x, y = a * p0[0] + b * d0[0] + c * p1[0] + e * d1[0] - q[0], a * p0[1] + b * d0[1] + c * p1[1] + e * d1[1] - q[1]
+        best = min(best, math.hypot(x, y))
+        a, b, c, e = 6 * (t - 1) * t, ((3 * t - 4) * t + 1) * h, 6 * (1 - t) * t, (3 * t - 2) * t * h
+        u, v = a * p0[0] + b * d0[0] + c * p1[0] + e * d1[0], a * p0[1] + b * d0[1] + c * p1[1] + e * d1[1]
+        t = max(0.0, min(1.0, t - (x * u + y * v) / (u * u + v * v or 1.0)))
+    return best
+
+
 def _follow(at, params, closed):
     """A curve at(t) over the given parameters -> the sketch curve that follows it. closed: smooth where it ends too."""
     fine = [params[0]]
@@ -263,15 +276,8 @@ def _follow(at, params, closed):
         bad, n = [], len(pts)
         for i in range(len(T) - 1):
             p0, p1, d0, d1, hh = pts[i], pts[(i + 1) % n], d[i], d[(i + 1) % n], h[i]
-            seg = []
-            for k in range(13):
-                t = k / 12
-                a, b, c, e = (2 * t - 3) * t * t + 1, ((t - 2) * t + 1) * t * hh, (3 - 2 * t) * t * t, (t - 1) * t * t * hh
-                seg.append((a * p0[0] + b * d0[0] + c * p1[0] + e * d1[0], a * p0[1] + b * d0[1] + c * p1[1] + e * d1[1]))
-            sag = max(_seg_dist(seg[k], seg[k - 1], seg[k + 1]) for k in range(1, 12)) / 4       # the drawn polyline's own error
-            for s in (0.25, 0.5, 0.75):
-                q = at(T[i] + (T[i + 1] - T[i]) * s)
-                if min(_seg_dist(q, seg[k], seg[k + 1]) for k in range(12)) > tol + sag:
+            for s in (0.2, 0.5, 0.8):
+                if _off(at(T[i] + (T[i + 1] - T[i]) * s), p0, p1, d0, d1, hh, s) > tol:
                     bad.append(i)
                     break
         if not bad or len(T) + len(bad) > MAX_FIT:

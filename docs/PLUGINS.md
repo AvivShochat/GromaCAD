@@ -4,8 +4,8 @@ GromaCAD is moving to a small core (documents, Part Designs, sketches, assemblie
 feature delivered as a plugin, so that most updates are plugin updates. This page is the contract between the core
 and a plugin: what a plugin folder holds, what the engine and the window give it, and how versions work.
 
-Status: the plugin host is in place (plugin API **1.2.0**). Bundled plugins: `libraries`, `drawings`, `sheetmetal`
-and `generative`. For now plugins are how GromaCAD's own code is organised. Only plugins bundled with the app (its `plugins/` folder)
+Status: the plugin host is in place (plugin API **1.2.0**). Bundled plugins: `libraries`, `drawings`, `sheetmetal`, `custom-features`,
+`generative` and `photos`. For now plugins are how GromaCAD's own code is organised. Only plugins bundled with the app (its `plugins/` folder)
 run. Plugins in the user's plugin folder are listed but do not run yet: running a plugin that did not come from the
 official source will need the user's OK, after a warning, and that prompt is still to come.
 
@@ -40,6 +40,8 @@ Those names and the `groma` object are the plugin API and follow its version. Ev
 update. When a plugin needs something more from the core, add it to the SDK (a minor API version) instead of importing
 the module. Some bundled plugins still reach into a few core modules; tests/plugin_contract_test.py lists them, and
 that list may only get shorter.
+
+Added in 1.2: `describe_script` (check Groma Script code) and `tab_folder` in `groma_sdk`.
 
 ## A plugin folder
 
@@ -119,7 +121,7 @@ What `groma` offers (API 1.2):
 
 | Member | |
 |--------|--|
-| `feature(type, build, mock=None)` | a Part Design feature builder `build(ctx, f)`. `ctx` is the rebuild: `add_part`, `remove_part`, `set_part_result`, `parts`, `resolve_face/edges/parts/direction/frame`, `sketches`. `mock(ctx, f)` is an optional stand-in for the mock engine, where `ctx` has `add_part(pid, mesh)` and `add_box(pid, lo, hi)` |
+| `feature(type, build, mock=None)` | a Part Design feature builder `build(ctx, f)`. `ctx` is the rebuild: `add_part`, `remove_part`, `set_part_result`, `parts`, `resolve_face/edges/parts/direction/frame`, `sketches`; since 1.2 also `wrap_region(region, n, face, h, cut)` (a flat region rolled or projected onto a face, as a solid) and `pictures[f["id"]] = {…}` (a picture drawn on a part, ui/js/pictures.js). `mock(ctx, f)` is an optional stand-in for the mock engine, where `ctx` has `add_part(pid, mesh)` and `add_box(pid, lo, hi)` |
 | `FeatureError` | raise it for problems the user should see; the feature turns red with the message |
 | `route(path, fn, methods=("GET","POST"), geometry=False)` | an HTTP route at `/api/p/<id>/<path>`, behind the same server-mode access check as the rest of the API. `geometry=True` (1.2) for one that works with shapes: it runs in the process that builds models, so the engine goes on answering while the kernel is busy |
 | `agent_tool(name, description, props, required=())` | a tool for AI agents (MCP and `/api/agent/call`); `document` and `part_studio` are added to its parameters like the core's tools |
@@ -130,6 +132,7 @@ What `groma` offers (API 1.2):
 | `start_job(run, req, doc=None, tab=None)` | long work in the background (1.1): `run(job, req)` on a thread, calling `job.step("Meshing", 0.3)` often for progress and Cancel; what it returns is the result. A route usually returns `groma.start_job(…).status()`. With `doc` and `tab` the result is stored and survives a restart. Hold `engine_lock` around geometry work in it |
 | `mock` | True when the engine runs with `--mock` (no FreeCAD) |
 | `engine_lock` | hold it for geometry work outside a feature build (OpenCASCADE is not thread-safe) |
+| `files_dir` | where the files that features use are kept (1.2): imported models and pictures, `documents/_files` |
 | `data_dir` | a folder of the plugin's own for settings and caches |
 | `log(msg, *args, level="info")` | a line in the engine log, prefixed with the plugin id |
 | `groma_sdk.report_progress(done, total, "view")` | real progress of a feature or route (1.2), shown in the window; also where Stop takes effect. Call it in every loop that can take long. Count only what is done |
@@ -167,8 +170,9 @@ export async function activate(groma) {
 | `addShortcuts(toolset, keys, help)` | keys active in a toolset (1.1): `{'ctrl+alt+g': 'gears.run'}`, and `[['Run', 'Ctrl+Alt+G']]` for the shortcut list. A key already in use there is refused |
 | `addGuide({id, title, summary, group, file})` | a page in the Help panel (1.1), from the plugin's `guides/` folder |
 | `job(id, onStatus)`, `cancelJob(id)` | follow a background job to its result (1.1); null when cancelled |
+| `addFileDrop(exts, fn)` | files with these endings dropped on the window (1.2): `fn(tab, file)`; return false to leave the file to someone else |
 | `addIcon(name, svg)` | an icon usable by name in tools, menus and tabs |
-| `addTabKind(type, spec)` | a tab type: label, icon, toolset, `create(doc)` (+ `createAfter: 'assembly'` to place it in the + menu; `afterCreate()` runs once the new tab is open), `refresh(tab)`, `panel(tab, container)`, `actionPrefix` + `action(id, tab, event)`, `refreshOn`, `dropFile(tab, file, uploadModel)` for model files dropped on the window. A tab that draws its own view instead of the 3D viewport sets `ownsView: true` and `hide()` (called when another tab is shown). `handle(action, tab, event)` sees every action first while the tab is active (return true/false to take it, undefined to pass it on); `activeTools()` names the toolbar buttons to show pressed. `create(doc)` may return `[tab, ...tabs]`: tabs the new one owns (a Part Design with `genOf: <owner id>` has no chip of its own and goes when its owner is closed); `createRegen: true` rebuilds after creating; `createAfter` is `'assembly'`, `'simulation'` or null (the end). In the 3D view: `simView: true` (drawn like a simulation, with its legend), `pickRef(hit, tab)` (what a click selects), `contextMenu(e, hit, tab)`, `hover(x, y, tab)`; `adoptJob(tabId, jobId)` picks up a running engine job after a reload; `refreshOn: ['results', 'simjob']` |
+| `addTabKind(type, spec)` | a tab type: label, icon, toolset, `create(doc)` (+ `createAfter: 'assembly'` to place it in the + menu; `afterCreate()` runs once the new tab is open), `refresh(tab)`, `panel(tab, container)`, `actionPrefix` + `action(id, tab, event)`, `refreshOn`, `dropFile(tab, file, uploadModel)` for model files dropped on the window. A tab that draws its own view instead of the 3D viewport sets `ownsView: true` and `hide()` (called when another tab is shown). `handle(action, tab, event)` sees every action first while the tab is active (return true/false to take it, undefined to pass it on); `activeTools()` names the toolbar buttons to show pressed. `create(doc)` may return `[tab, ...tabs]`: tabs the new one owns (a Part Design with `genOf: <owner id>` has no chip of its own and goes when its owner is closed); `createRegen: true` rebuilds after creating; `createAfter` is `'assembly'`, `'simulation'` or null (the end). In the 3D view: `simView: true` (drawn like a simulation, with its legend), `pickRef(hit, tab)` (what a click selects), `contextMenu(e, hit, tab)`, `hover(x, y, tab)`; `adoptJob(tabId, jobId)` picks up a running engine job after a reload; `agentView(tab, spec)` lets the `set_view` and `get_view` tools reach the tab's own view: spec is null to read, or what to change (`{result}`, or `{zoom, center, fit}` for a tab with `ownsView`), and it returns the view as a plain object; `refreshOn: ['results', 'simjob']` |
 | `addStyles(path)` | add one of the plugin's CSS files (`groma.addStyles('ui/drawing.css')`) |
 | `refresh` | `panel()`, `toolbar()`, `viewport()`, `all()`: redraw parts of the window after the plugin changed something |
 | `addMenuItem(menu, item)` | `engine` (the engine pill's menu), `newTab` (the + menu) or `part` (a Part Design part's right-click menu: `{label, icon, when(studio, partId, part), action(studio, partId)}`) |
