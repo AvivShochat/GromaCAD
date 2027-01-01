@@ -26,3 +26,4 @@ shows the total once it reaches `COUNT_FROM` in `index.html`.
 For search engines, `index.html` has a canonical link and a description of the app as structured data (no ratings, because
 there are none), and `sitemap.xml` lists the one page to index. `downloads.html` is `noindex` on purpose. A `robots.txt` only
 works at the root of a domain, not in `/GromaCAD/`, so the sitemap has to be submitted by hand in Google Search Console.
+`googlefe8291734c769d35.html` proves to Google Search Console that the site is Aviv's. Keep it, or Google drops the verification.
