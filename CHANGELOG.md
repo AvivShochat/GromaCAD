@@ -1,6 +1,17 @@
 # Changelog
 
 ## Unreleased (develop), for 0.36 Experimental
+- **More ways to point in Comments.**
+  - An × on each selected item takes it out of the selection.
+  - **Brush** over an area of a part, for example where a seam should go, or draw a **Line** on it. It goes round edges and over
+    curved faces, and stays on the surface when the model changes.
+  - **Draw on picture**: arrows, circles, pen and words on a picture of the view, or on the picture of a comment you already wrote.
+  - AI agents get the faces and points under the paint, what your arrows point at, and the picture with your drawing. They can mark
+    a place on a part for you in the same way.
+- **Comments are conversations now.** When the AI has finished, or asks something, the comment moves to "For you to look at". You
+  mark it done, or write back and it is the AI's turn again. The AI no longer marks comments done itself.
+  - (ui/js/commentpaint.js, ui/js/paintmath.js, ui/js/inkpad.js, answer_comment status finished / question / note,
+    tests/comments_mark_smoke.py)
 - **"Preview" versions are now called "Experimental"**, so it is clear they are less tested than the stable version. Shown on the
   download page, in release titles, in Setup and in the app. Tags still end in -dev. The warnings about GromaCAD as a whole
   now say "early software".

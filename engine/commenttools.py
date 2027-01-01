@@ -42,7 +42,7 @@ class Places:
         out = {"what": an.get("label") or an["kind"]}
         try:
             how, extra = self.look(an, tab)
-        except (AgentError, KeyError, TypeError, IndexError) as e:
+        except (AgentError, KeyError, TypeError, IndexError, ValueError) as e:
             how, extra = "unknown", {"why": str(e)}
         out.update(extra)
         if how == "gone":
@@ -68,15 +68,18 @@ class Places:
             if k == "instance":
                 return "ok", {"selector": {"instance": inst["name"]}}
             s, pid = self.session(inst["studio"]), sub or inst.get("part") or an.get("part")
-        elif k in ("part", "face", "edge", "vertex", "region", "plane", "feature", "sketch"):
+        elif k in ("part", "face", "edge", "vertex", "area", "region", "plane", "feature", "sketch"):
             s, pid = self.session(tab.get("studio") if tab.get("type") == "simulation" else tab["id"]), an.get("part")
-        if k in ("part", "face", "edge", "vertex"):
+        if k in ("part", "face", "edge", "vertex", "area"):
             p = next((p for p in s.result()["parts"] if p["id"] == pid), None)
             if p is None:
                 return "gone", {}
             sel = {"instance": inst["name"], **({"part": s.part_name(pid)} if inst.get("whole") else {})} if inst else {"part": s.part_name(pid)}
             if k == "part":
                 return "ok", {"selector": sel}
+            if k == "area":
+                how, x = C.area_now(p, an)
+                return how, dict({"selector": sel}, **x)
             how, e, sig = C.locate(p, an["at"], an.get("gone"))
             if how == "gone":
                 return how, {}
@@ -127,29 +130,61 @@ def _entry(e):
     return {"by": "someone else", "text": e.get("text"), "time": _when(e.get("time")), "caution": OTHERS}
 
 
+STATUS = {"look": "waiting_for_user"}
+SHAPES = {"pen": "line", "ring": "circle", "text": "words"}
+
+
+def _drawing(places, c, tab):
+    """what the user drew on the picture, with what was under it in the model"""
+    out, words = [], "\n".join(str(s["text"]) for s in c.get("ink") or [] if s.get("text"))
+    theirs = bool(words) and not C.written_here({"id": c["id"] + ":ink", "text": words, "sig": c.get("inkSig")})
+    for s in c.get("ink") or []:
+        x = {"shape": SHAPES.get(s.get("tool"), s.get("tool"))}
+        if s.get("text"):
+            x["text"] = s["text"]
+            if theirs:
+                x["caution"] = OTHERS
+        spots = []
+        for q in s.get("on") or []:
+            try:
+                inst = next(i for i in tab["instances"] if i["id"] == str(q["inst"]).split("/")[0]) if q.get("inst") else None
+                spots.append(dict({"instance": inst["name"]} if inst else {"part": places.session(tab["id"]).part_name(q["part"])}, point=[round(float(v), 2) for v in q["p"]]))
+            except (AgentError, KeyError, TypeError, ValueError, StopIteration):
+                continue
+        if spots:
+            x["points_at" if s.get("tool") == "arrow" else "over"] = spots
+        out.append(x)
+    return {"drawn_on_picture": out} if out else {}
+
+
 def _out(places, c):
     tab = _tab(places.doc, c.get("tab"))
-    return dict({"comment": c.get("n"), "id": c["id"], "status": c.get("status")}, **_entry(c), tab=tab["name"] if tab else "(a tab that was deleted)",
+    return dict({"comment": c.get("n"), "id": c["id"], "status": STATUS.get(c.get("status"), c.get("status"))}, **_entry(c), tab=tab["name"] if tab else "(a tab that was deleted)",
                 about=[places.describe(an, tab) for an in c.get("anchors") or []] or "nothing selected: about the tab as a whole",
-                picture=bool(c.get("picture")), replies=[_entry(r) for r in c.get("replies") or []])
+                picture=bool(c.get("picture")), **_drawing(places, c, tab), replies=[_entry(r) for r in c.get("replies") or []])
 
 
 @tool("list_comments", "Comments the user pinned to faces, edges, parts and features in the GromaCAD window, for you to work through: each with its text, its tab, "
-      "the picture flag, replies, and what it is pinned to, with a selector the modelling tools take. They are often written while you weren't there. "
-      "When the user says to do their comments: list them, get_comment_picture where the words alone leave a doubt, make the change, check it, then "
-      "answer_comment with what you changed. Ask in an answer (status open) instead of guessing what an unclear one means.",
-      {"status": {"type": "string", "enum": ["open", "done", "all"], "description": "Default open"},
+      "the picture flag, the conversation under it, and what it is about, with a selector the modelling tools take. They are often written while you weren't there. "
+      "An area the user brushed on a part, or a line drawn on it, comes as the faces it covers with their share, and the strokes as points in the part's own "
+      "coordinates: put the change there, not on the whole face. drawn_on_picture: the user drew on the picture (arrows, circles, words): look at it with "
+      "get_comment_picture; the points say what was under the drawing then. When the user says to do their comments: list them, look at the picture where the words "
+      "alone leave a doubt, make the change, check it, then answer_comment with what you changed. Ask there instead of guessing what an unclear one means. "
+      "Default: the ones that are your turn. Those waiting for the user to look at your answer are left out.",
+      {"status": {"type": "string", "enum": ["open", "waiting_for_user", "done", "all"], "description": "Default open: your turn"},
        "tab": {"type": "string", "description": "Only this tab's (name or id)"}})
 def t_list(host, a):
     name, doc = _doc(host, a)
     st, tab = a.get("status") or "open", V.any_tab(doc, a["tab"])["id"] if a.get("tab") else None
+    st = "look" if st == "waiting_for_user" else st
     cs = doc.get("comments") or []
     places = Places(host, name, doc)
-    return {"document": name, "open": sum(c.get("status") != "done" for c in cs), "done": sum(c.get("status") == "done" for c in cs),
+    count = lambda k: sum(c.get("status") == k for c in cs)      # noqa: E731
+    return {"document": name, "open": count("open"), "waiting_for_user": count("look"), "done": count("done"),
             "comments": [_out(places, c) for c in cs if st in ("all", c.get("status")) and tab in (None, c.get("tab"))]}
 
 
-@tool("get_comment_picture", "The picture kept with a comment: the window as the user saw it when they wrote it, with what they selected in blue and circled.",
+@tool("get_comment_picture", "The picture kept with a comment: the window as the user saw it when they wrote it, with what they selected in blue and circled, what they brushed on the part in orange, and anything they drew on the picture afterwards.",
       {"comment": COMMENT}, ["comment"])
 def t_picture(host, a):
     _, doc = _doc(host, a)
@@ -160,41 +195,81 @@ def t_picture(host, a):
     return {"__image__": png, "mime": "image/jpeg"}
 
 
-@tool("answer_comment", "Reply to a comment, and say whether it is done. After a change: say in a sentence what you changed (the user reads it next to the pin) with "
-      "status done. To ask something back: status open. The user can reopen it, and undo the change itself with Ctrl+Z.",
+@tool("answer_comment", "Reply under a comment, like in a conversation. After a change: say in a sentence what you changed, with status finished. The comment then waits for the "
+      "user, who looks at it and marks it done or writes back; if they write back it is open for you again, with their words in replies. To ask something: status question. "
+      "You don't mark comments done: the user does.",
       {"comment": COMMENT, "text": {"type": "string", "description": "Your reply"},
-       "status": {"type": "string", "enum": ["done", "open"], "description": "Default: as it is"}}, ["comment", "text"])
+       "status": {"type": "string", "enum": ["finished", "question", "note"], "description": "Default finished. note: just words, it stays as it is"}}, ["comment", "text"])
 def t_answer(host, a):
     name, doc = _doc(host, a)
-    cid, text, st = _one(doc, a["comment"])["id"], str(a["text"]).strip(), a.get("status")
+    cid, text = _one(doc, a["comment"])["id"], str(a["text"]).strip()
+    st = {"done": "finished", "open": "question", None: "finished"}.get(a.get("status"), a.get("status"))      # (done, open: what 0.33 to 0.35 called them)
     if not text:
         raise AgentError("text is empty: say what you changed, or what you need to know")
-    if st not in (None, "done", "open"):
-        raise AgentError("status must be done or open")
+    if st not in ("finished", "question", "note"):
+        raise AgentError("status must be finished, question or note")
 
     def put(d):
         c = _one(d, cid)
         c.setdefault("replies", []).append({"id": A.uid("R"), "by": "agent", "text": text, "time": C.now()})
-        if st:
-            c.update(status=st, changed=C.now())
-        return {"comment": c.get("n"), "status": c.get("status"), "still_open": [x.get("n") for x in d["comments"] if x.get("status") != "done"]}
+        if st != "note":
+            c.update(status="look", asks=st == "question", changed=C.now())
+        return {"comment": c.get("n"), "status": STATUS.get(c.get("status"), c.get("status")), "still_open": [x.get("n") for x in d["comments"] if x.get("status") == "open"]}
     return host.edit_comments(name, put)
 
 
 @tool("add_comment", "Pin a comment of your own to something in the model, for the user to read: a problem you noticed, a question about one place. It is marked as yours.",
-      {"text": {"type": "string"}, "items": {"description": "What it is about: a list, as in select. Each: a part or instance name, or " + V.ITEM + ". Leave out for the tab as a whole."},
+      {"text": {"type": "string"}, "items": {"description": "What it is about: a list, as in select. Each: a part or instance name, or " + V.ITEM + ", or a place on a surface: {'part' or 'instance': name, 'path': [[x,y,z], ...] points on the surface, 'radius': mm "
+      "around it (default: just a line)}. Leave out for the tab as a whole."},
        "tab": V.TAB}, ["text"])
 def t_add(host, a):
     name, doc = _doc(host, a)
     tab = V.shown_tab(host, name, doc, a)
-    refs, where = V.resolve_all(host, name, tab, a.get("items") or [])
+    items = a.get("items") or []
+    items = items if isinstance(items, list) else [items]
+    marks = [x for x in items if isinstance(x, dict) and x.get("path")]
+    refs, where = V.resolve_all(host, name, tab, [x for x in items if x not in marks])
     tab = _tab(doc, where) if where else tab
     places, anchors = Places(host, name, doc), []
     for r in refs:
         anchors += _anchors(places, tab, r)
+    for x in marks:
+        anchors.append(_area(places, tab, x))
     if not str(a["text"]).strip():
         raise AgentError("text is empty")
     return host.edit_comments(name, lambda d: {"comment": C.new(d, str(a["text"]).strip(), tab["id"], anchors)["n"], "tab": tab["name"]})
+
+
+def _area(places, tab, x):
+    """a place on a part's surface, as if the user had brushed it or drawn a line there"""
+    inst = None
+    if tab["type"] == "assembly":
+        inst = next((i for i in tab["instances"] if x.get("instance") in (i["name"], i["id"])), None)
+        if inst is None:
+            raise AgentError("path needs an instance of %s: %s" % (tab["name"], ", ".join(i["name"] for i in tab["instances"]) or "none"))
+    s = places.session(inst["studio"] if inst else tab["id"])
+    p = s.find_part(x.get("part") or (inst or {}).get("part") or "last")
+    try:
+        pts = [[float(v) for v in q] for q in x["path"]]
+        rad = float(x.get("radius") or 0)
+    except (TypeError, ValueError):
+        raise AgentError("path is a list of points [x, y, z] in mm, radius a number")
+    if not 0 < len(pts) <= 400 or any(len(q) != 3 for q in pts) or rad < 0:
+        raise AgentError("path takes 1 to 400 points [x, y, z]")
+    size = max(max(f["c"][i] for f in p["faces"]) - min(f["c"][i] for f in p["faces"]) for i in range(3)) or 1
+    on, faces = [], []
+    for q in pts:
+        fi, d = C.on_surface(p, q)
+        if d > max(0.5, size * 0.02):
+            raise AgentError("The point %s is %.2f mm off the surface of %s" % (q, d, s.part_name(p["id"])))
+        if fi not in faces:
+            faces.append(fi)
+        on.append(faces.index(fi))
+    who = inst["name"] if inst else s.part_name(p["id"])
+    return dict({"kind": "area", "tool": "brush" if rad else "line", "part": p["id"], "label": ("Area of " if rad else "Line on ") + who, "r": rad or round(size / 300, 3),
+                 "strokes": [{"p": [v for q in pts for v in q], "f": on}],
+                 "faces": [dict({"at": C.sig_of("face", p["faces"][i]), "s": round(on.count(k) / len(on), 3)}, **({"a": p["faces"][i]["area"]} if p["faces"][i].get("area") else {}))
+                           for k, i in enumerate(faces)]}, **({"inst": inst["id"]} if inst else {}))
 
 
 def _anchors(places, tab, r):
@@ -229,7 +304,8 @@ def _anchors(places, tab, r):
     raise AgentError("A comment can't be pinned to that")
 
 
-@tool("edit_comment", "Change the text of a comment you wrote, or reopen / finish one without a reply. The user's own words are not yours to change: answer them instead.",
+@tool("edit_comment", "Change the text of a comment you wrote, or set the status of one without a reply. The user's own words are not yours to change: answer them instead. "
+      "Mark the user's comments done only when they tell you to: they do that themselves after looking.",
       {"comment": COMMENT, "text": {"type": "string"}, "status": {"type": "string", "enum": ["done", "open"]}}, ["comment"])
 def t_edit(host, a):
     name, doc = _doc(host, a)
