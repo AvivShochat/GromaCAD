@@ -20,8 +20,8 @@ Drawing tab:
            scale (base, optional), hidden, tangent, centerMarks, label}],
   dims: [{id, view, kind: 'h'|'v'|'aligned'|'diameter'|'radius'|'angle', a, b, c (angle vertex), t: [x,y] local, text, tol}],
   notes: [{id, at: [x,y] sheet, text, size, leader: {view, p}}],
-  balloons: [{id, view, p: [x,y] local, t: [x,y] local, item}],
-  partsList: {show, view, at: [x,y] sheet bottom-right corner}}
+  balloons: [{id, view, p: [x,y] local, t: [x,y] local, item: a number typed by hand, part: ref of its parts list item}],
+  partsList: {show, view, at: [x,y] sheet bottom-right corner, cols: [column keys]}}
 """
 import json
 import re
@@ -580,8 +580,9 @@ def letters():
             yield c + d
 
 
-def compose(doc, tab, ctx, today=None, _scale=None):
-    """the whole sheet -> {W, H, prims, views (meta), items (parts list), errors}"""
+def compose(doc, tab, ctx, today=None, _scale=None, lists=None):
+    """the whole sheet -> {W, H, prims, views (meta), items (parts list), errors}. lists: the Parts lists plugin's service
+    (numbers, materials, masses ...), None when it is off: then the list has just names and counts"""
     sh_spec = tab.get("sheet") or {}
     size = sh_spec.get("size") or "A3"
     if size not in SHEETS:
@@ -729,11 +730,12 @@ def compose(doc, tab, ctx, today=None, _scale=None):
     # --- placement: given positions; projected views stay aligned with their parent; views without a position
     # go to the first free spot near where they belong
     gap = 18.0
-    items_pre = parts_list_items(tab, views, order)
+    items = parts_list_items(doc, tab, views, order, ctx, lists)
+    pl_cols, pl_rows = parts_table_cells(items, tab.get("partsList") or {}, lists)
     taken = [(tb[0] - 2, tb[1] - 2, tb[2], tb[3])]
     if (tab.get("partsList") or {}).get("show"):
         plx, ply = (tab.get("partsList") or {}).get("at") or (tb[2], tb[1])
-        taken.append((plx - 180 - 2, ply - 7.0 * (len(items_pre) + 1) - 2, plx, ply))
+        taken.append((plx - sum(c["w"] for c in pl_cols) - 2, ply - 7.0 * len(pl_rows) - 2, plx, ply))
     for n in tab.get("notes") or []:
         at = n.get("at") or [50, 50]
         lines = str(n.get("text") or "").split("\n")
@@ -881,11 +883,10 @@ def compose(doc, tab, ctx, today=None, _scale=None):
         S.owner = "v:" + v.id
         draw_view(S, v, views, dec)
 
-    # --- parts list (items numbered in order of appearance) + balloons
-    items = parts_list_items(tab, views, order)
+    # --- parts list + balloons
     if (tab.get("partsList") or {}).get("show"):
         S.owner = "pl"
-        parts_table(S, items, tab.get("partsList") or {}, (tb[2], tb[1]))
+        parts_table(S, pl_cols, pl_rows, (tab.get("partsList") or {}).get("at") or (tb[2], tb[1]))
     for bl in tab.get("balloons") or []:
         v = views.get(bl.get("view"))
         if v is None or v.at is None or v.error:
@@ -953,7 +954,7 @@ def compose(doc, tab, ctx, today=None, _scale=None):
     if crowded and _scale is None and sheet_scale in (None, "", "auto"):
         # the views did not all fit: the next smaller standard scales
         for s2 in [x for x in SCALES if x < sc - 1e-12][:4]:
-            r2 = compose(doc, tab, ctx, today, s2)
+            r2 = compose(doc, tab, ctx, today, s2, lists)
             if not r2["crowded"]:
                 return r2
     return {"crowded": bool(crowded), "W": W, "H": H, "size": size, "scale": sc, "angle": angle, "prims": S.prims, "views": meta,
@@ -1312,53 +1313,107 @@ def draw_note(S, n, views):
         S.arrow(P, start)
 
 
-def parts_list_items(tab, views, order):
+def parts_list_items(doc, tab, views, order, ctx=None, lists=None):
+    """the items of the parts list -> [{item, name, qty, keys: bodies, refs, source, columns...}]"""
     pl = tab.get("partsList") or {}
     v = views.get(pl.get("view")) if pl.get("view") else next((x for x in order if x.kind == "base" and not x.error), None)
     if v is None or not v.bodies:
         return []
+    if lists is not None:
+        def parts_of(sid):
+            import agent
+            from groma_sdk import part_size, part_volume
+            st = ctx.studio(agent.studio_by_id(doc, sid)["features"])
+
+            def facts(pid):
+                sh = st.parts[pid]
+                return {"id": pid, "defaultName": st.part_default_names.get(pid, pid), "volume": part_volume(sh) if sh.Solids else 0.0,
+                        "size": part_size(sh), "info": (getattr(st, "part_info", None) or {}).get(pid)}
+            return [facts(pid) for pid in st.part_order]
+        out = lists.build(doc, v.spec["source"]["tab"] if v.kind == "base" else root_source(v, views), parts_of)
+        here = {k for k, _, _ in v.bodies}
+        items = []
+        for r in out["rows"]:
+            keys = [k for k in r["instances"] if k in here]
+            if keys:          # a view of one part of a Part Design lists just that part
+                items.append(dict(r, keys=keys, qty=r["qty"] if len(keys) == len(r["instances"]) else len(keys), group=r["ref"], source=""))
+        for it in items:
+            it["columns"] = out["all_columns"]
+        return items
     groups = []
     for key, sh, info in v.bodies:
         g = next((x for x in groups if x["group"] == info["group"]), None)
         if g is None:
-            g = {"group": info["group"], "name": info["name"], "source": info.get("source", ""), "qty": 0, "keys": []}
+            g = {"group": info["group"], "refs": [info["group"]], "name": info["name"], "source": info.get("source", ""), "qty": 0, "keys": []}
             groups.append(g)
         g["qty"] += 1
         g["keys"].append(key)
     for i, g in enumerate(groups):
         g["item"] = i + 1
+        g["description"] = g["source"] if g["source"] not in g["name"] else ""
     return groups
 
 
-def parts_table(S, items, pl, corner):
+def root_source(v, views):
+    while v.spec.get("parent") in views:
+        v = views[v.spec["parent"]]
+    return v.spec["source"]["tab"]
+
+
+PL_COLS = ["item", "name", "qty", "description"]         # a drawing that says nothing else
+PL_HEAD = {"item": "ITEM", "name": "PART", "qty": "QTY", "description": "DESCRIPTION"}
+
+
+def parts_table_cells(items, pl, lists=None):
+    """-> ([{key, w, mid}], rows of text, the heading first). As wide as the title block when the columns fit in that."""
+    keys = [k for k in pl.get("cols") or PL_COLS if k in PL_HEAD or items and any(c["key"] == k for c in items[0].get("columns") or [])] or PL_COLS
+    names = {c["key"]: c["label"].upper() for c in (items[0].get("columns") or [])} if items else {}
+    rows = [[PL_HEAD.get(k) or names[k] for k in keys]]
+    rows += [lists.cells(it, keys) if lists is not None else [str(it.get(k, "")) for k in keys] for it in items]
+    need = [max(text_width(r[c], 3.0, n == 0) for n, r in enumerate(rows)) + 4.0 for c in range(len(keys))]
+    wide = [c for c, k in enumerate(keys) if k not in ("item", "qty", "mass", "totalMass")] or list(range(len(keys)))
+    w = [max(x, 14.0) if c not in wide else x for c, x in enumerate(need)]
+    spare = 180.0 - sum(w)
+    if spare >= 0:
+        for c in wide:
+            w[c] += spare / len(wide)
+    else:             # too much text: the longest cells give way first, headings stay whole; more columns than fit make it wider
+        least = [min(w[c], max(24.0, text_width(rows[0][c], 3.0, True) + 4.0)) if c in wide else w[c] for c in range(len(w))]
+        cut = max(w)
+        while cut > 24.0 and sum(max(min(w[c], cut), least[c]) for c in range(len(w))) > 180.0:
+            cut -= 0.5
+        w = [max(min(x, cut), least[c]) for c, x in enumerate(w)]
+    return [{"key": k, "w": w[c], "mid": k in ("item", "qty")} for c, k in enumerate(keys)], rows
+
+
+def parts_table(S, cols, rows, corner):
     """ISO style: header row on the title block, items numbered upwards"""
-    cols = [("ITEM", 14.0), ("PART", 76.0), ("QTY", 14.0), ("DESCRIPTION", 76.0)]
-    W = sum(c[1] for c in cols)
     rh = 7.0
-    x1, y1 = pl.get("at") or corner
-    x0 = x1 - W
-    desc = pl.get("desc") or {}
-    rows = [[c[0] for c in cols]] + [[str(it["item"]), it["name"], str(it["qty"]),
-                                      desc.get(it["group"], it["source"] if it["source"] and it["source"] not in it["name"] else "")] for it in items]
+    x1, y1 = corner
+    x0 = x1 - sum(c["w"] for c in cols)
     y = y1
     for ri, row in enumerate(rows):
         top = y - rh
         S.poly([(x0, y), (x1, y), (x1, top), (x0, top)], W_THICK if ri == 0 else W_THIN, closed=True)
         x = x0
-        for ci, (cell, (_, cw)) in enumerate(zip(row, cols)):
+        for ci, (cell, col) in enumerate(zip(row, cols)):
             if ci:
                 S.line((x, y), (x, top), W_THIN)
             txt = str(cell)
-            while txt and text_width(txt, 3.0, ri == 0) > cw - 2:
-                txt = txt[:-1]
-            S.text((x + (cw / 2 if ci in (0, 2) else 1.5), y - 2.2), txt, 3.0, "middle" if ci in (0, 2) else "start", bold=ri == 0)
-            x += cw
+            if text_width(txt, 3.0, ri == 0) > col["w"] - 2:
+                while txt and text_width(txt + "...", 3.0, ri == 0) > col["w"] - 2:
+                    txt = txt[:-1]
+                txt = txt.rstrip() + "..."
+            S.text((x + (col["w"] / 2 if col["mid"] else 1.5), y - 2.2), txt, 3.0, "middle" if col["mid"] else "start", bold=ri == 0)
+            x += col["w"]
         y = top
 
 
 def draw_balloon(S, bl, v, items, ctx):
     p = bl.get("p") or [v.cx, v.cy]
     item = bl.get("item")
+    if not item and bl.get("part"):           # follows its part when the list is put in another order
+        item = next((x["item"] for x in items if bl["part"] in x["refs"]), None)
     if not item:
         key = None
         try:

@@ -36,4 +36,8 @@ Click **Exploded view** and drag the slider. Parts move out along the mates that
 
 To shape a part so that it fits the others, see [Edit a part inside its assembly](#edit-in-place).
 
+## Count the parts
+
+**Parts list** in the toolbar shows every part with its count, size, material and mass. See [Parts lists](#parts-list).
+
 > Finished? [Check your design](#check-design) finds parts that run into each other.

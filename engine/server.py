@@ -91,6 +91,7 @@ def load_freecad():
 
 import agent  # noqa: E402
 import windows  # noqa: E402
+import comments  # noqa: E402   comments pinned to the model (doc["comments"])
 import codexconfig  # noqa: E402   Groma in ~/.codex/config.toml
 import hostos  # noqa: E402
 import incontext  # noqa: E402   parts fitted to their neighbours in an assembly
@@ -248,12 +249,29 @@ class Host:
         return read_doc(name)
 
     def save_document(self, name, doc):
-        if read_doc(name) is None:
-            check_new_name(name)
         doc["name"] = name
-        rev = write_doc(name, doc, "agent")
+        with DOC_LOCK:
+            cur = read_doc(name)
+            if cur is None:
+                check_new_name(name)
+            elif cur.get("comments") or doc.get("comments"):
+                doc["comments"] = cur.get("comments") or []     # the user may have written one while the tool worked (engine/comments.py)
+            rev = write_doc(name, doc, "agent")
         logs.log("debug", "agent saved [%s] rev %d", name, rev)
         FOLLOW.update(doc=name, t=time.time())
+
+    def edit_comments(self, name, change):
+        """change(doc) edits doc["comments"] and returns the tool's result; nothing else can write in between"""
+        with DOC_LOCK:
+            doc = read_doc(name)
+            if doc is None:
+                raise agent.AgentError("Document %r not found" % name)
+            out = change(doc)
+            write_doc(name, doc, "agent")
+        return out
+
+    def comment_picture(self, name):
+        return comments.read_picture(name, os.path.join(DOC_DIR, "_files"))
 
     def set_default_document(self, name):
         DEFAULT_DOC[0] = name
@@ -316,6 +334,9 @@ class Host:
             return list(MOCK_CHECK["flags"])
         return geometry("check_studio", to_engine(features), rollback, part_names, feature_names, overlap)
 
+    def check_surface(self, req):
+        return geometry("check_surface", dict(req, features=to_engine(req["features"])))
+
     def check_bodies(self, bodies):
         if MOCK:
             return list(MOCK_CHECK["flags"])
@@ -341,10 +362,14 @@ class Host:
 
     def export_drawing(self, doc, tab_id, fmt):
         body, name = _drawings().file(doc, tab_id, fmt)
+        return self.write_export(name, body)
+
+    def write_export(self, name, data):
+        """a file an agent tool made, in the exports folder -> its path"""
         os.makedirs(EXPORT_DIR, exist_ok=True)
-        path = os.path.join(EXPORT_DIR, name)
+        path = os.path.join(EXPORT_DIR, os.path.basename(name))
         with open(path, "wb") as fh:
-            fh.write(body)
+            fh.write(data)
         return path
 
     def read_log(self, n, level, contains):
@@ -501,15 +526,15 @@ class Host:
         elif not rename_doc(old, new):
             raise agent.AgentError("A document called %r already exists" % new)
 
-    def screenshot(self, doc, view, tab=None, sim_view=None, section=None):
+    def screenshot(self, doc, view, tab=None, sim_view=None, section=None, surface=None):
         if not any(time.time() - c["seen"] < 10 for c in UI_CLIENTS.values()):
             raise agent.AgentError("No Groma window is open. Open Groma (the app or http://127.0.0.1:%d) to take screenshots." % PORT)
         sid = agent.uid("s")
         ev = threading.Event()
         with SHOT_LOCK:
-            SHOTS[sid] = {"window": windows.pick(doc, only_showing=True), "doc": doc, "view": view, "tab": tab, "simView": sim_view, "section": section, "event": ev, "png": None, "taken": False}
+            SHOTS[sid] = {"window": windows.pick(doc, only_showing=True), "doc": doc, "view": view, "tab": tab, "simView": sim_view, "section": section, "surface": surface, "event": ev, "png": None, "taken": False}
         try:
-            if not ev.wait(25):
+            if not ev.wait(300 if surface else 25):      # the walls are measured first
                 raise agent.AgentError("The Groma window did not answer the screenshot request")
             png = SHOTS[sid]["png"]
             if not png:
@@ -695,8 +720,9 @@ def agent_call(name, args):
             logs.warn("%s%s failed in %.2fs: %s", what, " [%s]" % doc if doc else "", dt, str(res)[:500])
 
 
-UNLOCKED_TOOLS = ("screenshot", "run_simulation", "build_propeller", "run_generative_part", "check_design", "read_log",
+UNLOCKED_TOOLS = ("screenshot", "run_simulation", "build_propeller", "run_generative_part", "check_design", "check_surfaces", "read_log",
                   "get_view", "set_view", "select", "play_motion", "run_window_command", "list_window_commands", "rename_document",
+                  "get_comment_picture", "answer_comment", "edit_comment", "delete_comment", "show_comment",
                   "save_project_file", "open_project_file", "export_simulation_results", "import_simulation_results")  # (file dialogs)
 
 
@@ -723,6 +749,8 @@ def _agent_call(name, args):
 def json_result(res):
     """Tool result -> plain JSON (images become base64)."""
     if isinstance(res, dict) and "__image__" in res:
+        if res.get("mime") == "image/jpeg":
+            return {"image_jpeg_base64": base64.b64encode(res["__image__"]).decode()}
         return {"image_png_base64": base64.b64encode(res["__image__"]).decode()}
     return res
 
@@ -1729,7 +1757,7 @@ def mcp_handle(msg):
         if not good:
             return ok({"content": [{"type": "text", "text": "Error: " + res}], "isError": True})
         if isinstance(res, dict) and "__image__" in res:
-            return ok({"content": [{"type": "image", "data": base64.b64encode(res["__image__"]).decode(), "mimeType": "image/png"}]})
+            return ok({"content": [{"type": "image", "data": base64.b64encode(res["__image__"]).decode(), "mimeType": res.get("mime") or "image/png"}]})
         return ok({"content": [{"type": "text", "text": json.dumps(res, indent=1)}], "structuredContent": res if isinstance(res, dict) else {"result": res}})
     if method in ("resources/list", "prompts/list"):
         return ok({method.split("/")[0]: []})
@@ -1741,6 +1769,8 @@ MCP_INSTRUCTIONS = (
     "Start with get_document. Build parts the way a person would: create_sketch on a plane or face, then extrude/revolve, "
     "then fillet/chamfer/shell/pattern. Everything you create is a normal editable feature with real sketch dimensions; "
     "change things later with update_feature / update_sketch instead of rebuilding. "
+    "When the user says 'this' or 'here', get_view has what they selected in the window. They may also have pinned comments to the model for you "
+    "(list_comments): work through them when asked to, and answer each with answer_comment. "
     "Check your work with check_design (failed features, mate problems) and measure (clearances) instead of screenshots; it tests "
     "for overlapping parts only with overlaps: true, which is slow in a big model: do that when the user asks for it. Screws, nuts, washers and electronics come from Library tabs "
     "(list_library, create_library_item, add_instance library_item + parameters). import_model imports STEP/STL files, "
@@ -2069,6 +2099,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(recent_projects())
             if u.path == "/api/project/results":
                 return self.send_json(results_summary((q.get("name") or [""])[0]))
+            if u.path == "/api/comments/picture":
+                jpg = comments.read_picture((q.get("file") or [""])[0], os.path.join(DOC_DIR, "_files"))
+                if not jpg:
+                    return self.send_json({"error": "no picture"}, 404)
+                self.send_response(200)
+                self.send_header("Content-Type", "image/jpeg")
+                self.send_header("Content-Length", str(len(jpg)))
+                self.end_headers()
+                self.wfile.write(jpg)
+                return
             if u.path == "/api/project/thumbnail":
                 png = projectfile.read_thumbnail((q.get("path") or [""])[0])
                 if not png:
@@ -2115,7 +2155,7 @@ class Handler(BaseHTTPRequestHandler):
                 mine = r.get("window") in (None, cid) or time.time() - UI_CLIENTS.get(r["window"], {}).get("seen", 0) > 3
                 if not r["taken"] and mine and (not r["doc"] or r["doc"] == name):
                     r["taken"] = True
-                    shot = {"id": sid, "view": r["view"], "tab": r.get("tab"), "simView": r.get("simView"), "section": r.get("section")}
+                    shot = {"id": sid, "view": r["view"], "tab": r.get("tab"), "simView": r.get("simView"), "section": r.get("section"), "surface": r.get("surface")}
                     break
         r = DOC_REV.get(name, {"rev": 0, "writer": None})
         follow = FOLLOW["doc"] if FOLLOW["doc"] and FOLLOW["doc"] != name and time.time() - FOLLOW["t"] < 30 \
@@ -2228,6 +2268,8 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/check/motion":
                 req = self.read_json()
                 return self.send_json(geometry("check_moving", req) if not MOCK else dict(MOCK_CHECK, stats=[], overlaps=[]))
+            if u.path == "/api/check/surface":     # wall thickness and smoothness of one part, to draw in colour
+                return self.send_json(geometry("check_surface", self.read_json()))
             if u.path == "/api/text":          # outline of a sketch text: {text, font} -> {w, h, c, font}
                 import textoutline
                 req = self.read_json()
@@ -2285,8 +2327,8 @@ class Handler(BaseHTTPRequestHandler):
                             got = builder.regen(feats, req.get("rollback"), detail, follow, self._what(req))
                         except builder.Gone:
                             logs.warn("the builder does not work: models are built in the engine from now on")
-                    if got is None:
-                        return self.send_json(gone)
+                    if got is None:              # stopped is not the same as replaced: the window then says so (state.js)
+                        return self.send_json(dict(gone, stopped=follow.stopped and not stale()))
                     if got:
                         if detail == "fine" and not got[1]:
                             savedmodels.store_bytes(skey, lambda b=got[0]: gzip.compress(b[:-1] + b',"saved":true}', 1))
@@ -2561,6 +2603,16 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json({"ok": True})
                 windows.answer(req.get("id"), {"result": req.get("result"), "error": req.get("error")})
                 return self.send_json({"ok": True})
+            if u.path == "/api/comments/sign":      # the user wrote (or approved) these words in this computer's window
+                return self.send_json({"sigs": [comments.sign(x.get("id"), x.get("text")) for x in self.read_json().get("items") or []]})
+            if u.path == "/api/comments/check":     # which of these were: [true, false, ...]
+                return self.send_json({"here": [comments.written_here(x) for x in self.read_json().get("items") or []]})
+            if u.path == "/api/comments/picture":
+                try:
+                    data = base64.b64decode(str(self.read_json().get("jpeg") or "").split(",", 1)[-1])
+                    return self.send_json({"file": comments.store_picture(data, os.path.join(DOC_DIR, "_files"))})
+                except ValueError as e:
+                    return self.send_json({"error": str(e)}, 400)
             if u.path == "/api/ui/shot":
                 req = self.read_json()
                 with SHOT_LOCK:
@@ -2685,6 +2737,8 @@ if not MOCK:
 
     class _Shapes(geomjobs.ModelShapes):
         """here, other threads may be using the kernel"""
+        host = HOST
+
         def studio(self, features):
             with ENGINE_LOCK:
                 return super().studio(features)

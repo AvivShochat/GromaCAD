@@ -5,7 +5,7 @@ import { api } from './util.js';
 import { detail, paint, time } from './activity.js';
 import { icons } from './icons.js';
 import { vp } from './viewport.js';
-import { progress } from './standins.js';
+import { lookOf, progress } from './standins.js';
 
 let busy = 0, t0 = 0, timer = null, lastFrac = 0, lastKey = '';
 
@@ -15,6 +15,14 @@ export function initRebuildLine() {
     else if (--busy <= 0) { busy = 0; clearInterval(timer); }
     draw();
   });
+  for (const e of ['tab', 'results']) app.on(e, () => { if (!busy) draw(); });
+}
+
+/** the build of this tab that the user stopped before there was a model: what builds it again; null when there is none */
+export function stoppedBuild(t) {
+  if (!t || progress[t.id]) return null;
+  if (app.stopped[`${t.id}:p`] && app.previewOwner) return () => app.previewOwner?.runPreview();
+  return app.stopped[t.id] ? () => buildAgain(t) : null;
 }
 
 /** stop what is being built for the open tab; false when nothing is */
@@ -32,6 +40,13 @@ function draw() {
   const row = document.getElementById('rebuildChip');
   const secs = busy ? (performance.now() - t0) / 1000 : 0, t = app.doc ? activeTab() : null;
   const p = t ? progress[t.id] : null;
+  const again = stoppedBuild(t);
+  if (again) {
+    rows(t, null); light(null, t);
+    row.hidden = false;
+    paint(row, { text: 'Build stopped', detail: app.results[t.id] ? 'this is the model from before' : lookOf(t.id) ? 'this is only a draft' : 'there is no model yet', again });
+    return;
+  }
   row.hidden = secs < 0.35 || (!p?.n && !!document.getElementById('meshLive'));      // a mesh that is converted has its own card (meshlive.js)
   rows(t, secs > 0.6 && p?.n > 1 ? p : null);
   light(secs > 0.6 ? p : null, t);

@@ -12,6 +12,7 @@ import { applyRelations, bakePlacements, canMoveMate, JOINT_TYPES, jointLimits, 
 import { canEditInPlace, fitBanner, startInPlace } from './fits.js';
 import { motionSection, startAnimate } from './motion.js';
 import { doneEditing, editItem, isLibraryInstance } from './libitems.js';
+import { commentOn } from './comments.js';
 import { buildAgain, canBuildAgain } from './rebuildline.js';
 import { CORE_TAB_TYPES, MENU_ITEMS, TAB_KINDS, missingPluginName } from './plugins.js';
 
@@ -274,6 +275,7 @@ function featureMenu(e, st, i) {
   contextMenu(e.clientX, e.clientY, [
     canBuildAgain(app.results[st.id]?.errors?.[f.id]) ? { label: 'Build again', icon: 'redo', action: () => buildAgain(st) } : null,
     { label: 'Edit…', icon: 'edit', action: () => editFeature(st, i) },
+    { label: 'Comment…', icon: 'comment', kbd: 'M', action: () => commentOn({ kind: 'feature', id: f.id, key: 'F|' + f.id, label: f.name }) },
     { label: 'Rename', icon: 'rename', action: async () => {
       const n = await prompt('Rename feature', f.name);
       if (n) commit(() => { tabById(st.id).features[i].name = n; }, { regen: false });
@@ -325,6 +327,7 @@ export function partMenu(e, st, pid) {
     '-',
     ...colors.map(([n, c]) => ({ label: 'Appearance: ' + n, icon: 'color', action: () => commit(() => { tabById(st.id).partColors[pid] = c; }, { regen: false }) })),
     '-',
+    { label: 'Comment…', icon: 'comment', kbd: 'M', action: () => commentOn({ kind: 'part', part: pid, key: 'P|' + pid, label: partName(st, pid) }) },
     { label: 'Export STEP…', icon: 'export', action: () => exportPart(st, pid, 'step') },
     { label: 'Export STL…', icon: 'export', action: () => exportPart(st, pid, 'stl') },
     ...pluginPartItems(st, pid),
@@ -374,6 +377,7 @@ function renderAssembly(as, p) {
       contextMenu(e.clientX, e.clientY, [
         { header: mt.name },
         { label: 'Edit…', icon: 'edit', action: () => startMate(as, mt.type, mt) },
+        { label: 'Comment…', icon: 'comment', kbd: 'M', action: () => commentOn({ kind: 'mate', id: mt.id, key, label: mt.name }) },
         mt.suppressedWhen ? null : { label: mt.suppressed ? 'Unsuppress' : 'Suppress', icon: 'suppress', action: () => commit(() => { const a = tabById(as.id); bakePlacements(a); a.mates.find((x) => x.id === mt.id).suppressed = !mt.suppressed; }, { regen: false }) },
         { label: 'Suppress when…', icon: 'configuration', action: () => suppressWhen(as, 'mate', mt.id) },
         canMoveMate(mt) ? { label: 'Value from configuration…', icon: 'variable', action: () => mateValueExpr(as, mt) } : null,
@@ -469,6 +473,7 @@ export function instanceMenu(e, as, inst) {
     as.instances.some((x) => x.hidden) ? { label: 'Show all', icon: 'eye', action: () => commit(() => { for (const x of tabById(as.id).instances) x.hidden = false; }, { regen: false }) } : null,
     { label: 'Hide others', icon: 'isolate', action: () => commit(() => { for (const x of tabById(as.id).instances) x.hidden = x.id !== inst.id; }, { regen: false }) },
     '-',
+    { label: 'Comment…', icon: 'comment', kbd: 'M', action: () => commentOn({ kind: 'instance', inst: inst.id, key: 'I|' + inst.id, label: inst.name }) },
     { label: 'Transform…', icon: 'transform', kbd: 'T', action: () => startTransform(as, inst.id) },
     { label: 'Duplicate', icon: 'insert', action: () => duplicateInstance(as, inst.id) },
     inst.pattern ? null : { label: 'Linear pattern…', icon: 'pattern', action: () => startPattern(as, inst.id) },

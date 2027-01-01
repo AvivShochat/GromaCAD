@@ -154,6 +154,33 @@ with sync_playwright() as p:
     check("and can't be picked before it is done", not sel, sel)
     release()
     check("then the real one takes its place", until(pg, "import('/js/viewport.js').then(({ vp }) => vp.parts.children.length === 1 && !vp.standins.children.length)"))
+
+    # stopped before there was a model: it says so and waits for Build again, here and after another tab was opened
+    asked = {"st1": 0}
+
+    def stopped(route):
+        if json.loads(route.request.post_data)["key"].endswith("st1"):
+            asked["st1"] += 1
+            route.fulfill(json={"stale": True, "stopped": True, "parts": [], "sketches": [], "planes": [], "errors": {}, "engine": "mock"})
+        else:
+            route.continue_()
+
+    pg.route("**/api/regen", stopped)
+    pg.goto(URL)
+    pg.evaluate("document.getElementById('splash')?.remove()")
+    again = pg.locator("#rebuildChip .again")
+    again.wait_for()
+    check("a build that was stopped says so", "Build stopped" in pg.evaluate(STATE)["chip"], pg.evaluate(STATE)["chip"])
+    n = asked["st1"]
+    go = "import('/js/state.js').then(({ app, buildOpenTab }) => { app.activeTabId = '%s'; app.emit('tab'); return buildOpenTab().then(() => 1); })"
+    pg.evaluate(go % "st0")
+    check("another tab doesn't show that", not again.is_visible())
+    pg.evaluate(go % "st1")
+    check("it isn't built again by itself", again.is_visible() and asked["st1"] == n, asked)
+    pg.screenshot(path=os.path.join(OUT, "build_stopped.png"))
+    pg.unroute("**/api/regen", stopped)
+    again.click()
+    check("Build again builds it", until(pg, "import('/js/viewport.js').then(({ vp }) => vp.parts.children.length === 1)") and until(pg, "document.getElementById('rebuildChip').hidden"))
     b.close()
 # the next test's window opens the newest document: leave it an empty Part Design
 save(dict(doc, activeTab="st0", tabs=[dict(tabs[0], features=[])]))

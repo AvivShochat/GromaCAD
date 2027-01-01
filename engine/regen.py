@@ -1294,6 +1294,20 @@ class Studio(AdvancedShapes):
             self.part_default_names[pid] = "Part %d" % self.part_counter
         self.parts[pid] = shape
 
+    def set_part_info(self, pid, info):
+        """Facts a feature knows about a part ({"beam": {...}}): part["info"] in the result. Plain JSON values. Kept in
+        tools under "@<part id>", so they go through the caches and the builder process with everything else."""
+        self.tools["@" + pid] = dict(self.tools.get("@" + pid) or {}, **info)
+
+    def get_part_info(self, pid):
+        """What set_part_info noted about a part, {} when nothing (a feature that asks is rebuilt when it changes)"""
+        return self.tools.get("@" + pid) or {}
+
+    @property
+    def part_info(self):
+        """{part id: facts} of the parts there are now"""
+        return {k[1:]: v for k, v in dict.items(self.tools) if k[0] == "@" and dict.__contains__(self.parts, k[1:])}
+
     def remove_part(self, pid):
         self.parts.pop(pid, None)
         if list.__contains__(self.part_order, pid):
@@ -2406,7 +2420,7 @@ class Studio(AdvancedShapes):
             move(s)
             moved.append(s)
         if f.get("copy"):
-            self.apply_copies(dict(f, op="new"), pids, moved)
+            self.apply_copies(dict(f, op="new"), pids, moved, of=pids)
         else:       # moved in place: the parts keep their ids, so later references still resolve
             for p, s in zip(pids, moved):
                 self.parts[p] = s
@@ -2414,9 +2428,11 @@ class Studio(AdvancedShapes):
                 if pic["part"] in pids:
                     self.pictures[k] = move_picture(pic, move)
 
-    def apply_copies(self, f, pids, copies, ks=None):
-        """New parts for copies, or joined to the parts they touch. ks: a stable number for each copy's part id."""
+    def apply_copies(self, f, pids, copies, ks=None, of=None):
+        """New parts for copies, or joined to the parts they touch. ks: a stable number for each copy's part id.
+        of: the part each copy was made from, so what is known about it (set_part_info) goes along."""
         ks = list(range(len(copies))) if ks is None else ks
+        facts = {k: self.get_part_info(p) for k, p in zip(ks, of or ())}
         if f.get("op", "new") == "add":
             for p in pids:
                 if not self.parts[p].Solids:
@@ -2432,6 +2448,8 @@ class Studio(AdvancedShapes):
                 continue
             for j, s in enumerate(solids_of(c)):
                 self.add_part("%s.%d" % (f["id"], k * 100 + j), s)
+                if facts.get(k):
+                    self.set_part_info("%s.%d" % (f["id"], k * 100 + j), facts[k])
 
     # -- boolean between parts
     def f_boolean(self, f):
@@ -3327,6 +3345,15 @@ def _show_faces(shape, meshed, first):
 _MIXED = []
 
 
+def _straight(face):
+    """Three straight sides? Where a hole goes through a mesh, some triangles keep three corners but get a curved side."""
+    edges = face.Edges
+    try:
+        return len(edges) == 3 and all(e.Curve.TypeId in ("Part::GeomLine", "Part::GeomLineSegment") for e in edges)
+    except Exception:
+        return False
+
+
 def tessellate_part(shape, level="fine"):
     every = shape.Faces
     some = None         # a mesh with found faces: its triangles {face number: row}, and their data
@@ -3338,7 +3365,7 @@ def tessellate_part(shape, level="fine"):
         if _MIXED and _MIXED[0] is shape:       # the other level of detail, a moment ago
             some = _MIXED[1]
         else:
-            small = [i for i, f in enumerate(every) if len(f.Vertexes) == 3 and f.Surface.TypeId == "Part::GeomPlane"]
+            small = [i for i, f in enumerate(every) if len(f.Vertexes) == 3 and f.Surface.TypeId == "Part::GeomPlane" and _straight(f)]
             if len(small) > 2000:
                 d = _triangle_data([every[i] for i in small])
                 if d is not None:
@@ -3448,8 +3475,12 @@ def tessellate_part(shape, level="fine"):
     lines = shape.Edges
     if some:        # those between two triangles are left out: there are too many, and nobody builds on one
         seen, lines = set(), []
+        cut = set()          # what a hole left of triangles counts as one too, when the part is nearly all triangles
+        if len(some[0]) > 0.9 * len(every):
+            most = float(some[1][3].max()) * (1 + 1e-6)
+            cut = {fi for fi, face in enumerate(every) if fi not in some[0] and face.Surface.TypeId == "Part::GeomPlane" and face.Area <= most}
         for fi, face in enumerate(every):
-            if fi not in some[0]:
+            if fi not in some[0] and fi not in cut:
                 for e in face.Edges:
                     if e.hashCode() not in seen:
                         seen.add(e.hashCode())
@@ -3481,8 +3512,21 @@ def tessellate_part(shape, level="fine"):
         edges.append(info)
     bb = shape.BoundBox
     return {"verts": verts, "norms": norms, "idx": idx, "groups": groups, "faces": faces, "edges": edges,
-            "volume": round(shape.Volume, 4),
+            "volume": round(shape.Volume if level == "draft" else part_volume(shape), 4), "size": part_size(shape),
             "bbox": [bb.XMin, bb.YMin, bb.ZMin, bb.XMax, bb.YMax, bb.ZMax]}
+
+
+def part_volume(shape):
+    """mm3. Shape.Volume is off when a part has spline faces or edges (engine/volume.py)."""
+    import volume
+    return volume.volume(shape)
+
+
+def part_size(shape):
+    """[x, y, z] the part measures, exactly. BoundBox is a little small on round parts once they have a mesh (15.99 for a
+    16 mm rod) and too big on splines. Parts with very many faces make do with it."""
+    b = shape.optimalBoundingBox(False, False) if len(shape.Faces) <= 1000 else shape.BoundBox
+    return [round(b.XLength, 4), round(b.YLength, 4), round(b.ZLength, 4)]
 
 
 def tessellate_face_flat(face):
@@ -3568,6 +3612,9 @@ def regenerate(features, rollback=None, detail="fine", on_step=None):
         sm = dict.get(st.sheets, pid)
         if sm is not None and sm.get("shape") is shape and plugins.service("sheetmetal"):
             d["sheet"] = plugins.service("sheetmetal").summary(sm)
+        info = dict.get(st.tools, "@" + pid)
+        if info:
+            d["info"] = info
         parts.append(d)
     sketches = []
     for sid, sk in st.sketches.items():

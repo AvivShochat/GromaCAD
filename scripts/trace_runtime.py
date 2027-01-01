@@ -22,10 +22,12 @@ import os
 import runpy
 import signal
 import sys
+import threading
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _done = [False]
+_lock = threading.Lock()     # the periodic write and the final one share a file: one at a time
 
 
 def _real(p):
@@ -98,18 +100,19 @@ def freecad_version():
 
 
 def dump(path, final=True):
-    if _done[0]:
-        return
-    _done[0] = final
-    data = {"platform": sys.platform, "python": sys.version, "executable": _real(sys.executable),
-            "freecad_version": freecad_version(), "modules": module_files(), "libraries": library_files()}
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=1)
-    os.replace(tmp, path)
-    if final:
-        print("trace_runtime: %d modules, %d libraries -> %s" % (len(data["modules"]), len(data["libraries"]), path),
-              file=sys.stderr, flush=True)
+    with _lock:
+        if _done[0]:
+            return
+        _done[0] = final
+        data = {"platform": sys.platform, "python": sys.version, "executable": _real(sys.executable),
+                "freecad_version": freecad_version(), "modules": module_files(), "libraries": library_files()}
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=1)
+        os.replace(tmp, path)
+        if final:
+            print("trace_runtime: %d modules, %d libraries -> %s" % (len(data["modules"]), len(data["libraries"]), path),
+                  file=sys.stderr, flush=True)
 
 
 def main():
@@ -134,8 +137,6 @@ def main():
     atexit.register(dump, out)
     every = float(os.environ.get("TRACE_EVERY", "0") or 0)
     if every > 0:
-        import threading
-
         def loop():
             while not _done[0]:
                 time.sleep(every)

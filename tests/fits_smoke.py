@@ -115,6 +115,20 @@ with sync_playwright() as p:
     r = res()
     check("a plane is offset from it", len(r["planes"]) == 1 and not r["e"], r)
     x0 = r["planes"][0][0]
+    # the menu of a neighbour's face has only what works on it; a comment on it names the neighbour
+    look()
+    r0 = pg.evaluate("() => { const r = window.groma.vp.canvas.getBoundingClientRect(); return [r.left, r.top]; }")
+    q = at([52, 33, 42])
+    pg.mouse.move(q[0] + r0[0], q[1] + r0[1]); settle(80)
+    pg.mouse.click(q[0] + r0[0], q[1] + r0[1], button="right"); settle(300)
+    menu = pg.locator(".ctx").inner_text()
+    check("a neighbour's menu: sketch on it, no fillet, no hiding", "New sketch" in menu and "Fillet" not in menu and "Hide part" not in menu, menu)
+    pg.locator(".ctx .mi", has_text="Comment…").click(); settle(300)
+    pg.locator(".cm-text").first.fill("Make this wall taller"); pg.locator(".cm-text").first.press("Enter"); settle(500)
+    c = (pg.evaluate("() => window.groma.app.doc.comments") or [{}])[-1]
+    check("a comment on a neighbour names it", any("Wall" in a["label"] for a in c.get("anchors", [])) and not pg.get_by_text("is gone").count(), c.get("anchors"))
+    pg.evaluate("() => { window.groma.app.selection = []; window.groma.app.emit('selection'); }")
+    pg.keyboard.press("m"); settle(300)
     # a field that changes parts refuses a neighbour
     look()
     run("tool.fillet")

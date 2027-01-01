@@ -2200,6 +2200,17 @@ def t_move_face(host, a):
     return s.add_feature(f)
 
 
+@tool("reverse_fillet", "Take fillets off: the faces beside a rounded edge run on until they meet in a sharp corner again. Mainly meant for STEP imports "
+      "and other exact models; on parts from triangle meshes (STL, OBJ, 3MF, PLY) the result is approximate and some corners may not work. "
+      "Give one face of each fillet: the whole rounded edge comes off, and a smaller fillet around it is put back. connected: also every "
+      "fillet they connect to. Not for holes (delete_face) or the rounded ends of slots. What can't come off is left as it was and reported.",
+      {"part": PART, "faces": FACES, "connected": {"type": "boolean"}, "name": {"type": "string"}}, ["faces"])
+def t_reverse_fillet(host, a):
+    s = Session(host, a)
+    return s.add_feature({"id": uid("F"), "type": "reverseFillet", "name": a.get("name") or next_name(s.studio, "Reverse fillet"),
+                          "faces": s.face_refs(a.get("part"), a["faces"]), "connected": bool(a.get("connected"))})
+
+
 @tool("thread", "Cut a real metric thread into a round rod or hole (for 3D printing). The rod's diameter is the thread's outside diameter; a hole is "
       "opened to its thread's core. Threads take seconds to rebuild, so add them last. Printed pairs need about 0.1-0.2 mm clearance on both.",
       {"part": PART, "face": FACES, "size": {"type": "string", "description": "'auto' (nearest coarse size, default), 'M8' ... or 'custom' with pitch"},
@@ -2369,7 +2380,11 @@ def t_export(host, a):
                    "{'plane': 'Top'|'Front'|'Right'|<plane feature name>, 'offset': mm along the plane normal, 'flip': false} or "
                    "{'origin': [x,y,z], 'normal': [x,y,z], 'offset': 0, 'flip': false}. The side the normal points to is cut away "
                    "(flip cuts the other side); cut faces are shown filled. 'off' hides a section the user has on in the window. "
-                   "Use it to see inside: wall thickness, holes, internal clearances, parts hidden inside an assembly."}})
+                   "Use it to see inside: wall thickness, holes, internal clearances, parts hidden inside an assembly."},
+       "surface_check": {"type": "object", "description": "Colour the parts of a Part Design for this picture only: {'show': 'thickness' (red = thinner "
+                         "than 'min_thickness' mm, default 0.8), 'draft' (red = leans less than 'min_draft' deg from 'direction' 'x'|'y'|'z'|[x,y,z]), "
+                         "'stripes' (zebra reflections: a break is a bend in the surface) or 'bend' (orange bulges, blue hollows)}. "
+                         "check_surfaces gives the same as numbers."}})
 def t_shot(host, a):
     name = a.get("document") or host.active_document()
     tab = None
@@ -2382,7 +2397,12 @@ def t_shot(host, a):
     sec = a.get("section")
     if sec is not None and sec != "off" and not isinstance(sec, dict):
         raise AgentError("section must be an object like {'plane': 'Front', 'offset': 0} or 'off'")
-    png = host.screenshot(name, a.get("view", "iso"), tab, a.get("sim_view"), sec)
+    sc = a.get("surface_check")
+    if sc is not None:
+        if not isinstance(sc, dict) or sc.get("show") not in ("thickness", "draft", "stripes", "bend"):
+            raise AgentError("surface_check must be an object like {'show': 'thickness', 'min_thickness': 0.8}; show: thickness, draft, stripes or bend")
+        sc = dict(sc, direction=pull_direction(sc.get("direction")))
+    png = host.screenshot(name, a.get("view", "iso"), tab, a.get("sim_view"), sec, sc)
     return {"__image__": png}
 
 
@@ -3212,6 +3232,7 @@ def t_versions(host, a):
     if act == "create":
         snap = copy.deepcopy(s.doc)
         snap.pop("versions", None)
+        snap.pop("comments", None)        # comments stay as they are when a version is restored
         vs.append({"id": uid("V"), "name": a.get("name") or "V%d" % (len(vs) + 1), "time": int(_t.time() * 1000), "snapshot": snap})
         s.save()
     elif act in ("restore", "delete"):
@@ -5366,6 +5387,60 @@ def t_check(host, a):
     return dict(where, ok=not n["error"] and not n["warning"], counts=n, flags=flags, overlaps_tested=test_overlaps)
 
 
+def pull_direction(d):
+    """'z', '-x' or [x, y, z] -> [x, y, z]"""
+    if d is None:
+        return [0, 0, 1]
+    v = AXES.get(str(d).lower()) if isinstance(d, str) else d
+    try:
+        v = [float(x) for x in v]
+    except (TypeError, ValueError):
+        v = []
+    if len(v) != 3 or not norm(v) > 1e-9:
+        raise AgentError("The direction must be 'x', 'y', 'z', '-x', '-y', '-z' or [x, y, z]")
+    return v
+
+
+@tool("check_surfaces", "Check the faces of the parts in a Part Design. thickness: walls thinner than min_thickness, e.g. too thin to 3D "
+      "print (0.8 mm is two lines of a 0.4 mm nozzle): per thin wall its thinnest spot, where, its area and faces; 'tapers' means it runs "
+      "out to a sharp edge. draft: faces that lean less than min_draft from the pull direction, so they stick in a mould. smoothness: the "
+      "tightest bulge and hollow radius, and 'kinks', edges where two faces meet at 0.3 to 10 degrees, almost smooth but not quite. "
+      "faces and edges are index numbers as in get_part_geometry. To see it in colour: screenshot with surface_check.",
+      {"checks": {"type": "array", "items": {"type": "string", "enum": ["thickness", "draft", "smoothness"]}, "description": "Default: thickness only"},
+       "part": {"type": "string", "description": "Part name or id. Default: every part"},
+       "min_thickness": {"type": "number", "description": "mm, default 0.8"},
+       "min_draft": {"type": "number", "description": "Degrees, default 1"},
+       "direction": {"description": "The way the mould opens, for draft: 'x', 'y', 'z' (default), '-x', '-y', '-z' or [x, y, z]"},
+       "part_studio": {"type": "string"}})
+def t_check_surfaces(host, a):
+    from usererror import UserError
+    checks = a.get("checks") or ["thickness"]
+    checks = [checks] if isinstance(checks, str) else checks
+    bad = [c for c in checks if c not in ("thickness", "draft", "smoothness")]
+    if bad:
+        raise AgentError("Unknown check %r: use thickness, draft or smoothness" % bad[0])
+    least = {"thickness": float(a.get("min_thickness") or 0.8), "draft": float(1.0 if a.get("min_draft") is None else a["min_draft"])}
+    if not 0 < least["thickness"] < 1e4 or not 0 <= least["draft"] < 90:
+        raise AgentError("min_thickness must be above 0 mm, and min_draft from 0 to 90 degrees")
+    way = pull_direction(a.get("direction"))
+    s = Session(host, a)
+    parts = [s.find_part(a["part"])] if a.get("part") else s.result()["parts"]
+    if not parts:
+        raise AgentError("There are no parts yet")
+    out, found = [], 0
+    for p in parts:
+        d = {"part": p["id"], "name": s.part_name(p["id"])}
+        for c in checks:
+            try:
+                d[c] = host.check_surface({"features": s.studio["features"], "rollback": s.studio.get("rollback"), "part": p["id"], "what": c,
+                                           "min": least.get(c), "direction": way})
+                found += len(d[c].get({"thickness": "walls", "draft": "faces", "smoothness": "kinks"}[c]) or [])
+            except UserError as e:
+                d[c] = {"note": str(e)}
+        out.append(d)
+    return {"part_studio": s.studio["name"], "ok": not found, "parts": out}
+
+
 @tool("measure", "Exact measurements between parts or assembly instances: minimum distance (clearance; 0 = touching or "
       "overlapping) with the closest points, and each one's volume, area, bounding box and centre of mass.",
       {"a": {"type": "string", "description": "Part name/id (Part Design) or instance name (with assembly)"},
@@ -5454,23 +5529,26 @@ def call(host, name, args):
 # Tools in neither list, and get_* / list_* aside, say nothing, so the app asks: they delete, restore, write files,
 # download, or start other programs.
 READ_TOOLS = {"project_file_status", "get_part_geometry", "max_edge_size", "screenshot", "compute", "design_propeller",
-              "simulation_status", "check_design", "measure", "read_log"}
+              "simulation_status", "check_design", "check_surfaces", "measure", "read_log"}
 EDIT_TOOLS = {   # ordinary edits of the open document: visible in the window and undone with Ctrl+Z
     "create_document", "create_sketch", "update_sketch", "extrude", "revolve", "hole", "draft", "rib", "fillet", "chamfer", "shell",
     "create_plane", "edit_in_place",
     "linear_pattern", "circular_pattern", "transform", "mirror", "boolean", "split", "sweep", "loft", "helix", "thicken",
     "offset_surface", "fill_surface", "knit", "delete_face", "trim_surface", "curve_through_points", "project_curve",
-    "intersection_curve", "curve_pattern", "sketch_pattern", "fill_pattern", "move_face", "thread", "wrap", "update_feature", "move_feature", "set_rollback",
+    "intersection_curve", "curve_pattern", "sketch_pattern", "fill_pattern", "move_face", "reverse_fillet", "thread", "wrap", "update_feature", "move_feature", "set_rollback",
     "set_part_properties", "set_variable", "set_configuration_inputs", "set_configuration", "build_blade", "build_propeller",
     "create_tab", "add_instance", "transform_instance", "add_mate", "add_mate_relation", "add_joint", "set_joint_value",
     "create_library_item", "set_library_parameters", "create_simulation", "add_simulation_load", "set_flow_openings",
     "set_spinning_part", "update_simulation", "run_simulation", "derive_parts", "rename_document",
     # the window (engine/agentview.py)
     "set_view", "select", "set_visibility", "play_motion", "run_window_command",
+    # comments (engine/commenttools.py)
+    "answer_comment", "add_comment", "edit_comment", "show_comment",
     # bundled plugins
-    "sheet_metal_base", "edge_flange", "fold", "flat_pattern", "create_drawing", "set_drawing_sheet", "add_drawing_view",
+    "add_frame", "sheet_metal_base", "edge_flange", "fold", "flat_pattern", "create_drawing", "set_drawing_sheet", "add_drawing_view",
     "add_drawing_dimension", "add_drawing_note", "add_balloons", "move_drawing_item", "create_generative_part",
-    "set_generative_part", "add_generative_load", "run_generative_part", "create_custom_feature", "add_custom_feature"}
+    "set_generative_part", "add_generative_load", "run_generative_part", "create_custom_feature", "add_custom_feature",
+    "set_parts_list", "set_part_details"}
 
 
 def annotations(name):
@@ -5494,3 +5572,4 @@ def tool_list():
 
 
 import agentview  # noqa: E402,F401   the tools for what is on screen; it needs everything above
+import commenttools  # noqa: E402,F401   the tools for the comments pinned in the window

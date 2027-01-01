@@ -19,8 +19,9 @@ import { openLoadDialog, setSimView, simView } from './simulation.js';
 import { editItem } from './libitems.js';
 import { helpOpen } from './help.js';
 import { PLUGIN_ACTIONS, TAB_KINDS } from './plugins.js';
+import { commentsOpen, showComment } from './comments.js';
 import { KEYMAP } from './shortcuts.js';
-import { buildAgain, canBuildAgain, stopBuild } from './rebuildline.js';
+import { buildAgain, canBuildAgain, stopBuild, stoppedBuild } from './rebuildline.js';
 import { TOOLSETS } from './toolbar.js';
 
 let h = {};           // from main.js: {switchTab, run, mode, contexts, onPick, itemOf, rename, toggleVersions}
@@ -49,7 +50,7 @@ export function answerAsk(ask) {
   });
   return line;
 }
-const OPS = { state: () => state(), view: setView, select, motion, command, commands: () => commands(), rename: async ({ name }) => { await h.rename(name); return state(); } };
+const OPS = { state: () => state(), view: setView, select, motion, command, commands: () => commands(), comment: async ({ id }) => { await showComment(id); return state(); }, rename: async ({ name }) => { await h.rename(name); return state(); } };
 
 // ------------------------------------------------------------ what the user is in the middle of
 const dialogTitle = () => document.querySelector('#dialogHost .fdialog .fd-title')?.textContent || null;
@@ -64,7 +65,7 @@ function notBusy(what) {
   if (w) throw new Error(`The window has ${w} open, and to ${what} would close it. If it is the user's, ask them to finish it; if you opened it, run_window_command 'accept' or 'escape' first`);
 }
 
-async function showTab(id) {
+export async function showTab(id) {
   const it = tabById(id);
   const own = it?.lib && app.doc.tabs.find((t) => (t.items || []).some((i) => i.id === it.id));
   if (!it) throw new Error('That tab is not in the document this window shows');
@@ -167,8 +168,11 @@ function state(extra = {}) {
   if (ss) out.sketch_open = { name: activeDialog()?.f.name, tool: ss.tool || null, selected: [...sketch.active.selected] };
   if (dialogTitle()) out.open_dialog = dialogTitle();
   if (helpOpen()) out.help_open = true;
-  if (!document.getElementById('rightPanel').hidden) out.versions_open = true;
+  if (commentsOpen()) out.comments_open = true; else if (!document.getElementById('rightPanel').hidden) out.versions_open = true;
+  const notes = (app.doc.comments || []).filter((c) => c.status !== 'done').length;
+  if (notes) out.open_comments = notes;      // list_comments
   if (building) out.still_building = true;
+  if (stoppedBuild(t)) out.build_stopped = 'The build was stopped before its model was ready: run_window_command build.again builds it';
   if (document.hidden) out.window_minimized_or_covered = true;
   return { ...out, ...extra };
 }
@@ -318,7 +322,7 @@ async function moveCamera(a, fresh) {
 }
 
 // ------------------------------------------------------------ select
-async function select(a) {
+export async function select(a) {
   const inSketch = a.items.filter((r) => String(r.kind).startsWith('sketch_'));
   if (inSketch.length) {
     const s = sketch.active, sk = activeDialog()?.f.sketch;
@@ -415,6 +419,8 @@ async function command(a) {
   if (c === 'build.again') {
     const r = app.results[t.id];              // none: stopped before the first result
     if (building) throw new Error('This tab is being built now. Call get_view until still_building is gone, then try again if the feature is marked as stopped');
+    const again = stoppedBuild(t);
+    if (again) { again(); return state(); }
     if (r && !Object.values(r.errors || {}).some(canBuildAgain)) throw new Error('No feature of this tab was stopped');
     buildAgain(t);
     return state();
@@ -433,7 +439,7 @@ async function command(a) {
     await sleep(100);
     return state();
   }
-  const keeps = /^(sk|view|rotate)\.|^(accept|escape|fit|normalTo|help|save|toggle\.planes)$/.test(c);      // what leaves an open dialog alone, or is about it
+  const keeps = /^(sk|view|rotate)\.|^(accept|escape|fit|normalTo|help|save|comments|toggle\.planes)$/.test(c);      // what leaves an open dialog alone, or is about it
   if (!keeps) { if (!['undo', 'redo'].includes(c) || !sketchState()) notBusy(`run ${c}`); }
   await settled();
   if (h.run(c) === false) throw new Error(`“${c}” does nothing here now (tab ${t.name}, ${h.mode()})`);
@@ -453,5 +459,5 @@ function known() {
   return [...out.values()];
 }
 const NAMES = { accept: 'Accept the open dialog or sketch', escape: 'Cancel the open dialog, or clear the selection', fit: 'Zoom to fit', normalTo: 'Look straight at the selected face or plane',
-  help: 'Open / close Help', save: 'Save now', 'toggle.planes': 'Show / hide Top, Front and Right', undo: 'Undo', redo: 'Redo', 'sk.undo': 'Undo in the sketch', 'sk.redo': 'Redo in the sketch' };
+  help: 'Open / close Help', comments: 'Open / close the Comments panel', save: 'Save now', 'toggle.planes': 'Show / hide Top, Front and Right', undo: 'Undo', redo: 'Redo', 'sk.undo': 'Undo in the sketch', 'sk.redo': 'Redo in the sketch' };
 const commands = () => ({ document: app.docName, tab: { name: activeTab().name, type: activeTab().type, id: activeTab().id }, toolset: h.mode(), commands: known() });

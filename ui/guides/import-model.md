@@ -25,6 +25,7 @@ The mesh shows right away, and the faces light up as they are found: **blue** is
 - In a hurry, or importing a sculpted figure? Click **Keep triangles** on the card. You can still move, cut and print the part.
 - **Color what was found** in the dialog shows the result on the part. Orange areas are still triangles.
 - For a 3D scan or a rough mesh, raise **Tolerance** a little to find more faces.
+- To make a rounded edge sharp again, use **Reverse fillet**. It works best on STEP files; on a mesh the result is approximate. See [Holes, ribs and drafted walls](#holes-ribs).
 - To change the size of a hole or push a wall, use **Move face**. See [Curves, patterns and shaping](#advanced-shapes).
 
 Finely sculpted areas and screw threads stay triangles. Most parts take a few seconds to half a minute; a very detailed one can take a couple of minutes.

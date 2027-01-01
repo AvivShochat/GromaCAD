@@ -15,12 +15,16 @@ NAMES = {
     "UserError": "usererror",           # anywhere else: a plain message, no error report
     "report_progress": "progress",      # report_progress(done, total, "view"): real progress of the present work; also where Stop ends it
     # geometry (FreeCAD only)
-    "V": "regen", "vec": "regen", "is_planar": "regen", "plane_frame_from_face": "regen", "set_face_colours": "regen", "files_dir": "regen",
+    "V": "regen", "vec": "regen", "is_planar": "regen", "part_size": "regen", "part_volume": "regen", "plane_frame_from_face": "regen", "set_face_colours": "regen", "files_dir": "regen",
     # custom features (Groma Script): check code without running it
     "describe_script": "featlang",
     # agent tools: fn(host, args)
     "AgentError": "agent", "Session": "agent", "uid": "agent", "next_name": "agent", "find_tab": "agent", "tab_folder": "agent",
-    "studio_by_id": "agent", "library_items": "agent", "curve_refs": "agent", "describe_load": "agent",
+    "studio_by_id": "agent", "studio_parts": "agent", "find_asm": "agent", "library_items": "agent", "curve_refs": "agent", "describe_load": "agent",
+    # configurations: the inputs of a Part Design or Library item, their values for a studio id, and those values as text (1.3)
+    "config_inputs": "agent", "config_values": "agent", "config_id": "agent",
+    # {id: {name, rho (g/cm3), E ...}}, what the simulator knows (1.3)
+    "MATERIALS": "sim",
     # agent tool parameter descriptions
     "PART": "agent", "PARTS": "agent", "FACES": "agent", "EDGES": "agent", "REGIONS": "agent",
 }

@@ -1819,6 +1819,11 @@ def _list_join(lst, ctx, other):
     return lst
 
 
+def _volume(shape):
+    import regen
+    return regen.part_volume(shape)
+
+
 def _faces_list(shape, pid, ctx):
     return [FaceH(f, pid, ctx) for f in shape.Faces]
 
@@ -1974,7 +1979,7 @@ MEMBERS = {
         "part": ("prop", lambda e, c: PartH(e.pid, c)),
     },
     PartH: {
-        "volume": ("prop", lambda p, c: Q(p.shape().Volume, (3, 0))),
+        "volume": ("prop", lambda p, c: Q(_volume(p.shape()), (3, 0))),
         "bbox": ("prop", lambda p, c: bbox_rec(p.shape().BoundBox)),
         "faces": ("prop", lambda p, c: _faces_list(p.shape(), p.pid, c)),
         "edges": ("prop", lambda p, c: _edges_list(p.shape(), p.pid, c)),
@@ -1982,7 +1987,7 @@ MEMBERS = {
         "name": ("prop", lambda p, c: c.studio.part_default_names.get(p.pid, p.pid)),
     },
     Solid: {
-        "volume": ("prop", lambda s, c: Q(s.shape.Volume, (3, 0))),
+        "volume": ("prop", lambda s, c: Q(_volume(s.shape), (3, 0))),
         "bbox": ("prop", lambda s, c: bbox_rec(s.shape.BoundBox)),
         "faces": ("prop", lambda s, c: _faces_list(s.shape, None, c)),
         "edges": ("prop", lambda s, c: _edges_list(s.shape, None, c)),

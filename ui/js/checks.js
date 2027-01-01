@@ -35,6 +35,7 @@ export async function runCheck(t, opts = {}) {
   if (activeTab()?.id !== t.id) return;
   const mine = cur = { tab: t.id, flags, meshes, sig: signature(t), stale: false, focus: null, group: null, root: null, faded: [],
     motion: moving ? { state: 'running', motions: opts.motions || null, meshes: [] } : null };
+  app.emit('sidepanel', 'check');
   drawVolumes();
   renderPanel();
   if (moving) runMotion(t, mine);
@@ -287,7 +288,7 @@ function zoomTo(f, ids) {
 }
 
 // vp.fit() for a given box (same framing maths, so it feels the same)
-function fitBox(box) {
+export function fitBox(box, panel = cur?.root) {
   const center = box.getCenter(new THREE.Vector3());
   const inv = vp.camera.quaternion.clone().invert();
   const pts = [];
@@ -296,7 +297,7 @@ function fitBox(box) {
   const w = Math.max(...pts.map((p) => Math.abs(p.x))) * 2;
   const h = Math.max(...pts.map((p) => Math.abs(p.y))) * 2;
   // frame it in the part of the viewport the panel doesn't cover
-  const panelW = cur?.root ? cur.root.offsetWidth + 16 : 0;
+  const panelW = panel ? panel.offsetWidth + 16 : 0;
   const cw = Math.max(vp.canvas.clientWidth - panelW, 100), ch = Math.max(vp.canvas.clientHeight, 1);
   const zoom = 0.8 * Math.min(vp.viewHeight * (cw / ch) / Math.max(w, 1e-3), vp.viewHeight / Math.max(h, 1e-3));
   const right = new THREE.Vector3(1, 0, 0).applyQuaternion(vp.camera.quaternion);
@@ -412,6 +413,7 @@ function refresh() {
 }
 
 app.on('tab', () => closeCheck());
+app.on('sidepanel', (who) => { if (who !== 'check') closeCheck(); });      // Check surfaces opened in its place
 for (const ev of ['doc', 'results', 'external']) app.on(ev, () => setTimeout(refresh, 0));
 window.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || !cur) return;
