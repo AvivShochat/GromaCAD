@@ -21,6 +21,10 @@
   "asm.tangent": "add_mate",
   "asm.transform": "transform_instance",
   "check.design": "check_design",
+  "comments": [
+   "list_comments",
+   "show_comment"
+  ],
   "custom.menu": [
    "list_custom_features",
    "add_custom_feature"
@@ -188,6 +192,7 @@
   "Circular pattern…": "pattern_instance",
   "Clear face": "set_generative_part",
   "Clear selection": "select",
+  "Comment…": "add_comment",
   "Connect an AI agent…": {
    "user": "how the agent itself got connected"
   },
@@ -367,6 +372,7 @@
  "asks_first": [
   "call_tool",
   "cancel_simulation",
+  "delete_comment",
   "delete_feature",
   "edit_assembly",
   "edit_joint",

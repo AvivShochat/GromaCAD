@@ -9,6 +9,8 @@ An AI agent such as Claude or ChatGPT can do everything you can do in Groma: ske
 
 If Groma doesn't show up in Claude Desktop, use **Claude Desktop extension → Download** in the same window, then in Claude: Settings › Extensions › Advanced settings › **Install Extension…** and pick the file. Other apps: **Other AI tools** shows a config to copy, or the address to connect to while Groma runs.
 
+To show it what you mean, select it in the window, or pin comments to the model for later: [Show your AI what to change](#comments).
+
 ## ChatGPT and Codex
 
 One **Add** covers the ChatGPT desktop app, Codex in the terminal and Codex in your code editor. Restart the ChatGPT app, or start a new Codex session, then ask it to build something in Groma. ChatGPT in a web browser can't reach Groma, so use the desktop app.

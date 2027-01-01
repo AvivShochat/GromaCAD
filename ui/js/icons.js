@@ -59,6 +59,7 @@ export const icons = {
   print: wrap(`<path d="M5 4h14v4H5z"/><path d="M12 8v5" stroke="${A}"/><path d="M9 13h6l-3 3z" stroke="${A}"/><path d="M4 20h16"/>`),
   sparkle: wrap(`<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 16l.7 1.8 1.8.7-1.8.7L19 21l-.7-1.8-1.8-.7 1.8-.7z" stroke="${A}"/>`),
   versions: wrap(`<circle cx="6" cy="6" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="12" r="2" stroke="${A}"/><path d="M6 8v8M6 12h4a6 6 0 0 0 6 0" /><path d="M8 6h3a5 5 0 0 1 5 5" stroke="${A}"/>`),
+  comment: wrap(`<path d="M4 5h16v11h-9l-4 4v-4H4z"/><path d="M8 9h8M8 12h5" stroke="${A}"/>`),
   check: wrap(`<path d="M5 12.5l4.5 4.5L19 7" stroke="currentColor" stroke-width="2.2"/>`),
   x: wrap(`<path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2"/>`),
   xs: wrap(`<path d="M7 7l10 10M17 7L7 17" stroke="currentColor" stroke-width="1.8"/>`),

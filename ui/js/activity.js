@@ -61,6 +61,7 @@ export const ELSEWHERE = new Set([
   '/api/project/open', '/api/project/save', '/api/project/unlink', '/api/project/results/export', '/api/project/results/import',
   '/api/ui/poll', '/api/ui/answer', '/api/ui/log', '/api/ui/shot', '/api/status', '/api/ping', '/api/engine/restart', '/api/update/status',
   '/api/sim/job', '/api/sim/cancel', '/api/sim/open_folder', '/api/gen/result', '/api/gen/preview',
+  '/api/comments/sign', '/api/comments/check', '/api/comments/picture',
 ]);
 
 export function label(path, saving = false) {
