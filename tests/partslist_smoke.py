@@ -56,6 +56,11 @@ with sync_playwright() as p:
     pg.goto(URL)
     pg.wait_for_function("window.groma?.app?.docName === %s" % json.dumps(DOC))
     pg.evaluate("groma.app.activeTabId = groma.app.doc.tabs.find(t => t.type === 'assembly').id; groma.app.emit('tab')")
+    call("run_window_command", command="asm.partsList")           # an AI agent opens it too, and closes it
+    pg.wait_for_selector("#bomPanel", timeout=10000)
+    call("run_window_command", command="asm.partsList")
+    pg.wait_for_selector("#bomPanel", state="hidden", timeout=10000)
+    check("an agent opens and closes the parts list", True)
     pg.locator("[data-tool='asm.partsList']").click()
     pg.wait_for_selector("#bomPanel tbody tr")
     pg.wait_for_function("!document.querySelector('#bomPanel .bom-wait')", timeout=30000)

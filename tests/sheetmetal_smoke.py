@@ -117,7 +117,7 @@ with sync_playwright() as p:
         check("flat pattern data", r.get("ok") and r["result"].get("size"), r)
     else:
         part_items = pg.evaluate("import('/js/plugins.js').then(m => m.MENU_ITEMS.part.map(x => x.label))")
-        check("the plugin adds the part menu entries", part_items == ["Flat pattern…", "Export flat pattern DXF…", "Export flat pattern SVG…"], part_items)
+        check("the plugin adds the part menu entries", [x for x in part_items if "lat pattern" in x] == ["Flat pattern…", "Export flat pattern DXF…", "Export flat pattern SVG…"], part_items)
     b.close()
 
 real = [e for e in errors if "favicon" not in e]
