@@ -5,7 +5,7 @@ export function activate(groma) {
     label: 'Drawing', icon: 'drawing',
     async paper(tab, doc) {
       if (!tab.views?.length) return { notes: ['This drawing has no views yet.'] };
-      const r = await engineFetch('/api/p/drawings/render', { doc: { name: doc.name, tabs: doc.tabs }, tab: tab.id }).then((x) => x.json());
+      const r = await groma.engineFetch('/api/p/drawings/render', { doc: { name: doc.name, tabs: doc.tabs }, tab: tab.id }).then((x) => x.json());
       if (r.error) throw new Error(r.error);
       return { svg: r.svg, W: r.W, H: r.H, notes: (r.errors || []).map((e) => e.message) };
     },
