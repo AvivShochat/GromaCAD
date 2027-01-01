@@ -9,6 +9,14 @@ Documents are saved on this computer as you work. To keep one somewhere else, su
 
 **Open project file…** (**Ctrl+O**) opens one, and so does double-clicking it. If the file was changed on another computer meanwhile, yours is saved next to it as a *conflict* copy, so nothing is lost.
 
+## Several projects at once
+
+Each project you open gets a tab at the top. Click one to go back to it: the view, the tab and your undo steps are as you left them. They are there again the next time you start Groma.
+
+- **+** opens or creates another project.
+- **×** closes a tab. The project itself stays saved.
+- Drag a tab to move it. **Alt+Page Down** and **Alt+Page Up** go through them, **Alt+W** closes the one you see.
+
 ## Send it to someone
 
 - **Send a copy (export .groma)…** makes one file with everything in it. They use **Import a copy of a project file…**, or double-click it.

@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.38-dev, "0.38 Experimental" — not released yet
+- **Work on while AI agents work.** Your window no longer jumps to the project or tab an agent is working in. Open and build what you
+  like meanwhile. Several agents can work at the same time, each in its own project.
+  - A dot on a project's tab shows where an agent is. Click it to go there, or to follow the agent as it works.
+  - Agents take their pictures in a view of their own. They still show you something when you ask them to.
+  - You and an agent can change the same project at the same moment: both changes are kept. Ctrl+Z takes back your step and
+    leaves what agents did in other tabs.
+  - A long step of an agent no longer holds up your edits or other agents. In our test another project's edit waited 9 seconds
+    for a 10 second step before, and under half a second now. Computers with one core or little free memory still take turns.
+  - AI agents: show_user on set_view, select, play_motion, show_comment and run_window_command. (engine/agentdesk.py, engine/docmerge.py,
+    engine/builder.py, ui/js/background.js, tests/work_alongside_smoke.py, side_by_side_engine.py, docmerge_test.py)
+- **Tabs for your open projects** in the top bar. Each keeps its view, tab and undo steps, and they are there again after a
+  restart. Alt+Page Up / Page Down go through them, Alt+W closes one. (ui/js/projects.js)
+
 ## v0.36-dev, "0.36 Experimental" — 2027-01-01
 - **More ways to point in Comments.**
   - An × on each selected item takes it out of the selection.

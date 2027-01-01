@@ -52,8 +52,10 @@ tool reads or changes these settings.
 
 ## Selecting things (no clicking needed)
 
-- Documents and Part Designs: by name. Omit `document` to use the one the agent last created,
-  else the one open in the Groma window. Omit `part_studio` for the active one.
+- Documents and Part Designs: by name. Omit `document` to stay where you work: the document you last created,
+  opened or changed, or at first the one the user has open. The user and other agents can go elsewhere meanwhile. When you come
+  back after a pause and the user has opened another document since, a call without `document` is refused and names both: pass the
+  one you mean. Omit `part_studio` for the tab you began in there.
 - Features: by name ("Sketch 1", "Extrude 2") or id. Name sketches meaningfully with `name`.
 - Sketch regions: a point inside the region in sketch coordinates, e.g. `[[0, 0]]`
   (the smallest region containing the point wins, so a point inside a hole selects the hole),
@@ -598,7 +600,10 @@ In the window: select the instance, run_window_command 'asm.editInPlace'; 'inPla
 
 ## Showing things in the user's window
 
-The user watches the GromaCAD window. You can look at it and work it (the window has to be open):
+The user may be working in the GromaCAD window while you work elsewhere, in another project or tab. Their window never moves to
+your place by itself. What you look at where the user is not (screenshot, set_view, select, play_motion) happens in a background
+view of your own, and the answer says `shown_to_user: false`. Pass show_user: true to take the user's window there, only when they asked
+to see it ("show me", "open it"). In the tab the user has open, these tools act on the window as before. The window has to be open:
 
 - get_view: open document and tab, camera, section, exploded view, hidden things, open dialog, and the user's SELECTION. Each
   selected thing has a `selector` you can pass on: for "make this hole bigger", read it there instead of asking which hole.

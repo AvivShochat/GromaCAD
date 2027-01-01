@@ -190,11 +190,12 @@ def choose(chain):
 
 
 def find(port, server_port):
-    """{"pid", "program"} of the process that connected from this local port; both None when it can't be told."""
+    """{"pid", "program", "app_pid"} of the process that connected from this local port; all None when it can't be told.
+    app_pid: the running app itself (program), None for a helper that only lives for one call (curl in a terminal)."""
     try:
         pid = _pid(port, server_port)
         if not pid:
-            return {"pid": None, "program": None}
+            return {"pid": None, "program": None, "app_pid": None}
         with _LOCK:
             t, chain = _CHAINS.get(pid, (0, None))
         if not chain or time.time() - t > 20:
@@ -210,6 +211,10 @@ def find(port, server_port):
                 if len(_CHAINS) > 200:
                     _CHAINS.clear()
                 _CHAINS[pid] = (time.time(), chain)
-        return {"pid": pid, "program": choose(chain)}
+        program = choose(chain)
+        app_pid = next((p for p, path in chain if path == program), None)
+        if HELPERS.match(base(program).lower()) and not base(program).lower().startswith("python"):
+            app_pid = None
+        return {"pid": pid, "program": program, "app_pid": app_pid}
     except Exception:            # never let this stop a call: the user is then asked about an unknown program
-        return {"pid": None, "program": None}
+        return {"pid": None, "program": None, "app_pid": None}

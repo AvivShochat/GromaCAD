@@ -11,6 +11,8 @@ ITEM = ("{'part': name, 'face'|'edge': selector as in the modelling tools, 'vert
         "part), {'instance': name, ...same} in an assembly (coordinates of its own Part Design; with 'part' for an instance made of several parts), "
         "{'plane': 'Top' or a plane feature}, {'sketch': name, 'region': 'all' | index | [x,y]}, {'feature': name}, {'mate': name}")
 WINDOW = {"type": "string", "description": "Window id from get_view. Default: the one that shows the document, and of several the one the user touched last."}
+SHOW_USER = {"type": "boolean", "description": "true only when the user asked to see this: their window then goes to this document and tab. Otherwise it stays "
+             "where they work, and what isn't on their screen already opens in a background view of your own."}
 TAB = {"type": "string", "description": "Tab name or id"}
 
 
@@ -138,9 +140,10 @@ def t_get_view(host, a):
     return dict(host.window("state", {}, doc, a.get("window")), windows=host.windows())
 
 
-@tool("set_view", "Show something in the user's window: open a document or tab, turn and zoom the camera, pull an assembly apart (exploded view), cut "
+@tool("set_view", "Set a view and show it: open a document or tab, turn and zoom the camera, pull an assembly apart (exploded view), cut "
       "it open (section view), or choose what a simulation result shows. Nothing in the model changes. Give any combination; what you leave out stays as it is. "
-      "It stays on screen for the user (screenshot with view 'current' shows you the same picture). Returns the view as get_view does.",
+      "What the user has open changes on their screen; another document or tab opens in a background view, or in their window with show_user: true. "
+      "screenshot with view 'current' shows you the same picture. Returns the view as get_view does.",
       {"tab": dict(TAB, description="Tab to show: name or id. document: opens that document first."),
        "view": {"type": "string", "enum": VIEWS, "description": "Standard view. Fits the model in the window unless fit is false."},
        "direction": {"type": "array", "items": {"type": "number"}, "description": "Look along [x,y,z], e.g. [1,1,-1] = from the front left, above. 'up' is optional."},
@@ -156,7 +159,7 @@ def t_get_view(host, a):
        "section": {"description": "Cut the model open: {'plane': 'Top'|'Front'|'Right'|plane feature, 'offset': mm, 'flip': false}, {'face': an item with a flat face, "
                    "'offset', 'flip'} or {'origin','normal','offset','flip'}. The side the normal points to is cut away. 'off' ends it."},
        "result": {"type": "object", "description": "Simulation tab: what the result shows, as screenshot's sim_view. Generative Part: {'field': 'shape'|'fos'|'stress'}."},
-       "window": WINDOW})
+       "window": WINDOW, "show_user": SHOW_USER})
 def t_set_view(host, a):
     name = doc_of(host, a)
     doc = host.load_document(name)
@@ -200,7 +203,7 @@ def t_set_view(host, a):
         if not 0 <= k <= 150:
             raise AgentError("explode is 0 to 150 percent")
         out["explode"] = k
-    return host.window("view", dict(strip(out), tab=where), name, a.get("window"))
+    return host.window("view", dict(strip(out), tab=where), name, a.get("window"), bool(a.get("show_user")))
 
 
 @tool("select", "Select things in the user's window, as if they had clicked them: they are highlighted, and the Measure panel's readings (size, "
@@ -208,13 +211,13 @@ def t_set_view(host, a):
       {"items": {"description": "A list. Each: a part or instance name, or " + ITEM + ". While a sketch is edited in the window also {'sketch_curve': id}, "
                  "{'sketch_point': id} (ids from get_feature). An empty list clears the selection."},
        "add": {"type": "boolean", "description": "Keep what is selected already"}, "tab": TAB,
-       "zoom": {"type": "boolean", "description": "Also zoom to them"}, "window": WINDOW}, ["items"])
+       "zoom": {"type": "boolean", "description": "Also zoom to them"}, "window": WINDOW, "show_user": SHOW_USER}, ["items"])
 def t_select(host, a):
     name = doc_of(host, a)
     tab = shown_tab(host, name, host.load_document(name), a)
     refs, where = resolve_all(host, name, tab, a["items"] or [])
     return host.window("select", {"items": refs, "add": bool(a.get("add")), "zoom": bool(a.get("zoom")),
-                                  "tab": tab["id"] if a.get("tab") else where}, name, a.get("window"))
+                                  "tab": tab["id"] if a.get("tab") else where}, name, a.get("window"), bool(a.get("show_user")))
 
 
 @tool("set_visibility", "Hide or show parts, assembly instances, sketches, planes and curves, as the eye buttons do. Saved with the document, one Ctrl+Z "
@@ -281,7 +284,7 @@ def t_visibility(host, a):
                    "{joint: name, instance: name (in an assembly), from, to}; mm or degrees. from / to default to the limits."},
        "position": {"type": "number", "description": "With show: 0 = from, 1 = to, 0.5 = halfway"},
        "seconds": {"type": "number", "description": "Time from start to end, default 2"},
-       "repeat": {"type": "string", "enum": ["bounce", "loop", "once"], "description": "Default bounce (back and forth)"}, "window": WINDOW})
+       "repeat": {"type": "string", "enum": ["bounce", "loop", "once"], "description": "Default bounce (back and forth)"}, "window": WINDOW, "show_user": SHOW_USER})
 def t_motion(host, a):
     name = doc_of(host, a)
     doc = host.load_document(name)
@@ -313,7 +316,7 @@ def t_motion(host, a):
             raise AgentError("A driver is {mate: name} (in an assembly) or {joint: name}")
         drivers += [strip({"key": k, "from": d.get("from"), "to": d.get("to")}) for k in keys]
     return host.window("motion", strip({"action": act, "drivers": drivers or None, "position": a.get("position"), "seconds": a.get("seconds"),
-                                        "repeat": a.get("repeat"), "tab": tab["id"]}), name, a.get("window"))
+                                        "repeat": a.get("repeat"), "tab": tab["id"]}), name, a.get("window"), bool(a.get("show_user")))
 
 
 NOT_HERE = {"project.saveAs": "save_project_file", "project.open": "open_project_file", "skey": "list_window_commands", "dw.pdf": "export_drawing",
@@ -325,7 +328,7 @@ NOT_HERE = {"project.saveAs": "save_project_file", "project.open": "open_project
       "To model, prefer the modelling tools; they need no window. Deleting, opening and saving files have their own tools.",
       {"command": {"type": "string", "description": "e.g. 'undo', 'tool.extrude', 'asm.insert', 'sk.toggleConstraints', 'panel.versions', or 'edit' with item"},
        "item": {"type": "object", "description": "For 'edit': whose dialog to open: {'feature': name} (a sketch opens for drawing), {'mate': name} or {'load': index} in a Simulation"},
-       "tab": TAB, "window": WINDOW}, ["command"])
+       "tab": TAB, "window": WINDOW, "show_user": SHOW_USER}, ["command"])
 def t_command(host, a):
     c = a["command"]
     if c in NOT_HERE:
@@ -347,7 +350,7 @@ def t_command(host, a):
             where = where or w["id"]
             if item["kind"] not in ("feature", "mate"):
                 raise AgentError("edit opens a feature, a mate or a load")
-    return host.window("command", strip({"command": c, "item": item, "tab": where}), name, a.get("window"))
+    return host.window("command", strip({"command": c, "item": item, "tab": where}), name, a.get("window"), bool(a.get("show_user")))
 
 
 @tool("list_window_commands", "The commands run_window_command can run in the tab on screen, with what they do and their shortcuts.", {"window": WINDOW})

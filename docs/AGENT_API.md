@@ -144,13 +144,19 @@ Arguments and conventions: `docs/llms-full.txt`.
 - `engine/mathx.py` — the expression language (also `ui/js/mathx.js`), Variable features (resolved
   before every rebuild, so `=expr` fields work for the app, agents, exports and simulations alike),
   NACA airfoils and the propeller design method.
-- `engine/server.py` — threaded HTTP server; all geometry and agent edits run under one lock
-  (OpenCASCADE is not thread-safe). Document saves carry a revision number and writer id.
+- `engine/server.py` — threaded HTTP server; geometry inside the engine process and agent edits run under one lock
+  (OpenCASCADE is not thread-safe). An agent gives it away while its model is built in a builder process, so agents in different
+  documents work side by side; in one document they take turns. Document saves carry a revision number and writer id.
 - UI (`ui/js/main.js` `pollEngine`, `ui/js/state.js` `pullExternal`): the window polls
   `/api/ui/poll` every second; when an agent wrote the open document it loads the new version as
-  one undo step (deferred while a dialog or sketch is open), follows the agent to a document it
-  created, and answers screenshot requests by rendering the canvas. Saves from a window holding
-  an older revision get HTTP 409 and the window pulls the agent's version instead of overwriting it.
+  one undo step (deferred while a dialog or sketch is open) and answers screenshot requests by rendering the canvas. It never goes
+  to another document or tab for an agent, unless a tool says `show_user: true` or the user chose to follow that agent. A save from a window holding
+  an older revision is merged with what the agent saved (`engine/docmerge.py`, three ways, item by item); where both changed the
+  same value the user's stays. Only when the revision it started from is no longer known does it get HTTP 409 and load the newer one.
+- Several agents at once: `engine/agentdesk.py` keeps one `Agent` per conversation (default document and tab, where it works). A
+  conversation is named by `Mcp-Session-Id` (given out at initialize), `X-Groma-Session` (the bridge), or else the calling program,
+  so an app that runs all its chats through one bridge counts as one agent. What an agent looks at
+  where the user isn't is shown in a background view, a hidden frame in the window (`ui/js/background.js`).
 - The window tools are in `engine/agentview.py`. Each call waits in `engine/windows.py` until a window takes it with its
   next poll (`ask` in the poll's answer), does it in `ui/js/agentview.js` through the same functions as the user's clicks, and
   posts the new state to `/api/ui/answer`. With several windows open, the one that shows the document answers; of those, one on

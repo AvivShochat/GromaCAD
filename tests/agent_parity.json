@@ -184,7 +184,16 @@
   "view.iso": "set_view",
   "view.left": "set_view",
   "view.right": "set_view",
-  "view.top": "set_view"
+  "view.top": "set_view",
+  "project.close": "run_window_command",
+  "project.next": [
+   "run_window_command",
+   "set_view"
+  ],
+  "project.previous": [
+   "run_window_command",
+   "set_view"
+  ]
  },
  "menus": {
   "Cut list…": "get_cut_list",
@@ -392,7 +401,16 @@
   "View normal to sketch plane": "set_view",
   "Where is it saved?": "project_file_status",
   "Write a new feature…": "create_custom_feature",
-  "Zoom to fit": "set_view"
+  "Zoom to fit": "set_view",
+  "Close tab": "run_window_command",
+  "Close the other tabs": "run_window_command",
+  "Go to its tab": "set_view",
+  "Follow it as it works": {
+   "user": "The user decides whether their window goes along with an agent; an agent shows something with set_view and show_user"
+  },
+  "Stop following": {
+   "user": "The user decides whether their window goes along with an agent"
+  }
  },
  "asks_first": [
   "call_tool",

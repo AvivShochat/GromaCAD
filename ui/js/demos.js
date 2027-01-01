@@ -1,7 +1,7 @@
 // The live demos shown in Help: each one runs in its own "GromaCAD demo" document and drives the real
 // app through tour.js (real clicks, keys and typing on the real controls, with a spotlight).
 // The AI demo is listed only when an AI app has Groma added (Connect an AI agent…).
-import { activeTab, app, displayResult, loadDoc, newDoc, scheduleSave, setDoc } from './state.js';
+import { activeTab, app, displayResult, loadDoc, newDoc, remember, scheduleSave, setDoc } from './state.js';
 import { sketch } from './sketch.js';
 import { vp } from './viewport.js';
 import { api, el, soon, toast } from './util.js';
@@ -37,7 +37,7 @@ async function openDemoDoc(t) {
   await scheduleSave.flush();
   let rev = 0;
   try { rev = (await api(`/api/doc?name=${encodeURIComponent(DEMO_DOC)}`))._rev || 0; } catch { /* new */ }
-  setDoc(newDoc(DEMO_DOC), DEMO_DOC);
+  setDoc(newDoc(DEMO_DOC), DEMO_DOC, { fresh: true });
   app.rev = rev;   // overwrite the previous demo instead of loading it back as a conflict
   await scheduleSave.flush();
   vp.setView('iso', false);
@@ -82,7 +82,7 @@ function backButtons(close) {
   if (prevDoc && prevDoc !== DEMO_DOC) {
     const name = prevDoc;
     out.push(el('button', { class: 'btn primary', onclick: async () => {
-      close(); await scheduleSave.flush(); await loadDoc(name); localStorage.setItem('groma.lastDoc', name); prevDoc = null;
+      close(); await scheduleSave.flush(); await loadDoc(name); remember(name); prevDoc = null;
     } }, `Back to “${name}”`));
   }
   return out;

@@ -7,7 +7,11 @@ import { expand, isAround, sourceOf } from './fitmath.js';
 import { mergeComments } from './commentmath.js';
 import { configEnv, evaluateAny, refreshDimValues, variablesBefore } from './mathx.js';
 
+// An AI agent's own view: this app in a hidden frame of the user's window (background.js). It shows, and saves nothing.
+const BACKGROUND = typeof location === 'object' ? new URLSearchParams(location.search).get('background') : null;
+
 export const app = {
+  background: BACKGROUND,
   doc: null,
   docName: 'Untitled document',
   activeTabId: null,
@@ -18,7 +22,7 @@ export const app = {
   engineVersion: '',
   undoStack: [],
   redoStack: [],
-  clientId: uid('w'),    // identifies this window to the engine (live sync with AI agents)
+  clientId: BACKGROUND || uid('w'),    // identifies this window to the engine (live sync with AI agents)
   rev: 0,                // server revision of the open document we last saw
   link: null,            // {path, exists, pending, error}: the .groma project file this document saves to
   isEditing: () => false, // set by main.js: true while a dialog or sketch is open
@@ -192,9 +196,38 @@ function withComments(d) {
 }
 
 // ---- undo / redo: whole-document snapshots (documents are small JSON)
+// Tabs an AI agent changed while the user worked in another one are no steps of the user's history: Ctrl+Z takes back what
+// the user did and leaves the agent's tab as it is now. tab id -> how many of the steps are older than that change.
+const theirs = new Map();
+function addStep(json) {
+  app.undoStack.push(json);
+  for (const [id, n] of theirs) if (n >= app.undoStack.length) theirs.set(id, app.undoStack.length - 1);
+  if (app.undoStack.length > 200) { app.undoStack.shift(); for (const [id, n] of theirs) theirs.set(id, n - 1); }
+}
+/** an older version of the document, with the agents' tabs as they are now */
+function stepBack(json, index) {
+  const d = withComments(JSON.parse(json));
+  for (const [id, n] of theirs) {
+    if (index >= n) continue;
+    const now = app.doc.tabs.find((t) => t.id === id), i = d.tabs.findIndex((t) => t.id === id);
+    if (now && i >= 0) d.tabs[i] = now; else if (now) d.tabs.push(now); else if (i >= 0 && d.tabs.length > 1) d.tabs.splice(i, 1);
+  }
+  return d;
+}
+/** another version of the open document takes its place (an AI agent saved one): one step of the history when it changes the
+ *  tab the user is in, or something that belongs to no tab */
+function replaceDoc(d, before = app.doc) {
+  const was = new Map(before.tabs.map((t) => [t.id, JSON.stringify(t)])), now = new Map(d.tabs.map((t) => [t.id, JSON.stringify(t)]));
+  const ids = [...new Set([...was.keys(), ...now.keys()])].filter((id) => was.get(id) !== now.get(id));
+  const rest = ({ tabs, comments, activeTab, ...r }) => JSON.stringify(r);
+  if (ids.includes(app.activeTabId) || ids.some((id) => neededIds().has(id)) || rest(before) !== rest(d)) addStep(JSON.stringify(before));
+  else for (const id of ids) theirs.set(id, app.undoStack.length);
+  app.redoStack = [];
+  app.doc = d;
+}
+
 export function commit(mutate, { regen = true } = {}) {
-  app.undoStack.push(JSON.stringify(app.doc));
-  if (app.undoStack.length > 200) app.undoStack.shift();
+  addStep(JSON.stringify(app.doc));
   app.redoStack = [];
   mutate(app.doc);
   app.keepFit?.();        // a part edited in place (fits.js)
@@ -205,7 +238,7 @@ export function commit(mutate, { regen = true } = {}) {
 export function undo() {
   if (!app.undoStack.length) return;
   app.redoStack.push(JSON.stringify(app.doc));
-  app.doc = withComments(JSON.parse(app.undoStack.pop()));
+  app.doc = stepBack(app.undoStack.pop(), app.undoStack.length);
   if (!tabById(app.activeTabId)) app.activeTabId = app.doc.tabs[0].id;
   afterChange(true);
 }
@@ -506,21 +539,26 @@ function setEngineState(state, msg) {
 
 // ---- persistence
 // Revisions belong to one document. The window can switch documents while a save or a read is on its way (it
-// follows an AI agent into another document): an answer for the old document must not touch the new one, or the
+// opens another project): an answer for the old document must not touch the new one, or the
 // window keeps the old document's revision, skips the agent's newer edits and its next save overwrites them.
 let docSeq = 0;           // bumped whenever another document is opened in this window
 const sameDoc = (name, seq) => name === app.docName && seq === docSeq;
 
+/** the project to open first next time */
+export const remember = (name) => { if (!app.background) localStorage.setItem('groma.lastDoc', name); };
+
 export const scheduleSave = debounce(async () => {
+  if (app.background) return;
   app.emit('save', 'saving');
-  const name = app.docName, seq = docSeq, sent = [...unsaved];
+  const name = app.docName, seq = docSeq, sent = [...unsaved], text = JSON.stringify(app.doc);
   try {
     const r = await api(`/api/doc?name=${encodeURIComponent(name)}&client=${app.clientId}&base=${app.rev}`, app.doc);
     if (!sameDoc(name, seq)) { log('info', `save of "${name}" finished after another document was opened; its revision is not used`); app.emit('save', 'saved'); return; }
-    if (r.rev) app.rev = r.rev;
+    if (r.merged) adoptMerged(r, text);        // an AI agent had saved meanwhile: this is both
+    else if (r.rev) app.rev = r.rev;
     for (const [id, n] of sent) if (unsaved.get(id) === n) unsaved.delete(id);
     setLink(r.link);
-    localStorage.setItem('groma.lastDoc', name);
+    remember(name);
     app.emit('save', 'saved');
   } catch (e) {
     if (!sameDoc(name, seq)) return;
@@ -528,6 +566,38 @@ export const scheduleSave = debounce(async () => {
     app.emit('save', 'error');
   }
 }, 800);
+
+/** The engine put this window's changes together with an AI agent's. If something changed here since they were sent, or a dialog
+ *  is open, the old revision stays: the next save or poll gets it. */
+function adoptMerged(r, sent) {
+  if (app.isEditing() || JSON.stringify(app.doc) !== sent) { log('info', `changes to "${app.docName}" joined with an AI agent's (rev ${r.rev}); taken over later`); return; }
+  takeIn(r.merged, r.rev);
+}
+function prepare(d) {
+  for (const t of d.tabs) for (const f of [...(t.features || []), ...(t.items || []).flatMap((i) => i.features || [])]) if (f.type === 'sketch') migrate(f);
+  return d;
+}
+/** a newer version of the open document, from an AI agent or another window */
+function takeIn(d, rev) {
+  prepare(d);
+  const mine = app.doc.comments;
+  if (d.comments || mine) d.comments = mergeComments(d.comments, mine, unsaved);
+  const model = ({ comments, activeTab: _, ...rest }) => JSON.stringify(rest);
+  app.rev = rev;
+  if (model(d) === model(app.doc)) {        // only comments: nothing to rebuild, no step to undo
+    if (JSON.stringify(d.comments) !== JSON.stringify(mine)) { app.doc.comments = d.comments; app.emit('comments', true); }
+    return null;
+  }
+  app.emit('external:before');
+  const tab = app.activeTabId, here = JSON.stringify(d.tabs.find((t) => t.id === tab)) !== JSON.stringify(app.doc.tabs.find((t) => t.id === tab));
+  replaceDoc(d);
+  app.activeTabId = d.activeTab = d.tabs.some((t) => t.id === tab) ? tab : d.tabs[0].id;
+  if (here) app.selection = [];
+  app.emit('doc');
+  app.emit('external', here);
+  log('info', `loaded an AI agent's changes to "${app.docName}" (rev ${rev})`);
+  return regenAll();
+}
 
 let loadSeq = 0;
 export async function loadDoc(name) {
@@ -554,38 +624,41 @@ export function setLink(link) {
 // keeping the camera, the active tab and everything else about the session.
 export async function pullExternal() {
   const name = app.docName, seq = docSeq;
+  if (scheduleSave.waiting()) {          // changes made here go first: the engine joins the two
+    await scheduleSave.flush();
+    return;
+  }
+  const before = JSON.stringify(app.doc);
   const d = await api(`/api/doc?name=${encodeURIComponent(name)}`);
   if (!sameDoc(name, seq)) return;     // another document was opened meanwhile
   const rev = d._rev || 0;
   setLink(d._link);
   delete d._rev; delete d._link;
-  for (const t of d.tabs) for (const f of [...(t.features || []), ...(t.items || []).flatMap((i) => i.features || [])]) if (f.type === 'sketch') migrate(f);
-  const said = d.comments, mine = app.doc.comments;
-  if (said || mine) d.comments = mergeComments(said, mine, unsaved);
-  const model = ({ comments, ...rest }) => JSON.stringify(rest);
-  if (model(d) === model(app.doc)) {        // only comments: nothing to rebuild, no step to undo
-    if (JSON.stringify(d.comments) !== JSON.stringify(mine)) { app.doc.comments = d.comments; app.emit('comments', true); }
-  } else {
-    app.emit('external:before');
-    app.undoStack.push(JSON.stringify(app.doc));
-    if (app.undoStack.length > 200) app.undoStack.shift();
-    app.redoStack = [];
-    const tab = app.activeTabId;
-    app.doc = d;
-    app.activeTabId = d.tabs.some((t) => t.id === tab) ? tab : d.tabs[0].id;
-    app.selection = [];
-    app.emit('doc');
-    app.rev = rev;
-    app.emit('external');
-    log('info', `loaded an AI agent's changes to "${app.docName}" (rev ${rev})`);
-    await regenAll();
-  }
-  app.rev = rev;
+  if (app.isEditing() || JSON.stringify(app.doc) !== before) return;      // something changed here while it was read: the next poll does it
+  await takeIn(d, rev);
   if (unsaved.size) scheduleSave();
 }
 
-export function setDoc(d, name) {
-  for (const t of d.tabs) for (const f of [...(t.features || []), ...(t.items || []).flatMap((i) => i.features || [])]) if (f.type === 'sketch') migrate(f);
+// ---- the projects that are open in tabs (projects.js): what is kept of one while another is on screen, so that going back is
+// quick and everything is as it was: undo, the tab, the view, and the built models of the last few.
+const kept = new Map();       // name -> { doc, tab, view, undo, redo, theirs, results, built }
+const KEEP_MODELS = 3;
+function keep() {
+  const name = app.docName, models = Object.keys(app.results).filter((id) => built[id] && app.results[id].detail !== 'coarse');
+  kept.delete(name);
+  kept.set(name, { doc: app.doc, tab: app.activeTabId, view: app.viewNow?.(), undo: app.undoStack, redo: app.redoStack, theirs: [...theirs],
+    results: Object.fromEntries(models.map((id) => [id, app.results[id]])), built: Object.fromEntries(models.map((id) => [id, built[id]])) });
+  [...kept.values()].slice(0, -KEEP_MODELS).forEach((k) => { k.results = {}; k.built = {}; });
+}
+export const forgetProject = (name) => kept.delete(name);
+export const isKept = (name) => kept.has(name);
+export function keptRenamed(from, to) { const k = kept.get(from); if (k) { kept.delete(from); kept.set(to, k); } }
+
+export function setDoc(d, name, { fresh = false } = {}) {
+  prepare(d);
+  if (app.doc && app.docName !== name && !app.background) keep();
+  const k = fresh || app.docName === name ? null : kept.get(name);
+  kept.delete(name);
   docSeq++;
   leaveBuilds();
   for (const k of Object.keys(inFlight)) delete inFlight[k];      // answers for the document that was open are dropped
@@ -599,9 +672,21 @@ export function setDoc(d, name) {
   app.rev = 0;
   app.activeTabId = d.activeTab && d.tabs.some((t) => t.id === d.activeTab) ? d.activeTab : d.tabs[0].id;
   app.undoStack = []; app.redoStack = [];
+  theirs.clear();
+  for (const id of Object.keys(built)) delete built[id];
   app.results = {}; app.stopped = {}; app.preview = null; app.selection = [];
+  let at = k;
+  if (!at) { const p = app.placeOf?.(name); if (p && (app.background || p.tab === app.activeTabId)) at = p; }      // where the user was before a restart
+  if (at?.tab && d.tabs.some((t) => t.id === at.tab)) app.activeTabId = at.tab;
+  if (k) {
+    app.undoStack = k.undo; app.redoStack = k.redo;
+    for (const [id, n] of k.theirs) theirs.set(id, n);
+    Object.assign(app.results, k.results); Object.assign(built, k.built); Object.assign(requested, k.built);
+    if (JSON.stringify(k.doc.tabs) !== JSON.stringify(d.tabs)) replaceDoc(d, k.doc);       // an AI agent worked in it meanwhile
+  }
   app.emit('doc');
   app.emit('tab');
+  if (at?.view) app.emit('view:back', at.view);
   regenAll();
 }
 

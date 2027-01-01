@@ -150,6 +150,7 @@ with sync_playwright() as p:
         check("and comes back with the hole", True)
         pg.wait_for_timeout(1200)
 
+    pg.wait_for_timeout(1200)       # the undo is saved: where both change the same value at the same moment, the user's stays
     # ---- both write at once: the window has one that isn't saved when the agent's edit lands
     ev("groma.app.selection = [], groma.app.emit('selection')")
     pg.locator(".cm-new textarea").fill("Written during the agent's edit")
@@ -188,7 +189,7 @@ with sync_playwright() as p:
     sel = c[0]["about"][0]["selector"]
     check("its selector works in other tools", call("select", items=[sel], tab="Assembly 1")["selection"][0]["selector"]["instance"] == sel["instance"])
     shot("comments_4_assembly")
-    v = call("show_comment", comment=1)
+    v = call("show_comment", comment=1, show_user=True)
     check("show_comment opens its tab and selects", v["tab"]["name"] == "Part Design 1" and len(v["selection"]) == 1 and v["comments_open"], v)
     n = call("add_comment", text="This wall is thin", items=[{"part": "Part 1", "edge": "vertical"}, {"feature": "Body"}], tab="Part Design 1")["comment"]
     wait(f"groma.app.doc.comments.some(c => c.n === {n})")
@@ -235,6 +236,9 @@ with sync_playwright() as p:
                 m = json.loads(data); m["entries"] = [e for e in m["entries"] if e["path"] != "document.json"]; m["doc_id"] = "other"; data = json.dumps(m).encode()
             o.writestr(x, data)
     name = call("open_project_file", path=g, link=False)["name"]
+    pg.wait_for_timeout(2500)
+    check("opened by an agent: the window stays where the user is", ev("groma.app.docName") == DOC)
+    pg.locator("#projects [data-project=%s]" % json.dumps(name)).click(position={"x": 15, "y": 12})
     wait("groma.app.docName === %s" % json.dumps(name))
     c = post("api/agent/call", {"tool": "list_comments", "arguments": {"document": name, "status": "all"}})["result"]["comments"]
     check("a changed one is not the user's any more", c[0]["by"] == "someone else" and "OK before" in c[0]["caution"] and c[1]["by"] == "user", c[0])

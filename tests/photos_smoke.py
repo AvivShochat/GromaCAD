@@ -78,7 +78,7 @@ with sync_playwright() as p:
         return ghost
 
     # ---- choose a photo, click the face
-    pg.locator('[title^="Photo"]').first.click()
+    pg.locator('#toolbar [title^="Photo"]').first.click()
     with pg.expect_file_chooser() as fc:
         pg.get_by_text("Choose picture…").click()
     fc.value.set_files({"name": "My shades.png", "mimeType": "image/png", "buffer": shades})
@@ -130,7 +130,7 @@ with sync_playwright() as p:
     check("cancel leaves no frame", js("return vp.handlers") is None)
 
     # ---- a file that is no picture
-    pg.locator('[title^="Photo"]').first.click()
+    pg.locator('#toolbar [title^="Photo"]').first.click()
     pg.locator(".fdialog input[type=file]").set_input_files({"name": "x.png", "mimeType": "image/png", "buffer": b"not a picture"})
     pg.wait_for_timeout(500)
     check("a broken file is explained", "can’t be read" in pg.locator(".fdialog").inner_text())
