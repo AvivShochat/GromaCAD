@@ -236,6 +236,8 @@ jobs:
         run: $PY tests/surface_features_engine.py
       - name: 3D curves, guided lofts, twisted sweeps, patterns, move face, threads and wrap
         run: $PY tests/advanced_shapes_engine.py
+      - name: Exact volumes of parts with spline faces
+        run: $PY tests/volume_engine.py
       - name: Frames from standard beams
         run: $PY tests/frames_engine.py
       - name: Reverse fillet
@@ -277,6 +279,9 @@ jobs:
           GROMA_PORT=8767 python3 tests/custom_features_agent.py
           GROMA_PORT=8767 python3 tests/organic_agent.py
           GROMA_PORT=8767 python3 tests/partslist_engine.py
+          python3 -m venv "$RUNNER_TEMP/ui"
+          env -u PYTHONPATH "$RUNNER_TEMP/ui/bin/pip" -q install playwright
+          env -u PYTHONPATH GROMA_PORT=8767 "$RUNNER_TEMP/ui/bin/python" tests/arc_edges_smoke.py
           python3 tests/stress_engine.py --port 8767 --docs 2 --mix agent,ui,check --workers 8 --seconds 60 --pid $pid | tee stress.txt
           grep -q "engine alive: True" stress.txt
           kill $pid

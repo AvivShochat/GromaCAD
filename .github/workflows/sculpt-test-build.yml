@@ -1,6 +1,6 @@
 # A Windows test copy of the sculpting experiment (feature/organic-modeling), to try next to an installed GromaCAD.
 # Not a release: nothing is published, the zip is this run's artifact. Runs when this file or its script changes.
-# Last made for: AI agents that sculpt (organic 0.5.0).
+# Last made for: 0.33 Preview with sculpting (organic 0.5.0).
 name: sculpt-test-build
 
 on:
@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 env:
-  RUNTIME_RELEASE: "v0.31"
+  RUNTIME_RELEASE: "v0.33-dev"
   NAME: "GromaCAD Sculpt Test"
 
 jobs:

@@ -100,6 +100,8 @@ def common_result(sa, sb, mesh=True):
         if min(cb.XLength, cb.YLength, cb.ZLength) < SLIVER:
             # a film between faces that only touch (round-off of the boolean), not a real overlap
             return {"vol": 0.0, "box": None, "mesh": None}
+        import regen
+        out["vol"] = regen.part_volume(com)
         out["box"] = [cb.XMin, cb.YMin, cb.ZMin, cb.XMax, cb.YMax, cb.ZMax]
         if mesh:
             out["mesh"] = overlap_mesh(com)

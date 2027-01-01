@@ -54,7 +54,7 @@ def measure(sel):
             sh = placed(sh, b["matrix"], False)
         shapes.append(sh)
         bb = sh.BoundBox
-        d = {"name": b["name"], "volume_mm3": r(sh.Volume), "area_mm2": r(sh.Area),
+        d = {"name": b["name"], "volume_mm3": r(engine.part_volume(sh)), "area_mm2": r(sh.Area),
              "bbox_min": [r(bb.XMin), r(bb.YMin), r(bb.ZMin)], "bbox_max": [r(bb.XMax), r(bb.YMax), r(bb.ZMax)],
              "size": [r(bb.XLength), r(bb.YLength), r(bb.ZLength)]}
         try:
@@ -71,7 +71,7 @@ def measure(sel):
         if dist < 1e-6:
             try:
                 com = shapes[0].common(shapes[1])
-                out["overlap_volume_mm3"] = r(com.Volume) if com.Solids else 0.0
+                out["overlap_volume_mm3"] = r(engine.part_volume(com)) if com.Solids else 0.0
             except Exception:
                 pass
             out["note"] = "Touching" if not out.get("overlap_volume_mm3") else "Overlapping"

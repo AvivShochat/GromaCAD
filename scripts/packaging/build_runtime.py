@@ -78,6 +78,15 @@ def main():
                      and not d.lower().endswith("tests")]
             for f in fs:
                 rels.add(norm(os.path.relpath(os.path.join(r, f), fc)))
+    # FreeCAD's material cards: data files no trace shows. Without them a coloured STEP file comes in grey
+    # ("Material not found"). FreeCAD reads them from its data folder, not from Mod/.
+    cards = "data/Mod/Material/Resources"
+    for sub in ("Materials", "Models"):
+        if not os.path.isdir(os.path.join(fc, cards, sub)):
+            raise SystemExit("No material cards in %s/%s" % (fc, cards))
+        for r, _, fs in os.walk(os.path.join(fc, cards, sub)):
+            for f in fs:
+                rels.add(norm(os.path.relpath(os.path.join(r, f), fc)))
 
     missing = []
     for rel in sorted(rels):

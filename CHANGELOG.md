@@ -34,6 +34,13 @@
   - AI agents: get_parts_list, set_part_details, set_parts_list, export_parts_list. New guide: Parts lists.
   - For developers: plugins/partslist, tests/partslist_engine.py, tests/partslist_smoke.py. Plugin API 1.3: `MATERIALS`,
     `part_size`, `find_asm`, `studio_parts`, `config_*` in groma_sdk. Rebuild results have each part's exact `size`.
+- **Exact volumes and masses.** Parts with spline outlines or freeform faces showed a volume, and so a mass, that was up to a
+  few percent off. Measure, parts lists, drawings, cut lists, overlaps and AI agents now all use the exact volume.
+  (engine/volume.py, `part_volume` in groma_sdk, tests/volume_engine.py)
+- **Fixed: Use on a rounded edge drew a full circle** in a sketch on the same part. It now draws just the arc. A length field
+  takes the radius of a picked rounded edge, as it was meant to, instead of the diameter. (tests/arc_edges_smoke.py)
+- **Fixed: black lines all over an imported mesh** after cutting a hole through it. Only the edges of the hole are drawn now.
+  (tests/mesh_faces_engine.py)
 - **Check surfaces: see in colour what is too thin, too steep or not smooth.** A new button beside Check design. **Thickness**
   marks every wall thinner than you allow in red (0.8 mm to start with, for 3D printing) and lists the thin places; **Draft**
   shows faces that would stick in a mould; **Smoothness** shows zebra stripes or how tightly the surface bends, and finds edges
@@ -119,8 +126,8 @@
     about 25 seconds instead of 9 minutes. "Keep triangles" is much faster too, and damaged meshes no longer hang.
   - If the geometry kernel stops on a mesh, only the import is affected: it comes in as triangles.
   - (engine/meshjobs.py, engine/mesh_worker.py, ui/js/meshlive.js, /api/mesh/live, tests/mesh_live_engine.py)
-- **STEP files keep their colors on Linux.** The Linux version lacked FreeCAD's material cards, so colored STEP parts came in
-  grey. This needs the next release with a new Linux runtime. (scripts/packaging/build_runtime_posix.py, tests/step_colours_engine.py)
+- **STEP files keep their colors.** The installed versions lacked FreeCAD's material cards, so colored STEP parts came in
+  grey. (scripts/packaging/build_runtime*.py, tests/step_colours_engine.py)
 - **Selecting a plane no longer breaks the Measure panel.** Picking Top, Front, Right or a plane of your own raised an error,
   so the panel stayed as it was. With a face or point picked too, it shows the distance to the plane again.
 - **Something to see while parts are built.** An assembly shows a box in place of every part right away, and each real part
