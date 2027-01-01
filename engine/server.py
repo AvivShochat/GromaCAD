@@ -520,6 +520,10 @@ def update_apply():
     why = updater.updatable(ROOT)
     if why:
         return {"error": "Updates are off here (%s)" % why}
+    try:
+        updater.fetch(ROOT, lambda what, done, total: progress.report(done, total, "%%%s, %.0f of %.0f MB" % (what, done / 1e6, total / 1e6)))
+    except (updater.UpdateError, OSError, ValueError) as e:
+        return {"error": str(e)}
     import subprocess
     log = open(os.path.join(ROOT, "update.log"), "a")
     env = dict(os.environ, GROMA_MOCK="1") if MOCK else None     # the restarted engine keeps the same mode
@@ -2149,7 +2153,11 @@ class Handler(BaseHTTPRequestHandler):
                         return self.send_gzip_json(got[0])
                 gone = {"stale": True, "parts": [], "sketches": [], "planes": [], "errors": {}, "engine": ENGINE_NAME}
                 detail = req.get("detail") or "fine"
+                sink, stop = progress.current_sink()          # a dialog that rebuilds another document (Derived)
+                if stop:
+                    before, stale = stale, lambda: before() or stop()
                 follow = builder.Follow(bool(req.get("grow")), stale)
+                follow.also, follow.asked = sink, bool(stop)
                 if key is not None:
                     PROGRESS[key] = follow
                 try:

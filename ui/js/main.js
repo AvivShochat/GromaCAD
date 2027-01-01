@@ -1188,6 +1188,8 @@ async function boot() {
     drawConnectors([md.m.a, md.m.b, app.asmHoverConnector], app.asmMats || new Map());
   });
 
+  const opening = (text) => { const e = document.getElementById('splashNow'); if (e) e.textContent = text; };
+  opening('Looking for the engine');
   try {
     const st = await api('/api/status');
     app.engine = st.engine; app.engineVersion = st.version;
@@ -1196,6 +1198,7 @@ async function boot() {
   } catch { app.engine = 'down'; }
   setEnginePill();
   startUpdateChecks();
+  opening('Loading plugins');
   await loadPlugins();          // before the document opens: plugin features and tabs show from the first paint
 
   let docs = [];
@@ -1203,6 +1206,7 @@ async function boot() {
   const last = localStorage.getItem('groma.lastDoc') ?? localStorage.getItem('strata.lastDoc');
   const pick = docs.find((d) => d.name === last) || docs.sort((a, b) => b.modified - a.modified)[0];
   if (pick) {
+    opening(`Opening ${pick.name}`);
     try { await loadDoc(pick.name); } catch { setDoc(newDoc(), 'Untitled document'); }
   } else {
     setDoc(newDoc(), 'Untitled document');
@@ -1210,7 +1214,7 @@ async function boot() {
   }
   showWelcome(docs.length, { run, openProject });
   // the opening screen stays long enough to read, counted from when the window opened
-  setTimeout(() => document.getElementById('splash')?.classList.add('done'), Math.max(0, 1500 - performance.now()));
+  setTimeout(() => document.getElementById('splash')?.classList.add('done'), document.documentElement.classList.contains('reopened') ? 0 : Math.max(0, 1500 - performance.now()));
   loadSlicers();
   loadSimCatalog().then(() => { if (activeTab().type === 'simulation') renderPanel(); });
   app.switchTab = switchTab;

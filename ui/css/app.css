@@ -213,7 +213,11 @@ input, select { font: inherit; color: var(--text); }
 #splash .logo { width: 72px; height: 72px; margin: 0 0 8px; background-size: 72px; }
 #splash b { font-size: 30px; font-weight: 600; }
 #splash span { font-size: 15px; color: var(--text-dim); }
-.reopened #splash { display: none; }
+#splashNow { min-height: 20px; margin-top: 14px; font-size: 13px !important; }
+/* a window that reloads shows it only when it isn't ready after a moment */
+.reopened #splash:not(.done) { animation: splash-late .2s .5s both; }
+.reopened #splash.done { display: none; }
+@keyframes splash-late { from { opacity: 0; } }
 @keyframes splash-out { to { opacity: 0; visibility: hidden; } }
 @media (prefers-reduced-motion: reduce) { #splash, #splash.done { animation-duration: 1ms; } }
 

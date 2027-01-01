@@ -59,11 +59,14 @@ class Follow:
         self.asked = False          # stale() is the user's Stop (a request with X-Progress)
         self.looks, self.rev, self.first, self.waiting = [], 0, 0, True
         self.heard = time.time()
+        self.also = None            # a request with a line of its own follows the rebuild too: also(done, total, text)
 
     def step(self, i, n, feature):
         if (i, feature) != (self.i, self.feature) or self.n != n:
             self.since = time.time()
         self.i, self.n, self.feature, self.at, self.heard = i, n, feature, None, time.time()
+        if self.also:
+            self.also(i, n, "feature")
 
     def sink(self, done, total, text=""):
         self.at, self.heard = (done, total, text), time.time()

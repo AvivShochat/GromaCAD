@@ -1158,7 +1158,8 @@ FEATURES.derived = {
         const doc = d._docCache?.[d.f.doc] || (await api(`/api/doc?name=${encodeURIComponent(d.f.doc)}`));
         (d._docCache ||= {})[d.f.doc] = doc;
         const st = doc.tabs.find((t) => t.id === d.f.tab);
-        const res = await api('/api/regen', { features: engineFeatures(st.features), rollback: st.rollback ?? null });
+        const res = await api('/api/regen', { features: engineFeatures(st.features), rollback: st.rollback ?? null }, { what: `Building ${st.name} to choose parts from` });
+        if (res.stale) throw new Error('stopped');
         partsBox.innerHTML = '';
         if (!res.parts.length) partsBox.append(el('div', { class: 'ph' }, 'That Part Design has no parts'));
         for (const p of res.parts) {
