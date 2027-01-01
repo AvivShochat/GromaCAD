@@ -1242,6 +1242,7 @@ async function boot() {
   app.on('external', () => toast('Updated by an AI agent — Ctrl+Z to undo'));
   initAgentView({ switchTab, run, mode, contexts, onPick, itemOf, rename: renameTo, toggleVersions, freeCamera: () => { firstFit = false; } });
   for (const e of ['pointerdown', 'keydown', 'wheel']) addEventListener(e, () => { touched = performance.now(); }, { capture: true, passive: true });
+  addEventListener('pagehide', () => navigator.sendBeacon?.('/api/ui/answer', new Blob([JSON.stringify({ closed: app.clientId })], { type: 'application/json' })));
   pollLoop();
 }
 

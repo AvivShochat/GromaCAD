@@ -2669,6 +2669,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"ok": True})
             if u.path == "/api/ui/answer":   # what a window did for an agent (engine/windows.py)
                 req = self.read_json()
+                if req.get("closed"):
+                    windows.closed(req["closed"])
+                    return self.send_json({"ok": True})
                 windows.answer(req.get("id"), {"result": req.get("result"), "error": req.get("error")})
                 return self.send_json({"ok": True})
             if u.path == "/api/ui/shot":

@@ -27,10 +27,16 @@ def seen(cid, doc, hidden=False, idle=None, can=False, tab=None):
     return old
 
 
+def closed(cid):
+    """the window closes or reloads: don't wait for it (its next poll, if any, brings it back)"""
+    if cid in CLIENTS:
+        CLIENTS[cid] = dict(CLIENTS[cid], closed=True)
+
+
 def live():
     """[(id, window)] best one first"""
     now = time.time()
-    out = [(cid, c) for cid, c in list(CLIENTS.items()) if now - c["seen"] < LIVE and c.get("doc")]
+    out = [(cid, c) for cid, c in list(CLIENTS.items()) if now - c["seen"] < LIVE and c.get("doc") and not c.get("closed")]
     return sorted(out, key=lambda x: (not x[1].get("hidden"), x[1].get("used", 0)), reverse=True)
 
 
@@ -63,7 +69,14 @@ def ask(op, args, doc=None, window=None, timeout=40):
     with LOCK:
         ASKED[rid] = {"window": cid, "msg": {"id": rid, "op": op, "args": args, "doc": doc}, "event": ev, "taken": False, "answer": None}
     try:
-        if not ev.wait(timeout):
+        end = time.time() + timeout
+        while not ev.wait(1) and time.time() < end:
+            r, c = ASKED[rid], CLIENTS.get(cid) or {}
+            if not r["taken"] and not window and (c.get("closed") or time.time() - c.get("seen", 0) > 3):     # it went away: another one answers
+                other = next((i for i, w in live() if i != cid and w.get("can") and time.time() - w["seen"] < 3), None)
+                if other:
+                    cid = r["window"] = other
+        if not ev.is_set():
             raise NoWindow("The GromaCAD window did not answer within %d s (it may be busy, or asleep in the background)" % timeout)
         a = ASKED[rid]["answer"]
     finally:

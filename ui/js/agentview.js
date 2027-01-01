@@ -47,7 +47,7 @@ export function answerAsk(ask) {
   });
   return line;
 }
-const OPS = { state: () => state(), view: setView, select, motion, command, commands, rename: async ({ name }) => { await h.rename(name); return state(); } };
+const OPS = { state: () => state(), view: setView, select, motion, command, commands: () => commands(), rename: async ({ name }) => { await h.rename(name); return state(); } };
 
 // ------------------------------------------------------------ what the user is in the middle of
 const dialogTitle = () => document.querySelector('#dialogHost .fdialog .fd-title')?.textContent || null;
