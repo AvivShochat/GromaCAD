@@ -50,6 +50,9 @@ with sync_playwright() as p:
     pg = b.new_page(viewport={"width": 1500, "height": 900})
     pg.on("pageerror", lambda e: errors.append(str(e)))
     pg.add_init_script("localStorage.setItem('groma.lastDoc', %s); localStorage.setItem('groma.welcomeClosed','1'); window.gromaTestGpu = true;" % json.dumps(DOC))
+    # the window asks before an AI agent works here (tests/agent_allow_smoke.py checks the question): say Allow
+    pg.add_init_script("""setInterval(() => [...document.querySelectorAll('.modal')].find((m) => m.textContent.includes('An AI agent wants to use GromaCAD'))
+        ?.querySelector('.btn.primary').click(), 100)""")
     pg.goto(URL + "?doc=" + urllib.request.quote(DOC))
     ev = lambda js: pg.evaluate(STATE + js + "})()")
     shot = lambda n: pg.screenshot(path=os.path.join(OUT, "organic_%s.png" % n))
