@@ -144,7 +144,7 @@ def fillet_along_a_curve():
     P, T, v = curved_edge()
     (x, ks, rep), = meshfaces.convert(P, T)
     k = kinds(x)
-    check("a round along a curved edge is one face, not a row of strips", k.get("BSplineSurface") == 1 and sum(n for t, n in k.items() if t != "Plane") < 10, k)
+    check("a round along a curved edge is one face, not a row of strips", sum(f.Area > 100 for f in x.Faces if f.Surface.TypeId.endswith("BSplineSurface")) == 1 and sum(n for t, n in k.items() if t != "Plane") < 10, k)
     check("  a valid solid", x.ShapeType == "Solid" and x.isValid())
     near("  the same volume", x.Volume, v, 0.02)
 
@@ -172,7 +172,10 @@ def free_form():
     check("wavy top: valid solid, one kind per face", x.isValid() and x.ShapeType == "Solid" and len(ks) == len(x.Faces))
     check("wavy top: hole found", k.get("Cylinder") == 1, k)
     check("wavy top: flat sides found", ks.count("plane") >= 5, ks.count("plane"))
-    check("wavy top: the rest stays triangles", ks.count("mesh") > 100, ks.count("mesh"))
+    check("wavy top: one smooth curved face", k.get("BSplineSurface") == 1 and ks.count("mesh") < 60, (k, ks.count("mesh")))
+    top = max((f for f in x.Faces if f.Surface.TypeId.endswith("BSplineSurface")), key=lambda f: f.Area, default=None)
+    off = max(top.distToShape(Part.Vertex(V(*p)))[0] for p in P[(P[:, 2] > 5) & (P[:, 2] < 20) & (P[:, 0] > 1) & (P[:, 0] < 79) & (P[:, 1] > 1) & (P[:, 1] < 59)][::9]) if top else 9
+    check("wavy top: the face follows the mesh", off < 0.2, off)
     near("wavy top: volume", x.Volume, s.Volume, 2e-3)
     c = x.cut(Part.makeBox(10, 10, 60, V(40, 25, -5)))
     check("wavy top: can be cut", c.isValid() and c.Volume < x.Volume - 500)

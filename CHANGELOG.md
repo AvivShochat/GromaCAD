@@ -23,11 +23,12 @@
 - **An opening screen.** GromaCAD shows its name and "Made by Aviv Shochat" while a window opens; the start card and About say it too.
 - **Imported meshes can be edited.** Importing an STL, OBJ, 3MF or PLY now finds the flat and round faces in it (cylinders,
   holes, countersinks, balls, fillets), so you can sketch on them, extrude, move or fillet them like on any part. The dialog
-  says how many were found and how closely they fit, and "Color what was found" shows it on the part. Free-form areas stay
-  triangles. "Tolerance" helps with scans and rough meshes. Imports made before keep their triangles: edit one and choose
+  says how many were found and how closely they fit, and "Color what was found" shows it on the part. Smooth blends become
+  curved faces; finely sculpted areas stay triangles. "Tolerance" helps with scans and rough meshes. Imports made before keep their triangles: edit one and choose
   "Find faces" to switch it over.
   - Dense meshes come in much faster, and a mesh whose parts touch along an edge or that is hollow inside becomes proper solids.
   - Fillets along curved edges, fillets around tight corners, flat chamfers and flat walls next to fillets each become one face.
+  - Smooth areas where fillets run together become curved faces instead of triangles or many small pieces.
   - Finding the faces of a very dense mesh (60,000 triangles, 800 round faces) takes about half the time it did at first.
   - AI agents: import_model has `faces` and `tolerance`. Engine: engine/meshfaces.py. Tests: tests/mesh_faces_engine.py.
 
