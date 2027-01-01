@@ -1,7 +1,7 @@
 {
   "id": "drawings",
   "name": "Drawings",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "api": "^1.1",
   "description": "Technical drawings: Drawing tabs with base, projected, section and detail views, dimensions, notes, balloons, a parts list and a title block; PDF, DXF and SVG export.",
   "provides": {

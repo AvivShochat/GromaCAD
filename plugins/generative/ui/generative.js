@@ -36,6 +36,18 @@ export function newGenTab(d) {
   return [g, st];
 }
 
+// get_view / set_view of an AI agent: which result is drawn
+export function genView(t, spec) {
+  const has = results[t.id]?.result?.check?.fields;
+  const can = Object.keys(VIEWS).filter((k) => k === 'shape' || has?.[k]), want = spec?.result?.field;
+  if (want) {
+    if (!can.includes(want)) throw new Error(`The result shows ${can.join(', ')}${has ? '' : ' (run the part first)'}`);
+    ui.view = want; ui.showSpace = false;
+    refreshGenViewport(t); app.emit('simjob');
+  }
+  return { field: ui.view, can_show: can };
+}
+
 const roleOf = (t, pid) => t.roles?.[pid] || 'design';
 const parts = (t) => displayResult(t.studio)?.parts || [];
 

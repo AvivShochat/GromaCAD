@@ -1,7 +1,7 @@
 {
   "id": "generative",
   "name": "Generative",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "api": "^1.1",
   "description": "Generative Parts: grows the lightest stiff shape inside a design space (topology optimisation) and turns it into a smooth, printable body, with a strength check of the result.",
   "provides": {
