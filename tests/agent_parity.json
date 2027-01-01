@@ -188,6 +188,9 @@
  },
  "menus": {
   "Cut list…": "get_cut_list",
+  "AI agent permissions…": {
+   "user": "what AI agents may do is the user's choice: an agent must not be able to change it"
+  },
   "About GromaCAD…": {
    "user": "for the user to read"
   },

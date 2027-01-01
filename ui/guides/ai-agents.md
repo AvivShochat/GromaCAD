@@ -17,6 +17,23 @@ One **Add** covers the ChatGPT desktop app, Codex in the terminal and Codex in y
 
 Codex makes ordinary edits without asking each time. It still asks before it deletes something, writes a file or downloads.
 
+## Decide what it may change
+
+The first time an AI app connects, Groma asks you, and shows which program it is. After that, **☰ → AI agent permissions…** sets what it asks about:
+
+| Setting | Groma asks before |
+|---|---|
+| **Ask before every change** | anything that changes a design, a project or a file |
+| **Ask before big steps** | new or renamed projects, deleting tabs, versions, comments and saved features, going back to an older version, files and other programs |
+| **Ask only about files and programs outside GromaCAD** | saving a file, reading one by its location, opening your slicer. This is how it starts |
+| **Allow everything** | nothing |
+
+Looking at your designs never asks. **Choose for each kind of change** mixes these, and each app you allowed can have its own setting. **Remove** an app and Groma asks about it again.
+
+When a question comes, **Allow for an hour** covers the same kind of change by that app, so a long job doesn't stop at every step. If you don't answer within two minutes, or no Groma window is open, a change Groma has to ask about is refused. The AI can't change these settings.
+
+> These settings cover what an AI does through Groma's tools. They can't stop a harmful program that already runs on your computer.
+
 ## Let it show you things
 
 The agent can work the window as well as the model. Ask for example:

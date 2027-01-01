@@ -41,6 +41,15 @@ tool_timeout_sec = 600
 Codex runs Groma's ordinary modelling and reading tools without asking each time, and asks before the ones that delete,
 restore a version, write files, download, or start another program. Change that per tool in Codex's own settings.
 
+**What an agent may change.** The window asks about each new app once, and about the kinds of change the user chose under
+menu > AI agent permissions (`engine/permissions.py`, kept in `agents.json` in the settings folder): `edit` (designs),
+`new` (new and renamed projects), `remove` (deleting tabs, versions, comments, saved features, restoring), `files` (files by
+path, the slicer). Until the user chooses, only `files` asks. No answer is a no; what has to be asked is refused when no window is open. A new
+tool counts as `edit` unless `annotations()` in `engine/agent.py` calls it read-only or `kind_of()` says otherwise: give a
+tool that takes a `path`, deletes for good or starts a program its kind there. In server mode nothing is asked until the
+user chooses a setting on the server's computer. For automated tests against an engine with a window open, put
+`{"ask_new": false}` in `agents.json` first.
+
 **Cursor** — Settings > MCP > Add new MCP server (`~/.cursor/mcp.json`): same JSON as Claude Desktop.
 Or, while Groma is running: `{ "mcpServers": { "groma": { "url": "http://127.0.0.1:8765/mcp" } } }`
 

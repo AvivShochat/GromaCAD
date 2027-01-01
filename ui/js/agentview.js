@@ -50,13 +50,20 @@ export function answerAsk(ask) {
   });
   return line;
 }
-// The engine asks the user to allow something an agent wants to do. Returns { ok } — the only thing the engine acts on.
-async function approve({ title, detail }) {
-  const r = await modal(title || 'Allow this?', el('div', {},
-    el('p', {}, detail || ''),
-    el('p', { class: 'muted' }, 'Allow this only if you are working with an AI agent right now.')),
-    [{ label: "Don't allow", value: false }, { label: 'Allow', primary: true, value: true }]);
-  return { ok: r === true };
+// The engine asks the user to allow something an agent wants to do. Returns { ok, hour }: the only thing it acts on.
+// `hour` (what it covers) offers a yes for the next hour, so a long job doesn't ask at every step.
+async function approve({ title, detail, program, claimed, project, hour }) {
+  const body = el('div', { class: 'ask-agent' },
+    project ? el('p', {}, 'In ', el('b', {}, project), ':') : '',
+    el('p', { class: 'ask-what' }, detail || ''),
+    program ? el('p', { class: 'muted' }, 'Program: ', el('code', {}, program), claimed ? `. It calls itself “${claimed}”.` : '') : '',
+    hour ? el('p', { class: 'muted' }, `“Allow for an hour” covers ${hour} by this app. Change what AI agents may do under AI agent permissions in the ☰ menu.`)
+      : el('p', { class: 'muted' }, 'Allow this only if you are working with an AI agent right now.'));
+  const late = setTimeout(() => { body.closest('.modal-back')?.dispatchEvent(new MouseEvent('mousedown')); }, 118000);     // the engine stops waiting at 120 s: no answer is a no
+  const r = await modal(title || 'Allow this?', body,
+    [{ label: "Don't allow", value: 'no' }, ...(hour ? [{ label: 'Allow for an hour', value: 'hour' }] : []), { label: 'Allow', primary: true, value: 'yes' }]);
+  clearTimeout(late);
+  return { ok: r === 'yes' || r === 'hour', hour: r === 'hour' };
 }
 
 const OPS = { state: () => state(), view: setView, select, motion, command, commands: () => commands(), approve, comment: async ({ id }) => { await showComment(id); return state(); }, rename: async ({ name }) => { await h.rename(name); return state(); } };

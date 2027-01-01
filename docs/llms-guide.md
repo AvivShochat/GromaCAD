@@ -29,6 +29,11 @@ The engine listens on http://127.0.0.1:8765 (local machine only).
 If the connection is refused, Groma is not running: ask the user to open Groma (desktop
 shortcut "Groma"), or use the stdio bridge which starts it.
 
+The user decides what you may change without asking (menu > AI agent permissions). A call that needs their answer waits until
+they click, up to 2 minutes. When the answer is no, nothing was changed: don't retry and don't reach the same result with
+other tools, ask the user what they want. When they say a job will take many steps, they can click "Allow for an hour". No
+tool reads or changes these settings.
+
 ## Coordinates and units
 
 - Millimetres and degrees everywhere. World is Z-up (Z is vertical).

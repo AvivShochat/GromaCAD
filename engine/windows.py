@@ -112,3 +112,10 @@ def answer(rid, body):
         if r:
             r["answer"] = body
             r["event"].set()
+
+
+def question(rid):
+    """What an open question to the user says (op "approve"), None for anything else a window was asked."""
+    with LOCK:
+        r = ASKED.get(rid)
+        return dict(r["msg"]["args"]) if r and r["msg"]["op"] == "approve" else None

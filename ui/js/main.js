@@ -1,4 +1,5 @@
 // Groma — app bootstrap and wiring.
+import { showPermissions } from './permissions.js';
 import { CURVE_FEATURES, activeTab, app, commit, displayResult, loadDoc, newDoc, pullExternal, partName, redo, buildOpenTab, neededIds, regenAll, regenStudio, warmActive,
   scheduleSave, setDoc, setLink, setMigrator, studios, tabById, undo } from './state.js';
 import './partTools.js';
@@ -702,6 +703,7 @@ function openDocMenu(r, ready) {
     { label: 'Rename document', icon: 'rename', action: () => renameDoc() },
     { label: 'Create version…', icon: 'versions', action: () => createVersion() },
     { label: 'Connect an AI agent…', icon: 'sparkle', action: () => showAgentSetup() },
+    ...(ON_THIS_COMPUTER ? [{ label: 'AI agent permissions…', icon: 'sparkle', action: () => showPermissions() }] : []),
     { label: 'About GromaCAD…', icon: 'help', action: () => showAbout() },
     '-',
     { header: app.link ? `Project file: ${fileName(app.link.path)}` : 'Project files (.groma)' },
@@ -1012,6 +1014,8 @@ async function showAgentSetup() {
   }
   body.append(more, el('p', { class: 'muted' }, 'Docs for the AI: ', el('a', { href: '/llms-full.txt', target: '_blank' }, 'llms-full.txt'),
     ' · Tools: ', el('a', { href: '/api/agent/tools', target: '_blank' }, '/api/agent/tools')));
+  body.append(el('div', { class: 'sim-sec' }, 'What AI agents may do'),
+    el('p', {}, 'GromaCAD asks you when a new app connects, and you choose which changes it asks about. ', el('button', { class: 'btn', onclick: () => showPermissions() }, 'AI agent permissions…')));
   body.append(agentKeysSection());
   modal('Connect an AI agent', body);
 }
