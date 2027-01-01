@@ -31,6 +31,7 @@ import { keepExploded, removeInstances, startExplode, startPattern } from './asm
 import { activeMateDialog, assemblyHandlers, bakePlacements, drawConnectors, pickConnector, flatInstances, nodeOf, solveAssembly, startMate, startRelation, studioPoseMats } from './assembly.js';
 import { activeJointDialog, animating, startAnimate, startJoint } from './motion.js';
 import { answerAsk, initAgentView } from './agentview.js';
+import { commentOn, initComments, toggleComments } from './comments.js';
 import { sleep } from './ticker.js';
 import { CORE_TAB_TYPES, FILE_DROPS, MENU_ITEMS, PLUGIN_ACTIONS, TAB_KINDS, loadPlugins, setCoreHooks } from './plugins.js';
 
@@ -446,6 +447,7 @@ function onContext(e, hit) {
       { label: 'Toggle construction', icon: 'construction', kbd: 'Q', action: () => sketchTool('construction') },
       { label: 'Delete', icon: 'trash', kbd: 'Del', disabled: !sketch.active.selected.size, action: () => sketchTool('delete') },
       '-',
+      { label: 'Comment…', icon: 'comment', kbd: 'M', action: () => commentOn() },
       { label: 'View normal to sketch plane', icon: 'normal', kbd: 'N', action: () => vp.normalTo(sketch.active.frame) },
     ]);
     return;
@@ -499,6 +501,7 @@ function onContext(e, hit) {
     items.push({ label: 'View normal to', icon: 'normal', kbd: 'N', action: () => vp.normalTo(frameFromRef(ref.kind === 'plane' ? ref.name : ref)) });
     items.push({ label: 'Section view', icon: 'section', action: () => startSection(t, ref) });
   }
+  if (ref) items.push({ label: 'Comment…', icon: 'comment', kbd: 'M', action: () => commentOn(ref) });
   if (sectionOf(t.id)) items.push({ label: 'Exit section view', icon: 'xs', action: () => exitSection(t) });
   if (items.length) items.push('-');
   items.push({ label: 'Zoom to fit', icon: 'fit', kbd: 'F', action: () => vp.fit() });
@@ -593,6 +596,7 @@ function run(action, e) {
       return true;
     }
     case 'help': if (helpOpen()) closeHelp(); else openHelp(); return true;
+    case 'comments': toggleComments(); return true;
     case 'save': scheduleSave.flush(); toast(app.link ? `Saved to ${fileName(app.link.path)}` : 'Saved'); return true;
     case 'project.saveAs': saveProject(true); return true;
     case 'project.open': openProject(true); return true;
@@ -976,15 +980,17 @@ async function createVersion() {
   const n = await prompt('Version name', `V${(app.doc.versions?.length || 0) + 1}`);
   if (!n) return;
   const snap = clone(app.doc);
-  delete snap.versions;
+  delete snap.versions; delete snap.comments;       // comments stay as they are when a version is restored
   commit((d) => { (d.versions ||= []).push({ id: uid('V'), name: n, time: Date.now(), snapshot: snap }); }, { regen: false });
   toast(`Version "${n}" created`);
-  if (!document.getElementById('rightPanel').hidden) renderVersions();
+  if (versionsOpen()) renderVersions();
 }
 
+const versionsOpen = () => { const rp = document.getElementById('rightPanel'); return !rp.hidden && rp.dataset.panel === 'versions'; };
 function toggleVersions() {
   const rp = document.getElementById('rightPanel');
-  rp.hidden = !rp.hidden;
+  rp.hidden = versionsOpen();
+  rp.dataset.panel = 'versions';
   if (!rp.hidden) renderVersions();
   vp.resize();
 }
@@ -1005,7 +1011,7 @@ function renderVersions() {
           const r = await modal('Restore version', el('div', {}, `Replace the current workspace with "${v.name}"? You can undo this.`),
             [{ label: 'Cancel', value: null }, { label: 'Restore', primary: true, value: 'ok' }]);
           if (r !== 'ok') return;
-          commit((d) => { const keep = d.versions; Object.assign(d, clone(v.snapshot)); d.versions = keep; app.activeTabId = d.tabs[0].id; });
+          commit((d) => { const { versions, comments } = d; Object.assign(d, clone(v.snapshot), { versions }); if (comments) d.comments = comments; else delete d.comments; app.activeTabId = d.tabs[0].id; });
         } }, 'Restore'),
         el('a', { onclick: () => commit((d) => { d.versions = d.versions.filter((x) => x.id !== v.id); }, { regen: false }) }, 'Delete'))));
   }
@@ -1242,6 +1248,7 @@ async function boot() {
   app.isEditing = () => !!activeDialog() || !!sketchState();
   app.on('external', () => toast('Updated by an AI agent — Ctrl+Z to undo'));
   initAgentView({ switchTab, run, mode, contexts, onPick, itemOf, rename: renameTo, toggleVersions, freeCamera: () => { firstFit = false; } });
+  initComments({ freeCamera: () => { firstFit = false; } });
   for (const e of ['pointerdown', 'keydown', 'wheel']) addEventListener(e, () => { touched = performance.now(); }, { capture: true, passive: true });
   addEventListener('pagehide', () => navigator.sendBeacon?.('/api/ui/answer', new Blob([JSON.stringify({ closed: app.clientId })], { type: 'application/json' })));
   pollLoop();

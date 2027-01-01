@@ -11,6 +11,14 @@
 - Sketches with thousands of lines stay quick to drag and draw in.
   - (engine/dxf.py, engine/splinemath.py, engine/agentsketch.py, ui/js/sketchdxf.js, ui/js/sketchpicture.js, ui/js/solver.js,
     tests/dxf_test.py, sketch_trace_smoke.py, sketch_trace_agent.py, sketch_dxf_engine.py)
+- **Show your AI what to change, without screenshots.** Select something and say "make this thicker": a connected AI agent reads what
+  is selected, and it stays selected through the change, so "a bit more" works too.
+- **Comments.** Press M, select faces, edges, parts, features or sketch items, and write what should change. Each comment gets a
+  numbered pin and keeps a picture. They need no internet and no AI running: later, tell your AI to work through them. It makes the
+  changes, answers under each comment and marks it done. Pins follow the model, and say so when what they were on is gone. Comments
+  are saved in the document and in project files. Ones from someone else's file are marked, and the AI asks before acting on them.
+  - New agent tools: list_comments, get_comment_picture, answer_comment, add_comment, edit_comment, delete_comment, show_comment.
+  - (ui/js/comments.js, ui/js/commentmath.js, engine/comments.py, engine/commenttools.py, tests/comments_smoke.py, tests/comments.test.mjs)
 - **Photos and logos on parts.** The new Photo tool puts a PNG, JPG, WebP or SVG on a face: as a relief for 3D printing
   (shades become heights), as a sharp cut-out for logos and line art, or just as a picture on the surface. Raise it or engrave
   it. It rolls around cylinders and cones or goes on straight, on free-form faces too. Drag it on the model to move it, pull a

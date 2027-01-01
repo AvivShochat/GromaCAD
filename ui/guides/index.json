@@ -154,5 +154,11 @@
     "group": "More",
     "title": "Let an AI work in Groma",
     "summary": "Connect Claude, ChatGPT, Codex or another AI agent to model and simulate for you."
+  },
+  {
+    "id": "comments",
+    "group": "More",
+    "title": "Show your AI what to change",
+    "summary": "Select things and talk about them, or leave comments on the model for later."
   }
 ]

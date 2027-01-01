@@ -7,8 +7,10 @@
 .work-row .txt { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
 .work-row .det, .work-row .sec { color: var(--text-dim, #6b7480); font-variant-numeric: tabular-nums; }
 .work-row .det:empty, .work-row .sec:empty { display: none; }
-.work-row .stop { font: inherit; font-size: 11px; padding: 1px 9px; border: 1px solid var(--border, #d5dae0); border-radius: 4px; background: transparent; color: inherit; cursor: pointer; }
+.work-row .stop, .work-row .again { font: inherit; font-size: 11px; padding: 1px 9px; border: 1px solid var(--border, #d5dae0); border-radius: 4px; background: transparent; color: inherit; cursor: pointer; }
 .work-row .stop:hover:not(:disabled) { border-color: var(--error, #c0392b); color: var(--error, #c0392b); }
+.work-row .again:hover { border-color: var(--accent, #2f6fd6); color: var(--accent, #2f6fd6); }
+.work-row .spin[hidden] { display: none; }
 .work-row .bar { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--bar-rest, rgba(47,111,214,.12)); display: flex; }
 .work-row .bar[hidden] { display: none; }
 .work-row .bar b { background: var(--accent, #2f6fd6); transition: width .25s; }

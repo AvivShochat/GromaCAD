@@ -75,6 +75,20 @@ References are geometric signatures, resolved to the nearest entity on every reg
 `{kind:'region', sketch, c}`, `{kind:'face', part, c, n}`, `{kind:'edge', part, c}`.
 Part ids are `<creating feature id>.<n>`, so they survive edits.
 
+### Comments
+
+`doc.comments` holds what people and AI agents pinned to the model:
+`{id, n, tab, text, by: 'user'|'agent', sig, time, edited, changed, status: 'open'|'done', anchors: [...], view, picture, replies: [...]}`.
+They are outside the undo history and are not stored in versions, so undoing a change keeps the comment and its answer.
+
+- Window: ui/js/comments.js (pins, panel, picture), ui/js/commentmath.js (pure: following a face, edge or corner through a
+  rebuild, merging two sets of comments by id; tests/comments.test.mjs).
+- Engine: engine/comments.py (pictures in `documents/_files/`, signatures), engine/commenttools.py (agent tools).
+- The window and the engine can both change comments at the same time. Neither sends "the whole list wins": saves are merged
+  by comment id, so an agent's answer is never lost to a window that saves a moment later.
+- `sig` is made with a key that stays on this computer. A comment without a valid one came in a file from somewhere else;
+  agents are told to ask the user before acting on it.
+
 ## Sketches (ui/js/solver.js, ui/js/sketch.js)
 
 Points + curves + constraints, solved in the browser by a minimum-change Newton solver
@@ -164,7 +178,8 @@ never builds: engine/builder.py hands every rebuild, check, export and measureme
 (engine/builder_process.py, geometry jobs in engine/geomjobs.py), passes its messages on and always answers. Imported meshes
 are converted in engine/meshjobs.py. Stop asks first and ends the process when it stays inside the kernel; checkpoints
 (engine/shapestore.py) keep what was built before, and a stopped or crashed feature is not tried again until something changes
-or the user picks Build again. Without room for the process (`GROMA_BUILDER=0`, little memory) the engine builds itself.
+or the user picks Build again. Stopped while the 3D view is made (no feature is at fault), the answer says `stopped`, and the window
+keeps what it shows with a "Build stopped" line and Build again (`app.stopped` in ui/js/state.js). Without room for the process (`GROMA_BUILDER=0`, little memory) the engine builds itself.
 A browser has six connections for all its windows, so a request that takes longer than half a second is answered with
 "later" and its answer fetched when it is ready (engine/later.py, ui/js/later.js). A window that closes stops its work.
 

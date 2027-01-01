@@ -3187,6 +3187,7 @@ def t_versions(host, a):
     if act == "create":
         snap = copy.deepcopy(s.doc)
         snap.pop("versions", None)
+        snap.pop("comments", None)        # comments stay as they are when a version is restored
         vs.append({"id": uid("V"), "name": a.get("name") or "V%d" % (len(vs) + 1), "time": int(_t.time() * 1000), "snapshot": snap})
         s.save()
     elif act in ("restore", "delete"):
@@ -5235,6 +5236,8 @@ EDIT_TOOLS = {   # ordinary edits of the open document: visible in the window an
     "set_spinning_part", "update_simulation", "run_simulation", "derive_parts", "rename_document",
     # the window (engine/agentview.py)
     "set_view", "select", "set_visibility", "play_motion", "run_window_command",
+    # comments (engine/commenttools.py)
+    "answer_comment", "add_comment", "edit_comment", "show_comment",
     # bundled plugins
     "sheet_metal_base", "edge_flange", "fold", "flat_pattern", "create_drawing", "set_drawing_sheet", "add_drawing_view",
     "add_drawing_dimension", "add_drawing_note", "add_balloons", "move_drawing_item", "create_generative_part",
@@ -5263,3 +5266,4 @@ def tool_list():
 
 import agentview  # noqa: E402,F401   the tools for what is on screen; it needs everything above
 import agentsketch  # noqa: E402,F401   DXF drawings and pictures in sketches
+import commenttools  # noqa: E402,F401   the tools for the comments pinned in the window
