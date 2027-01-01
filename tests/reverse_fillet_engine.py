@@ -80,6 +80,60 @@ pocket = b.cut(Part.makeBox(20, 15, 5, V(10, 8, 5))).removeSplitter()
 round3 = pocket.makeFillet(3, [e for e in upright(pocket) if abs(e.Length - 5) < 1e-6])
 same("the floor of a pocket with round corners", round3.makeFillet(1, [e for e in level(round3, 5)]), round3, (20, 8.3, 5.3))
 
+
+
+def outline(corner):
+    """A slab with a round of radius 2 below the corner. With the fillet, that runs straight into the round."""
+    q = 0.5 ** 0.5
+    line, arc = Part.makeLine, lambda *p: Part.Arc(*[V(x, y, 0) for x, y in p]).toShape()
+    low = [line(V(0, 5, 0), V(21, 5, 0)), arc((21, 5), (21 + 2 * q, 7 - 2 * q), (23, 7))]
+    top = [line(V(23, 7, 0), V(23, 10, 0)), line(V(23, 10, 0), V(0, 10, 0))] if corner else \
+        [arc((23, 7), (20 + 3 * q, 7 + 3 * q), (20, 10)), line(V(20, 10, 0), V(0, 10, 0))]
+    return Part.Face(Part.Wire(low + top + [line(V(0, 10, 0), V(0, 5, 0))])).extrude(V(0, 0, 10))
+
+
+same("it runs into a curve: the corner carries on straight from there", outline(False), outline(True), (22.1, 9.1, 5))
+one = b.makeFillet(5, [e for e in ups if near(e, 0, 0)])
+same("a chamfer around its end goes along", one.makeChamfer(1.5, level(one, 10)), b.makeChamfer(1.5, level(b, 10)), (1.46, 1.46, 4))
+far = b.makeFillet(2, [e for e in b.Edges if (e.CenterOfMass - V(0, 0, 5)).Length < 0.1 or (e.CenterOfMass - V(40, 30, 5)).Length < 0.1])
+same("two that are far apart", far, b, (0.6, 0.6, 5), (39.4, 29.4, 5))
+
+# the clean-up afterwards works without removeSplitter, which gives up when any edge of the part is awkward
+fl = unfillet.Fillets(four)
+i = next(k for k in fl.blends if fl.inner(k).x < 5 and fl.inner(k).y < 5)
+
+
+class Awkward:
+    """A shape whose removeSplitter fails"""
+    def __init__(self, s):
+        self.s = s
+
+    def removeSplitter(self):
+        raise RuntimeError("Geom_TrimmedCurve::parameters out of range")
+
+    def __getattr__(self, name):
+        return getattr(self.s, name)
+
+
+raw = four
+for block in unfillet._blocks(fl, i, {i}):
+    raw = raw.fuse(block)
+tidy = unfillet._tidy(fl, Awkward(raw))
+check("pieces are joined again without the kernel's own clean-up", tidy.isValid() and len(tidy.Faces) == len(three.Faces) < len(raw.Faces)
+      and abs(tidy.Volume - three.Volume) < 1e-3, (len(raw.Faces), len(tidy.Faces), len(three.Faces)))
+
+# a failed try must not spoil the part for the next one: corners and edges are shared between shapes
+fl = unfillet.Fillets(four.copy())
+fl._clean = fl.shape.copy()
+fl.shape.Vertexes[0].fixTolerance(5.0)
+fl.restore()
+check("a spoiled part is put back", max(v.Tolerance for v in fl.shape.Vertexes) < 1e-3)
+new, info = unfillet.remove_one(fl.shape, unfillet._marks(fl, [i]), False, fl)
+check("and the fillet still comes off", new is not None and abs(new.Volume - three.Volume) < 1e-3, info)
+bad = three.copy()
+bad.Vertexes[0].fixTolerance(5.0)
+check("a result with a corner that could be anywhere is refused", not unfillet.good(fl, [i], bad) and unfillet.good(fl, [i], three))
+
 # what isn't a fillet, or can't come off, is said and leaves the part alone
 hole = b.cut(Part.makeCylinder(4, 20, V(20, 15, -5)))
 for name, shape, pick, words, flat in (
@@ -95,6 +149,22 @@ was, unfillet.PATIENCE = unfillet.PATIENCE, 0.0
 st, r = off(given(four.makeFillet(1, level(four, 10))), (1.46, 1.46, 4))
 unfillet.PATIENCE = was
 check("too slow: stopped and said", "too complicated" in st.errors.get("R1", ""), st.errors)
+# stuck at one of several: what was done stays, and a new helper goes on with the others
+real, tries = unfillet._ask, []
+
+
+def stuck_once(src, out, points, answers, everything):
+    tries.append(sorted(answers))
+    if not answers:
+        answers[0] = {"ok": False, "r": 0, "faces": 0, "lost": 0, "flat": False, "why": "slow"}
+        return None
+    return real(src, out, points, answers, everything)
+
+
+unfillet._ask = stuck_once
+st, r = off(given(four), (38.5, 1.46, 5), (1.46, 1.46, 5))
+unfillet._ask = real
+check("stuck at the first of two: the second still comes off", tries == [[], [0]] and "1 of 2" in st.errors.get("R1", "") and abs(r.Volume - three.Volume) < 1e-3, (tries, st.errors))
 same("and the next one works", three, b.makeFillet(5, [e for e in ups if near(e, 40, 30) or near(e, 0, 30)]), (38.5, 1.46, 5))
 
 # a mesh whose faces were found

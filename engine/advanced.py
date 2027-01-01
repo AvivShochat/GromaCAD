@@ -899,7 +899,7 @@ class AdvancedShapes:
         for r in refs:
             by_part.setdefault(r.get("part"), []).append(self.resolve_face(r))
         everything = bool(f.get("connected"))
-        total, failed, why, lost = 0, 0, "", 0
+        total, failed, why, lost, flat = 0, 0, "", 0, 0
         for pid, faces in by_part.items():
             shape = self.parts[pid]
             if not shape.Solids:
@@ -919,6 +919,7 @@ class AdvancedShapes:
             res, answers = unfillet.remove(shape, [x[1:] for x in todo], everything)
             for (r, _, _), a in zip(todo, answers):
                 lost += a["lost"]
+                flat += bool(a.get("flat"))
                 if not a["ok"]:
                     failed += 1
                     why = why or ("The fillet with radius %s can't be taken off: the faces beside it don't meet in a clean corner"
@@ -934,6 +935,8 @@ class AdvancedShapes:
         said = []
         if lost:
             said.append("A smaller fillet next to it came off too and could not be put back along the new edge")
+        if flat:
+            said.append("Where other fillets meet this one, the new corner ends flat. Take those off too for a clean corner")
         if any(self._from_mesh(pid) for pid in by_part):
             said.append("This part comes from a triangle mesh, so the result is approximate. Reverse fillet is mainly meant for STEP files")
         if said:

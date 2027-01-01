@@ -53,34 +53,122 @@ class Fillets:
     """The fillets of a shape. blends: {face index: Blend}. Faces split without need are joined first (STEP files often
     hold a round face in two halves), so look faces up with find()."""
 
-    def __init__(self, shape):
-        try:
-            whole = drop_names(shape.removeSplitter())
-            shape = whole if whole.isValid() and len(whole.Solids) == len(shape.Solids) else shape
-        except Exception:
-            pass
+    def __init__(self, shape, before=None):
+        """before: what was known about the shape this one was made from. Faces that are still the same aren't looked at again."""
+        if before is None:
+            try:
+                whole = drop_names(shape.removeSplitter())
+                shape = whole if whole.isValid() and len(whole.Solids) == len(shape.Solids) else shape
+            except Exception:
+                pass
         self.shape, self.faces = shape, shape.Faces
         self.size = shape.BoundBox.DiagonalLength
-        self._edges()
+        self.volume = shape.Volume
+        self.specks = _specks(shape)          # faces without any size, that were there before
+        self._known = {f.hashCode(): i for i, f in enumerate(self.faces)}
+        self.boxes = [f.BoundBox for f in self.faces]
+        self._exact = [(x, x.Tolerance) for x in shape.Vertexes + shape.Edges]
+        self.loosest = max((t for _, t in self._exact), default=0.0)
+        self._inner, self._hollow, self._made = {}, {}, {}
+        self._clean = None                         # a copy, for restore()
+        self._edge_smooth = {}
+        self._edges(before)
         self.blends, self.slots = {}, set()        # slots: rounded ends between parallel sides
-        for i in range(len(self.faces)):
-            b = self._blend(i)
+        self._mates = {}                           # round pieces of a chamfer that runs around a fillet
+        for i, f in enumerate(self.faces):
+            k = before._known.get(f.hashCode(), -1) if before else -1
+            if k >= 0 and before.faces[k].isSame(f):
+                if k in before.slots:
+                    self.slots.add(i)
+                b = self._moved(before.blends.get(k), i)
+            else:
+                b = self._blend(i)
             if b:
                 self.blends[i] = b
+
+    def restore(self):
+        """A failed try can spoil the part itself: the kernel makes its corners and edges far less exact, and then
+        everything after it fails too, because they are shared, not copied. This goes on with a copy from before."""
+        if self._clean is None or not any(x.Tolerance > t * 1.01 for x, t in self._exact):
+            return
+        new = self._clean
+        edges = {e.hashCode(): n for e, n in zip(self.shape.Edges, new.Edges)}
+        self.shape, self.faces, self._clean = new, new.Faces, None
+        self._known = {f.hashCode(): i for i, f in enumerate(self.faces)}
+        self._exact = [(x, x.Tolerance) for x in new.Vertexes + new.Edges]
+        self._made.clear()
+        self._edge_smooth = {edges[h].hashCode(): (edges[h], v[1]) for h, v in self._edge_smooth.items()}
+        self.sides = [[(edges[e.hashCode()], j, s) for e, j, s in side] for side in self.sides]
+        for b in list(self.blends.values()) + [m for m in self._mates.values() if m]:
+            b.springs = [(edges[e.hashCode()], j) for e, j in b.springs]
+            b.ends = [(edges[e.hashCode()], j) for e, j in b.ends]
+
+    def _moved(self, b, i):
+        """A fillet face known from before, with today's numbers"""
+        if b is None:
+            return None
+        now = {e.hashCode(): j for e, j, _ in self.sides[i]}
+        new = Blend(i, b.r, b.ball)
+        new.turn, new.bow = b.turn, b.bow
+        new.springs = [(e, now[e.hashCode()]) for e, _ in b.springs if e.hashCode() in now]
+        new.ends = [(e, now[e.hashCode()]) for e, _ in b.ends if e.hashCode() in now]
+        return new
 
     def find(self, surface_type, p):
         """The face with this kind of surface at point p -> its number, or -1"""
         v = Part.Vertex(p)
         for i, f in enumerate(self.faces):
-            if f.Surface.TypeId == surface_type and _near(f.BoundBox, p) and f.distToShape(v)[0] < 1e-3:
+            if _near(self.boxes[i], p) and f.Surface.TypeId == surface_type and f.distToShape(v)[0] < 1e-3:
                 return i
         return -1
+
+    def about(self, i):
+        return self.blends.get(i) or self._mates.get(i)
+
+    def mates(self, ids):
+        """The round pieces of chamfers that run around the ends of these fillets. They go when the fillet goes: the flat
+        pieces of the chamfer then meet in a corner too."""
+        out = []
+        for i in ids:
+            if self.faces[i].Surface.TypeId != "Part::GeomCylinder":
+                continue
+            for e, j, smooth in self.sides[i]:
+                if smooth or j in ids or j in out or self.faces[j].Surface.TypeId != "Part::GeomCone" or not hasattr(e.Curve, "Radius"):
+                    continue
+                if j not in self._mates:
+                    self._mates[j] = self._mate(j)
+                if self._mates[j]:
+                    out.append(j)
+        return sorted(out)
+
+    def _mate(self, j):
+        b = Blend(j, 0.0, False)
+        for e, k, smooth in self.sides[j]:
+            if smooth and e.Curve.TypeId == "Part::GeomLine":
+                b.springs.append((e, k))
+            elif hasattr(e.Curve, "Radius"):
+                b.r = max(b.r, e.Curve.Radius)
+        if len({k for _, k in b.springs}) != 2:
+            return None
+        b.turn = self._turn(self.faces[j], b.springs)
+        return b if math.radians(5) < b.turn < math.radians(150) else None
+
+    def inner(self, i):
+        """A point well inside face i"""
+        if i not in self._inner:
+            self._inner[i] = _inner(self.faces[i])
+        return self._inner[i]
+
+    def hollow(self, i):
+        if i not in self._hollow:
+            self._hollow[i] = hollow(self.faces[i], self.inner(i))
+        return self._hollow[i]
 
     def radius(self, face):
         b = self.blends.get(self.find(face.Surface.TypeId, _inner(face)))
         return b.r if b else 0.0
 
-    def _edges(self):
+    def _edges(self, before):
         """self.sides[i]: [(edge, other face index, smooth)] for every face i"""
         at = {}
         for i, f in enumerate(self.faces):
@@ -96,7 +184,9 @@ class Fillets:
                 if len(who) != 2 or e.Degenerated:
                     continue
                 a, b = who
-                smooth = self._smooth(e, self.faces[a], self.faces[b])
+                was = before._edge_smooth.get(e.hashCode()) if before else None
+                smooth = was[1] if was and was[0].isSame(e) else self._smooth(e, self.faces[a], self.faces[b])
+                self._edge_smooth[e.hashCode()] = (e, smooth)
                 self.sides[a].append((e, b, smooth))
                 self.sides[b].append((e, a, smooth))
 
@@ -240,9 +330,9 @@ def _inner(face):
     return advanced.inner_point(face)
 
 
-def hollow(face):
+def hollow(face, p=None):
     """Is the fillet on an inside corner (it adds material), not on an outside edge?"""
-    p = _inner(face)
+    p = p or _inner(face)
     k, d = _steep(face, p)
     s, (u, v) = face.Surface, _uv(face, p)
     # the centre of the bend: step along the bend and see to which side the surface turns away
@@ -262,14 +352,14 @@ def fill_corner(fl, ids, grow=0.5):
     None when the neighbours don't close it off."""
     import advanced as A
     faces = [fl.faces[i] for i in ids]
-    sides = {hollow(f) for f in faces}
+    sides = {fl.hollow(i) for i in ids}
     if len(sides) != 1:
         return None
     inside = sides.pop()
     bb = faces[0].BoundBox
     for f in faces[1:]:
         bb.add(f.BoundBox)
-    bb.enlarge(max(fl.blends[i].r for i in ids) * grow + 0.01)
+    bb.enlarge(max(fl.about(i).r for i in ids) * grow + 0.01)
     box = Part.makeBox(bb.XLength, bb.YLength, bb.ZLength, A.V(bb.XMin, bb.YMin, bb.ZMin))
     near = []
     for j in sorted({j for i in ids for _, j, _ in fl.sides[i] if j not in ids}):
@@ -291,7 +381,7 @@ def fill_corner(fl, ids, grow=0.5):
         pick.append(c)
     if not pick:
         return None
-    return (fl.shape.cut(pick) if inside else fl.shape.fuse(pick)).removeSplitter()
+    return _tidy(fl, fl.shape.cut(pick) if inside else fl.shape.fuse(pick))
 
 
 def _same_plane(a, b):
@@ -339,13 +429,15 @@ def _plane_of(e):
     return b, n.normalize()
 
 
-def _blocks(fl, i, ids, apart=0.0):
+def _blocks(fl, i, ids, apart=0.0, lean=False, stub=False, room=1.0):
     """The corner blocks for fillet face i: what has to be added (outside edge) or cut away (inside corner) and a bit of
     what is behind the fillet. None when its neighbours don't close a corner. apart: how far outside the two sides of the
-    fillet the block reaches, so that it swallows the fillet without touching it."""
+    fillet the block reaches, so that it swallows the fillet without touching it. lean: a curved face beside the fillet is
+    not carried on as it is but straight on from where the fillet starts, so the new corner runs smoothly into the curve. stub: where something round caps the end of the fillet (a chamfer or a
+    ball that can't be carried on), the corner ends flat in front of it."""
     import advanced as A
-    f, b = fl.faces[i], fl.blends[i]
-    srf, r, inside = f.Surface, b.r, hollow(f)
+    f, b = fl.faces[i], fl.about(i)
+    srf, r, inside = f.Surface, b.r, fl.hollow(i)
     out = -1.0 if inside else 1.0         # from the fillet towards the sharp corner, along the face's normal
     cutters, beside = [], set()
     if b.ball:
@@ -353,13 +445,13 @@ def _blocks(fl, i, ids, apart=0.0):
         high = 0.73 * r
         tips = f.Vertexes
         for j, g in enumerate(fl.faces):
-            if j not in ids and any(_near(g.BoundBox, v.Point) and g.distToShape(v)[0] < 2e-3 for v in tips):
+            if j not in ids and any(_near(fl.boxes[j], v.Point) and g.distToShape(v)[0] < 2e-3 for v in tips):
                 beside.add(j)
         pts = [v.Point for v in tips]
         if len(pts) < 3 or len(beside) < 2:
             return None
         m = (pts[1] - pts[0]).cross(pts[2] - pts[0]).normalize()
-        up = (_inner(f) - pts[0]).dot(m)
+        up = (fl.inner(i) - pts[0]).dot(m)
         m = m * (1 if up > 0 else -1)
         chord = Part.Plane(pts[0] - m * (0.1 * abs(up) + 1e-3), m)
     else:
@@ -370,11 +462,21 @@ def _blocks(fl, i, ids, apart=0.0):
         rows = [(_mid(e), _normal(f, _mid(e)), j) for e, j in b.springs]
         one, two = max(((x, y) for x in rows for y in rows), key=lambda q: q[0][1].getAngle(q[1][1]))
         beside.update(j for _, _, j in rows if j not in ids)
-        push = 0.1 * r * (1 - math.cos(t / 2)) + 1e-3
+        push = 0.0 if lean else 0.1 * r * (1 - math.cos(t / 2)) + 1e-3
+        if lean:
+            beside -= {j for _, _, j in rows}
+            for p, n, j in (one, two):
+                if fl.faces[j].Surface.TypeId == "Part::GeomPlane" and fl.faces[j].Area > f.Area:       # a small one is only known roughly
+                    cutters.append(fl.faces[j].Surface)
+                elif srf.TypeId == "Part::GeomCone" or _straight(srf, b):
+                    cutters.append(Part.Plane(p, n))
+                elif srf.TypeId == "Part::GeomToroid":
+                    cutters.append(_cone_at(srf, p, n, 3 * r * math.tan(t / 2)))
         ax = srf.Axis if hasattr(srf, "Axis") else None
-        if srf.TypeId == "Part::GeomCylinder":
-            m = ax.cross(two[0] - one[0]).normalize()
-            m = m * (1 if (_inner(f) - one[0]).dot(m) > 0 else -1)
+        run = _straight(srf, b)
+        if run or srf.TypeId == "Part::GeomCone":
+            m = (run or one[0] - srf.Apex).cross(two[0] - one[0]).normalize()
+            m = m * (1 if (fl.inner(i) - one[0]).dot(m) > 0 else -1)
             chord = Part.Plane(one[0] - m * push, m)
         elif srf.TypeId == "Part::GeomToroid":
             def flat(p):        # distance from the axis, height along it
@@ -394,7 +496,7 @@ def _blocks(fl, i, ids, apart=0.0):
                     k0 *= 0.5
                 if x1 + dx * k1 < 1e-3:
                     k1 = 1 + (k1 - 1) * 0.5
-            p0 = _inner(f)
+            p0 = fl.inner(i)
             z0 = (p0 - srf.Center).dot(ax)
             side = (p0 - srf.Center - ax * z0).normalize()
             at = lambda k: srf.Center + side * max(x1 + dx * k, 0.0) + ax * (z1 + dz * k)
@@ -402,18 +504,28 @@ def _blocks(fl, i, ids, apart=0.0):
         else:
             return None
     bb = f.BoundBox
-    bb.enlarge(1.15 * max(high, r * math.tan(t / 2)) + 0.05 + 2 * apart)
+    bb.enlarge((1.15 * max(high, r * math.tan(t / 2)) + 0.05 + 2 * apart) * room)
     size = bb.DiagonalLength * 2
     c0 = f.CenterOfMass
-    over = {}
+    over, stops = {}, []
     for e, j in b.ends:
         over.setdefault(j, []).append(e)
+    for e, j, smooth in fl.sides[i]:
+        if not smooth and j in ids:          # a chamfer's round piece and the fillet it runs around
+            over.setdefault(j, []).append(e)
+        elif not smooth and stub and fl.faces[j].Surface.TypeId != "Part::GeomPlane" and hasattr(e.Curve, "Radius") and abs(e.Curve.Radius - r) < 0.05 * r:
+            over.setdefault(j, []).append(e)
     along = {j for _, j in b.springs}
     for j, edges in sorted(over.items()):
-        pl = _end_plane(fl, i, j, edges)
+        pair = {fl.faces[k].Surface.TypeId: fl.faces[k].Surface for k in (i, j)}
+        if len(pair) == 2 and "Part::GeomCone" in pair and "Part::GeomCylinder" in pair:
+            pl = (_mid(edges[0]), pair["Part::GeomCylinder"].Axis)
+        else:
+            pl = _end_plane(fl, i, j, edges)
         if pl:
+            stops.append((pl[0], pl[1] * (1 if (c0 - pl[0]).dot(pl[1]) > 0 else -1)))
             cutters.append(Part.Plane(*pl))
-    beside.update(j for _, j, smooth in fl.sides[i] if j not in ids and j not in over and (j in along or not smooth))
+    beside.update(j for _, j, smooth in fl.sides[i] if j not in ids and j not in over and (j in along and not lean or not smooth))
     for j in sorted(beside):
         x = A.flat_or_own(fl.faces[j])
         if apart and (b.ball or j in along):
@@ -423,6 +535,9 @@ def _blocks(fl, i, ids, apart=0.0):
         cutters.append(x)
     sheets, seen = [], []
     for x in cutters + ([chord] if chord.__class__.__name__ == "Plane" else []):
+        if isinstance(x, Part.Shape):
+            sheets.append(x)
+            continue
         if any(_same_plane(x, y) for y in seen):
             continue
         seen.append(x)
@@ -436,27 +551,71 @@ def _blocks(fl, i, ids, apart=0.0):
     cells = box.generalFuse(sheets, 1e-6)[0].Solids
     u0, u1, v0, v1 = f.ParameterRange
     if b.ball:
-        p = _inner(f)
+        p = fl.inner(i)
         probes = [p + _normal(f, p) * (out * 0.1 * high)]
     else:
-        round_u = srf.TypeId == "Part::GeomCylinder"       # which way the fillet bends: u around a cylinder, v around a ring's tube
+        round_u = srf.TypeId in ("Part::GeomCylinder", "Part::GeomCone")       # which way the fillet bends: u around a cylinder, v around a ring's tube
         probes = []
-        for across in (0.35, 0.5, 0.65):
-            for k in range(12):
-                along = (k + 0.5) / 12
+        free = srf.TypeId not in ("Part::GeomCylinder", "Part::GeomCone", "Part::GeomToroid")
+        for across in (0.2, 0.35, 0.5, 0.65, 0.8) if free else (0.35, 0.5, 0.65):
+            for k in range(6):
+                along = (k + 0.5) / 6
+                if srf.TypeId == "Part::GeomCone":       # its normals lean over the ends
+                    along = 0.35 + 0.3 * along
                 a, c = (across, along) if round_u else (along, across)
                 u, v = u0 + (u1 - u0) * a, v0 + (v1 - v0) * c
                 if f.isPartOfDomain(u, v):
-                    probes.append(f.valueAt(u, v) + f.normalAt(u, v) * (out * 0.15 * high))
+                    p, far = f.valueAt(u, v), 1.0
+                    if srf.TypeId == "Part::GeomCone":         # it gets narrower
+                        far = (p - srf.Apex).cross(ax).Length / r
+                        if far < 0.05:
+                            continue
+                    probes.append(p + f.normalAt(u, v) * (out * 0.15 * high * far))
+        inner = [p for p in probes if all((p - q).dot(n) > 0.02 * r for q, n in stops)]
+        probes = inner or probes
     walls = (bb.XMin, bb.YMin, bb.ZMin, bb.XMax, bb.YMax, bb.ZMax)
-    pick = []
+    votes = []
     for c in cells:
-        if any(_near(c.BoundBox, p) and c.isInside(p, 1e-7, False) for p in probes):
-            q = c.BoundBox
-            if any(abs(x - y) < 1e-4 for x, y in zip((q.XMin, q.YMin, q.ZMin, q.XMax, q.YMax, q.ZMax), walls)):
-                return None
-            pick.append(c)
+        box = c.BoundBox
+        votes.append((sum(_near(box, p) and c.isInside(p, 1e-7, False) for p in probes), c))
+    most, pick = max((n for n, _ in votes), default=0), []
+    for n, c in votes:
+        if not n:
+            continue
+        q = c.BoundBox
+        if any(abs(x - y) < 1e-4 for x, y in zip((q.XMin, q.YMin, q.ZMin, q.XMax, q.YMax, q.ZMax), walls)):
+            if n < 0.3 * most:
+                continue            # a probe that came out on the far side of a neighbour
+            return _blocks(fl, i, ids, apart, lean, stub, 3.0) if room == 1.0 else None       # the corner may just be farther out
+        pick.append(c)
     return pick or None
+
+
+def _cone_at(ring, p, n, reach):
+    """The sheet that touches a ring-shaped fillet all around at point p, where its normal is n"""
+    ax = ring.Axis
+    z = (p - ring.Center).dot(ax)
+    out = p - ring.Center - ax * z
+    far = out.Length
+    out.normalize()
+    d = ax * n.dot(out) - out * n.dot(ax)
+    d.normalize()
+    k = [-reach, reach]
+    for i in (0, 1):
+        run = d.dot(out) * k[i]
+        if far + run < 1e-3:            # stay on one side of the axis
+            k[i] *= (far - 1e-3) / -run
+    return Part.makeLine(p + d * k[0], p + d * k[1]).revolve(ring.Center, ax, 360)
+
+
+def _straight(srf, b):
+    """The direction a fillet runs in, when it is straight: a cylinder, or a free-form surface between two parallel lines"""
+    if srf.TypeId == "Part::GeomCylinder":
+        return srf.Axis
+    if srf.TypeId in ("Part::GeomCone", "Part::GeomToroid") or any(e.Curve.TypeId != "Part::GeomLine" for e, _ in b.springs):
+        return None
+    ds = [e.tangentAt(e.FirstParameter) for e, _ in b.springs]
+    return ds[0] if ds and all(d.cross(ds[0]).Length < 1e-4 for d in ds) else None
 
 
 def _shifted(srf, face, d):
@@ -484,12 +643,12 @@ def _on_bend(f, p, q):
 def swap_corner(fl, ids, apart):
     """Like build_corner, in two steps: a slightly larger block swallows the fillet whole, then the exact corner goes in. So
     nothing ever has to touch the fillet, which is where inexact models go wrong."""
-    kinds = {hollow(fl.faces[i]) for i in ids}
+    kinds = {fl.hollow(i) for i in ids}
     if len(kinds) != 1:
         return None
     large, exact = [], []
     for i in ids:
-        a = _blocks(fl, i, set(ids), apart * fl.blends[i].r)
+        a = _blocks(fl, i, set(ids), apart * fl.about(i).r)
         b = a and _blocks(fl, i, set(ids))
         if not b:
             return None
@@ -497,31 +656,170 @@ def swap_corner(fl, ids, apart):
         exact += b
     exact = exact[0].fuse(exact[1:], 2e-3) if len(exact) > 1 else exact[0]
     if kinds.pop():
-        return fl.shape.fuse(large, 1e-3).cut(exact).removeSplitter()
+        return _tidy(fl, fl.shape.fuse(large, 1e-3).cut(exact))
     rest = sorted(fl.shape.cut(large, 1e-3).Solids, key=lambda x: -x.Volume)[:len(fl.shape.Solids)]      # without slivers
-    return rest[0].fuse(rest[1:] + [exact]).removeSplitter() if rest else None
+    return _tidy(fl, rest[0].fuse(rest[1:] + [exact])) if rest else None
 
 
-def build_corner(fl, ids, tol=0.0):
+def build_corner(fl, ids, tol=0.0, lean=False, stub=False):
     add, cut = [], []
     for i in ids:
-        got = _blocks(fl, i, set(ids))
+        key = (i, tuple(ids), lean, stub)
+        if key not in fl._made:
+            fl._made[key] = _blocks(fl, i, set(ids), lean=lean, stub=stub)
+        got = fl._made[key]
         if not got:
             return None
-        (cut if hollow(fl.faces[i]) else add).extend(got)
+        (cut if fl.hollow(i) else add).extend(got)
     res = fl.shape
     if add:
         res = res.fuse(add, tol)
     if cut:
         res = res.cut(cut, tol)
-    return res.removeSplitter()
+    return _tidy(fl, res) if plausible(fl, ids, res) else None        # a look at the size spares the slow part
+
+
+# -- joining the pieces a cut or a join leaves. removeSplitter does that for the whole part, but gives up when any edge of it
+# is awkward, also one far away from the fillet. Then only the faces that changed are joined, here.
+
+def _tidy(fl, res):
+    """A new shape with its split faces and edges joined again"""
+    for again in (False, True):
+        try:
+            new = res.removeSplitter()
+            if new.isValid():
+                return new
+        except Exception:
+            pass
+        if again or len(res.Faces) > 1000 or res.isValid():
+            break
+        mended = res.copy()
+        mended.fix(1e-6, 1e-7, 1e-3)
+        if not mended.isValid():
+            break
+        res = mended
+    old = {f.hashCode() for f in fl.faces}
+    new = [f for f in res.Faces if f.hashCode() not in old]
+    at = {}
+    for k, f in enumerate(new):
+        for e in f.Edges:
+            at.setdefault(e.hashCode(), set()).add(k)
+    team = list(range(len(new)))
+
+    def head(k):
+        while team[k] != k:
+            k = team[k]
+        return k
+    for ks in at.values():
+        ks = sorted(ks)
+        for k in ks[1:]:
+            if head(k) != head(ks[0]) and (_same_plane(new[k].Surface, new[ks[0]].Surface) or _same_surface(new[k], new[ks[0]])):
+                team[head(k)] = head(ks[0])
+    groups = {}
+    for k in range(len(new)):
+        groups.setdefault(head(k), []).append(new[k])
+    swap, gone = [], []
+    for g in groups.values():
+        if len(g) > 1:
+            one = _joined_face(g)
+            if one:
+                swap.append((g[0], one))
+                gone += g[1:]
+    if not swap:
+        return res
+    out = res.replaceShape(swap).removeShape(gone)
+    if not out.isValid():
+        return res
+    return _joined_lines(out, {v.hashCode() for g in groups.values() if len(g) > 1 for f in g for v in f.Vertexes})
+
+
+def _rings(edges):
+    """The closed rings these edges form, by the corners they share (Part.sortEdges would make new edges)"""
+    at = {}
+    for e in edges:
+        for v in e.Vertexes:
+            at.setdefault(v.hashCode(), []).append(e)
+    left, out = {e.hashCode(): e for e in edges}, []
+    while left:
+        _, e = left.popitem()
+        ring, v = [e], e.Vertexes[-1].hashCode()
+        while True:
+            e = next((x for x in at[v] if x.hashCode() in left), None)
+            if e is None:
+                break
+            del left[e.hashCode()]
+            ring.append(e)
+            v = next((w.hashCode() for w in e.Vertexes if w.hashCode() != v), v)
+        out.append(ring)
+    return out
+
+
+def _joined_face(group):
+    """One face in place of faces that lie on one surface"""
+    seen = {}
+    for f in group:
+        for e in f.Edges:
+            seen.setdefault(e.hashCode(), []).append(e)
+    rim = [es[0] for es in seen.values() if len(es) == 1]
+    try:
+        if group[0].Surface.TypeId == "Part::GeomPlane":
+            f = Part.Face([Part.Wire(w) for w in _rings(rim)], "Part::FaceMakerBullseye")
+        else:
+            f = Part.Shell(group).removeSplitter().Faces
+            if len(f) != 1:
+                return None
+            f = f[0]
+        kept = {e.hashCode() for e in f.Edges}
+        if any(e.hashCode() not in kept for e in rim) or not f.isValid() or abs(f.Area - sum(g.Area for g in group)) > 1e-3 * f.Area:
+            return None             # with new edges it would no longer hang together with the faces around it
+        p = _inner(group[0])
+        if _normal(f, p).dot(_normal(group[0], p)) < 0:
+            f.reverse()
+        return f
+    except Exception:
+        return None
+
+
+def _joined_lines(shape, touched):
+    """The shape with straight edges that run on into each other joined, at the corners given. Only between flat faces."""
+    at, flat = {}, {}
+    for f in shape.Faces:
+        for e in f.Edges:
+            h = e.hashCode()
+            flat[h] = flat.get(h, True) and f.Surface.TypeId == "Part::GeomPlane"
+            for v in e.Vertexes:
+                if v.hashCode() in touched:
+                    at.setdefault(v.hashCode(), (v, {}))[1][h] = e
+    done, swap, gone = set(), [], []
+    for h, (v, es) in at.items():
+        if len(es) != 2 or done & set(es) or not all(flat[k] and e.Curve.TypeId == "Part::GeomLine" for k, e in es.items()):
+            continue
+        a, b = es.values()
+        if a.tangentAt(a.FirstParameter).cross(b.tangentAt(b.FirstParameter)).Length > 1e-5:
+            continue
+        ends = [next((w for w in e.Vertexes if not w.isSame(v)), None) for e in (a, b)]
+        if None in ends:
+            continue
+        e = Part.Edge(*ends)
+        if e.tangentAt(e.FirstParameter).dot(a.tangentAt(a.FirstParameter)) < 0:
+            e = Part.Edge(*reversed(ends))
+        done |= set(es)
+        swap.append((a, e))
+        gone.append(b)
+    if not swap:
+        return shape
+    try:
+        new = shape.replaceShape(swap).removeShape(gone)
+        return new if new.isValid() else shape
+    except Exception:
+        return shape
 
 
 def _expected(fl, ids):
     """About how much a sharp corner adds or takes away. Only its size matters: it tells a corner from a wrecked part."""
     v = 0.0
     for i in ids:
-        b = fl.blends[i]
+        b = fl.about(i)
         t = b.turn or math.radians(90)
         v += fl.faces[i].Area / t * b.r * (math.tan(t / 2) - t / 2)
         if b.ball:
@@ -529,20 +827,32 @@ def _expected(fl, ids):
     return v
 
 
+def _specks(shape):
+    return sum(f.Area < 1e-9 for f in shape.Faces)
+
+
+def plausible(fl, ids, res):
+    """Is res in one piece, as exact as before and bigger or smaller by about what a corner takes?"""
+    if res is None or len(res.Solids) != len(fl.shape.Solids):
+        return False
+    if max(res.getTolerance(1, Part.Vertex), res.getTolerance(1, Part.Edge)) > max(0.05, 1.5 * fl.loosest):
+        return False                    # "valid" only because a corner now counts as being anywhere near
+    d = res.Volume - fl.volume
+    want = _expected(fl, ids)
+    slack = 1e-6 * abs(fl.volume)       # how well the kernel knows a volume
+    signs = {fl.hollow(i) for i in ids}
+    return not (abs(d) > (5 if any(fl.about(i).ball for i in ids) else 3) * want + slack or abs(d) < 0.25 * want - slack
+                or len(signs) == 1 and (d if signs.pop() else -d) > slack)
+
+
 def good(fl, ids, res):
     """Is res the part with these fillets gone, and nothing else changed?"""
-    s = fl.shape
-    if res is None or len(res.Solids) != len(s.Solids) or not res.isValid() or any(g.Area < 1e-9 for g in res.Faces):
+    if not plausible(fl, ids, res) or _specks(res) > fl.specks or not res.isValid():
         return False
-    d = res.Volume - s.Volume
-    want = _expected(fl, ids)
-    slack = 1e-6 * abs(s.Volume)       # how well the kernel knows a volume
-    signs = {hollow(fl.faces[i]) for i in ids}
-    if abs(d) > 5 * want + slack or len(signs) == 1 and (d if signs.pop() else -d) > slack:
-        return False
+    faces = [(g, g.BoundBox) for g in res.Faces]
     for i in ids:
-        v = Part.Vertex(_inner(fl.faces[i]))
-        if any(_near(g.BoundBox, v.Point) and g.distToShape(v)[0] < 1e-5 for g in res.Faces):
+        v = Part.Vertex(fl.inner(i))
+        if any(_near(box, v.Point) and g.distToShape(v)[0] < 1e-5 for g, box in faces):
             return False
     return True
 
@@ -551,25 +861,34 @@ def _near(bb, p):
     return bb.XMin - 1e-3 <= p.x <= bb.XMax + 1e-3 and bb.YMin - 1e-3 <= p.y <= bb.YMax + 1e-3 and bb.ZMin - 1e-3 <= p.z <= bb.ZMax + 1e-3
 
 
-WAYS = ("build", "swap 0.1", "swap 0.03", "swap 0.2", "loose", "fill", "wide", "kernel")       # quickest first; the kernel's own way can run on for minutes
+# The number is how far apart things may be and still count as touching: models differ in how exact they are.
+QUICK = ("build 1e-5", "build 1e-3", "lean 1e-4", "lean 1e-3")
+WAYS = QUICK + ("stub 1e-4", "swap 0.1", "build 0", "fill", "kernel")       # quickest first; the kernel's own way can run on for minutes
 
 
 def attempt(fl, ids, way):
     """One way of taking fillet faces off -> the new part, or None"""
+    if fl._clean is None:
+        fl._clean = fl.shape.copy()
     try:
         if way == "kernel":
             res = fl.shape.defeaturing([fl.faces[i] for i in ids])
         elif way.startswith("swap"):
             res = swap_corner(fl, ids, float(way[5:]))
-        elif way in ("build", "loose"):
-            res = build_corner(fl, ids, 0.0 if way == "build" else 2e-3)
+        elif way.startswith(("build", "lean", "stub")):
+            kind, near = way.split()
+            res = build_corner(fl, ids, float(near), kind != "build", kind == "stub")
         else:
             res = fill_corner(fl, ids, 0.5 if way == "fill" else 2.5)
-        if not good(fl, ids, res):
-            return None
-        return res.Solids[0] if res.ShapeType != "Solid" and len(res.Solids) == 1 else res
+        if good(fl, ids, res):
+            return res.Solids[0] if res.ShapeType != "Solid" and len(res.Solids) == 1 else res
     except Exception:
-        return None
+        pass
+    fl.restore()
+    return None
+
+
+KNOWN = ("Part::GeomPlane", "Part::GeomCylinder", "Part::GeomCone", "Part::GeomToroid", "Part::GeomSphere")
 
 
 def why_not(fl, face):
@@ -582,13 +901,16 @@ def why_not(fl, face):
         return "This is a rounded end: the sides next to it run (almost) parallel, so they never meet in a corner"
     if b is None:
         return "This face isn't a fillet: it doesn't run smoothly into the faces on both sides. To remove a hole, use Delete face"
-    if b.bow:
-        return "This face runs on into another curve, so there is no corner to bring back"
+    if b.bow and face.Surface.TypeId not in KNOWN and _straight(face.Surface, b) and all(fl.faces[j].Surface.TypeId not in KNOWN for _, j in b.springs):
+        return "This face is a piece of a curved outline, like the edge of a letter, so there is no corner to bring back"
     return None
 
 
-def _take(fl, ids):
-    for way in WAYS:
+def _take(fl, ids, ways=WAYS, until=None):
+    ids = sorted(set(ids) | set(fl.mates(ids)))
+    for way in ways:
+        if until and time.time() > until:
+            return None
         res = attempt(fl, ids, way)
         if res is not None:
             return drop_names(res)
@@ -596,7 +918,7 @@ def _take(fl, ids):
 
 
 def _marks(fl, ids):
-    return [(fl.faces[i].Surface.TypeId, _inner(fl.faces[i])) for i in ids]
+    return [(fl.faces[i].Surface.TypeId, fl.inner(i)) for i in ids]
 
 
 def _again(fl, marks):
@@ -616,13 +938,34 @@ def _same_surface(a, b):
 
 def _put_back(shape, r, pairs):
     """Round the edges between the given pairs of faces again. None when that fails."""
-    edges = []
-    for e in shape.Edges:
-        fs = shape.ancestorsOfType(e, Part.Face)
+    at, edges = {}, []
+    for f in shape.Faces:
+        for e in f.Edges:
+            at.setdefault(e.hashCode(), (e, []))[1].append(f)
+    spots = {}              # a few points of every face that is looked at
+
+    def same(f, g, surface):
+        if f.Surface.TypeId != surface.TypeId:
+            return False
+        h = f.hashCode()
+        if h not in spots:
+            spots[h] = [_inner(f)] + [_mid(e) for e in f.Edges[:3]]
+        try:
+            return all((surface.value(*surface.parameter(p)) - p).Length <= 2e-3 for p in spots[h])
+        except Exception:
+            return False
+    wanted = []
+    for a, b, near in pairs:
+        box = near.BoundBox
+        box.enlarge(2.5 * r)
+        wanted.append((a, a.Surface, b, b.Surface, near, box))
+    for e, fs in at.values():
         if len(fs) != 2 or e.Degenerated:
             continue
-        for a, b, near in pairs:
-            if (_same_surface(fs[0], a) and _same_surface(fs[1], b)) or (_same_surface(fs[0], b) and _same_surface(fs[1], a)):
+        for a, sa, b, sb, near, box in wanted:
+            if not box.intersect(e.BoundBox):
+                continue
+            if (same(fs[0], a, sa) and same(fs[1], b, sb)) or (same(fs[0], b, sb) and same(fs[1], a, sa)):
                 if e.distToShape(near)[0] < 2.5 * r:
                     edges.append(e)
                     break
@@ -654,59 +997,112 @@ def _near_point(fl, i, j):
     return next(_mid(e) for e, k, _ in fl.sides[i] if k == j)
 
 
-def remove_one(shape, marks, everything=False, fl=None):
-    """Takes one fillet off, given points on it -> (new shape or None, {"r", "faces", "lost": other fillets that stayed off})"""
+BUDGET = 8.0            # seconds to look for the clean way when other fillets run into this one
+
+
+def remove_one(shape, marks, everything=False, fl=None, quick=False, keep=None, tried=False):
+    """Takes the fillet with the given points on it off (or several at once) -> (new shape or None, {"r", "faces",
+    "lost": other fillets that stayed off, "flat": it ends flat where other fillets meet it}). quick: only the quick ways; tried: these failed already, so only
+    the others. keep(shape, info): is told of a result that is good enough, before a last step that may get stuck."""
     fl = fl or Fillets(shape)
     first = _again(fl, marks)
     if not first:
-        return shape, {"r": 0, "faces": 0, "lost": 0}        # it went with the one before
+        return shape, {"r": 0, "faces": 0, "lost": 0, "flat": False}        # it went with the one before
     ids = sorted(set().union(*(fl.chain(i, everything) for i in first)))
-    info = {"r": fl.blends[first[0]].r, "faces": len(ids), "lost": 0}
+    info = {"r": fl.blends[first[0]].r, "faces": len(ids), "lost": 0, "flat": False}
     others = [] if everything else fl.joined(ids)
     if not others:
-        return _take(fl, ids), info
-    # Other fillets run into this one, so its corner can't be sharp while they are there: they come off first, smallest
-    # first, and go back on along the new edges.
-    marks = _marks(fl, ids)
-    groups, left = [], set(others)
+        new = _in_turns(fl, ids, QUICK[:1] if quick and len(first) > 1 else QUICK if quick else WAYS[len(QUICK):] if tried else WAYS, split=not quick)
+        return new and new.shape, info
+    res = None if tried else _with_others(fl, ids, others, info, time.time() + BUDGET, keep)
+    if res is None and not quick:
+        # the sharp corner can at least run up to where the others begin
+        info["lost"] = 0
+        res = _take(fl, ids, QUICK + ("stub 1e-4",))
+        info["flat"] = res is not None
+        if res is None:
+            res = _take(fl, sorted(set(ids) | set(others)), ("fill", "kernel"))
+            info["lost"] = 1
+    return res, info
+
+
+def _groups(fl, ids):
+    """These fillet faces as whole fillets: [(radius, faces)], the smallest first"""
+    out, left = [], set(ids)
     while left:
         c = set(fl.chain(min(left))) & left | {min(left)}
         left -= c
-        groups.append((fl.blends[min(c)].r, sorted(c)))
-    groups.sort(key=lambda g: g[0])
+        out.append((fl.blends[min(c)].r, sorted(c)))
+    return sorted(out, key=lambda g: g[0])
+
+
+def _in_turns(fl, ids, ways, until=None, split=True):
+    """Takes all these fillets off, every size in one go and the small ones first, because they run around the bigger ones
+    -> what is left as Fillets, or None. split: when a size doesn't come off in one go, try its fillets one by one."""
+    sizes = []
+    for r, c in _groups(fl, ids):
+        if sizes and abs(sizes[-1][0] - r) <= SAME_SIZE * r:
+            sizes[-1][1].append(c)
+        else:
+            sizes.append((r, [c]))
+    touch = any(j in ids and abs(fl.blends[j].r - fl.blends[i].r) > SAME_SIZE * fl.blends[i].r for i in ids for _, j, _ in fl.sides[i])
+    alone = sum(len(cs) for _, cs in sizes) == 1
+    if not touch:
+        res = _take(fl, ids, ways if alone else ways[:2], until)
+        if res is not None or alone or not split and len(sizes) == 1:
+            return None if res is None else Fillets(res, fl)
+    todo, cur = [(_marks(fl, [i for c in cs for i in c]), [_marks(fl, c) for c in cs]) for _, cs in sizes], fl
+    for together, apart in todo:
+        one_go = len(apart) == 1 or not split
+        for marks in [together] if one_go else apart if len(todo) == 1 and not touch else [together, *apart]:
+            now = _again(cur, marks)
+            if not now:
+                continue
+            res = _take(cur, now, ways if marks is not together or one_go else ways[:2], until)
+            if res is not None:
+                cur = Fillets(res, cur)
+            elif marks is not together or one_go:
+                return None
+    return cur
+
+
+def _with_others(fl, ids, others, info, until, keep):
+    """Other fillets run into this one, so its corner can't be sharp while they are there: they come off first, the small
+    ones before the rest, and go back on along the new edges."""
+    marks = _marks(fl, ids)
+    groups = _groups(fl, others)
     small = [g for g in groups if g[0] < info["r"] * (1 - SAME_SIZE)]
     same = [g for g in groups if g not in small]
     back = {}                 # the ones of one size go back together: they meet in the corners
     for r, c in groups:
         r = next((x for x in back if abs(x - r) <= SAME_SIZE * r), r)
         back[r] = back.get(r, []) + _pairs(fl, c)
-    res, cur = None, fl
-    for r, c in small:
-        res = _take(cur, _again(cur, _marks(fl, c)))
-        if res is None:
-            return None, info
-        cur = Fillets(res)
+    cur = _in_turns(fl, sorted({i for _, c in small for i in c}), QUICK, until) if small else fl
+    if cur is None:
+        return None
     mine = _again(cur, marks)
     extra = _again(cur, [m for _, c in same for m in _marks(fl, c)])
     if not mine:
-        return None, info
-    res = _take(cur, sorted(set(mine) | set(extra)))
+        return None
+    res = _take(cur, sorted(set(mine) | set(extra)), QUICK, until)
     if res is None:
-        return None, info
+        return None
+    if keep:
+        keep(res, dict(info, lost=len(back)))
     for r, pairs in sorted(back.items(), reverse=True):
         new = _put_back(res, r, pairs) if pairs else res
         if new is None:
             info["lost"] += 1
         else:
             res = new
-    return res, info
+    return res
 
 
 # ---------------------------------------------------------------- in a process of its own
 # The kernel can run on for minutes on a hard corner and can't be interrupted, so the work is done by unfillet_worker.py,
 # which is stopped when a fillet takes too long. The engine stays free meanwhile.
 
-PATIENCE = 45.0          # seconds for one fillet
+PATIENCE = 20.0          # seconds for one fillet
 _lock = threading.Lock()
 _helper = [None, None]   # the process, and the timer that ends it when it has nothing to do
 
@@ -748,44 +1144,23 @@ def _listen_one(p, lines):
 
 def remove(shape, points, everything=False):
     """Takes the fillets at the given points [(surface type, point)] off a shape -> (new shape, one answer for each:
-    {"ok", "r", "faces", "lost", "why"}). Runs in the helper process; what was done before it had to be stopped is kept."""
+    {"ok", "r", "faces", "lost", "flat", "why"}). Runs in the helper process. When it has to be stopped at one fillet, what
+    was done before is kept and a new one goes on with the next."""
     with _lock:
         if _helper[1]:
             _helper[1].cancel()
         d = tempfile.mkdtemp(prefix="groma-unfillet-")
-        src, out = os.path.join(d, "in.brep"), os.path.join(d, "out.brep")
+        src = os.path.join(d, "in.brep")
         try:
             shape.exportBrep(src)
-            if _helper[0] is None or _helper[0].poll() is not None:
-                _helper[0] = _start()
-            p = _helper[0]
-            lines = queue.Queue()
-            p.stdin.write(json.dumps({"in": src, "out": out, "points": [[t, [q.x, q.y, q.z]] for t, q in points], "everything": everything}) + "\n")
-            p.stdin.flush()
-            threading.Thread(target=_listen_one, args=(p, lines), daemon=True).start()
-            answers, file = [], None
-            while True:
-                a, since = {"stop": "slow"}, time.time()
-                while time.time() - since < PATIENCE:
-                    progress.report(len(answers), len(points), "fillet")       # Stop takes effect here
-                    try:
-                        a = lines.get(timeout=0.2)
-                        break
-                    except queue.Empty:
-                        pass
-                if a is None or "stop" in a:
-                    why = "slow" if a else "crash"
-                    _end()
-                    answers += [{"ok": False, "r": 0, "faces": 0, "lost": 0, "why": why}] * (len(points) - len(answers))
-                    break
-                if "done" in a:
-                    break
-                answers.append(a)
-                file = a.get("file") or file
+            answers, file, turn = {}, None, 0
+            while len(answers) < len(points):
+                file = _ask(file or src, os.path.join(d, "out%d.brep" % turn), points, answers, everything) or file
+                turn += 1
             if file:
                 shape = Part.Shape()
                 shape.importBrep(file)
-            return shape, answers
+            return shape, [answers[k] for k in range(len(points))]
         except progress.Stopped:
             _end()
             raise
@@ -802,3 +1177,45 @@ def remove(shape, points, everything=False):
             _helper[1] = threading.Timer(60, _end_idle)
             _helper[1].daemon = True
             _helper[1].start()
+
+
+def _ask(src, out, points, answers, everything):
+    """Has the helper take off the fillets that have no answer yet, and fills in answers {number: answer} -> file with the
+    last result or None. Ends early, with an answer for the fillet it was at, when the helper gets stuck or crashes."""
+    if _helper[0] is None or _helper[0].poll() is not None:
+        _helper[0] = _start()
+    p = _helper[0]
+    lines = queue.Queue()
+    left = [k for k in range(len(points)) if k not in answers]
+    try:
+        p.stdin.write(json.dumps({"in": src, "out": out, "points": [[k, points[k][0], list(points[k][1])] for k in left], "everything": everything}) + "\n")
+        p.stdin.flush()
+    except OSError:
+        pass                # it is gone: the listener says so
+    threading.Thread(target=_listen_one, args=(p, lines), daemon=True).start()
+    at, file, spare = left[0], None, None
+    while True:
+        a, since = {"stop": "slow"}, time.time()
+        while time.time() - since < PATIENCE:
+            progress.report(len(answers), len(points), "fillet")       # Stop takes effect here
+            try:
+                a = lines.get(timeout=0.1)
+                break
+            except queue.Empty:
+                pass
+        if a is None or "stop" in a:
+            _end()
+            answers[at] = spare or {"ok": False, "r": 0, "faces": 0, "lost": 0, "flat": False, "why": "slow" if a else "crash"}
+            return spare["file"] if spare else file
+        if "done" in a:
+            for k in left:          # never ask for the same again and again
+                answers.setdefault(k, {"ok": False, "r": 0, "faces": 0, "lost": 0, "flat": False, "why": "crash"})
+            return file
+        if "at" in a:
+            at, spare = a["at"], None
+        elif a.get("spare"):
+            spare = a
+        else:
+            answers[a["k"]], spare = a, None
+            file = a.get("file") or file
+
