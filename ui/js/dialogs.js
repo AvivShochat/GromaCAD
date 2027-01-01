@@ -1302,7 +1302,7 @@ FEATURES.sketch = {
     d.f.plane = !r ? null : r.kind === 'plane' ? (r.datum ? { kind: 'datum', id: r.datum } : r.name) : { kind: 'face', part: r.part, c: r.c, n: r.n };
     if (r) app.emit('sketch:plane', d);
   },
-  beforeOk(d) { delete d.f.planeRef; delete d.f.editing; },
+  beforeOk(d) { app.emit('sketch:finish', d); delete d.f.planeRef; delete d.f.editing; },
   onClose(d) { app.emit('sketch:exit', d); },
 };
 

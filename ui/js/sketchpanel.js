@@ -75,9 +75,13 @@ const HINT = {
 };
 
 let shown = null;
-/** Draw the panel. ctx: { tool, text (selected text curve or null), dof, env(), onOption(key), onText({text|font}) } */
+/** Draw the panel. ctx: { own: { key, nodes() } for a tool with a panel of its own, tool, text (selected text curve or null), dof, env(), onOption(key), onText({text|font}) } */
 export function paintPanel(host, ctx) {
   if (!host) return;
+  if (ctx.own) {
+    if (shown?.host !== host || shown.key !== ctx.own.key) { host.replaceChildren(...ctx.own.nodes()); shown = { host, key: ctx.own.key }; }
+    return;
+  }
   const what = ctx.text ? 'text:' + ctx.text.id : ctx.tool || '';
   const key = `${what}|${opts.chamfer}|${opts.around}`;
   if (shown?.host !== host || shown.key !== key) {

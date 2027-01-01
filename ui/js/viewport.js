@@ -146,6 +146,7 @@ class Viewport {
     this.parts = new THREE.Group();
     this.sketches = new THREE.Group();
     this.overlay = new THREE.Group();
+    this.backdrop = new THREE.Group();      // pictures behind a sketch (sketchpicture.js)
     this.measureGroup = new THREE.Group();   // Measure: the min distance line and picked vertices
     this.asm = new THREE.Group();
     this.origin = new THREE.Group();
@@ -156,7 +157,7 @@ class Viewport {
     this.simGlyphs = new THREE.Group();
     this.sectionCaps = new THREE.Group();
     this.standins = new THREE.Group();
-    this.scene.add(this.datums, this.planes, this.parts, this.sketches, this.asm, this.overlay, this.measureGroup, this.origin, this.manipGroup, this.sim, this.simGlyphs, this.sectionCaps, this.standins);
+    this.scene.add(this.datums, this.planes, this.parts, this.sketches, this.asm, this.backdrop, this.overlay, this.measureGroup, this.origin, this.manipGroup, this.sim, this.simGlyphs, this.sectionCaps, this.standins);
     this.buildPlanes();
     this.buildOrigin();
 
@@ -1017,7 +1018,7 @@ class Viewport {
   fit(animate = true) {
     if (!this.canvas.clientWidth || !this.canvas.clientHeight) return;   // hidden window: a fit now would set zoom to 0
     const box = new THREE.Box3();
-    for (const g of [this.parts, this.sketches, this.asm, this.overlay, this.standins, this.meshLive]) if (g?.children.length) box.expandByObject(g);
+    for (const g of [this.parts, this.sketches, this.asm, this.overlay, this.backdrop, this.standins, this.meshLive]) if (g?.children.length) box.expandByObject(g);
     if (box.isEmpty()) box.setFromCenterAndSize(new THREE.Vector3(), new THREE.Vector3(PLANE_SIZE, PLANE_SIZE, PLANE_SIZE));
     const center = box.getCenter(new THREE.Vector3());
     // projected extents in camera space

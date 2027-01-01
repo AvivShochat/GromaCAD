@@ -19,6 +19,7 @@ import plugins
 import textoutline
 import progress
 from elementnames import drop_names
+from splinemath import spline_derivs
 
 try:
     import MeshPart as _MeshPart
@@ -200,59 +201,6 @@ def offset_thicken(shape, t):
             raise FeatureError("Thicken failed on a face of the surface (a surface that closes to a point, such as a revolve touching its axis, cannot be thickened there)")
         sols.extend(r.Solids)
     return sols[0] if len(sols) == 1 else sols[0].fuse(sols[1:]).removeSplitter()
-
-
-def spline_derivs(pts, closed):
-    """Twin of ui/js/viewport.js splineDerivs: C2 cubic spline, chord-length parameters, natural or periodic."""
-    n = len(pts)
-    dim = len(pts[0])
-    m = n if closed else n - 1
-    h = [max(math.sqrt(sum((pts[(i + 1) % n][k] - pts[i][k]) ** 2 for k in range(dim))), 1e-9) for i in range(m)]
-    if n == 2 and not closed:
-        dv = [(pts[1][k] - pts[0][k]) / h[0] for k in range(dim)]
-        return h, [dv, dv]
-    A = [[0.0] * n for _ in range(n)]
-    R = [[0.0] * n for _ in range(dim)]
-
-    def row(i, im, ip, hm, hp):
-        A[i][im] += 1 / hm
-        A[i][i] += 2 / hm + 2 / hp
-        A[i][ip] += 1 / hp
-        for k in range(dim):
-            R[k][i] = 3 * ((pts[i][k] - pts[im][k]) / (hm * hm) + (pts[ip][k] - pts[i][k]) / (hp * hp))
-    for i in range(n):
-        if closed:
-            row(i, (i - 1) % n, (i + 1) % n, h[(i - 1) % n], h[i % m])
-        elif i == 0:
-            A[0][0], A[0][1] = 2.0, 1.0
-            for k in range(dim):
-                R[k][0] = 3 * (pts[1][k] - pts[0][k]) / h[0]
-        elif i == n - 1:
-            A[i][i - 1], A[i][i] = 1.0, 2.0
-            for k in range(dim):
-                R[k][i] = 3 * (pts[i][k] - pts[i - 1][k]) / h[i - 1]
-        else:
-            row(i, i - 1, i + 1, h[i - 1], h[i])
-    M = [r[:] for r in A]
-    X = [r[:] for r in R]
-    for c in range(n):
-        piv = max(range(c, n), key=lambda r: abs(M[r][c]))
-        M[c], M[piv] = M[piv], M[c]
-        for x in X:
-            x[c], x[piv] = x[piv], x[c]
-        for r in range(c + 1, n):
-            f = M[r][c] / M[c][c]
-            if f:
-                for k in range(c, n):
-                    M[r][k] -= f * M[c][k]
-                for x in X:
-                    x[r] -= f * x[c]
-    d = [[0.0] * dim for _ in range(n)]
-    for k in range(dim):
-        for r in range(n - 1, -1, -1):
-            v = X[k][r] - sum(M[r][j] * d[j][k] for j in range(r + 1, n))
-            d[r][k] = v / M[r][r]
-    return h, d
 
 
 def make_spline(frame, pts2, closed):
