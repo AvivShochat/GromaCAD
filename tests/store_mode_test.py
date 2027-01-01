@@ -52,7 +52,7 @@ try:
     check("it answers on its own port", bool(up))
     s = call("/api/agent/setup")
     check("AI apps get the command without a path into the program folder",
-          s["python"].endswith("gromacad-agent.exe") and s["args"] == [] and APP not in json.dumps(s))
+          s["python"].endswith("gromacad.exe") and s["args"] == ["mcp"] and APP not in json.dumps(s))
     check("the updater is off", "Store" in (call("/api/update/check", {}).get("disabled") or ""))
     check("the plugin updater says so too", "Store" in json.dumps(call("/api/plugin-updates/check", {})))
     r = subprocess.run([sys.executable, os.path.join(APP, "mcp", "groma_mcp.py")], env=env, capture_output=True, text=True, timeout=30,

@@ -11,7 +11,7 @@ import threading
 import time
 
 HELPERS = re.compile(r"^(python[\d.]*w?|curl|wget|sh|bash|dash|zsh|fish|env|cmd|powershell|pwsh|conhost|uvx?|timeout|"
-                     r"gromacad-agent)$")           # the last one: the bridge of the Microsoft Store copy
+                     r"gromacad-cli)$")           # the last one: the bridge of the Microsoft Store copy
 # what starts programs for the user: going further up than these says nothing
 STARTERS = re.compile(r"^(explorer|systemd|init|launchd|services|svchost|sihost|wininit|winlogon|userinit|login|sshd.*|tmux.*|screen|"
                       r"gnome-shell|gnome-session.*|plasmashell|kwin.*|windowsterminal|openconsole|gnome-terminal.*|konsole|xterm|"

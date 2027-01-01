@@ -1518,7 +1518,7 @@ def claude_extension():
             "entry_point": "server/groma_mcp.py",
             "mcp_config": {
                 "command": setup["python"],
-                "args": [] if hostos.STORE else ["${__dirname}/server/groma_mcp.py"],
+                "args": ["mcp"] if hostos.STORE else ["${__dirname}/server/groma_mcp.py"],
                 "env": {"GROMA_PORT": str(PORT)} if hostos.STORE else {"GROMA_ROOT": ROOT, "GROMA_PORT": str(PORT)},
             },
         },
@@ -1624,7 +1624,7 @@ def agent_setup():
     bridge = os.path.join(ROOT, "mcp", "groma_mcp.py")
     args = [bridge]
     if hostos.STORE:                  # other programs can't start files in the package, only its registered command
-        py, bridge, args = hostos.agent_command(), "", []
+        py, bridge, args = hostos.agent_command(), "", ["mcp"]
     url = "http://127.0.0.1:%d/mcp" % PORT
     stdio = {"command": py, "args": args}
     j = lambda o: json.dumps(o, indent=2)

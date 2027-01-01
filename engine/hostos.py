@@ -29,7 +29,7 @@ _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STORE = os.path.isfile(os.path.join(_ROOT, "store.json"))
 STORE_PORT = 8775
 DEFAULT_PORT = STORE_PORT if STORE else 8765
-AGENT_COMMAND = "gromacad-agent.exe"     # the command (app execution alias) that AI apps start
+COMMAND = "gromacad.exe"                 # the command (app execution alias) that AI apps start, with "mcp"
 
 
 def writable_root(root):
@@ -42,7 +42,7 @@ def writable_root(root):
 def agent_command():
     """Full path of the command AI apps start in the Store copy. It stays the same when the Store updates the app;
     the program folder's own path has the version in it."""
-    return os.path.join(os.environ.get("LOCALAPPDATA") or "", "Microsoft", "WindowsApps", AGENT_COMMAND)
+    return os.path.join(os.environ.get("LOCALAPPDATA") or "", "Microsoft", "WindowsApps", COMMAND)
 
 
 def _store_temp():

@@ -33,12 +33,10 @@
             </uap:SupportedFileTypes>
           </uap3:FileTypeAssociation>
         </uap3:Extension>
-        <uap5:Extension Category="windows.appExecutionAlias" Executable="GromaCAD.exe" EntryPoint="Windows.FullTrustApplication">
-          <uap5:AppExecutionAlias><uap5:ExecutionAlias Alias="gromacad.exe" /></uap5:AppExecutionAlias>
-        </uap5:Extension>
-        <!-- AI apps start this command by its name. The Store takes one Application per package, so it belongs to this one -->
-        <uap5:Extension Category="windows.appExecutionAlias" Executable="gromacad-agent.exe" EntryPoint="Windows.FullTrustApplication">
-          <uap5:AppExecutionAlias desktop4:Subsystem="console"><uap5:ExecutionAlias Alias="gromacad-agent.exe" /></uap5:AppExecutionAlias>
+        <!-- The command "gromacad": AI apps start "gromacad mcp" with it. Windows allows one such entry per Application,
+             and the Store one Application per package -->
+        <uap5:Extension Category="windows.appExecutionAlias" Executable="gromacad-cli.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap5:AppExecutionAlias desktop4:Subsystem="console"><uap5:ExecutionAlias Alias="gromacad.exe" /></uap5:AppExecutionAlias>
         </uap5:Extension>
       </Extensions>
     </Application>

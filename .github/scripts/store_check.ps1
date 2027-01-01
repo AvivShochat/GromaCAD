@@ -42,7 +42,7 @@ Import-Certificate "$Dir\GromaCAD-0.2.0.0.msix.cer" -CertStoreLocation Cert:\Loc
 Add-AppxPackage "$Dir\GromaCAD-0.1.0.0.msix"
 $pkg = Get-AppxPackage GromaCAD.Test
 Check "the package installs ($($pkg.InstallLocation))" ($pkg.Version -eq '0.1.0.0')
-Check 'its commands exist' ((Get-Item "$alias\gromacad.exe", "$alias\gromacad-agent.exe" -ErrorAction SilentlyContinue).Count -eq 2)
+Check 'its command exists' ((Get-Item "$alias\gromacad.exe" -ErrorAction SilentlyContinue).Count -eq 1)
 
 # start it. The window doesn't ask about AI apps here
 New-Item -ItemType Directory "$hm\settings" -Force | Out-Null
@@ -82,10 +82,10 @@ foreach ($id in 'claude', 'vscode', 'codex') {
 }
 $cl = Get-Content "$env:APPDATA\Claude\claude_desktop_config.json" -Raw
 Note "claude_desktop_config.json as other programs see it: $($cl -replace '\s+', ' ')"
-Check 'Claude: an existing settings file really gets GromaCAD' ($cl -match 'gromacad-agent')
+Check 'Claude: an existing settings file really gets GromaCAD' ($cl -match 'WindowsApps.+gromacad\.exe')
 Check 'Claude: what was in it stays' ($cl -match '"mine"')
 Check 'VS Code: a new settings file is where VS Code looks' (Test-Path "$env:APPDATA\Code\User\mcp.json")
-Check 'Codex: config.toml has it' ((Get-Content "$env:USERPROFILE\.codex\config.toml" -Raw -ErrorAction SilentlyContinue) -match 'gromacad-agent')
+Check 'Codex: config.toml has it' ((Get-Content "$env:USERPROFILE\.codex\config.toml" -Raw -ErrorAction SilentlyContinue) -match 'WindowsApps.+gromacad\.exe')
 $red = Get-ChildItem "$env:LOCALAPPDATA\Packages\$($pkg.PackageFamilyName)\LocalCache" -Recurse -File -Depth 5 -ErrorAction SilentlyContinue | Where-Object FullName -notmatch 'window'
 Note "redirected files: $(($red.FullName | Select-Object -First 15) -join ' | ')"
 
@@ -112,12 +112,12 @@ p.on('exit', (c) => { if (!p.stdin.writableEnded) { console.log('ended with ' + 
 say({ id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'store-check', version: '1' } } });
 setTimeout(() => end(1, 'no answer in 120 s'), 120000);
 '@
-node "$Dir\agent.js" "$alias\gromacad-agent.exe"
-Check 'an AI app reaches the running engine through gromacad-agent.exe' ($LASTEXITCODE -eq 0)
+node "$Dir\agent.js" "$alias\gromacad.exe" mcp
+Check 'an AI app reaches the running engine through the command' ($LASTEXITCODE -eq 0)
 Note "apps it knows: $((Get-Content "$hm\settings\agents.json" -Raw) -replace '\s+', ' ')"
 StopStore
 Check 'the engine is stopped' (-not (Engine))
-node "$Dir\agent.js" "$alias\gromacad-agent.exe"
+node "$Dir\agent.js" "$alias\gromacad.exe" mcp
 Check 'an AI app starts the engine when nothing runs' ($LASTEXITCODE -eq 0)
 Start-Sleep 2
 Check 'the engine stays when the AI app closes the bridge' ([bool](Engine))
@@ -138,7 +138,7 @@ Check 'an update installs while it runs' ((Get-AppxPackage GromaCAD.Test).Versio
 Start-Sleep 2
 Note "engine after the update: $((Engine).ExecutablePath)"
 StopStore
-node "$Dir\agent.js" "$alias\gromacad-agent.exe"
+node "$Dir\agent.js" "$alias\gromacad.exe" mcp
 Check 'the same AI setup works after an update' ($LASTEXITCODE -eq 0)
 Check 'it is the new version' ((Engine).ExecutablePath -like '*0.2.0.0*')
 
