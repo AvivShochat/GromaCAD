@@ -132,6 +132,8 @@ StopStore
 Start-Process "shell:AppsFolder\$($pkg.PackageFamilyName)!GromaCAD"
 Check 'the Start menu entry starts it' ((WaitEngine).engine -eq 'freecad')
 StopStore
+# the normal copy made itself the program for .groma files and keeps them while it is there; here, as on a computer without it
+Remove-Item 'HKCU:\Software\Classes\.groma', 'HKCU:\Software\Classes\GromaCAD.Project' -Recurse -Force -ErrorAction SilentlyContinue
 Start-Process "$Dir\probe.groma"
 Check 'double-clicking a .groma file starts it' ((WaitEngine).engine -eq 'freecad')
 $k = Get-ChildItem 'HKCU:\Software\Classes' -ErrorAction SilentlyContinue | Where-Object { (Get-ItemProperty "$($_.PSPath)\Application" -ErrorAction SilentlyContinue).ApplicationName -like '*GromaCAD*' -or $_.PSChildName -eq '.groma' }
