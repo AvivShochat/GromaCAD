@@ -545,7 +545,9 @@ def build(ctx, f):
     cut = f.get("op", "add") == "remove"
     # what the window needs to draw the picture, and to let it be moved with the mouse
     pic = dict(m.for_window(), part=pid, file=os.path.basename(f["file"]), w=w, h=h, mirror=bool(f.get("mirror")), oval=f.get("outline") == "oval",
-               opacity=1.0, lo=-0.02, hi=0.02, room=m.room(faces), shown=look == "picture" or bool(f.get("colours")), shade=look == "relief" and not f.get("colours"))
+               opacity=1.0, lo=-0.02, hi=0.02, room=m.room(faces), shown=look == "picture" or bool(f.get("colours")),
+               # a side light on the relief; weak on a free-form face, whose own curve it would show as well
+               shade=0 if look != "relief" or f.get("colours") else 1 if m.kind != "plane" or all(is_planar(q) for q in faces) else 0.35)
     if m.kind == "plane" and not all(is_planar(fc) for fc in faces):
         Z = heights(m, faces, _grid(w, h, 60))
         if np.isnan(Z).all():

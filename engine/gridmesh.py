@@ -133,14 +133,16 @@ def _strip(O, I, P):
     return out
 
 
+def dense(face):
+    """Is this a fine spline face (a photo relief), whole or cut to an outline?"""
+    s = face.Surface
+    return s.TypeId == "Part::GeomBSplineSurface" and s.NbUPoles * s.NbVPoles > 60 * 60
+
+
 def angle(shape):
     """The angle for the kernel's mesher, for an STL: 0.2, but 0.5 when a fine spline face was cut to an outline. At 0.2 it
     would split such a face without end and run out of memory; the distance limit still keeps the shape to 0.05 mm."""
-    for f in shape.Faces:
-        s = f.Surface
-        if s.TypeId == "Part::GeomBSplineSurface" and s.NbUPoles * s.NbVPoles > 60 * 60:
-            return 0.5
-    return 0.2
+    return 0.5 if any(dense(f) for f in shape.Faces) else 0.2
 
 
 def solid_mesh(shape, linear=0.05, angular=0.2):

@@ -22,7 +22,7 @@ function texture(file, redraw) {
 
 const PARS = `
 uniform sampler2D picMap; uniform int picKind; uniform vec3 picO, picX, picY, picN, picAxis, picR0, picTip;
-uniform vec2 picC, picTurn, picSize, picSpan; uniform float picR, picOut, picHalf, picOpacity; uniform bool picMirror, picOval, picShade;
+uniform vec2 picC, picTurn, picSize, picSpan; uniform float picR, picOut, picHalf, picOpacity; uniform bool picMirror, picOval; uniform float picShade;
 varying vec3 vPicP, vPicN;
 `;
 const MAP = `
@@ -47,9 +47,9 @@ const MAP = `
   f -= picC;
   f = vec2(f.x * picTurn.x + f.y * picTurn.y, f.y * picTurn.x - f.x * picTurn.y) / picSize;
   if (facing < 0.04 || lift < picSpan.x || lift > picSpan.y + (round ? 0.035 * picR + 0.5 : 0.0) || abs(f.x) > 0.5 || abs(f.y) > 0.5 || (picOval && dot(f, f) > 0.25)) discard;
-  if (picShade) {                  // light from the upper left
+  if (picShade > 0.0) {                  // light from the upper left
     float s = dot(normalize(vPicN), normalize(up - right));
-    diffuseColor = vec4(vec3(step(0.0, s)), min(0.6, abs(s) * 1.3));
+    diffuseColor = vec4(vec3(step(0.0, s)), min(0.6, abs(s) * 1.3) * picShade);
   } else {
   if (picMirror) f.x = -f.x;
   vec4 c = texture2D(picMap, f + 0.5);
@@ -66,7 +66,7 @@ function fill(u, p) {
   u.picC.value.set(p.dx || 0, p.dy || 0); u.picTurn.value.set(Math.cos(a), Math.sin(a));
   u.picSize.value.set(p.w, p.h); u.picSpan.value.set(p.lo, p.hi);
   u.picR.value = p.R || 0; u.picOut.value = p.out || 1; u.picHalf.value = p.half || 0;
-  u.picOpacity.value = p.opacity ?? 1; u.picMirror.value = !!p.mirror; u.picOval.value = !!p.oval; u.picShade.value = !!p.shade;
+  u.picOpacity.value = p.opacity ?? 1; u.picMirror.value = !!p.mirror; u.picOval.value = !!p.oval; u.picShade.value = p.shade || 0;
 }
 
 /** The picture p on the mesh geo (a part's whole geometry), as an object to put beside the part's faces. */

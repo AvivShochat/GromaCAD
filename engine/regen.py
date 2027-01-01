@@ -3191,13 +3191,15 @@ def tessellate_part(shape, level="fine"):
         if grid:
             meshed.append((fi, face, n, planar, *grid[:3], None))
             continue
+        fine = not planar and gridmesh.dense(face)      # a relief cut to an outline: small shapes on a large part
+        sag = min(tol, 0.04 * k) if fine else tol
         while True:
             pts = tris = None
             if _MeshPart is not None:
                 # linear AND angular deflection: plain face.tessellate() only bounds the chord error and
                 # over-refines high-degree B-spline faces (a swept tube gave 200k triangles in 6 s)
                 try:
-                    m = _MeshPart.meshFromShape(Shape=face, LinearDeflection=tol, AngularDeflection=a, Relative=False)
+                    m = _MeshPart.meshFromShape(Shape=face, LinearDeflection=sag, AngularDeflection=max(a, 0.5) if fine else a, Relative=False)
                     pts, tris = m.Topology
                 except Exception:
                     pts = tris = None
@@ -3213,7 +3215,7 @@ def tessellate_part(shape, level="fine"):
             # the mesher does not always keep to LinearDeflection: on a fuselage skin (a revolved B-spline) its
             # triangles left the real surface by 1.5 mm at a 0.38 mm tolerance, so a servo tray and a sleeve
             # fitted 0.15-0.3 mm inside showed through. Re-mesh such a face with a finer angle limit.
-            if planar or a <= MESH_MIN_ANGLE or _chord_sag(pts, tris, nrm) <= 1.5 * tol:
+            if planar or fine or a <= MESH_MIN_ANGLE or _chord_sag(pts, tris, nrm) <= 1.5 * tol:
                 break
             a = max(a / 2.0, MESH_MIN_ANGLE)
         if tris is None or not len(tris):
