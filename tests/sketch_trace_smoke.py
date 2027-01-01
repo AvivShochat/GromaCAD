@@ -135,11 +135,18 @@ with sync_playwright() as p:
     n = ev("T.sk().curves.length")
     check("a big drawing comes in", n == 11 + 3000, n)
     at = ev("T.px(0, 0)")
-    t = pg.evaluate("""async () => { const r = document.getElementById('gl').getBoundingClientRect(); const c = document.getElementById('gl'); const t0 = performance.now();
-      for (let i = 0; i < 20; i++) { c.dispatchEvent(new PointerEvent('pointermove', { clientX: r.left + 300 + i * 9, clientY: r.top + 300 + i * 5, bubbles: true })); c.dispatchEvent(new MouseEvent('mousemove', { clientX: r.left + 300 + i * 9, clientY: r.top + 300 + i * 5, bubbles: true })); await new Promise((k) => requestAnimationFrame(k)); }
-      return (performance.now() - t0) / 20; }""")
-    print("     mouse move with 3,000 lines: %.0f ms" % t)
-    check("the mouse moves smoothly over it", t < 120, t)
+    # the same frames with and without the mouse: the difference is the app's own work, as CI draws on a processor of unknown speed
+    still, t = pg.evaluate("""async () => { const c = document.getElementById('gl'), r = c.getBoundingClientRect(), vp = window.groma.vp;
+      const run = async (mouse) => { const t0 = performance.now();
+        for (let i = 0; i < 20; i++) {
+          const at = { clientX: r.left + 300 + i * 9, clientY: r.top + 300 + i * 5, bubbles: true };
+          if (mouse) { c.dispatchEvent(new PointerEvent('pointermove', at)); c.dispatchEvent(new MouseEvent('mousemove', at)); } else vp.requestRender();
+          await new Promise((k) => requestAnimationFrame(k));
+        }
+        return (performance.now() - t0) / 20; };
+      await run(false); return [await run(false), await run(true)]; }""")
+    print("     a frame with 3,000 lines: %.0f ms, with the mouse moving %.0f ms" % (still, t))
+    check("the mouse moves smoothly over it", t - still < 50, (still, t))
     shot("dxf_big")
     run("sk.undo"); wait(500)
 

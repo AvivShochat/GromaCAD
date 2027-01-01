@@ -44,3 +44,17 @@ If the rib grows the wrong way, click **Other side**.
 ## A fillet that changes size
 
 In **Fillet**, tick **Variable radius** and give a **Start radius** and an **End radius**, or drag the arrow at each end of the edge. The button next to the start radius swaps the ends.
+
+## Take a fillet off again
+
+**Reverse fillet** makes a rounded edge sharp: the faces beside it run on until they meet. It is meant for models you didn't draw here, such as STEP files, where there is no Fillet in the feature list to delete.
+
+1. Click **Reverse fillet** (next to **Fillet**).
+2. Click the rounded edges. One click takes the whole edge. A smaller fillet around it comes back along the new corner.
+3. Tick **Also every fillet they connect to** to clear everything that runs on from there.
+
+To change a fillet's size, take it off and add a new **Fillet** on the sharp edge.
+
+If a corner can't be made sharp, Groma says so and leaves the part as it was. Holes aren't fillets: use **Delete face** for those.
+
+> Reverse fillet is mainly meant for STEP files. On a mesh (STL, OBJ, 3MF, PLY) the round faces are only estimated from triangles, so the result is approximate and some corners may not work.

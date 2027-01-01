@@ -54,7 +54,7 @@ def measure(sel):
             sh = placed(sh, b["matrix"], False)
         shapes.append(sh)
         bb = sh.BoundBox
-        d = {"name": b["name"], "volume_mm3": r(sh.Volume), "area_mm2": r(sh.Area),
+        d = {"name": b["name"], "volume_mm3": r(engine.part_volume(sh)), "area_mm2": r(sh.Area),
              "bbox_min": [r(bb.XMin), r(bb.YMin), r(bb.ZMin)], "bbox_max": [r(bb.XMax), r(bb.YMax), r(bb.ZMax)],
              "size": [r(bb.XLength), r(bb.YLength), r(bb.ZLength)]}
         try:
@@ -71,7 +71,7 @@ def measure(sel):
         if dist < 1e-6:
             try:
                 com = shapes[0].common(shapes[1])
-                out["overlap_volume_mm3"] = r(com.Volume) if com.Solids else 0.0
+                out["overlap_volume_mm3"] = r(engine.part_volume(com)) if com.Solids else 0.0
             except Exception:
                 pass
             out["note"] = "Touching" if not out.get("overlap_volume_mm3") else "Overlapping"
@@ -249,6 +249,21 @@ def check(req):
     if meshes is not None:
         out["overlaps"] = meshes
     return out
+
+
+def check_surface(req):
+    """/api/check/surface, and the agents' check_surfaces: {features, rollback, part, what: thickness | draft | smoothness, min (mm or
+    deg), direction, picture} -> the findings of surfacecheck.py, with picture also a mesh to colour"""
+    import surfacecheck
+    shape = built(req.get("features", []), req.get("rollback")).parts.get(req.get("part"))
+    if shape is None:
+        raise agent.AgentError("The part is gone")
+    what, least, picture = req.get("what"), req.get("min"), bool(req.get("picture"))
+    if what == "draft":
+        return surfacecheck.draft(shape, req.get("direction") or (0, 0, 1), 1.0 if least is None else float(least))
+    if what == "smoothness":
+        return surfacecheck.smoothness(shape, picture)
+    return surfacecheck.thickness(shape, 0.8 if least is None else float(least), picture)
 
 
 def check_moving(req):

@@ -11,6 +11,47 @@
 - Sketches with thousands of lines stay quick to drag and draw in.
   - (engine/dxf.py, engine/splinemath.py, engine/agentsketch.py, ui/js/sketchdxf.js, ui/js/sketchpicture.js, ui/js/solver.js,
     tests/dxf_test.py, sketch_trace_smoke.py, sketch_trace_agent.py, sketch_dxf_engine.py)
+
+## v0.33-dev, "0.33 Preview" — 2027-01-01
+- **Parts lists for assemblies.** The new **Parts list** button opens a table under the model: every different part with its
+  number, count, size, material and mass, and the total mass. Type a material, part number or description right in the table,
+  sort it, leave parts out, or add columns of your own such as Supplier. Screws, nuts and bearings come with their size,
+  standard and usual material. Click a row to see its parts in the model, and the other way round.
+  - **Export** to Excel or CSV, or copy it. Drawings show the same list with the columns you choose, and balloons keep
+    pointing at the right number when the list changes order.
+  - Right-click a part in a Part Design for **Material and part number…**. Every assembly that uses the part knows them.
+  - AI agents: get_parts_list, set_part_details, set_parts_list, export_parts_list. New guide: Parts lists.
+  - For developers: plugins/partslist, tests/partslist_engine.py, tests/partslist_smoke.py. Plugin API 1.3: `MATERIALS`,
+    `part_size`, `find_asm`, `studio_parts`, `config_*` in groma_sdk. Rebuild results have each part's exact `size`.
+- **Exact volumes and masses.** Parts with spline outlines or freeform faces showed a volume, and so a mass, that was up to a
+  few percent off. Measure, parts lists, drawings, cut lists, overlaps and AI agents now all use the exact volume.
+  (engine/volume.py, `part_volume` in groma_sdk, tests/volume_engine.py)
+- **Fixed: Use on a rounded edge drew a full circle** in a sketch on the same part. It now draws just the arc. A length field
+  takes the radius of a picked rounded edge, as it was meant to, instead of the diameter. (tests/arc_edges_smoke.py)
+- **Fixed: black lines all over an imported mesh** after cutting a hole through it. Only the edges of the hole are drawn now.
+  (tests/mesh_faces_engine.py)
+- **Check surfaces: see in colour what is too thin, too steep or not smooth.** A new button beside Check design. **Thickness**
+  marks every wall thinner than you allow in red (0.8 mm to start with, for 3D printing) and lists the thin places; **Draft**
+  shows faces that would stick in a mould; **Smoothness** shows zebra stripes or how tightly the surface bends, and finds edges
+  that are almost but not quite smooth. Point at the part to read the value there. There is a guide under **?**.
+  - AI agents: `check_surfaces`, and `surface_check` in `screenshot` for the picture.
+  - (engine/surfacecheck.py, ui/js/surfacecheck.js, /api/check/surface, tests/surface_check_engine.py, tests/surface_check_smoke.py)
+- **Frames from standard beams.** Draw the lines of a frame, pick a profile, and every line becomes a beam: square,
+  rectangular and round tubes, angles, channels, I-beams, aluminium slot profiles, bars, timber, or a profile you sketch.
+  Edges of parts work too. Corners are mitred or one beam runs past the other; click a corner to change only that one.
+  Beams that meet another beam or part end on its face, and tubes that meet a round tube are shaped to fit it.
+  - **Cut list**: every piece with its length, the angles to saw and its weight, and how many bars to buy and how to cut
+    them. Save it as CSV.
+  - AI agents: add_frame, get_cut_list, list_beam_profiles. Guide: **?** > Frames from standard beams.
+  - For developers: a feature can note facts about a part (`set_part_info`). (plugins/frames, tests/frames_test.py,
+    tests/frames_engine.py, tests/frames_smoke.py)
+- **Reverse fillet.** Click a rounded edge and it turns sharp again: the faces beside it run on until they meet. For models
+  that weren't drawn here, such as STEP files. One click takes the whole edge, a smaller fillet around it is put back along
+  the new corner, and "Also every fillet they connect to" clears everything connected. If a corner can't be made sharp, it
+  says why and the part stays as it was.
+  - Mainly meant for STEP files. On meshes (STL, OBJ, 3MF, PLY) the result is approximate and some corners may not work.
+  - AI agents: reverse_fillet. Engine: engine/unfillet.py, in a helper process (unfillet_worker.py) that is stopped when a
+    fillet takes too long. Tests: tests/reverse_fillet_engine.py.
 - **Show your AI what to change, without screenshots.** Select something and say "make this thicker": a connected AI agent reads what
   is selected, and it stays selected through the change, so "a bit more" works too.
 - **Comments.** Press M, select faces, edges, parts, features or sketch items, and write what should change. Each comment gets a
@@ -74,8 +115,8 @@
     about 25 seconds instead of 9 minutes. "Keep triangles" is much faster too, and damaged meshes no longer hang.
   - If the geometry kernel stops on a mesh, only the import is affected: it comes in as triangles.
   - (engine/meshjobs.py, engine/mesh_worker.py, ui/js/meshlive.js, /api/mesh/live, tests/mesh_live_engine.py)
-- **STEP files keep their colors on Linux.** The Linux version lacked FreeCAD's material cards, so colored STEP parts came in
-  grey. This needs the next release with a new Linux runtime. (scripts/packaging/build_runtime_posix.py, tests/step_colours_engine.py)
+- **STEP files keep their colors.** The installed versions lacked FreeCAD's material cards, so colored STEP parts came in
+  grey. (scripts/packaging/build_runtime*.py, tests/step_colours_engine.py)
 - **Selecting a plane no longer breaks the Measure panel.** Picking Top, Front, Right or a plane of your own raised an error,
   so the panel stayed as it was. With a face or point picked too, it shows the distance to the plane again.
 - **Something to see while parts are built.** An assembly shows a box in place of every part right away, and each real part

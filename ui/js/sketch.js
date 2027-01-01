@@ -1284,6 +1284,20 @@ function draw() {
   requestAnimationFrame(() => { drawQueued = false; drawNow(); });
 }
 
+// The looks of lines and points are kept from one drawing to the next: with the last of a kind gone, the graphics card
+// would have to prepare its program again at every mouse move.
+const looks = new Map();
+const look = (Kind, color, size) => {
+  const k = `${Kind.name}|${color}|${size || ''}`;
+  let m = looks.get(k);
+  if (!m) {
+    looks.set(k, m = new Kind({ color, depthTest: false, ...(size ? { size, sizeAttenuation: false } : { transparent: true }) }));
+    m.shared = true;       // vp.clearGroup leaves it alone
+  }
+  return m;
+};
+const lineLook = (color, dashed) => (dashed ? Object.assign(look(THREE.LineDashedMaterial, color), { dashSize: tolW(5), gapSize: tolW(4) }) : look(THREE.LineBasicMaterial, color));
+
 function drawNow() {
   const s = S();
   vp.clearGroup(vp.overlay);
@@ -1297,8 +1311,7 @@ function drawNow() {
   const W = (p) => vp.sk2w(fr, p);
   const basis = vp.frameBasis(fr);
   const addLine = (pts, color, dashed, thick) => {
-    const mat = dashed ? new THREE.LineDashedMaterial({ color, dashSize: tolW(5), gapSize: tolW(4), depthTest: false, transparent: true })
-      : new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true });
+    const mat = lineLook(color, dashed);
     const offs = thick ? [[0, 0], [0.7, 0], [0, 0.7], [-0.7, 0], [0, -0.7]] : [[0, 0]];
     for (const [ox, oy] of offs) {
       const w = tolW(1);
@@ -1335,8 +1348,7 @@ function drawNow() {
   for (const { color, dashed, at, along } of many.values()) {
     const geo = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(at, 3));
     if (dashed) geo.setAttribute('lineDistance', new THREE.Float32BufferAttribute(along, 1));
-    const l = new THREE.LineSegments(geo, dashed ? new THREE.LineDashedMaterial({ color, dashSize: tolW(5), gapSize: tolW(4), depthTest: false, transparent: true })
-      : new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true }));
+    const l = new THREE.LineSegments(geo, lineLook(color, dashed));
     l.renderOrder = 10;
     g.add(l);
   }
@@ -1351,8 +1363,7 @@ function drawNow() {
   }
   const addPts = (arr, color, size) => {
     if (!arr.length) return;
-    const m = new THREE.Points(new THREE.BufferGeometry().setFromPoints(arr),
-      new THREE.PointsMaterial({ color, size, sizeAttenuation: false, depthTest: false }));
+    const m = new THREE.Points(new THREE.BufferGeometry().setFromPoints(arr), look(THREE.PointsMaterial, color, size));
     m.renderOrder = 11;
     g.add(m);
   };

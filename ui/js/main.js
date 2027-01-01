@@ -17,6 +17,7 @@ import { api, clone, contextMenu, el, ico, modal, prompt, toast, uid } from './u
 import { loadSlicers, startInsert, startTransform } from './actions.js';
 import { clearFlow } from './flowviz.js';
 import { runCheck } from './checks.js';
+import { openSurface, surfaceShot } from './surfacecheck.js';
 import { startUpdateChecks } from './updates.js';
 import { hideWelcome, showWelcome } from './welcome.js';
 import { initEngineControls } from './enginectl.js';
@@ -488,6 +489,9 @@ function onContext(e, hit) {
   if (ref && (ref.kind === 'edge' || ref.kind === 'face')) {
     items.push({ label: 'Fillet', icon: 'fillet', action: () => { if (!app.selection.some((s) => s.key === ref.key)) app.selection = [ref]; startFeature('fillet', t); } });
   }
+  if (ref?.kind === 'face' && ref.planar === false) {
+    items.push({ label: 'Reverse fillet', icon: 'reverseFillet', action: () => { if (!app.selection.some((s) => s.key === ref.key)) app.selection = [ref]; startFeature('reverseFillet', t); } });
+  }
   if (ref?.kind === 'region') {
     const i = t.features.findIndex((f) => f.id === ref.sketch);
     if (i >= 0) items.push({ label: 'Edit sketch', icon: 'edit', action: () => editFeature(t, i) });
@@ -538,6 +542,12 @@ function run(action, e) {
     if (t.type !== 'partStudio' && t.type !== 'assembly') return false;
     if (d) d.cancel();
     runCheck(t);
+    return true;
+  }
+  if (action === 'check.surface') {
+    if (t.type !== 'partStudio') return false;
+    if (d) d.cancel();
+    openSurface(t);
     return true;
   }
   if (action === 'tool.joint') {
@@ -1323,6 +1333,7 @@ async function answerShot(req) {
     const saved = { q: vp.camera.quaternion.clone(), t: vp.target.clone(), h: vp.viewHeight, z: vp.camera.zoom, sec: vp.section };
     if (req.view && req.view !== 'current') { vp.setView(req.view, false); vp.fit(false); }
     if (req.section) vp.setSection(req.section === 'off' ? null : sectionFromSpec(req.section, st));   // only for this picture
+    const unpaint = req.surface ? await surfaceShot(st, req.surface) : null;
     try { vp.renderer.render(vp.scene, vp.camera); } finally { if (req.section) vp.setSection(saved.sec); }
     vp.updateLabels?.();
     const c2 = document.createElement('canvas');
@@ -1331,6 +1342,7 @@ async function answerShot(req) {
     g2.fillStyle = '#ffffff'; g2.fillRect(0, 0, c2.width, c2.height);
     g2.drawImage(vp.canvas, 0, 0);
     body.png = c2.toDataURL('image/png');
+    unpaint?.();
     vp.target.copy(saved.t); vp.viewHeight = saved.h; vp.camera.zoom = saved.z;
     vp.camera.updateProjectionMatrix();
     vp.placeCamera(saved.q);

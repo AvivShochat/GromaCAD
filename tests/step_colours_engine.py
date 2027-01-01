@@ -1,5 +1,5 @@
-"""A coloured STEP file keeps its colours. Needs FreeCAD with its material cards (Mod/Material), which the trimmed Linux
-runtime used to lack: parts came in grey.
+"""A coloured STEP file keeps its colours. Needs FreeCAD with its material cards (Mod/Material), which the trimmed
+runtimes used to lack: parts came in grey.
 
     PYTHONPATH=<FreeCAD>/lib <FreeCAD python> tests/step_colours_engine.py"""
 import os

@@ -32,6 +32,6 @@ A surface is a part with no thickness (shown in a warm colour). Make one with th
 - **Fill** spans a closed loop of edges or sketch curves. Tick *Tangent* to blend into the faces next to picked edges.
 - **Knit** joins surfaces along their edges. When they close up, the result is a solid.
 - **Trim surface** cuts a surface with a plane, a face or a solid and keeps one side (the arrow button keeps the other).
-- **Delete face** removes faces from any part. With **Heal** on, the gap closes from the faces around it (a quick way to remove a hole, fillet or boss); with it off, the part opens into a surface.
+- **Delete face** removes faces from any part. With **Heal** on, the gap closes from the faces around it (a quick way to remove a hole or boss; for a fillet, use **Reverse fillet**); with it off, the part opens into a surface.
 
 > Booleans, fillets and simulations work on solids: thicken or knit a surface before using them.

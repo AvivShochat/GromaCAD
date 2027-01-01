@@ -34,4 +34,8 @@ The copies are held to the first part and move with it. The pattern is one row i
 
 Click **Exploded view** and drag the slider. Parts move out along the mates that hold them. Only the picture changes, and closing it puts everything back.
 
+## Count the parts
+
+**Parts list** in the toolbar shows every part with its count, size, material and mass. See [Parts lists](#parts-list).
+
 > Finished? [Check your design](#check-design) finds parts that run into each other.

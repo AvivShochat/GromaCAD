@@ -4,8 +4,8 @@ GromaCAD is moving to a small core (documents, Part Designs, sketches, assemblie
 feature delivered as a plugin, so that most updates are plugin updates. This page is the contract between the core
 and a plugin: what a plugin folder holds, what the engine and the window give it, and how versions work.
 
-Status: the plugin host is in place (plugin API **1.2.0**). Bundled plugins: `libraries`, `drawings`, `sheetmetal`, `custom-features`,
-`generative` and `photos`. For now plugins are how GromaCAD's own code is organised. Only plugins bundled with the app (its `plugins/` folder)
+Status: the plugin host is in place (plugin API **1.3.0**). Bundled plugins: `libraries`, `drawings`, `sheetmetal`, `custom-features`,
+`generative`, `photos`, `frames` and `partslist`. For now plugins are how GromaCAD's own code is organised. Only plugins bundled with the app (its `plugins/` folder)
 run. Plugins in the user's plugin folder are listed but do not run yet: running a plugin that did not come from the
 official source will need the user's OK, after a warning, and that prompt is still to come.
 
@@ -41,7 +41,8 @@ update. When a plugin needs something more from the core, add it to the SDK (a m
 the module. Some bundled plugins still reach into a few core modules; tests/plugin_contract_test.py lists them, and
 that list may only get shorter.
 
-Added in 1.2: `describe_script` (check Groma Script code) and `tab_folder` in `groma_sdk`.
+Added in 1.3: `part_size`, `part_volume`, `find_asm`, `studio_parts`, `config_inputs`, `config_values`, `config_id` and `MATERIALS` in `groma_sdk`, and each
+part's exact `size` in rebuild results. Added in 1.2: `describe_script` (check Groma Script code) and `tab_folder` in `groma_sdk`.
 
 ## A plugin folder
 
@@ -117,17 +118,17 @@ def register(groma):
     groma.on("doc_saved", lambda name, doc: None)    # also "engine_started" (port)
 ```
 
-What `groma` offers (API 1.2):
+What `groma` offers (API 1.3):
 
 | Member | |
 |--------|--|
-| `feature(type, build, mock=None)` | a Part Design feature builder `build(ctx, f)`. `ctx` is the rebuild: `add_part`, `remove_part`, `set_part_result`, `parts`, `resolve_face/edges/parts/direction/frame`, `sketches`; since 1.2 also `wrap_region(region, n, face, h, cut)` (a flat region rolled or projected onto a face, as a solid) and `pictures[f["id"]] = {…}` (a picture drawn on a part, ui/js/pictures.js). `mock(ctx, f)` is an optional stand-in for the mock engine, where `ctx` has `add_part(pid, mesh)` and `add_box(pid, lo, hi)` |
+| `feature(type, build, mock=None)` | a Part Design feature builder `build(ctx, f)`. `ctx` is the rebuild: `add_part`, `remove_part`, `set_part_result`, `parts`, `resolve_face/edges/parts/direction/frame`, `sketches`; since 1.2 also `wrap_region(region, n, face, h, cut)` (a flat region rolled or projected onto a face, as a solid) and `pictures[f["id"]] = {…}` (a picture drawn on a part, ui/js/pictures.js), and `set_part_info(pid, {…})` / `get_part_info(pid)` (facts noted about a part, such as a beam's profile and length; copies keep them and the window gets them as `part.info`). `mock(ctx, f)` is an optional stand-in for the mock engine, where `ctx` has `add_part(pid, mesh)` and `add_box(pid, lo, hi)` |
 | `FeatureError` | raise it for problems the user should see; the feature turns red with the message |
 | `route(path, fn, methods=("GET","POST"), geometry=False)` | an HTTP route at `/api/p/<id>/<path>`, behind the same server-mode access check as the rest of the API. `geometry=True` (1.2) for one that works with shapes: it runs in the process that builds models, so the engine goes on answering while the kernel is busy |
 | `agent_tool(name, description, props, required=())` | a tool for AI agents (MCP and `/api/agent/call`); `document` and `part_studio` are added to its parameters like the core's tools |
 | `tab_kind(kind, label)` | announces a tab type (its UI comes from `ui/main.js`) |
 | `on(event, fn)` | `engine_started(port)`, `doc_saved(name, doc)`. A failing hook is logged and ignored |
-| `provide(name, obj)` | offer an object to the core and other plugins, which get it with `plugins.service(name)` (None when no loaded plugin offers it). The Libraries plugin provides `standards` (the catalogue the core's agent tools use); Drawings provides `drawings` (what the core's agent host calls to render and export); Sheet metal provides `sheetmetal` (Extrude remove cuts holes into a sheet through it, and /api/export draws flat patterns with it) |
+| `provide(name, obj)` | offer an object to the core and other plugins, which get it with `plugins.service(name)` (None when no loaded plugin offers it). The Libraries plugin provides `standards` (the catalogue the core's agent tools use); Parts lists provides `partslist` (`build(doc, tab, parts_of)`: the rows of an assembly, used by Drawings); Drawings provides `drawings` (what the core's agent host calls to render and export); Sheet metal provides `sheetmetal` (Extrude remove cuts holes into a sheet through it, and /api/export draws flat patterns with it) |
 | `service(name)` | an object another plugin or the core offers: the core offers `geometry` (model shapes and parts lists for a document's tabs, used by Drawings) |
 | `start_job(run, req, doc=None, tab=None)` | long work in the background (1.1): `run(job, req)` on a thread, calling `job.step("Meshing", 0.3)` often for progress and Cancel; what it returns is the result. A route usually returns `groma.start_job(…).status()`. With `doc` and `tab` the result is stored and survives a restart. Hold `engine_lock` around geometry work in it |
 | `mock` | True when the engine runs with `--mock` (no FreeCAD) |

@@ -15,6 +15,7 @@ const SHOW_AFTER = 600;      // ms before a line appears, so quick work doesn't 
 export const WAITS = {
   '/api/check': 'Checking the design',
   '/api/check/motion': 'Checking the motion',
+  '/api/check/surface': 'Measuring the surfaces',
   '/api/edge/max': 'Finding the largest size',
   '/api/measure': 'Measuring',
   '/api/outline': 'Finding the outline',
@@ -53,6 +54,8 @@ export const WAITS = {
   '/api/update/apply': 'Installing the update',
   '/api/plugin-updates': 'Updating plugins',
   '/api/p/libraries/catalog': 'Reading the library',
+  '/api/p/partslist/rows': 'Making the parts list',
+  '/api/p/partslist/export': 'Writing the parts list',
   '/api/p/drawings/render': 'Drawing the views',
   '/api/p/drawings/export': 'Exporting the drawing',
 };

@@ -287,6 +287,27 @@ def big():
         check("  too many triangles are refused", True)
 
 
+@group
+def hole_in_triangles():
+    """A mesh that stays triangles keeps its triangle edges out of the picture, also once a hole goes through it."""
+    s = Part.Shape()
+    s.makeShapeFromMesh(Part.makeSphere(30).tessellate(0.03), 0.001)
+    s = Part.Solid(s)
+    cut = s.cut(Part.makeCylinder(5, 80, V(3, 2, -40)))
+    curved = [f for f in cut.Faces if len(f.Vertexes) == 3 and f.Surface.TypeId == "Part::GeomPlane" and not regen._straight(f)]
+    check("a hole through %d triangles leaves some with a curved side" % len(s.Faces), len(s.Faces) > 3000 and len(curved) > 0, len(curved))
+    for level in ("coarse", "fine"):
+        d = regen.tessellate_part(cut, level)
+        check("  %s: only the edges around the hole are drawn" % level, d["edges"] and all(abs(math.hypot(e["c"][0] - 3, e["c"][1] - 2) - 5) < 0.02 for e in d["edges"]),
+              "%d of %d" % (len(d["edges"]), len(cut.Edges)))
+        check("  %s: every face is there" % level, len(d["faces"]) == len(cut.Faces), (len(d["faces"]), len(cut.Faces)))
+    box = s.cut(Part.makeBox(12, 12, 80, V(-5, -5, 0)))
+    d = regen.tessellate_part(box)
+    on = lambda c: min(abs(c[0] + 5), abs(c[0] - 7), abs(c[1] + 5), abs(c[1] - 7), abs(c[2])) < 0.02
+    check("  a square pocket: only its own edges", d["edges"] and all(on(e["c"]) for e in d["edges"]), "%d of %d" % (len(d["edges"]), len(box.Edges)))
+    check("  without a hole: none", not regen.tessellate_part(s)["edges"])
+
+
 try:
     for g in groups:
         if ONLY in g.__name__:

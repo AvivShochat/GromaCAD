@@ -1,6 +1,8 @@
 {
  "_": "What an AI agent uses for every toolbar button and shortcut (commands) and menu entry (menus): the name of a tool, several, or {\"user\": why only the user does this}. tests/agent_parity_test.py checks it. A new feature needs its agent tool and a line here.",
  "commands": {
+  "frames.cutlist": "get_cut_list",
+  "tool.beamFrame": "add_frame",
   "accept": "run_window_command",
   "asm.animate": "play_motion",
   "asm.ball": "add_mate",
@@ -10,6 +12,10 @@
   "asm.gear": "add_mate_relation",
   "asm.insert": "add_instance",
   "asm.parallel": "add_mate",
+  "asm.partsList": [
+   "get_parts_list",
+   "run_window_command"
+  ],
   "asm.pattern": "pattern_instance",
   "asm.patternCircular": "pattern_instance",
   "asm.pinSlot": "add_mate",
@@ -21,6 +27,7 @@
   "asm.tangent": "add_mate",
   "asm.transform": "transform_instance",
   "check.design": "check_design",
+  "check.surface": "check_surfaces",
   "comments": [
    "list_comments",
    "show_comment"
@@ -148,6 +155,7 @@
   "tool.loft": "loft",
   "tool.mirror": "mirror",
   "tool.moveFace": "move_face",
+  "tool.reverseFillet": "reverse_fillet",
   "tool.offsetSurface": "offset_surface",
   "tool.photo": "add_photo",
   "tool.plane": "create_plane",
@@ -178,14 +186,17 @@
   "view.top": "set_view"
  },
  "menus": {
+  "Cut list…": "get_cut_list",
   "About GromaCAD…": {
    "user": "for the user to read"
   },
+  "Add a column of your own…": "set_parts_list",
   "Appearance:": "set_part_properties",
   "Back to home": "set_joint_value",
   "Back to home (0)": "set_joint_value",
   "Bring back deleted copies": "pattern_instance",
   "Build again": "run_window_command",
+  "CSV (.csv)": "export_parts_list",
   "Category…": "edit_library_item",
   "Chamfer": "create_sketch",
   "Change configuration…": "edit_assembly",
@@ -198,7 +209,9 @@
   "Connect an AI agent…": {
    "user": "how the agent itself got connected"
   },
+  "Copy the table": "get_parts_list",
   "Corner rectangle": "create_sketch",
+  "Count a whole Part Design as one item": "set_parts_list",
   "Create": "create_tab",
   "Create Assembly": "create_tab",
   "Create Part Design": "create_tab",
@@ -216,6 +229,7 @@
   ],
   "Delete folder (keep its tabs)": "edit_tab",
   "Delete with its copies": "pattern_instance",
+  "Density of": "set_part_details",
   "Detail view": "add_drawing_view",
   "Dimension": "create_sketch",
   "Download 3MF": "export_generative_part",
@@ -237,6 +251,7 @@
    "edit_joint",
    "edit_simulation_load"
   ],
+  "Excel workbook (.xlsx)": "export_parts_list",
   "Exit section view": "set_view",
   "Export STEP…": "export_part",
   "Export STL…": "export_part",
@@ -246,6 +261,7 @@
   "Extend": "update_sketch",
   "Extrude": "extrude",
   "Fillet": "create_sketch",
+  "Reverse fillet": "reverse_fillet",
   "Fit sheet": "set_view",
   "Fix": "transform_instance",
   "Fixed support": [
@@ -275,6 +291,7 @@
   "Lock": "set_joint_value",
   "Make it a driving dimension": "run_window_command",
   "Make it a reference dimension": "run_window_command",
+  "Material and part number…": "set_part_details",
   "Model your own…": "create_library_item",
   "Move down": "move_feature",
   "Move up": "move_feature",
@@ -326,6 +343,7 @@
    "set_view",
    "add_drawing_view"
   ],
+  "Select in the model": "select",
   "Send a copy (export .groma)…": "save_project_file",
   "Set value…": "set_joint_value",
   "Sheet and title block…": "set_drawing_sheet",

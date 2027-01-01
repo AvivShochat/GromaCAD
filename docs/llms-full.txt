@@ -532,6 +532,14 @@ Push, pull, move or turn faces of a part, imported models included; the faces ar
 - `angle`: (number)
 - `name`: (string)
 
+### reverse_fillet
+Take fillets off: the faces beside a rounded edge run on until they meet in a sharp corner again. Mainly meant for STEP imports and other exact models; on parts from triangle meshes (STL, OBJ, 3MF, PLY) the result is approximate and some corners may not work. Give one face of each fillet: the whole rounded edge comes off, and a smaller fillet around it is put back. connected: also every fillet they connect to. Not for holes (delete_face) or the rounded ends of slots. What can't come off is left as it was and reported.
+
+- `part`: Part id, part name, index, or 'last'. Default 'last'.
+- `faces`*: Face selector: 'top'|'bottom'|'front'|'back'|'left'|'right' (outermost planar face facing that way) | 'largest' | [x,y,z] nearest face centre | {'index': n} | a list of these.
+- `connected`: (boolean)
+- `name`: (string)
+
 ### thread
 Cut a real metric thread into a round rod or hole (for 3D printing). The rod's diameter is the thread's outside diameter; a hole is opened to its thread's core. Threads take seconds to rebuild, so add them last. Printed pairs need about 0.1-0.2 mm clearance on both.
 
@@ -638,6 +646,7 @@ PNG image of the model as shown in the Groma window (the document must be open t
 - `tab`: (string) Tab name or id to switch the window to (Part Design, Assembly or Simulation).
 - `sim_view`: (object) For an airflow result: what to show, e.g. {'surface': 'pressure'|'cp'|'shear'|'yplus'|'none', 'slice': {'on': true, 'axis': 'y', 'pos': 0.5, 'field': 'speed'|'p'|'cp'|'ux'|'uy'|'uz'|'k'|'vorticity'|'q', 'vectors': true}, 'stream': {'on': true, 'count': 150, 'animate': false}, 'iso': {'on': true, 'field': 'speed', 'level': 0.3}}. For strength results: {'field': 'stress'|'disp'|'fos'}.
 - `section`: Section view for this picture only (Part Design or Assembly; the model is not changed): {'plane': 'Top'|'Front'|'Right'|<plane feature name>, 'offset': mm along the plane normal, 'flip': false} or {'origin': [x,y,z], 'normal': [x,y,z], 'offset': 0, 'flip': false}. The side the normal points to is cut away (flip cuts the other side); cut faces are shown filled. 'off' hides a section the user has on in the window. Use it to see inside: wall thickness, holes, internal clearances, parts hidden inside an assembly.
+- `surface_check`: (object) Colour the parts of a Part Design for this picture only: {'show': 'thickness' (red = thinner than 'min_thickness' mm, default 0.8), 'draft' (red = leans less than 'min_draft' deg from 'direction' 'x'|'y'|'z'|[x,y,z]), 'stripes' (zebra reflections: a break is a bend in the surface) or 'bend' (orange bulges, blue hollows)}. check_surfaces gives the same as numbers.
 
 ### create_simulation
 Add a Simulation tab for a Part Design. kind 'structural' = static stress analysis with CalculiX (3D-print aware: walls + infill, build direction, layer adhesion); kind 'fluid' = wind tunnel with OpenFOAM.
@@ -1008,6 +1017,15 @@ Find problems without screenshots: in a Part Design, failed features, surfaces t
 - `overlaps`: (boolean) Also test every pair of parts for overlap: volume and region of each (default false; slow with many parts)
 - `motion`: (boolean) Also move every joint and limited revolute/slider mate through its range and report parts that collide on the way (motion_collision flags with the ranges where they hit; default: the same as overlaps, when something can move). Only moving parts are tested, and the test cannot step over a collision between samples.
 
+### check_surfaces
+Check the faces of the parts in a Part Design. thickness: walls thinner than min_thickness, e.g. too thin to 3D print (0.8 mm is two lines of a 0.4 mm nozzle): per thin wall its thinnest spot, where, its area and faces; 'tapers' means it runs out to a sharp edge. draft: faces that lean less than min_draft from the pull direction, so they stick in a mould. smoothness: the tightest bulge and hollow radius, and 'kinks', edges where two faces meet at 0.3 to 10 degrees, almost smooth but not quite. faces and edges are index numbers as in get_part_geometry. To see it in colour: screenshot with surface_check.
+
+- `checks`: (array of string) Default: thickness only
+- `part`: (string) Part name or id. Default: every part
+- `min_thickness`: (number) mm, default 0.8
+- `min_draft`: (number) Degrees, default 1
+- `direction`: The way the mould opens, for draft: 'x', 'y', 'z' (default), '-x', '-y', '-z' or [x, y, z]
+
 ### measure
 Exact measurements between parts or assembly instances: minimum distance (clearance; 0 = touching or overlapping) with the closest points, and each one's volume, area, bounding box and centre of mass.
 
@@ -1237,6 +1255,7 @@ Make a technical drawing (a Drawing tab) of a Part Design, an assembly or a libr
 - `projected_views`: (boolean) Add the top and side views (default true)
 - `isometric`: (boolean) Add an isometric view (default true)
 - `parts_list`: (boolean) Show a parts list (default: true for an assembly)
+- `parts_list_columns`: (array of string) Columns of the parts list: item, name, qty, partNumber, size, material, mass (each), totalMass, description, or the heading of an own column (set_parts_list)
 - `size`: (string, one of "A4" | "A3" | "A2" | "A1" | "A0" | "Letter" | "Tabloid" | "ANSI C" | "ANSI D")
 - `orientation_sheet`: (string, one of "landscape" | "portrait")
 - `projection`: (string, one of "first" | "third") first angle (ISO, default) or third angle (US)
@@ -1261,9 +1280,11 @@ A drawing's sheet, views (id, kind, scale, box on the sheet), dimensions with th
 - `points`: (boolean)
 
 ### set_drawing_sheet
-Change a drawing's sheet (size, orientation, projection method, scale, decimals) and title block fields.
+Change a drawing's sheet (size, orientation, projection method, scale, decimals), title block fields and parts list.
 
 - `drawing`: (string)
+- `parts_list`: (boolean) Show or hide the parts list
+- `parts_list_columns`: (array of string) Columns of the parts list: item, name, qty, partNumber, size, material, mass (each), totalMass, description, or the heading of an own column (set_parts_list)
 - `size`: (string, one of "A4" | "A3" | "A2" | "A1" | "A0" | "Letter" | "Tabloid" | "ANSI C" | "ANSI D")
 - `orientation_sheet`: (string, one of "landscape" | "portrait")
 - `projection`: (string, one of "first" | "third") first angle (ISO, default) or third angle (US)
@@ -1351,6 +1372,42 @@ Save a drawing as PDF (default), DXF (AutoCAD R12, mm, layers per line type) or 
 - `drawing`: (string)
 - `format`: (string, one of "pdf" | "dxf" | "svg")
 
+### list_beam_profiles
+Standard beam profiles for add_frame: kinds, their sizes, and the fields of a custom size. With kind and size: outline box and weight per metre.
+
+- `kind`: (string, one of "shs" | "rhs" | "chs" | "angle" | "channel" | "ibeam" | "tslot" | "flat" | "round" | "square" | "timber")
+- `size`: (string)
+
+### add_frame
+Build a frame from standard beams: every sketch line or edge becomes a beam with the chosen profile, its own part, with the ends trimmed where beams meet. Draw the lines along the MIDDLE of the beams (or set anchor), sharing end points at corners; a line that ends on another line ends on that beam's face. Lines and arcs that run smoothly into each other become one bent beam. Use several sketches for a 3D frame. Sizes: list_beam_profiles. Lengths and bars to buy: get_cut_list. Change it later with update_feature.
+
+- `path`*: Sketch names (all their lines), {'sketch': name, 'curves': [ids]}, {'part': name, 'edges': edge selector}, or a list of these.
+- `kind`: (string, one of "shs" | "rhs" | "chs" | "angle" | "channel" | "ibeam" | "tslot" | "flat" | "round" | "square" | "timber" | "sketch") shs square tube, rhs rectangular tube, chs round tube, angle, channel (UPE, UPN), ibeam (IPE, HEA, HEB), tslot aluminium slot profile, flat / round / square bar, timber (also lumber such as 2x4), sketch (own profile)
+- `size`: (string) e.g. '40x40x3', '42.4x3', 'IPE 100', '40x40 slot 8', '2x4'; 'custom' with dims
+- `dims`: (object) Custom size in mm: {b, h, t, d, tw, tf, r} as listed by list_beam_profiles
+- `profile_sketch`: (string) kind 'sketch': the sketch whose region is the profile
+- `profile_region`: kind 'sketch': 'largest' (default), an index or a point [x, y]
+- `profile_name`: (string) kind 'sketch': its name in the cut list
+- `material`: (string, one of "STEEL" | "SS304" | "AL6061" | "WOOD") For the weights; default: the usual one of the profile
+- `corner`: (string, one of "miter" | "butt" | "buttAlt" | "none") How two beams meet: miter (both cut at half the angle, default), butt (one runs past, the other ends on it), buttAlt (the other way round), none (both cut square at the point)
+- `three_beams`: (string, one of "level" | "upright") Where three or more meet: level = the two flattest are joined and the others end on them (default), upright = the steepest runs through and the others end on it
+- `corners`: (array of object) Corners that differ: [{'at': [x,y,z], 'type': 'miter' | 'none' | 'run', 'direction': [x,y,z] of the beam that runs through, pointing away from the corner (type run)}]
+- `fit`: (string, one of "auto" | "flat" | "shaped") Ends on another beam: flat cut, or shaped to its outside. auto: shaped on round tubes, else flat
+- `gap`: (number) Gap left between beams, e.g. for welding (mm)
+- `anchor`: (string, one of "tl" | "tc" | "tr" | "ml" | "mc" | "mr" | "bl" | "bc" | "br") Which point of the profile lies on the line: t/m/b + l/c/r. Default mc, the middle
+- `angle`: (number) Turn the profile about the line, deg
+- `mirror`: (boolean)
+- `join_straight`: (boolean) Lines that carry straight on become one beam (default false)
+- `trim_to`: Parts made before (other frames, plates) that these beams should end on
+- `name`: (string)
+
+### get_cut_list
+The cut list of the beams in a Part Design or an assembly: equal pieces counted together with length, end angles and weight, the total per profile, and how to cut them from stock bars (bars to buy, leftover). Includes the list as CSV text.
+
+- `assembly`: (string) An assembly's name, to count every copy in it (instead of the Part Design)
+- `stock_length`: (number) Bar length you buy, mm (default 6000, timber 4800)
+- `saw_cut`: (number) What a saw cut takes away, mm (default 3)
+
 ### create_generative_part
 Add a Generative Part tab: Groma grows the lightest stiff shape inside a design space (topology optimisation) and returns a smooth, printable body. The tab has its own Part Design (parts_tab in the result): build the design space and the bits to keep there with the usual tools (part_studio = parts_tab), or bring parts in from another Part Design with from_part_design (+ parts). Then set_generative_part (roles, goal), add_generative_load, run_generative_part.
 
@@ -1397,6 +1454,43 @@ Use the result of a Generative Part: to 'file' (STL or 3MF in the exports folder
 - `part_design`: (string)
 - `slicer`: (string)
 - `name`: (string)
+
+### get_parts_list
+The parts list (bill of materials) of an assembly: every different part with how many there are, size, material, mass, part number, description and own columns, and the total mass. Suppressed parts are not counted; hidden ones are. Masses are for solid parts (no infill).
+
+- `assembly`: (string) Assembly tab name or id. Default: the active one, else the first.
+- `materials`: (boolean) Also list the known materials
+
+### set_parts_list
+How an assembly's parts list is laid out: which columns show and in what order, the order of the items (their numbers, also in balloons on drawings), items to leave out, your own columns such as Supplier or Price. Only what is given changes.
+
+- `assembly`: (string) Assembly tab name or id. Default: the active one, else the first.
+- `columns`: (array of string) Shown columns, left to right: item, name, qty, partNumber, size, material, mass, totalMass, description, or own ones
+- `add_columns`: (array of string) Headings of new text columns
+- `remove_columns`: (array of string)
+- `order`: (array) Items to put first, in this order; the rest follow
+- `leave_out`: (array)
+- `put_back`: (array)
+- `whole_as_one`: (boolean) Count a Part Design inserted whole as one item, not each of its parts
+
+### set_part_details
+Set the material, part number, description, weighed mass or own columns of a part in an assembly's parts list. They are kept with the part, so every assembly and drawing that uses it agrees. For several at once give items: [{item, material, ...}].
+
+- `assembly`: (string) Assembly tab name or id. Default: the active one, else the first.
+- `items`: (array of object)
+- `item`: Item number, part name, or an instance name from the assembly ('Screw <2>')
+- `material`: (string) e.g. PLA, STEEL, 'Aluminium 6061-T6' (get_parts_list materials=true lists them). Any other name works when density is given. '' clears it
+- `density`: (number) g/cm3, for a material not in the list (0 clears it)
+- `mass_g`: (number) The weighed mass of one, instead of volume x density (0 clears it)
+- `part_number`: (string)
+- `description`: (string)
+- `own_columns`: (object) Values for your own columns: {'Supplier': 'Misumi'}
+
+### export_parts_list
+Save an assembly's parts list as an Excel workbook (xlsx, default) or CSV. Returns the file path. For a PDF, put it on a drawing (create_drawing).
+
+- `assembly`: (string) Assembly tab name or id. Default: the active one, else the first.
+- `format`: (string, one of "xlsx" | "csv")
 
 ### add_photo
 Put a picture (photo, logo) on a face of a part. look: 'relief' (default: shades become heights, for 3D printing), 'cut' (a sharp shape from the dark part, for logos and line art) or 'picture' (only shown on the surface, the shape stays as it is). engrave sinks it in instead of raising it. Bright is high (or deep) in a relief; invert swaps that, e.g. for a lithophane, where dark must be thick. style 'wrap' (default) rolls it around a cylinder or cone, 'project' puts it straight onto any face, also several at once. Width is in mm, the height follows the picture; x, y move it from the middle of the face, angle turns it. Transparent parts of a PNG stay empty. The file: path (on this computer), url, or data_base64 + filename. Check the result with screenshot.
@@ -1545,6 +1639,9 @@ intersection_curve make curves to sweep along (path_sketch = its name), guide a 
 Changing a part without its history (imports): move_face offsets, slides or turns faces and the
 neighbours follow; on a hole's wall it resizes or moves the hole. wrap raises or engraves a sketch on a
 round face. thread cuts a real metric thread into a rod or hole; add threads last, they are slow.
+reverse_fillet makes rounded edges sharp again: one face per fillet, connected: true for everything they run into.
+It is mainly meant for STEP and other exact models. On meshes (STL, OBJ, 3MF, PLY) the result is approximate and some
+corners may not work; what can't come off stays and the answer says why. To resize a fillet, remove it, then add a fillet.
 
 Photos and logos: add_photo puts a picture file (path, url or data_base64 + filename) on a face. look "relief" makes
 shades into heights for 3D printing (depth = full height, lowest = the lowest shade), "cut" a sharp logo with straight
@@ -1572,6 +1669,12 @@ them into solids with thicken (thickness, side one/both, operation) or knit (joi
 ones become a solid). Also: offset_surface, fill_surface (closed loop of edges/curves, tangent
 option), trim_surface (keep one side of a plane, face or solid), delete_face (heal: true removes a
 hole/fillet/boss and keeps the part solid; false leaves an open surface).
+
+Frames from standard beams (tubes, angles, channels, I-beams, aluminium slot profiles, bars, timber): sketch the lines along
+the middle of the beams, with shared end points at the corners, then add_frame with path = the sketch (several sketches or
+part edges for a 3D frame), kind and size (list_beam_profiles has them). Every line becomes a part. corner: miter, butt,
+buttAlt or none, and corners for single ones; a line that ends on another beam is cut to its face; trim_to ends the beams on
+parts that were there before. get_cut_list gives every piece with its length and the angles to saw, and the bars to buy.
 
 Sheet metal and foam board: sheet_metal_base from a sketch region (flat sheet) or line ids (curves:
 a bent profile, extruded by depth; lines are one face, bends added at corners). material "foam" =
@@ -1610,6 +1713,12 @@ when the user asks whether parts overlap, collide or fit, not after every edit. 
 parts or instances (0 = touching or overlapping) with the closest points, plus volume, area, size and
 centre of mass. Overlaps inside a Part Design are sometimes intended (before a boolean); in an assembly
 they almost always mean a part is in the wrong place.
+
+Before a part is 3D printed or moulded, check_surfaces {"min_thickness": 0.8} lists the walls that are too thin (0.8 mm is two lines
+of a 0.4 mm nozzle; ask for the nozzle when it matters): thinnest value, place, area and face numbers of each. "checks": ["draft"]
+with "direction" and "min_draft" lists faces that would stick in a mould; it does not find undercuts, so look for those yourself.
+"checks": ["smoothness"] gives the tightest bulge and hollow radius and edges that are almost but not quite smooth ("kinks").
+To look at it: screenshot {"surface_check": {"show": "thickness", "min_thickness": 0.8}} (or "draft", "stripes", "bend").
 
 When the user says Groma is stuck ("Rebuilding..." that never ends), slow, or shows "Engine offline", or when
 a call of yours failed or timed out unexpectedly, call read_log {"level": "warn"} before saying everything is
@@ -1835,6 +1944,17 @@ Example: a lightweight bracket
 5. add_generative_load {"type": "force", "part": "Part 3", "faces": [108, 0, 10], "value": 300, "direction": "-z"}
 6. run_generative_part -> {"summary": {"mass": 68.0, "minFos": 1.16, ...}}; then export_generative_part {"to": "part_design"}
 
+## Parts lists (bill of materials)
+
+1. `get_parts_list {assembly}` counts every different part: item number, qty, size, material, mass (g), part number, description,
+   and the total mass. Standard parts from a Library come with their size, ISO number and usual material.
+2. `set_part_details {item: "Bracket", material: "PETG", part_number: "GR-001"}`, or several at once with `items: [...]`. `item` is a
+   number or name from the list. A material that isn't known needs `density` (g/cm3); `mass_g` is a weighed mass. These details stay
+   with the part, for every assembly and drawing. Masses are for solid parts, without infill.
+3. `set_parts_list` sets the columns, the order (so the numbers, also in balloons), parts to leave out and own columns
+   (`add_columns: ["Supplier"]`, filled with set_part_details `own_columns`).
+4. `export_parts_list {format: "xlsx"|"csv"}` returns the file path. For a PDF, make a drawing of the assembly.
+
 ## Technical drawings
 
 A Drawing tab is a sheet (A4–A0, Letter, ANSI) with orthographic views (hidden lines dashed, centre marks), sections,
@@ -1851,7 +1971,8 @@ details, dimensions, notes, balloons, a parts list and an ISO-style title block.
    `text: "4x <> THRU"`, `tolerance: "±0.1"`.
 4. `add_drawing_view {kind: "section", parent, cut_from, cut_to}` (points in the parent view), `{kind: "detail", parent, centre,
    radius, enlargement}`, `{kind: "projected", parent, position: "right"|"left"|"above"|"below"|"ur"...}`.
-5. Assemblies: `add_balloons {}` points a numbered balloon at each part, matching the parts list.
+5. Assemblies: `add_balloons {}` points a numbered balloon at each part, matching the parts list (below).
+   `set_drawing_sheet {parts_list_columns: ["item", "name", "qty", "material", "totalMass"]}` picks its columns.
 6. `add_drawing_note {text}`; `move_drawing_item {id, at}`; `delete_drawing_item {id}`.
 7. `export_drawing {format: "pdf"|"dxf"|"svg"}` returns the file path.
 

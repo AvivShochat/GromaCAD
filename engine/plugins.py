@@ -27,7 +27,7 @@ import sys
 import threading
 import traceback
 
-PLUGIN_API_VERSION = "1.2.0"     # the plugin API, separate from the app version (see docs/PLUGINS.md > Versioning)
+PLUGIN_API_VERSION = "1.3.0"     # the plugin API, separate from the app version (see docs/PLUGINS.md > Versioning)
 
 ID_RE = re.compile(r"^[a-z][a-z0-9-]{1,39}$")
 # ids that are the core's own prefixes for actions ("sk.line") or would read as the core
@@ -53,7 +53,7 @@ CORE_FEATURE_TYPES = (
     "sketch", "extrude", "revolve", "fillet", "chamfer", "plane", "shell", "mirror", "linearPattern", "circularPattern",
     "transform", "boolean", "sweep", "loft", "helix", "thicken", "offsetSurface", "fillSurface", "knit", "deleteFace",
     "trimSurface", "split", "hole", "draft", "rib", "custom", "import", "derived", "curvePoints", "projectCurve", "intersectCurve", "curvePattern",
-    "sketchPattern", "fillPattern", "moveFace", "thread", "wrap",
+    "sketchPattern", "fillPattern", "moveFace", "reverseFillet", "thread", "wrap",
 )
 
 # Official plugins and the feature types / tab kinds they provide, so a document can say which plugin it needs
@@ -71,7 +71,10 @@ OFFICIAL_CATALOG = {      # plugin id -> {"name": ..., "features": [...], "tabs"
                              "get_generative_part", "export_generative_part"]},
     "sheetmetal": {"name": "Sheet metal", "features": ["sheetBase", "sheetFlange", "sheetBend", "flatPattern"], "tabs": [],
                    "tools": ["sheet_metal_base", "edge_flange", "fold", "flat_pattern", "export_flat_pattern"]},
+    "frames": {"name": "Frames", "features": ["beamFrame"], "tabs": [], "tools": ["add_frame", "get_cut_list", "list_beam_profiles"]},
     "photos": {"name": "Photos", "features": ["photo"], "tabs": [], "tools": ["add_photo"]},
+    "partslist": {"name": "Parts lists", "features": [], "tabs": [],
+                  "tools": ["get_parts_list", "set_parts_list", "set_part_details", "export_parts_list"]},
 }
 
 # ------------------------------------------------------------------ semantic versions and ranges

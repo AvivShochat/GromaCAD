@@ -1,0 +1,31 @@
+/* Parts lists plugin: the table under the 3D view of an assembly (partslist.js) */
+#main.bom-on { grid-template-rows: minmax(0, 1fr) auto; }
+#main.bom-on > #leftPanel, #main.bom-on > #rightPanel { grid-row: 1 / span 2; }
+#bomPanel { grid-column: 2; grid-row: 2; display: flex; flex-direction: column; min-width: 0; background: var(--bg); border-top: 1px solid var(--border); position: relative; }
+#bomPanel .bom-grip { position: absolute; left: 0; right: 0; top: -4px; height: 8px; cursor: ns-resize; z-index: 4; touch-action: none; }
+#bomPanel .bom-head { display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 8px 0 10px; border-bottom: 1px solid var(--border-soft); flex: none; }
+#bomPanel .bom-head > .ico, #bomPanel .bom-head > .ico svg { width: 18px; height: 18px; display: inline-flex; flex: none; }
+#bomPanel .bom-title { font-weight: 600; font-size: 13px; white-space: nowrap; }
+#bomPanel .bom-sum { flex: 1; color: var(--text-dim); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#bomPanel .bom-head .btn { height: 26px; padding: 0 10px; white-space: nowrap; }
+#bomPanel .bom-body { flex: 1; overflow: auto; min-height: 0; }
+#bomPanel table { border-collapse: separate; border-spacing: 0; width: 100%; font-size: 12px; }
+#bomPanel th { position: sticky; top: 0; z-index: 1; background: var(--bg-chrome); text-align: left; font-weight: 600; color: var(--text-dim); padding: 5px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; cursor: pointer; }
+#bomPanel th:hover { color: var(--text); }
+#bomPanel td { padding: 4px 8px; border-bottom: 1px solid var(--border-soft); white-space: nowrap; max-width: 320px; overflow: hidden; text-overflow: ellipsis; cursor: default; height: 25px; }
+#bomPanel .bom-num { text-align: right; font-variant-numeric: tabular-nums; }
+#bomPanel tbody tr:hover td { background: var(--bg-hover); }
+#bomPanel tbody tr.on td { background: var(--accent-soft); }
+#bomPanel tr.bom-out td { color: var(--text-faint); }
+#bomPanel td.edit { cursor: text; }
+#bomPanel td.edit:hover { box-shadow: inset 0 0 0 1px var(--border); }
+#bomPanel td.edit.empty::after { content: attr(data-hint); color: var(--text-faint); opacity: 0; }
+#bomPanel tr:hover td.edit.empty::after { opacity: 1; }
+#bomPanel td .usual { color: var(--text-dim); font-style: italic; }
+#bomPanel td input { width: 100%; min-width: 90px; height: 22px; margin: -2px 0; padding: 0 4px; border: 1px solid var(--accent); border-radius: 2px; outline: none; user-select: text; -webkit-user-select: text; }
+#bomPanel td a { color: var(--accent); cursor: pointer; }
+#bomPanel .bom-note { padding: 8px 12px; color: var(--text-dim); }
+#bomPanel .bom-note.bad { color: var(--error); }
+#bomPanel .bom-note a { color: var(--accent); cursor: pointer; }
+#bomPanel .bom-wait { height: 3px; background: var(--border-soft); flex: none; }
+#bomPanel .bom-wait i { display: block; height: 100%; background: var(--accent); transition: width .2s; }

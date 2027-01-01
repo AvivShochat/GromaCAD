@@ -8,7 +8,7 @@ import { TOOLSETS } from './toolbar.js';
 import { icons, pluginFeatureIcons } from './icons.js';
 import { api, contextMenu, el, modal, toast } from './util.js';
 
-export const PLUGIN_API_VERSION = '1.2.0';
+export const PLUGIN_API_VERSION = '1.3.0';
 
 // tab type -> { label, icon, toolset, create(doc) -> tab, refresh(tab), panel(tab, container), action(id, tab, event),
 //               actionPrefix, refreshOn: ['results', ...], plugin }
