@@ -2,7 +2,7 @@
 
 Groma for short: a free, open-source CAD app with built-in stress and airflow analysis.
 
-> **Experimental.** GromaCAD is early, experimental software. Every release is a pre-release: expect bugs,
+> **Early software.** GromaCAD is not finished, and that includes the stable versions: expect bugs,
 > missing features and changes to the document format between versions. Keep backups of designs you care about,
 > and don't rely on its simulation results for anything safety-critical. Bug reports are welcome.
 
@@ -30,14 +30,14 @@ trimmed copy of FreeCAD, needs no admin rights and no account, and saves your de
 
 ### More about installing
 
-**Previews.** Every release has its own number. Those marked Preview on the Releases page (tags like `v0.30-dev`) are built from `develop`: finished features
+**Experimental versions.** Every release has its own number. Those marked Experimental (0.35 and older: Preview) on the Releases page (tags like `v0.30-dev`) are built from `develop`: finished features
 waiting for approval, less tested than a stable version (`v0.31`, built from `master`). Updates and the one-line installer
-never pick them. On Windows run the preview's Setup .exe. On Linux and macOS paste
+never pick them. On Windows run the experimental version's Setup .exe. On Linux and macOS paste
 `curl -fsSL https://raw.githubusercontent.com/AvivShochat/GromaCAD/develop/scripts/packaging/install.sh | GROMA_DEVELOP=1 sh`
 in a terminal, or download the package
 (`GromaCAD-<version>-linux-x64.tar.gz`, `-macos-arm64.tar.gz` or `-macos-x64.tar.gz`), unpack it and run
-`sh install.sh`; the same works for installing a release without the one-liner. A preview is offered
-the next stable version with a higher number, never an older one. To move to a newer preview, install it the same way.
+`sh install.sh`; the same works for installing a release without the one-liner. An experimental version is offered
+the next stable version with a higher number, never an older one. To move to a newer one, install it the same way.
 
 **Setup's options on Windows.** Install folder, desktop shortcut and opening `.groma` files with GromaCAD. If the
 computer already has FreeCAD 1.1, Setup also asks whether to use that instead of downloading its own copy (about
@@ -143,7 +143,7 @@ test computer's settings folder, or click Allow once.)
 
 With `python engine/server.py --mock` running: `tests/math_smoke.py`, `tests/agent_smoke.py`, `tests/agent_view_smoke.py`, `tests/sim_smoke.py`,
 and the Playwright UI tests (`tests/ui_smoke.py` first, then `asm_smoke.py`, `features_smoke.py`, `derived_smoke.py`,
-`sketch_tools_smoke.py`, `sketch_trim_smoke.py`, `sketch_visibility_smoke.py`, `sketch_points_smoke.py`, `sketch_corners_smoke.py`, `sketch_trace_smoke.py`, `sketch_trace_agent.py`, `measure_smoke.py`, `surface_check_smoke.py`, `comments_smoke.py`, `advanced_shapes_smoke.py`, `advanced_shapes_agent.py`, `photos_smoke.py`, `photos_agent.py`, `frames_smoke.py`, `frames_test.py` (needs no server), `part_tools_smoke.py`, `assembly_open_smoke.py`, `open_tab_smoke.py`, `mesh_live_smoke.py`, `standins_smoke.py`, `opening_smoke.py`, `phone_drawing_smoke.py`, `custom_features_ui_smoke.py`, `partslist_smoke.py`; set `CHROME` to your Chrome if it isn't `/usr/bin/google-chrome`).
+`sketch_tools_smoke.py`, `sketch_trim_smoke.py`, `sketch_visibility_smoke.py`, `sketch_points_smoke.py`, `sketch_corners_smoke.py`, `sketch_trace_smoke.py`, `sketch_trace_agent.py`, `measure_smoke.py`, `surface_check_smoke.py`, `comments_smoke.py`, `comments_mark_smoke.py`, `advanced_shapes_smoke.py`, `advanced_shapes_agent.py`, `photos_smoke.py`, `photos_agent.py`, `frames_smoke.py`, `frames_test.py` (needs no server), `part_tools_smoke.py`, `assembly_open_smoke.py`, `open_tab_smoke.py`, `mesh_live_smoke.py`, `standins_smoke.py`, `opening_smoke.py`, `phone_drawing_smoke.py`, `custom_features_ui_smoke.py`, `partslist_smoke.py`; set `CHROME` to your Chrome if it isn't `/usr/bin/google-chrome`).
 `fits_smoke.py` tries Edit in place in a real window; it needs a running engine with FreeCAD (`GROMA_PORT`).
 `welcome_smoke.py` checks the start card of a new install on its own mock engine (port 8781).
 `plugins_ui_smoke.py` starts its own mock engine with the test plugins (port 8779), `plugin_updates_ui_smoke.py`

@@ -4,7 +4,6 @@ import base64
 import math
 import os
 import struct
-import urllib.request
 
 from agent import PLANE, AgentError, Session, SketchBuilder, next_name, tool, uid
 from usererror import UserError
@@ -15,24 +14,15 @@ N = {"type": "number"}
 PX = {"type": "array", "items": N, "description": "[across, down] in pixels from the picture's top left corner"}
 
 
-def file_data(a, limit_mb, kind):
-    """-> (bytes, file name)"""
+def file_data(host, a, limit_mb, kind):
+    """-> (bytes, file name). A named path and a url go through the host, so a path is kept out of GromaCAD's own
+    folders (read_agent_file) and a url can only reach the public internet (fetch_url), same as import_model."""
     limit = limit_mb << 20
     if a.get("path"):
-        p = os.path.expanduser(os.path.expandvars(a["path"]))
-        if not os.path.isfile(p):
-            raise AgentError("No file at %s" % p)
-        with open(p, "rb") as fh:
-            data, name = fh.read(limit + 1), os.path.basename(p)
+        p, data = host.read_agent_file(a["path"], limit=limit)
+        name = os.path.basename(p)
     elif a.get("url"):
-        if not str(a["url"]).lower().startswith(("http://", "https://")):
-            raise AgentError("The url must start with http:// or https://")
-        req = urllib.request.Request(a["url"], headers={"User-Agent": "GromaCAD"})
-        try:
-            with urllib.request.urlopen(req, timeout=60) as r:
-                data = r.read(limit + 1)
-        except OSError as e:
-            raise AgentError("The %s could not be downloaded: %s" % (kind, e))
+        data = host.fetch_url(a["url"], timeout=60, limit=limit)
         name = a.get("filename") or os.path.basename(a["url"].split("?")[0]) or kind
     elif a.get("data_base64"):
         try:
@@ -91,7 +81,7 @@ def _layers(d, want):
            dashed={"type": "string", "enum": ["construction", "line", "leave out"], "description": "Dashed and centre lines (default construction)"}))
 def t_import_dxf(host, a):
     import dxf
-    data, fname = file_data(a, dxf.MAX_MB, "drawing")
+    data, fname = file_data(host, a, dxf.MAX_MB, "drawing")
     try:
         _, d = dxf.keep(data)
         about = d.about()
@@ -224,7 +214,7 @@ def t_trace_picture(host, a):
     if a.get("path") or a.get("url") or a.get("data_base64"):
         if a.get("remove") or a.get("picture"):
             raise AgentError("Give a file to add a picture, or picture to change one, not both")
-        data, fname = file_data(a, 60, "picture")
+        data, fname = file_data(host, a, 60, "picture")
         if data[:3] == b"\xff\xd8\xff":
             (data, w, h), ext = jpeg(data), ".jpg"
         elif data[:8] == b"\x89PNG\r\n\x1a\n":

@@ -166,6 +166,27 @@ check("server mode: nothing asked", call("save_project_file", args=SAVE, server_
 settings(rules=rules("files"))
 check("server mode: what the user chose holds", not call("save_project_file", args=SAVE, server_mode=True, window=False)[0])
 
+# --- only the user's own window may change the settings or answer ---
+def user_only(program, own_page=True, asking=None):
+    real = server._who, server.remote.own_page
+    server._who, server.remote.own_page = (lambda h: P.app_of(program)), (lambda h: own_page)
+    try:
+        return server._user_only(None, asking) is None
+    finally:
+        server._who, server.remote.own_page = real
+
+
+settings()
+CHROME = "/opt/google/chrome/chrome"
+for p in (CHROME, r"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe", "/Applications/Google Chrome.app", "/usr/lib/firefox/firefox",
+          "/System/Library/Frameworks/WebKit.framework/Versions/A/XPCServices/com.apple.WebKit.Networking.xpc/Contents/MacOS/com.apple.WebKit.Networking"):
+    check("the window in %s may" % P.caller.base(p), user_only(p))
+for p in ("/usr/bin/curl", "/usr/bin/python3.11", "/tmp/evil", "/usr/bin/node", "/opt/Claude/claude"):
+    check("%s posing as the window may not" % P.caller.base(p), not user_only(p))
+check("a browser without the page's headers may not", not user_only(CHROME, own_page=False))
+check("the program that asks may not answer", not user_only(CHROME, asking=P.app_of(CHROME)["id"]))
+check("the question about a new app says who asks", call("get_view", NO)[2].get("asker") == APP["id"])
+
 # --- which app it is ---
 same = lambda *a: P.app_of(*a[0])["id"] == P.app_of(*a[1])["id"]      # noqa: E731
 check("an update keeps the app", same((r"C:\Users\a\AppData\Local\AnthropicClaude\app-1.2.3\claude.exe",), (r"C:\Users\a\AppData\Local\AnthropicClaude\app-1.10.0\claude.exe",)))

@@ -102,9 +102,14 @@ Part ids are `<creating feature id>.<n>`, so they survive edits.
 ### Comments
 
 `doc.comments` holds what people and AI agents pinned to the model:
-`{id, n, tab, text, by: 'user'|'agent', sig, time, edited, changed, status: 'open'|'done', anchors: [...], view, picture, replies: [...]}`.
+`{id, n, tab, text, by: 'user'|'agent', sig, time, edited, changed, status: 'open'|'look'|'done', asks?, anchors: [...], view, picture, ink?, clean?, replies: [...]}`.
 They are outside the undo history and are not stored in versions, so undoing a change keeps the comment and its answer.
 
+- Whose turn it is: `open` is the agent's, `look` the user's (the agent finished, or `asks`), `done` is only said by the user. Any
+  reply or drawing by the user makes it `open` again.
+- Places no click can name are anchors of kind `area`: strokes brushed or drawn on a part. ui/js/commentpaint.js is the tool,
+  ui/js/paintmath.js (pure) finds the surface under the strokes and keeps them on it through a rebuild.
+- `ink` is what was drawn on the picture (ui/js/inkpad.js), `picture` the picture with it, `clean` without. Words in it are signed too.
 - Window: ui/js/comments.js (pins, panel, picture), ui/js/commentmath.js (pure: following a face, edge or corner through a
   rebuild, merging two sets of comments by id; tests/comments.test.mjs).
 - Engine: engine/comments.py (pictures in `documents/_files/`, signatures), engine/commenttools.py (agent tools).
@@ -262,4 +267,4 @@ scripts/packaging/: build_runtime.py and build_runtime_posix.py trim FreeCAD dow
 (runtime-files*.txt); make_package.py builds the app zip, the runtime and the full package per platform;
 install.ps1 and install.sh install it; publish.ps1 makes a GitHub release. Installed copies offer updates
 from the newest release (engine/updater.py) and install one only when the user accepts it in the window; develop
-builds (previews, tags ending -dev, from the develop branch) are never offered.
+builds (experimental versions, tags ending -dev, from the develop branch) are never offered.
