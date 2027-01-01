@@ -514,8 +514,22 @@ class Finder:
                 bad[fid[d > max(self.tol, 6 * self.eps)]] = True
             if not bad.any():
                 break
-            # a gently curved area joined up triangle by triangle: take it apart again
+            # a gently curved area joined up triangle by triangle: take it apart again, but for a wall that makes up most of it
             b = bad[fid]
+            rows = Rows(len(c), fid, np.arange(len(T)))
+            wall = np.zeros(len(T), bool)
+            for x in np.nonzero(bad)[0].tolist():
+                q = rows[x]
+                i = q[np.argmax(net.area[q])]
+                on = q[np.abs((P[T[q]] - P[T[i, 0]]) @ net.N[i]).max(1) <= 2 * tolp]
+                if len(on) > 2 and net.area[on].sum() > 0.5 * net.area[q].sum():
+                    wall[on] = True
+            if wall.any():
+                m = flat & wall[t] & wall[u] & (fid[t] == fid[u])
+                part = groups_of(len(T), t[m], u[m])
+                big = np.bincount(part, net.area)[part] > 0.5 * np.bincount(fid, net.area)[fid]
+                wall &= big
+                b &= ~wall
             fid = np.where(b, fid.max() + 1 + np.arange(len(T)), fid)
             fid = np.unique(fid, return_inverse=True)[1]
         self.fid = fid
@@ -817,9 +831,19 @@ class Finder:
             rest = edge & (self.region[them] < 0) & (free[them] | (self.ntri[them] == 1))
             ragged = np.bincount(mine[rest], ln[rest], n) > 0.3 * np.maximum(np.bincount(mine[edge], ln[edge], n), 1e-12)
             drop = (count > 0) & (loose > 0) & ((loose * 40 > count * np.minimum(count, 40) * 0.25) | (ragged & (count < 300)))
+            for r in np.nonzero(drop)[0].tolist():
+                drop[r] = not self.sure(r)
             if not drop.any():
                 return
             self.region[(self.region >= 0) & drop[self.region]] = -1
+
+    def sure(self, r):
+        """No accident: many corners, most of them far closer to the surface than its facets cut across it."""
+        mem = np.nonzero(self.region == r)[0]
+        if len(mem) < 6:
+            return False
+        s, P = self.surfs[r], self.points(mem)
+        return len(P) >= 14 and np.median(np.abs(s.dist(P))) < 0.1 * float(np.median(self.sagitta(s, mem)))
 
     def spread(self, s, facets_of, k):
         """max |distance| of the corners of k seeds; facets_of: (seed index, facet) arrays; s(i, P) -> distance."""
@@ -2327,6 +2351,7 @@ def convert_piece(P, T, shell_of, tol, eps, most=None, tick=None):
     drop, leave = set(), set()       # round faces to do without, and flat ones that stay triangles
     fine = set()                     # names of the regions the kernel took
     full = tries = undone = 0
+    again = set()                    # round faces that got their second chance
     while True:
         body = Body(net, find, 3 * tight, drop, leave)
         if most and int(body.keep[body.reg].sum()) > most:
@@ -2341,6 +2366,8 @@ def convert_piece(P, T, shell_of, tol, eps, most=None, tick=None):
                     try_out(body, t, shell_of, only)
                     fine |= {names[r] for r in only}
                     only = None
+                    body = second_chance(body, net, find, 3 * tight, t, shell_of, drop, leave, fine, again)
+                    names = body.names()
             full += 1
             shape, kinds = assemble(body, t, shell_of, closed, {r for r, x in names.items() if x in fine})
             v = float(shape.Volume) if closed else 0.0
@@ -2381,6 +2408,27 @@ def convert_piece(P, T, shell_of, tol, eps, most=None, tick=None):
     report = {"flat": kinds.count("plane"), "round": kinds.count("round"), "mesh": kinds.count("mesh"), "gap": gap, "closed": closed,
               "area": float(body.area[regs].sum() / max(body.area.sum(), 1e-30))}
     return shape, kinds, report
+
+
+def second_chance(body, net, find, tight, tol, shell_of, drop, leave, fine, again):
+    """Several round faces are left out at once when one of them is wrong. See which large ones the kernel takes after
+    all, now that the others are gone. Changes drop, fine and again; returns the Body to go on with."""
+    area = np.bincount(find.region[find.region >= 0], find.farea[find.region >= 0], len(find.surfs))
+    some = [r for r in drop - again if area[r] > 2e-4 * net.area.sum()]
+    for r in sorted(some, key=lambda r: (-area[r], r))[:12]:
+        again.add(r)
+        new = Body(net, find, tight, drop - {r}, leave)
+        names = new.names()
+        only = [i for i, x in names.items() if x not in fine]
+        try:
+            if only:
+                try_out(new, tol, shell_of, only)
+        except MeshProblem:
+            continue
+        drop.discard(r)
+        fine |= {names[i] for i in only}
+        body = new
+    return body
 
 
 def bad_regions(e, find, all_beside=False):
