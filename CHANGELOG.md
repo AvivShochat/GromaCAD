@@ -30,6 +30,14 @@
     box; the chosen option is always highlighted; a number that can't be used says why; "N" sits inside the force box; the boxes for
     the base views of a drawing; the run icon; a clear message when the engine stops; opening a sketch shows all of its picture.
   - Tests: tests/design_smoke.py.
+- **Reverse fillet takes off more fillets, and quicker.** In a sample of fillets on public parts, 102 of 127 now come off on STEP
+  files (65 before) and 65 of 96 on meshes (29 before).
+  - A fillet that runs into a curve comes off: the corner carries on straight from the end of the curve.
+  - Also fillets with a chamfer around their end, and ones that other fillets run into (the corner may end flat there).
+  - An awkward edge elsewhere on the part, or one fillet that can't come off, no longer stops the others.
+  - A fillet that gets stuck is given up after 20 seconds instead of 45, and the next ones are still tried.
+  - Still hard: free-form fillets along curved edges, and crowded or ragged spots on meshes.
+    (engine/unfillet.py, tests/reverse_fillet_engine.py)
 
 ## v0.37-dev, "0.37 Experimental" — 2027-01-01
 - **One window after an update (Windows).** When GromaCAD is open while Setup installs over it, that window continues in the

@@ -188,12 +188,20 @@ end at it (a small one around the rim of a big one) come off first and are put b
 `WAYS` are tried in turn until `good` accepts one: the result must be valid, the fillet faces gone, and the volume changed
 by about what a corner of that radius holds.
 - `build_corner`: a block per fillet face, made of the carried-on neighbours, the planes at its ends and its chord. Those
-  cross each other clearly, so this also works on slightly inexact models (meshes). "loose" is the same with a tolerance.
+  cross each other clearly, so this also works on slightly inexact models (meshes). The number in a way is the tolerance.
+  "build" carries neighbours on as they are; "lean" carries a curved one on straight, along its tangent, because a round
+  the fillet runs into often never reaches the corner; "stub" also ends flat in front of a round end.
 - `fill_corner`: the gap between the fillet itself and its neighbours.
 - the kernel's own defeaturing, last: it follows free-form neighbours, but can hang.
 
-All this runs in unfillet_worker.py, which is stopped after `PATIENCE` seconds without an answer. Free-form fillets and
-free-form neighbours are where it fails most.
+`_tidy` joins the pieces afterwards, also when removeSplitter gives up on an awkward edge elsewhere on the part. `plausible`
+looks at size and tolerances before that, which is where a failed try would spend most of its time. Boolean tries change
+the tolerances of the part they start from (corners and edges are shared), so `Fillets.restore` goes on with a copy after a
+try that did that. Several picked fillets are tried in one go, then each with the quick ways (`QUICK`), and only what is
+left gets the slow ones, on a clean copy.
+
+All this runs in unfillet_worker.py, which is stopped after `PATIENCE` seconds without an answer; what was done stays and a
+new one goes on with the next fillet. Free-form fillets along curved edges are where it fails most.
 
 ## Engine API (engine/server.py)
 

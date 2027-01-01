@@ -547,7 +547,7 @@ Push, pull, move or turn faces of a part, imported models included; the faces ar
 - `name`: (string)
 
 ### reverse_fillet
-Take fillets off: the faces beside a rounded edge run on until they meet in a sharp corner again. Mainly meant for STEP imports and other exact models; on parts from triangle meshes (STL, OBJ, 3MF, PLY) the result is approximate and some corners may not work. Give one face of each fillet: the whole rounded edge comes off, and a smaller fillet around it is put back. connected: also every fillet they connect to. Not for holes (delete_face) or the rounded ends of slots. What can't come off is left as it was and reported.
+Take fillets off: the faces beside a rounded edge run on until they meet in a sharp corner again. Mainly meant for STEP imports and other exact models; on parts from triangle meshes (STL, OBJ, 3MF, PLY) the result is approximate and some corners may not work. Give one face of each fillet: the whole rounded edge comes off, and a smaller fillet around it is put back. connected: also every fillet they connect to. Where a fillet runs into a curve, the corner carries on along the curve's tangent. Give several fillets in one call, it is quicker. Free-form fillets along curved edges often can't come off. Not for holes (delete_face) or the rounded ends of slots. What can't come off is left as it was and reported.
 
 - `part`: Part id, part name, index, or 'last'. Default 'last'. For a reference only (sketch plane, up to face, axis, edges to project): 'around:<instance name>' is a neighbour in the assembly, see edit_in_place.
 - `faces`*: Face selector: 'top'|'bottom'|'front'|'back'|'left'|'right' (outermost planar face facing that way) | 'largest' | [x,y,z] nearest face centre | {'index': n} | a list of these.
@@ -648,10 +648,10 @@ Rename a part and/or set its colour (hex like '#d9706a').
 - `color`: (string)
 
 ### export_part
-Export a part as STEP or STL into the Groma 'exports' folder; returns the file path.
+Export a part as STEP (other CAD programs), STL or 3MF (3D printing) into the Groma 'exports' folder; returns the file path.
 
 - `part`: Part id, part name, index, or 'last'. Default 'last'. For a reference only (sketch plane, up to face, axis, edges to project): 'around:<instance name>' is a neighbour in the assembly, see edit_in_place.
-- `format`*: (string, one of "step" | "stl")
+- `format`*: (string, one of "step" | "stl" | "3mf")
 
 ### screenshot
 PNG image of the model. A Groma window has to be open, at any document: the user's view does not move. Pass tab for another tab, e.g. a Simulation tab to see its result colours. Pass section to cut the model open.
@@ -1108,7 +1108,7 @@ Select things in the user's window, as if they had clicked them: they are highli
 - `show_user`: (boolean) true only when the user asked to see this: their window then goes to this document and tab. Otherwise it stays where they work, and what isn't on their screen already opens in a background view of your own.
 
 ### set_visibility
-Hide or show parts, assembly instances, sketches, planes and curves, as the eye buttons do. Saved with the document, one Ctrl+Z to undo. 'planes' means Top, Front and Right together.
+Hide or show parts, assembly instances, sketches, planes and curves, as the eye buttons do. Saved with the document, one Ctrl+Z to undo. 'planes' means Top, Front and Right together. By itself a sketch hides once a feature uses it, and the planes once there is a part; show brings them back.
 
 - `tab`: (string) Part Design or Assembly. Default: the one on screen.
 - `hide`: (array of string) Names or ids

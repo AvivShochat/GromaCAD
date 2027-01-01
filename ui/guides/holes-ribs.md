@@ -53,6 +53,8 @@ In **Fillet**, tick **Variable radius** and give a **Start radius** and an **End
 2. Click the rounded edges. One click takes the whole edge. A smaller fillet around it comes back along the new corner.
 3. Tick **Also every fillet they connect to** to clear everything that runs on from there.
 
+Where a fillet runs into a curve, the corner carries on straight from the end of the curve. Where other fillets meet it, the corner may end flat: take those off too for a clean one. Picking several fillets at once is fine, and the ones that can't come off are named.
+
 To change a fillet's size, take it off and add a new **Fillet** on the sharp edge.
 
 If a corner can't be made sharp, Groma says so and leaves the part as it was. Holes aren't fillets: use **Delete face** for those.

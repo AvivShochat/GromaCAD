@@ -2205,7 +2205,8 @@ def t_move_face(host, a):
 @tool("reverse_fillet", "Take fillets off: the faces beside a rounded edge run on until they meet in a sharp corner again. Mainly meant for STEP imports "
       "and other exact models; on parts from triangle meshes (STL, OBJ, 3MF, PLY) the result is approximate and some corners may not work. "
       "Give one face of each fillet: the whole rounded edge comes off, and a smaller fillet around it is put back. connected: also every "
-      "fillet they connect to. Not for holes (delete_face) or the rounded ends of slots. What can't come off is left as it was and reported.",
+      "fillet they connect to. Where a fillet runs into a curve, the corner carries on along the curve's tangent. Give several fillets in one call, "
+      "it is quicker. Free-form fillets along curved edges often can't come off. Not for holes (delete_face) or the rounded ends of slots. What can't come off is left as it was and reported.",
       {"part": PART, "faces": FACES, "connected": {"type": "boolean"}, "name": {"type": "string"}}, ["faces"])
 def t_reverse_fillet(host, a):
     s = Session(host, a)
