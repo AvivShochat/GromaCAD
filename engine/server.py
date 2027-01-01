@@ -241,6 +241,19 @@ class Host:
     def store_import(self, name, data):
         return store_import(name, data)
 
+    def read_agent_file(self, path, limit=None):
+        """Read a file an agent named by path, for import_model / the Photo tool. Returns (abspath, bytes).
+        The path must be absolute and outside GromaCAD's own folders. Raises AgentError otherwise."""
+        return read_agent_file(path, limit)
+
+    def fetch_url(self, url, timeout=60, limit=None):
+        """Download a url for an agent, only if it points at the public internet (engine/safeurl.py)."""
+        import safeurl
+        try:
+            return safeurl.open_url(url, timeout=timeout, limit=limit)
+        except safeurl.UrlNotAllowed as e:
+            raise agent.AgentError("GromaCAD won't download that url: %s." % e)
+
     def open_in_app(self):
         return open_in_ui()
 
@@ -1247,6 +1260,33 @@ def dialog_start(name):
     if not start and read_recent():
         start = os.path.dirname(read_recent()[0]["path"])
     return start
+
+
+def _inside_app_folders(p):
+    """True if absolute path p is inside one of GromaCAD's own folders (documents, sim data, the install)."""
+    for inside in (DOC_DIR, SIM_DIR, os.path.join(ROOT, "engine"), os.path.join(ROOT, "ui"), hostos.config_dir()):
+        base = os.path.normcase(os.path.abspath(inside))
+        if os.path.normcase(p) == base or os.path.normcase(p).startswith(base + os.sep):
+            return True
+    return False
+
+
+def read_agent_file(path, limit=None):
+    """Read a file an agent named (import_model, the Photo tool). The path must be absolute and outside GromaCAD's
+    own folders, so an agent can't pull the app's documents, settings or the access code into a model. Returns
+    (abspath, bytes). Raises AgentError otherwise. The window-approval gate (risky tools) runs before this."""
+    if not path:
+        raise agent.AgentError("Give the file's path.")
+    p = os.path.abspath(os.path.expanduser(os.path.expandvars(str(path))))
+    if not os.path.isabs(str(os.path.expanduser(os.path.expandvars(str(path))))):
+        raise agent.AgentError("Give the full path to the file (%r is relative)." % path)
+    if not os.path.isfile(p):
+        raise agent.AgentError("No file at %s" % p)
+    if _inside_app_folders(p):
+        raise agent.AgentError("That path is inside GromaCAD's own folders; choose a file outside them.")
+    with open(p, "rb") as fh:
+        data = fh.read() if limit is None else fh.read(limit + 1)
+    return p, data
 
 
 def agent_file_path(path, kind, name=None, results=False, overwrite=False):

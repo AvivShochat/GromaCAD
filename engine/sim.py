@@ -25,6 +25,29 @@ import hostos
 import openfoam_mac
 from usererror import UserError
 
+# Expert OpenFOAM settings (the "custom" fields) are raw dictionary text appended to the case files. OpenFOAM can
+# load code and libraries and read other files straight from a dictionary (#codeStream, #calc, #include, libs ...),
+# which would run when the solver parses the case. These entries carry no weight in a normal airflow study, so
+# GromaCAD does not pass them through. This also guards shared .groma projects: opening one and running its
+# simulation applies its expert settings without any agent, so the check lives here on the run path, not only
+# where an agent sets them.
+_UNSAFE_OPENFOAM = re.compile(r"#\s*[A-Za-z]\w*|\bcode[A-Za-z]*\b|\blibs\b|\bfunctionObjectLibs\b|\bsystem\b")
+
+
+def append_expert(case, files, custom):
+    """Append the user's expert OpenFOAM entries to the case files, after checking each is plain dictionary text.
+    Raises UserError naming the field and the entry that was refused."""
+    for key, txt in (custom or {}).items():
+        if not (txt and str(txt).strip() and key in files):
+            continue
+        m = _UNSAFE_OPENFOAM.search(str(txt))
+        if m:
+            raise UserError("The expert OpenFOAM setting for %s contains %r, which GromaCAD does not allow because "
+                            "it can run programs or read other files while the simulation sets up. Remove that entry."
+                            % (key, m.group(0).strip()))
+        with open(os.path.join(case, files[key]), "a", newline="\n") as fh:
+            fh.write("\n// ---- entries added in Groma (expert settings)\n%s\n" % txt)
+
 # --------------------------------------------------------------------------- materials
 # E, strengths: typical FDM datasheet values (XY = along the layers, Z = across layers).
 MATERIALS = {
@@ -1927,10 +1950,7 @@ relaxationFactors { equations { U %s; ".*" 0.7; } fields { p 0.9; } }
     files = {"controlDict": "system/controlDict", "fvSchemes": "system/fvSchemes", "fvSolution": "system/fvSolution",
              "snappyHexMeshDict": "system/snappyHexMeshDict", "transportProperties": "constant/transportProperties",
              "blockMeshDict": "system/blockMeshDict"}
-    for key, txt in (fl.get("custom") or {}).items():
-        if txt and str(txt).strip() and key in files:
-            with open(os.path.join(case, files[key]), "a", newline="\n") as fh:
-                fh.write("\n// ---- entries added in Groma (expert settings)\n%s\n" % txt)
+    append_expert(case, files, fl.get("custom"))
     open(os.path.join(case, "case.foam"), "w").close()         # lets ParaView open the case directly
     return {"U": U, "d": d, "lift": lift_dir, "side": side_dir, "rho": medium["rho"], "L": L, "ax": ax, "rot": rinfo,
             "transient": transient, "end_time": end_time, "bb": bb, "nu": nu, "detail": fl.get("flow_detail", "medium"),
@@ -3268,10 +3288,7 @@ relaxationFactors { equations { U 0.9; ".*" 0.7; } fields { p 0.9; } }
     files = {"controlDict": "system/controlDict", "fvSchemes": "system/fvSchemes", "fvSolution": "system/fvSolution",
              "snappyHexMeshDict": "system/snappyHexMeshDict", "transportProperties": "constant/transportProperties",
              "blockMeshDict": "system/blockMeshDict"}
-    for key, txt in (fl.get("custom") or {}).items():
-        if txt and str(txt).strip() and key in files:
-            with open(os.path.join(case, files[key]), "a", newline="\n") as fh:
-                fh.write("\n// ---- entries added in Groma (expert settings)\n%s\n" % txt)
+    append_expert(case, files, fl.get("custom"))
     open(os.path.join(case, "case.foam"), "w").close()
     d_in = [-v for v in outward_normal(fluid, groups["inlet"][0])]
     bbm = [bb.XMin * 1e-3, bb.YMin * 1e-3, bb.ZMin * 1e-3, bb.XMax * 1e-3, bb.YMax * 1e-3, bb.ZMax * 1e-3]
