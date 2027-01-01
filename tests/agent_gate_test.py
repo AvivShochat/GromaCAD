@@ -106,29 +106,37 @@ check("connect no-window: NOT remembered (would re-ask next time)", remembered i
 
 
 # --- risky-action gate: a rare outside-the-design action needs a real Allow each time ---
-def risky_case(has_window, answer):
+def risky_case(has_window, answer, server_mode=False, ci_optin=False):
     def run():
-        server.remote.ENABLED = False
+        server.remote.ENABLED = server_mode
         server._AGENTS_ALLOWED[0] = True       # agents already allowed; test the per-action prompt alone
+        server._ALLOW_RISKY_WITHOUT_WINDOW = ci_optin
         try:
             server._gate_agent("save_project_file", {"path": "/tmp/x.groma"})
             return None
         except AgentError as e:
             return e
-    real_enabled = server.remote.ENABLED
+    real_enabled, real_optin = server.remote.ENABLED, server._ALLOW_RISKY_WITHOUT_WINDOW
     try:
         return with_windows(has_window, answer, run)
     finally:
         server.remote.ENABLED = real_enabled
+        server._ALLOW_RISKY_WITHOUT_WINDOW = real_optin
 
 
 check("risky Allow: passes", risky_case(True, {"ok": True}) is None)
 check("risky Don't-allow: blocked", isinstance(risky_case(True, {"ok": False}), AgentError))
 check("risky no-answer: blocked", isinstance(risky_case(True, windows.NoWindow("x")), AgentError))
 check("risky broken prompt: blocked", isinstance(risky_case(True, RuntimeError("x")), AgentError))
-# no window at all: no user to ask (headless engine, server with a per-agent key, CI) -> the call is allowed through,
-# and nothing is remembered. This is what keeps the release exerciser (engine_exercise.py, no window) working.
-check("risky no-window: passes (headless / server / CI)", risky_case(False, {"ok": True}) is None)
+# No window to ask: a rare outside-the-design action is REFUSED by default. The engine can still be running after the
+# window was closed (the desktop app keeps it alive), so this is a real user case, not only CI.
+check("risky no-window: blocked by default", isinstance(risky_case(False, {"ok": True}), AgentError))
+# ...unless the CI-only startup opt-in is set. That is what keeps the release exerciser (engine_exercise.py, which
+# runs with no window and calls import_model with a path) green, and it can only be set from the engine's environment.
+check("risky no-window + CI opt-in: passes", risky_case(False, {"ok": True}, ci_optin=True) is None)
+# Server mode: the agent authenticated with a per-agent key the user made and can revoke; that key is the approval,
+# and there is no window to ask, so risky actions run without a window prompt.
+check("risky server mode (per-agent key): passes", risky_case(False, {"ok": True}, server_mode=True) is None)
 
 
 print("\n%d failed" % len(fails))

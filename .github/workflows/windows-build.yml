@@ -170,6 +170,8 @@ jobs:
           Get-Content "$dest\setup.json" | Tee-Object -Append "$env:OUT\install.txt"
           # the engine command Groma.vbs runs (Groma.vbs itself would also open a browser window)
           $env:FREECAD_DIR = "$dest\freecad"; $env:GROMA_ROOT = $dest; $env:GROMA_PORT = '8797'
+          # CI only: the exerciser runs with no window and import_model reaches a local file; a normal install never sets this
+          $env:GROMA_ALLOW_AGENT_ACTIONS_WITHOUT_WINDOW = '1'
           $eng = Start-Process -FilePath "$dest\freecad\bin\python.exe" -ArgumentList "`"$dest\engine\server.py`"" -PassThru `
             -RedirectStandardOutput "$env:OUT\installed-engine.log" -RedirectStandardError "$env:OUT\installed-engine.err" -WindowStyle Hidden
           $ok = $false
