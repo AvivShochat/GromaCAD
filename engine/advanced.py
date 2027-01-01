@@ -372,7 +372,7 @@ class AdvancedShapes:
     def _leaving(self, ref, face, loop, ss, out):
         """Directions that carry on from the faces around a picked end face, at positions ss of its outline.
         out: the way the loft leaves (unit). Each direction moves one unit along it."""
-        body = self.parts[ref["part"]]
+        body = self.ref_shape(ref["part"])
         side = []
         for e, _, _ in loop.edges:
             nb = [g for g in body.ancestorsOfType(e, Part.Face) if not g.isSame(face)]

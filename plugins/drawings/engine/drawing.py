@@ -422,6 +422,7 @@ class Sources:
         if k in self._memo:
             return self._memo[k]
         import agent
+        agent.incontext.use_doc(self.doc)      # parts may be fitted to other parts of this document
         t = self.tab(src["tab"])
         if t is None:
             t = agent.studio_by_id(self.doc, src["tab"])
@@ -492,6 +493,7 @@ class Sources:
 
     def key(self, src):
         """what the projection depends on: the source's features and placements"""
+        import agent
         t = self.tab(src.get("tab")) or {}
         if t.get("type") == "assembly":
             ids = set()
@@ -499,11 +501,10 @@ class Sources:
                 ids.add(i.get("studio"))
             dep = [t.get("instances"), t.get("mates"), t.get("relations")]
             for sid in sorted(x for x in ids if x):
-                import agent
-                s2 = agent.studio_by_id(self.doc, sid)
-                dep.append([sid, (s2 or {}).get("features"), (s2 or {}).get("rollback"), (s2 or {}).get("hidden"), (s2 or {}).get("joints")])
+                s2 = agent.studio_by_id(self.doc, sid) or {}
+                dep.append([sid, agent.full_features(self.doc, s2), s2.get("rollback"), s2.get("hidden"), s2.get("joints")])
             return json.dumps([src, dep], sort_keys=True, default=str)
-        return json.dumps([src, t.get("features"), t.get("rollback"), t.get("hidden"), t.get("joints")], sort_keys=True, default=str)
+        return json.dumps([src, agent.full_features(self.doc, t), t.get("rollback"), t.get("hidden"), t.get("joints")], sort_keys=True, default=str)
 
 
 # ---------------------------------------------------------------------------------------------------- composer

@@ -14,6 +14,7 @@ import threading
 import time
 
 import hostos
+import incontext
 import logs
 
 IDLE = 60.0          # seconds a helper without work stays, for the next mesh
@@ -192,7 +193,7 @@ def needed(engine, features, rollback=None):
     out, d = [], engine.import_files_dir()
     if not d or _ROOT is None:
         return out
-    for f in features if rollback is None else features[:max(0, int(rollback))]:
+    for f in incontext.all_features(features if rollback is None else features[:max(0, int(rollback))]):
         if f.get("suppressed") or f.get("type") != "import":
             continue
         what = engine.mesh_import(f)

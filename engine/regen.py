@@ -15,6 +15,7 @@ import FreeCAD as App
 import Part
 
 import mathx
+import incontext
 import plugins
 import textoutline
 import progress
@@ -924,6 +925,10 @@ def _find_mesh_faces(path, scale, tol, max_triangles, watch=None):
     return [("Mesh %d" % (k + 1), x[0], None) for k, x in enumerate(found)], notes, [x[1] for x in found]
 
 
+def sketches_to_entities(features):
+    return [dict(f, entities=sketch_to_entities(f["sketch"])) if f.get("type") == "sketch" and "sketch" in f else f for f in features]
+
+
 def load_studio_features(doc, tab):
     import json, os
     if not DOC_DIR:
@@ -939,13 +944,9 @@ def load_studio_features(doc, tab):
         _doc_cache[path] = hit
     for t in hit[1].get("tabs", []):
         if t.get("id") == tab and t.get("type") == "partStudio":
-            feats = []
-            for f in t.get("features", []):
-                if f.get("type") == "sketch" and "sketch" in f:
-                    f = dict(f, entities=sketch_to_entities(f["sketch"]))
-                feats.append(f)
+            feats = sketches_to_entities(t.get("features", []))
             rb = t.get("rollback")
-            return feats if rb is None else feats[:rb]
+            return incontext.expand(feats if rb is None else feats[:rb], sketches_to_entities, hit[1])
     return None
 
 
@@ -1039,6 +1040,11 @@ class _TDict(dict):
     def __getitem__(self, k):
         self._r(k)
         return dict.__getitem__(self, k)
+
+    def __missing__(self, k):
+        if incontext.is_around(k):
+            raise FeatureError("That is another part of the assembly: this feature can measure from it, but not change it")
+        raise KeyError(k)
 
     def get(self, k, d=None):
         self._r(k)
@@ -1192,6 +1198,8 @@ def sketch_regions(frame, loops, lines):
 from advanced import AdvancedShapes, polyline    # noqa: E402  (needs the helpers above)
 
 
+_AROUND = collections.OrderedDict()    # (hash of a neighbour's features, part, where it sits) -> its shape there (incontext.py)
+
 _PLACES = collections.OrderedDict()    # (id of a shape, kind) -> (shape, its faces or edges, where they are, normals)
 
 
@@ -1236,6 +1244,10 @@ class Studio(AdvancedShapes):
         self.timings = {}      # featureId -> seconds this rebuild spent on it (0 when it came from the cache)
         self.reused = 0        # how many leading features came from the cache
         self.skipped = 0       # later features whose inputs did not change, taken from the feature cache
+        self._src = {}         # hash -> features of the Part Designs this one is fitted to (incontext.py)
+        for f in features:
+            self._src.update(f.get("__src") or {})
+        self._around = {}      # neighbours the feature being built refers to
         self._rec = None       # _Reads of the feature being built (records what it looks at)
         self.restore(self.snapshot())
 
@@ -1286,7 +1298,7 @@ class Studio(AdvancedShapes):
         cacheable = True
         for i in range(n):
             f = self.features[i]
-            if f.get("type") == "derived":     # depends on another document: never reuse past it
+            if incontext.reads_documents(f):     # depends on another document: never reuse past it
                 cacheable = False
             h = _feature_hash(h + plugins.builder_tag(f.get("type")), f)
             keys.append(h if cacheable else None)
@@ -1334,7 +1346,7 @@ class Studio(AdvancedShapes):
         """Have the builder process do it; a state this process already took over is used again."""
         h, key = "studio", None
         n = min(self.rollback, len(self.features))
-        if not any(f.get("type") == "derived" for f in self.features[:n]):
+        if not any(incontext.reads_documents(f) for f in self.features[:n]):
             for f in self.features[:n]:
                 h = _feature_hash(h + plugins.builder_tag(f.get("type")), f)
             key = h
@@ -1369,6 +1381,7 @@ class Studio(AdvancedShapes):
     def run_one(self, f):
         if f.get("suppressed") or f.get("type") in ("variable", "configuration") and not f.get("__exprError"):
             return
+        self._around = f.get("__around") or {}
         try:
             if f.get("__halt"):           # stopped by the user, or it crashed the kernel (builder.py)
                 raise FeatureError(f["__halt"])
@@ -1473,7 +1486,7 @@ class Studio(AdvancedShapes):
                 "notes": dict(self.notes), "logs": dict(self.custom_logs)}
 
     def _feature_key(self, f):
-        if not FEATURE_CACHE or f.get("type") in ("derived", "variable", "configuration") or f.get("suppressed"):
+        if not FEATURE_CACHE or f.get("type") in ("variable", "configuration") or f.get("suppressed") or incontext.reads_documents(f):
             return None
         return _feature_hash("feature%d|%s" % (self.depth, plugins.builder_tag(f.get("type"))), f)
 
@@ -1589,8 +1602,42 @@ class Studio(AdvancedShapes):
                 ids.append(pid)
         return ids
 
+    def ref_shape(self, pid):
+        """The part a reference points at: one of this Part Design, or a neighbour from the assembly it is fitted to."""
+        if not incontext.is_around(pid):
+            return self.parts.get(pid)
+        a = self._around.get(pid)
+        if a is None:
+            raise FeatureError("Missing reference: a part of the assembly")
+        if a.get("lost"):
+            raise FeatureError("“%s”, which this is fitted to, is no longer in the document" % a["lost"])
+        key = (a["h"], a["part"], tuple(a["m"]))
+        shape = None if a.get("live") else _AROUND.get(key)
+        if shape is None:
+            if self.depth > incontext.DEPTH:
+                raise FeatureError("Too many parts are fitted to one another in a row")
+            src = self._src.get(a["h"])
+            if src is None:
+                raise FeatureError("Missing reference: a part of the assembly")
+            rec, self._rec = self._rec, None
+            try:
+                st = Studio(src, depth=self.depth + 1).run(lambda s, i, n: progress.report(i, n, "feature of a part it is fitted to"))
+            finally:
+                self._rec = rec
+            shape = dict.get(st.parts, a["part"])
+            if shape is None:
+                raise FeatureError("The part this is fitted to no longer exists in its Part Design")
+            shape = shape.copy()
+            shape.Placement = App.Placement(App.Matrix(*a["m"], 0, 0, 0, 1)).multiply(shape.Placement)
+            _AROUND[key] = shape
+            while len(_AROUND) > 64:
+                _AROUND.popitem(last=False)
+        else:
+            _AROUND.move_to_end(key)
+        return shape
+
     def resolve_face(self, ref):
-        shape = self.parts.get(ref.get("part"))
+        shape = self.ref_shape(ref.get("part"))
         if shape is None:
             raise FeatureError("Missing reference: part was deleted")
         c = vec(ref["c"])
@@ -1613,7 +1660,7 @@ class Studio(AdvancedShapes):
         out, had = {}, {}
         for ref in refs:
             pid = ref.get("part")
-            shape = self.parts.get(pid)
+            shape = self.ref_shape(pid)
             if shape is None:
                 raise FeatureError("Missing reference: part was deleted")
             if ref.get("kind") == "face":
@@ -2242,7 +2289,7 @@ class Studio(AdvancedShapes):
         """A 3D point from a reference: vertex, circle centre, edge midpoint, face centre or plane origin."""
         k = ref.get("kind")
         if k == "vertex":
-            p, sh = vec(ref["p"]), self.parts.get(ref.get("part"))
+            p, sh = vec(ref["p"]), self.ref_shape(ref.get("part"))
             if sh is None or not sh.Vertexes:
                 return p
             q = min((v.Point for v in sh.Vertexes), key=lambda v: (v - p).Length)      # follows the part when it changes
@@ -2718,7 +2765,7 @@ class Studio(AdvancedShapes):
                     for e in es:
                         sup = None
                         if f.get("tangent"):
-                            fs = self.parts[pid].ancestorsOfType(e, Part.Face)
+                            fs = self.ref_shape(pid).ancestorsOfType(e, Part.Face)
                             sup = fs[0] if fs else None
                         edges.append((e, sup))
         if not edges:
