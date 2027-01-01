@@ -26,6 +26,83 @@ Function EngineUp()
   On Error GoTo 0
 End Function
 
+Function RunningEngine()
+  ' The process that answers on the port (a WMI Win32_Process), or Nothing
+  Dim c, p
+  Set RunningEngine = Nothing
+  On Error Resume Next
+  For Each c In GetObject("winmgmts:\\.\root\StandardCimv2").ExecQuery("SELECT OwningProcess FROM MSFT_NetTCPConnection WHERE LocalPort=8765 AND State=2")
+    For Each p In GetObject("winmgmts:\\.\root\cimv2").ExecQuery("SELECT * FROM Win32_Process WHERE ProcessId=" & c.OwningProcess)
+      Set RunningEngine = p
+    Next
+  Next
+  On Error GoTo 0
+End Function
+
+Function EngineFolder(cmd)
+  ' The GromaCAD folder in an engine's command line: <python> <folder>\engine\server.py ..., quoted or not. "" if unclear
+  Dim s, i, j
+  EngineFolder = ""
+  s = Replace(cmd, "/", "\")
+  i = InStr(1, s, "\engine\server.py", vbTextCompare)
+  If i = 0 Then Exit Function
+  s = Left(s, i - 1)
+  j = InStrRev(s, """")
+  s = Mid(s, j + 1)
+  If j = 0 Or Left(s, 1) = " " Then s = Mid(s, InStrRev(s, " ") + 1)   ' not quoted: a path without spaces
+  If fso.FolderExists(s) Then EngineFolder = fso.GetAbsolutePathName(s)
+End Function
+
+Function HasDesigns(folder)
+  Dim f
+  HasDesigns = False
+  If Not fso.FolderExists(folder) Then Exit Function
+  For Each f In fso.GetFolder(folder).Files
+    If LCase(fso.GetExtensionName(f.Name)) = "json" Or LCase(fso.GetExtensionName(f.Name)) = "groma" Then HasDesigns = True
+  Next
+End Function
+
+Sub SwitchFromOtherCopy()
+  ' Another copy of GromaCAD (an older one in another folder) can hold the port; an AI app keeps its engine alive without
+  ' a window. Opening a window then would show that copy, so a new version seemed not to be installed. Ask, stop it,
+  ' and bring its designs along when this copy has none. Nothing is removed from the other folder.
+  ' GROMA_SWITCH=1 answers yes (tests).
+  Dim p, other, copyDocs, text, i
+  Set p = RunningEngine()
+  If p Is Nothing Then Exit Sub
+  other = ""
+  On Error Resume Next
+  other = EngineFolder(p.CommandLine)
+  On Error GoTo 0
+  If other = "" Then Exit Sub
+  If LCase(fso.GetFolder(other).ShortPath) = LCase(fso.GetFolder(root).ShortPath) Then Exit Sub
+  copyDocs = HasDesigns(other & "\documents") And Not HasDesigns(root & "\documents")
+  text = "Another copy of GromaCAD is already running, from this folder:" & vbCrLf & other & vbCrLf & vbCrLf & _
+    "Close it and open this one instead?" & vbCrLf & vbCrLf
+  If copyDocs Then
+    text = text & "Yes: your designs are copied from there into this one. The originals stay where they are."
+  Else
+    text = text & "Yes: the designs in that folder stay there."
+  End If
+  text = text & " A simulation that is running there stops." & vbCrLf & "No: go on with the copy that is running."
+  If sh.ExpandEnvironmentStrings("%GROMA_SWITCH%") <> "1" Then
+    If MsgBox(text, vbYesNo + vbQuestion, "GromaCAD") <> vbYes Then Exit Sub
+  End If
+  On Error Resume Next
+  p.Terminate
+  On Error GoTo 0
+  For i = 1 To 40
+    If Not EngineUp() Then Exit For
+    WScript.Sleep 250
+  Next
+  If EngineUp() Then
+    MsgBox "The other copy could not be closed. Restart the computer, then open GromaCAD again.", vbExclamation, "GromaCAD"
+    WScript.Quit 1
+  End If
+  ' only files this copy doesn't have
+  If copyDocs Then sh.Run "robocopy " & Q(other & "\documents") & " " & Q(root & "\documents") & " /E /XC /XN /XO /R:2 /W:1", 0, True
+End Sub
+
 Function FindFreeCAD()
   Dim c, cands, pf, la
   ' A packaged install carries its own trimmed FreeCAD in .\freecad
@@ -125,9 +202,15 @@ If Not fso.FileExists(root & "\setup.json") Then
 End If
 On Error GoTo 0
 
-Dim openPath
+Dim openPath, switchOnly
 openPath = ""
-If WScript.Arguments.Count > 0 Then openPath = fso.GetAbsolutePathName(WScript.Arguments(0))
+switchOnly = False
+If WScript.Arguments.Count > 0 Then switchOnly = (WScript.Arguments(0) = "/switch")
+If WScript.Arguments.Count > 0 And Not switchOnly Then openPath = fso.GetAbsolutePathName(WScript.Arguments(0))
+
+If EngineUp() Then SwitchFromOtherCopy
+' Setup runs "Groma.vbs /switch": only the question about another running copy, nothing is opened
+If switchOnly Then WScript.Quit 0
 
 If Not EngineUp() Then
   ' Packaged installs: scripts\update.ps1 finishes an update the user accepted in the window (swaps in a staged

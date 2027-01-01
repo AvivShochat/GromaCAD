@@ -204,12 +204,22 @@ begin
   end;
 end;
 
+// PowerShell that lists this copy's processes: those of its own FreeCAD, and its engine run by the computer's FreeCAD.
+// A copy in another folder is left alone; Groma.vbs asks about that one when it starts.
+function OurProcesses(): String;
+var
+  App: String;
+begin
+  App := ExpandConstant('{app}');
+  Result := 'Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -like ''' + App +
+    '\freecad\*'' -or ($_.Name -like ''python*'' -and $_.CommandLine -like ''*' + App + '\engine\*'') }';
+end;
+
 function EngineRunning(): Boolean;
 var
   Code: Integer;
 begin
-  Result := Exec('powershell.exe', '-NoProfile -ExecutionPolicy Bypass -Command "if (Get-Process -ErrorAction SilentlyContinue | ' +
-    'Where-Object { $_.Path -like ''' + ExpandConstant('{app}') + '\freecad\*'' }) { exit 3 } else { exit 0 }"',
+  Result := Exec('powershell.exe', '-NoProfile -ExecutionPolicy Bypass -Command "if (' + OurProcesses() + ') { exit 3 } else { exit 0 }"',
     '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 3);
 end;
 
@@ -217,8 +227,8 @@ procedure StopEngine();
 var
   Code: Integer;
 begin
-  Exec('powershell.exe', '-NoProfile -ExecutionPolicy Bypass -Command "Get-Process -ErrorAction SilentlyContinue | ' +
-    'Where-Object { $_.Path -like ''' + ExpandConstant('{app}') + '\freecad\*'' } | Stop-Process -Force; Start-Sleep -Seconds 1"',
+  Exec('powershell.exe', '-NoProfile -ExecutionPolicy Bypass -Command "' + OurProcesses() +
+    ' | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; Start-Sleep -Seconds 1"',
     '', SW_HIDE, ewWaitUntilTerminated, Code);
 end;
 
@@ -269,6 +279,19 @@ begin
   SaveStringToFile(App + '\freecad\runtime-id.txt', RuntimeId, False);
 end;
 
+// A copy in another folder that is still running (an AI app can keep it alive without a window) would answer instead of
+// this one: Groma.vbs asks, closes it and brings its designs along. A silent Setup can't ask, so it leaves it.
+procedure SwitchFromOtherCopy();
+var
+  Code: Integer;
+begin
+  if WizardSilent and (GetEnv('GROMA_SWITCH') <> '1') then
+    Exit;
+  WizardForm.StatusLabel.Caption := 'Looking for another running copy of GromaCAD...';
+  Exec(ExpandConstant('{sys}\wscript.exe'), '"' + ExpandConstant('{app}\Groma.vbs') + '" /switch', ExpandConstant('{app}'),
+    SW_SHOWNORMAL, ewWaitUntilTerminated, Code);
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   Engine: String;
@@ -283,6 +306,7 @@ begin
     SaveStringToFile(ExpandConstant('{app}\setup.json'),
       '{"setup": "{#Build}", "engine": "' + Engine + '", "desktop": ' + JsonBool(WizardIsTaskSelected('desktopicon')) +
       ', "file_type": ' + JsonBool(WizardIsTaskSelected('fileassoc')) + '}', False);
+    SwitchFromOtherCopy();
   end;
 end;
 
