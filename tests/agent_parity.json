@@ -143,6 +143,7 @@
   "tool.mirror": "mirror",
   "tool.moveFace": "move_face",
   "tool.offsetSurface": "offset_surface",
+  "tool.photo": "add_photo",
   "tool.plane": "create_plane",
   "tool.projectCurve": "project_curve",
   "tool.revolve": "revolve",
