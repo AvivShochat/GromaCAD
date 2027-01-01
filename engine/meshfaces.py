@@ -114,6 +114,9 @@ class Surf:
         self.kind, self.c, self.r, self.k, self.R = kind, np.asarray(c, float), float(r), float(k), float(R)
         self.a = None if a is None else unit(np.asarray(a, float))
 
+    def copy(self):
+        return Surf(self.kind, self.c, self.a, self.r, self.k, self.R)
+
     def _polar(self, P):
         d = P - self.c
         z = d @ self.a
@@ -223,10 +226,105 @@ class Surf:
         if not ok or self.kind == "plane":
             return ok
         if self.kind == "torus":
-            return 1e-6 < self.r < self.R * 0.999 and self.R < 4 * size
+            # R < r is the round corner of a wall whose fillet is larger than half its corner radius
+            return 1e-6 < self.r < 4 * size and 0.02 * self.r < self.R < 4 * size and abs(self.R - self.r) > 1e-3 * self.r
         if self.kind == "cone":
             return 0.01 < abs(self.k) < 60
         return 1e-6 < self.r < 20 * size
+
+
+class Pipe(Surf):
+    """A ball of radius r rolled along a smooth curve through the points Q: the fillet along a curved edge."""
+
+    def __init__(self, Q, r):
+        super().__init__("pipe", Q.mean(0), None, r)
+        self.Q = Q
+        h = lengths(Q[1:] - Q[:-1])
+        self.t = np.concatenate(([0], np.cumsum(h)))
+        n = len(Q)
+        # the cubic spline through Q; its third derivative doesn't jump at the second and the last but one point
+        A, b = np.zeros((n, n)), np.zeros((n, 3))
+        sl = (Q[1:] - Q[:-1]) / h[:, None]
+        for i in range(1, n - 1):
+            A[i, i - 1:i + 2] = h[i - 1], 2 * (h[i - 1] + h[i]), h[i]
+            b[i] = 6 * (sl[i] - sl[i - 1])
+        A[0, :3] = h[1], -h[0] - h[1], h[0]
+        A[-1, -3:] = h[-1], -h[-2] - h[-1], h[-2]
+        m = np.linalg.solve(A, b)
+        self.co = (Q[:-1], sl - h[:, None] * (2 * m[:-1] + m[1:]) / 6, m[:-1] / 2, (m[1:] - m[:-1]) / (6 * h[:, None]))
+
+    def copy(self):
+        return Pipe(self.Q, self.r)
+
+    def at(self, t):
+        """Point, first and second derivative of the curve; straight on beyond its ends."""
+        u = np.clip(t, 0, self.t[-1])
+        i = np.clip(np.searchsorted(self.t, u, side="right") - 1, 0, len(self.t) - 2)
+        x = (u - self.t[i])[:, None]
+        a, b, c, d = (k[i] for k in self.co)
+        D = b + x * (2 * c + 3 * d * x)
+        out = (t - u)[:, None]
+        return a + x * (b + x * (c + d * x)) + out * D, D, np.where(out == 0, 2 * c + 6 * d * x, 0)
+
+    def spine(self, P):
+        """Where on the curve each point is nearest."""
+        g = np.linspace(0, self.t[-1], 4 * len(self.t))
+        C = self.at(g)[0]
+        t = np.empty(len(P))
+        for i in range(0, len(P), 2000):
+            X = P[i:i + 2000]
+            t[i:i + 2000] = g[np.argmin(((X[:, None] - C[None]) ** 2).sum(2), axis=1)]
+        step = g[1]
+        for _ in range(8):
+            c, d, e = self.at(t)
+            w = P - c
+            f, den = np.einsum("ij,ij->i", w, d), np.einsum("ij,ij->i", d, d)
+            den = np.maximum(den - np.einsum("ij,ij->i", w, e), 0.2 * den)
+            x = np.clip(f / den, -step, step)
+            t = t + x
+            if np.abs(x).max() < 1e-12 * self.t[-1]:
+                break
+        return t
+
+    def dist(self, P):
+        return lengths(P - self.at(self.spine(P))[0]) - self.r
+
+    def normal(self, P):
+        return unit(P - self.at(self.spine(P))[0])
+
+    def patch(self, P):
+        """A spline surface over the stretch the points P take up: poles, and knots and multiplicities both ways."""
+        import FreeCAD
+        import Part
+        t = self.spine(P)
+        pad = 0.05 * self.t[-1] / len(self.t) + 0.02 * self.r
+        ts = np.linspace(min(0, t.min()) - pad, max(self.t[-1], t.max()) + pad, min(160, 2 * len(self.t) + 6))
+        C, D, _ = self.at(ts)
+        D = unit(D)
+        # carry one direction along the curve without twisting it
+        x = P[len(P) // 2] - C[0]
+        X = [unit(x - (x @ D[0]) * D[0])]
+        for i in range(1, len(ts)):
+            y = X[-1] - (X[-1] @ D[i]) * D[i]
+            X.append(unit(y))
+        X = np.array(X)
+        Y = cross(D, X)
+        q = P - self.at(t)[0]
+        i = np.clip(np.searchsorted(ts, t), 0, len(ts) - 1)
+        ang = np.arctan2((q * Y[i]).sum(1), (q * X[i]).sum(1))
+        o = np.sort(ang)
+        gap = np.append(o[1:] - o[:-1], o[0] + 2 * math.pi - o[-1])
+        j = int(np.argmax(gap))
+        if gap[j] < 0.6:
+            raise MeshProblem("a pipe all the way round")
+        lo = o[(j + 1) % len(o)]
+        span = 2 * math.pi - gap[j]
+        pa = min(0.1, gap[j] / 4)
+        an = np.linspace(lo - pa, lo + span + pa, max(8, int(span / 0.12) + 4))
+        b = Part.BSplineSurface()
+        b.interpolate([[FreeCAD.Vector(*(C[k] + self.r * (math.cos(v) * X[k] + math.sin(v) * Y[k])).tolist()) for v in an]
+                       for k in range(len(ts))])
+        return b
 
 
 def sphere_fit(P):
@@ -385,6 +483,7 @@ class Finder:
             if not auto:
                 self.rough_flats()
             self.prune()
+        self.pipes()
         if not auto:
             self.slivers()
 
@@ -461,6 +560,15 @@ class Finder:
         n = len(self.la)
         self.nb = Rows(self.nf, np.concatenate((self.la, self.lb)), np.concatenate((self.lb, self.la)))
         self.nbl = Rows(self.nf, np.concatenate((self.la, self.lb)), np.concatenate((np.arange(n), np.arange(n))))
+        # facets with a sharp edge along most of their border, and no narrow strips of something round: a chamfer, say
+        allh = np.nonzero(net.twin >= 0)[0]
+        f, g = fid[allh // 3], fid[net.twin[allh] // 3]
+        out = f != g
+        f, g = f[out], g[out]
+        ln = np.linalg.norm(net.P[net.org[allh[out]]] - net.P[net.dst[allh[out]]], axis=1)
+        sharp = (self.fn[f] * self.fn[g]).sum(1) < SMOOTH
+        whole = np.bincount(f, ln, self.nf)
+        self.edged = np.bincount(f, ln * sharp, self.nf) > 0.6 * np.maximum(whole, 1e-300)
         # middles of the triangle edges show how far a facet cuts across a curve
         P = net.P
         mid = (P[T] + P[np.roll(T, -1, axis=1)]) / 2
@@ -645,7 +753,7 @@ class Finder:
         a, b = np.concatenate((self.la, self.lb)), np.concatenate((self.lb, self.la))
         ra, rb = self.region[a], self.region[b]
         for x, y in np.unique(np.stack((ra, rb), 1)[(ra >= 0) & (rb > ra)], axis=0):
-            if self.surfs[x].kind != self.surfs[y].kind:
+            if self.surfs[x].kind != self.surfs[y].kind or self.surfs[x].kind == "pipe":
                 continue
             mx, my = np.nonzero(self.region == x)[0], np.nonzero(self.region == y)[0]
             if not len(mx) or not len(my):
@@ -682,7 +790,7 @@ class Finder:
         a, b = a[m], b[m]
         near = np.maximum(self.farea[a], self.farea[b]) < 20 * np.minimum(self.farea[a], self.farea[b])
         n = np.bincount(np.concatenate((a[near], b[near])), minlength=self.nf)
-        return (n >= 2) & (self.region < 0)
+        return (n >= 2) & (self.region < 0) & ~self.edged
 
     def prune(self):
         """On a free-form area a few facets can fit a round surface by accident. Take back small finds that run on
@@ -837,6 +945,134 @@ class Finder:
                         hit = True
             if not hit:
                 return
+
+    def pipes(self):
+        """A fillet along a curved edge comes out as a row of short cylinders of one radius: make those one surface."""
+        self.parts = {}          # surface -> (its facets, the surfaces they were before)
+        if not self.surfs:
+            return
+        a, b = self.region[self.la], self.region[self.lb]
+        m = (a >= 0) & (b >= 0) & (a != b)
+        pairs = np.unique(np.sort(np.stack((a[m], b[m]), 1), axis=1), axis=0).tolist()
+        room = lambda s: 3 * self.tol + 0.004 * s.r
+        next_to = {}
+        for x, y in pairs:
+            s, t = self.surfs[x], self.surfs[y]
+            if s.kind == t.kind == "cyl" and abs(s.r - t.r) < room(s) and 1e-4 < 1 - abs(float(s.a @ t.a)) < 0.06:
+                # the axes must meet
+                n = cross(s.a, t.a)
+                if abs(float((t.c - s.c) @ unit(n))) < room(s):
+                    next_to.setdefault(x, set()).add(y)
+                    next_to.setdefault(y, set()).add(x)
+        seen = set()
+        for first in sorted(next_to):
+            if first in seen:
+                continue
+            todo, comp = [first], {first}
+            while todo:
+                for y in next_to[todo.pop()]:
+                    if y not in comp:
+                        comp.add(y)
+                        todo.append(y)
+            seen |= comp
+            comp = {x for x in comp if (self.region == x).any()}       # a pipe beside it can have taken one
+            if len(comp) < 3:
+                continue
+            # long ones are straight fillets, which are right as they are
+            long = {}
+            for x in comp:
+                z = self.points(np.nonzero(self.region == x)[0]) @ self.surfs[x].a
+                long[x] = float(z.max() - z.min())
+            mid = median(np.array(list(long.values())))
+            comp = {x for x in comp if long[x] < 4 * mid}
+            near = {x: sorted(next_to[x] & comp) for x in comp}
+            while comp:
+                ends = sorted(x for x in comp if len(near[x]) <= 1)
+                x = ends[0] if ends else min(comp)
+                row, was = [x], None
+                while True:
+                    nxt = [y for y in near[row[-1]] if y in comp and y not in row]
+                    if len(nxt) != 1 and not (len(row) == 1 and nxt and not ends):
+                        break
+                    row.append(nxt[0])
+                comp -= set(row)
+                half = len(row) // 2
+                for part in ([row] if ends else [row[:half], row[half:]]):       # a ring becomes two halves
+                    self.pipe(part)
+
+    def pipe(self, row):
+        """One surface for the cylinders in row, if their corners agree; else for the ones on either side of the worst."""
+        if len(row) < 3:
+            return
+        ss = [self.surfs[x] for x in row]
+        mem = [np.nonzero(self.region == x)[0] for x in row]
+        Q = []
+        for s, t in zip(ss, ss[1:]):       # where neighbouring axes meet
+            c = float(s.a @ t.a)
+            w = t.c - s.c
+            u = (float(w @ s.a) - c * float(w @ t.a)) / (1 - c * c)
+            v = (c * float(w @ s.a) - float(w @ t.a)) / (1 - c * c)
+            Q.append((s.c + u * s.a + t.c + v * t.a) / 2)
+        for s, m, q, at in ((ss[0], mem[0], Q[0], 0), (ss[-1], mem[-1], Q[-1], len(Q) + 1)):
+            z = (self.points(m) - q) @ s.a
+            Q.insert(at, q + s.a * float(z[np.argmax(np.abs(z))]))
+        Q = np.array(Q)
+        if len(Q) < 4 or lengths(Q[1:] - Q[:-1]).min() < 1e-3 * ss[0].r:
+            return
+        d = unit(Q[1:] - Q[:-1])
+        if (d[1:] * d[:-1]).sum(1).min() < 0.85:
+            return
+        each, mem = mem, np.concatenate(mem)
+        P = self.points(mem)
+        s = Pipe(Q, median(np.array([s.r for s in ss])))
+        for _ in range(4):          # move the curve's points so that the corners fit best
+            t = s.spine(P)
+            off = P - s.at(t)[0]
+            d = lengths(off) - s.r
+            if np.abs(d).max() > 20 * self.tol:
+                break
+            i = np.clip(np.searchsorted(s.t, t) - 1, 0, len(Q) - 2)
+            w = np.clip((t - s.t[i]) / (s.t[i + 1] - s.t[i]), 0, 1)
+            n = unit(off)
+            A = np.zeros((len(P) + 3 * len(Q), 3 * len(Q) + 1))
+            at = np.arange(len(P))
+            for k in range(3):
+                A[at, 3 * i + k] = n[:, k] * (1 - w)
+                A[at, 3 * i + 3 + k] = n[:, k] * w
+            A[at, -1] = 1
+            A[len(P) + np.arange(3 * len(Q)), np.arange(3 * len(Q))] = 0.05       # along itself nothing says where
+            x = np.linalg.lstsq(A, np.concatenate((d, np.zeros(3 * len(Q)))), rcond=None)[0]
+            s = Pipe(s.Q + x[:-1].reshape(-1, 3), s.r + float(x[-1]))
+            if np.abs(x).max() < 0.01 * self.tol:
+                break
+        if np.abs(s.dist(P)).max() > self.tol:
+            # (the first guess tells best: a fit spreads the error)
+            s = Pipe(Q, s.r)
+            i = int(np.argmax([np.abs(s.dist(self.points(m))).max() for m in each]))
+            self.pipe(row[:i])
+            self.pipe(row[i + 1:])
+            return
+        k = len(self.surfs)
+        self.surfs.append(s)
+        # facets beside it that lie on it too, whatever they were taken for
+        for _ in range(4):
+            q = distinct(self.nb.take(mem)[0])
+            r = self.region[q]
+            q = q[~np.isin(q, mem)]
+            r = self.region[q]
+            size = np.bincount(self.region[self.region >= 0], minlength=k + 1)
+            q = q[(r < 0) | (size[r] < 12)]
+            if not len(q):
+                break
+            t = s.spine(self.fc[q])
+            q = q[(t > 0) & (t < s.t[-1])]
+            if len(q):
+                q = q[self.fits(s, q, 0.05 * s.r)]
+            if not len(q):
+                break
+            mem = np.concatenate((mem, q))
+        self.parts[k] = (mem, self.region[mem].copy())
+        self.region[mem] = k
 
     def rough_flats(self):
         """Flat areas of a rough mesh: triangles that turn a little but stay within the tolerance of one plane."""
@@ -996,7 +1232,7 @@ def tidy(surfs, spans, sizes, room):
     axes = []
     for i in sorted(range(len(surfs)), key=lambda i: -sizes[i]):
         s = surfs[i]
-        if s.kind == "plane":
+        if s.kind in ("plane", "pipe"):
             continue
         s.r = nice(s.r, room) if s.kind != "cone" else s.r
         if s.kind == "torus":
@@ -1072,16 +1308,46 @@ class Step:
                          % (deg, ps, ",".join("%d" % m for m in mults), ",".join("%.12G" % k for k in knots)))
         return self.add("EDGE_CURVE('',#%d,#%d,#%d,.T.)" % (v1, v2, g))
 
-    def surface(self, s):
+    def surface(self, s, P=None):
+        if s.kind == "pipe":
+            b = s.patch(P)
+            rows = ",".join("(%s)" % ",".join("#%d" % self.point(tuple(p)) for p in row) for row in b.getPoles())
+            num = lambda v, f: ",".join(f % x for x in v)
+            return self.add("B_SPLINE_SURFACE_WITH_KNOTS('',%d,%d,(%s),.UNSPECIFIED.,.F.,.F.,.F.,(%s),(%s),(%s),(%s),.UNSPECIFIED.)"
+                            % (b.UDegree, b.VDegree, rows, num(b.getUMultiplicities(), "%d"), num(b.getVMultiplicities(), "%d"),
+                               num(b.getUKnots(), "%.12G"), num(b.getVKnots(), "%.12G")))
         if s.kind == "plane":
             return self.add("PLANE('',#%d)" % self.axes(s.c, s.a))
-        if s.kind == "cyl":
-            return self.add("CYLINDRICAL_SURFACE('',#%d,%.12G)" % (self.axes(s.c, s.a), s.r))
+        # the kernel cuts round surfaces open along a seam, and often stumbles where a border crosses it: turn the seam
+        # (and a sphere's poles) to where the face is not
+        a, x = s.a, None
         if s.kind == "sphere":
-            return self.add("SPHERICAL_SURFACE('',#%d,%.12G)" % (self.axes(s.c, np.array([0, 0, 1.0])), s.r))
+            a = np.array([0, 0, 1.0])
+            if P is not None and len(P):
+                m = unit(P - s.c).mean(0)
+                if np.linalg.norm(m) > 0.1:
+                    m = unit(m)
+                    e = np.eye(3)[int(np.argmin(np.abs(m)))]
+                    a, x = unit(e - (e @ m) * m), -m
+        elif P is not None and len(P):
+            e = np.eye(3)[int(np.argmin(np.abs(a)))]
+            e = unit(e - (e @ a) * a)
+            f = cross(a, e)
+            o = np.sort(np.arctan2((P - s.c) @ f, (P - s.c) @ e))
+            gap = np.append(o[1:] - o[:-1], o[0] + 2 * math.pi - o[-1])
+            j = int(np.argmax(gap))
+            if gap[j] > 0.3:
+                u = o[j] + gap[j] / 2
+                x = math.cos(u) * e + math.sin(u) * f
+        if s.kind == "cyl":
+            return self.add("CYLINDRICAL_SURFACE('',#%d,%.12G)" % (self.axes(s.c, a, x), s.r))
+        if s.kind == "sphere":
+            return self.add("SPHERICAL_SURFACE('',#%d,%.12G)" % (self.axes(s.c, a, x), s.r))
         if s.kind == "torus":
-            return self.add("TOROIDAL_SURFACE('',#%d,%.12G,%.12G)" % (self.axes(s.c, s.a), s.R, s.r))
-        return self.add("CONICAL_SURFACE('',#%d,%.12G,%.12G)" % (self.axes(s.c, s.a if s.k > 0 else -s.a), s.r, math.atan(abs(s.k))))
+            if s.R < s.r:
+                return self.add("DEGENERATE_TOROIDAL_SURFACE('',#%d,%.12G,%.12G,.T.)" % (self.axes(s.c, a, x), s.R, s.r))
+            return self.add("TOROIDAL_SURFACE('',#%d,%.12G,%.12G)" % (self.axes(s.c, a, x), s.R, s.r))
+        return self.add("CONICAL_SURFACE('',#%d,%.12G,%.12G)" % (self.axes(s.c, a if s.k > 0 else -a, x), s.r, math.atan(abs(s.k))))
 
     def text(self, shells, closed):
         ctx = self.add("(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.))")
@@ -1249,10 +1515,13 @@ class Body:
             reg[reg == r] = -1
         keep = reg < 0
         keep &= find.free() | (find.ntri == 1) | np.isin(find.region, list(drop))
-        # a lone triangle between found faces is a face of its own, not part of a free-form area
+        # a lone triangle between found faces is a face of its own, not part of a free-form area. So is one much larger
+        # than the triangles of such an area around it: a flat wall with a fillet beside it
         a, b = np.concatenate((find.la, find.lb)), np.concatenate((find.lb, find.la))
-        near = np.bincount(a[keep[b]], minlength=find.nf) > 0
-        keep &= near
+        m = keep[b]
+        near = np.bincount(a[m], minlength=find.nf)
+        around = np.exp(np.bincount(a[m], np.log(find.farea[b[m]] + 1e-12), find.nf) / np.maximum(near, 1))
+        keep &= (near > 0) & ((find.farea < 20 * around) | (find.region >= 0))
         left = np.fromiter(leave, int, len(leave))
         keep[left[reg[left] < 0]] = True
         loose = reg < 0
@@ -1281,8 +1550,7 @@ class Body:
             Q = net.P[rows[i]]
             spans.append(spread_of(Q))
             if u < nr:
-                s = find.surfs[u]
-                self.surfs.append(Surf(s.kind, s.c, s.a, s.r, s.k, s.R))
+                self.surfs.append(find.surfs[u].copy())
             else:
                 s = Surf("plane", find.fc[facet[i]], find.fn[facet[i]])
                 if len(Q) > 3:
@@ -1442,7 +1710,7 @@ class Body:
             c = net.P[net.T[t0]].mean(1)
             same = float(((s.normal(c) * net.N[t0]).sum(1) * net.area[t0]).sum()) > 0
             bs = [step.add("%s('',#%d,.T.)" % ("FACE_OUTER_BOUND" if len(loops) == 1 else "FACE_BOUND", l)) for l in loops]
-            f = step.add("ADVANCED_FACE('r%d',(%s),#%d,.%s.)" % (r, ",".join("#%d" % b for b in bs), step.surface(s), "T" if same else "F"))
+            f = step.add("ADVANCED_FACE('r%d',(%s),#%d,.%s.)" % (r, ",".join("#%d" % b for b in bs), step.surface(s, P[self.rows[r]]), "T" if same else "F"))
             shells.setdefault(int(shell_of[t0[0]]), []).append(f)
             self.written.setdefault(int(shell_of[t0[0]]), []).append(r)
         return step, shells
@@ -1513,7 +1781,18 @@ class Old:
         self.edge = {}             # (corner, corner) -> edge number (from 0), by position
         self.vert = {}
         self.pts, self.refs, self.code = {}, {}, {}
-        codes = [ln.split(" ", 1)[0] for ln in self.surfs.split("\n") if ln[:2] in ("1 ", "2 ", "3 ", "4 ", "5 ")]
+        codes, skip = [], 0
+        for ln in self.surfs.split("\n"):
+            w = ln.split()
+            if skip > 0:
+                skip -= len(w)
+            elif w and w[0] != "10":     # (10: a part of the surface on the next line)
+                codes.append(w[0])
+                if w[0] == "3":
+                    skip = 1             # the cone's angle has a line of its own
+                if w[0] == "9":      # a spline goes on over many lines: its poles, then its knots
+                    n = [int(x) for x in w[1:11]]
+                    skip = n[6] * n[7] * (4 if n[0] or n[1] else 3) + 2 * (n[8] + n[9]) - (len(w) - 11)
         pts, kind, idx, body, refs = self.pts, None, -1, [], None
         for ln in lines[1:]:
             if idx == self.n - 1 and refs is None and kind is None:
@@ -1643,7 +1922,7 @@ def with_triangles(old, P, polys, shell_of_old, closed):
     return read_shape("".join(out))
 
 
-KIND = {"Plane": "plane", "Cylinder": "cyl", "Cone": "cone", "Sphere": "sphere", "Toroid": "torus"}
+KIND = {"Plane": "plane", "Cylinder": "cyl", "Cone": "cone", "Sphere": "sphere", "Toroid": "torus", "BSplineSurface": "pipe"}
 
 
 def regions_of(shape, body):
@@ -1687,7 +1966,7 @@ def misfits(shape, body, who, fine=()):
     for f, r in zip(shape.Faces, who):
         if r is not None and r not in fine:
             area[r] = area.get(r, 0.0) + f.Area
-    return [r for r, a in area.items() if abs(a - body.area[r]) > 0.25 * body.area[r] + 1e-3]
+    return [r for r, a in area.items() if abs(a - body.area[r]) > (0.02 if body.surfs[r].kind == "plane" else 0.1) * body.area[r] + 1e-3]
 
 
 def loosen(shape, whole=True):
@@ -1857,7 +2136,7 @@ def assemble(body, tol, shell_of, closed, fine=()):
     own, region = [], {}
     if old:
         # which region each face is: by its corners and kind of surface. That gives its shell and which
-        code = {"plane": "1", "cyl": "2", "cone": "3", "sphere": "4", "torus": "5"}
+        code = {"plane": "1", "cyl": "2", "cone": "3", "sphere": "4", "torus": "5", "pipe": "9"}
         where = {}
         for r in found.tolist():
             for v in body.rows[r].tolist():
@@ -1901,9 +2180,11 @@ def open_sides(shape, body):
     out = set()
     for n, e in seen.values():
         if n == 1 and not e.Degenerated and len(out) < 50:
+            at = []
             for v in e.Vertexes:
                 c = int(np.argmin(np.linalg.norm(body.P - np.array(tuple(v.Point)), axis=1)))
-                out |= {i for i in np.nonzero(~body.keep)[0].tolist() if c in body.rows[i]}
+                at.append({i for i in np.nonzero(~body.keep)[0].tolist() if c in body.rows[i]})
+            out |= set.intersection(*at) or set.union(*at)
     return out
 
 
@@ -2006,7 +2287,7 @@ def convert_piece(P, T, shell_of, tol, eps, most=None, tick=None):
     closed = bool((net.twin >= 0).all())
     drop, leave = set(), set()       # round faces to do without, and flat ones that stay triangles
     fine = set()                     # names of the regions the kernel took
-    full = tries = 0
+    full = tries = undone = 0
     while True:
         body = Body(net, find, 3 * tight, drop, leave)
         if most and int(body.keep[body.reg].sum()) > most:
@@ -2031,14 +2312,20 @@ def convert_piece(P, T, shell_of, tol, eps, most=None, tick=None):
         except TooMany:
             raise
         except MeshProblem as e:
-            n = len(drop) + len(leave)
+            n = len(drop) + len(leave) + undone
             if isinstance(e, Bad) and full < 7:      # leave out the round faces the kernel did not accept
-                rounds, flats, hit = bad_regions(e, find, full > 2 or tries > 8)
-                drop |= rounds
+                rounds, flats, hit = bad_regions(e, find, full > 4 or tries > 14)
+                for r in sorted(rounds):
+                    if r in find.parts:      # back to the cylinders it was made of
+                        f, was = find.parts.pop(r)
+                        find.region[f] = was
+                        undone += 1
+                    else:
+                        drop.add(r)
                 leave |= flats
                 fine |= {x for r, x in names.items() if r not in hit and (only is None or r in only)}
                 fine -= {names[r] for r in hit}
-            if len(drop) + len(leave) == n:
+            if len(drop) + len(leave) + undone == n:
                 if full >= 8 or len(drop) >= len(find.surfs) and full > 1:
                     raise
                 drop = set(range(len(find.surfs)))
@@ -2074,7 +2361,8 @@ def bad_regions(e, find, all_beside=False):
             out.add(int(b.source[i]))
             return
         side = [int(j) for j in np.unique(rb[ra == i]) if j != i and is_round(int(j))]
-        if not side:
+        tiny = b.ncorner[i] == 3 and side and b.area[i] < 0.05 * max(b.area[j] for j in side)
+        if not side or tiny and not all_beside:
             if not b.keep[i]:
                 flats.add(int(b.facet[i]))
         elif not any(int(b.source[j]) in out for j in side) or all_beside:
@@ -2090,7 +2378,7 @@ def bad_regions(e, find, all_beside=False):
             blame(i)
             continue
         q = np.array([tuple(v.Point) for v in f.Vertexes])
-        kind = {"Plane": "plane", "Cylinder": "cyl", "Cone": "cone", "Sphere": "sphere", "Toroid": "torus"}.get(f.Surface.TypeId[10:])
+        kind = KIND.get(f.Surface.TypeId[10:])
         near = [i for i in lost if b.surfs[i].kind == kind and np.abs(b.surfs[i].dist(q)).max() < 10 * find.tol + 1e-6
                 and set(b.rows[i].tolist()) & {int(np.argmin(np.linalg.norm(b.P - p, axis=1))) for p in q[:3]}]
         if not near:       # a sliver, say: whatever round face has most of its corners
@@ -2100,4 +2388,13 @@ def bad_regions(e, find, all_beside=False):
             near = [max(hits)[2]] if hits else []
         for i in near:
             blame(i)
+    if not all_beside:
+        # a large face with a much smaller wrong one beside it may only suffer from that one: see without it first
+        near = {}
+        for i, j in np.unique(np.stack((ra, rb), 1)[np.isin(ra, list(hit)) & np.isin(rb, list(hit))], axis=0).tolist():
+            near.setdefault(i, []).append(j)
+        gone = lambda i: int(b.source[i]) in out or int(b.facet[i]) in flats
+        for i in sorted(hit, key=lambda i: -b.area[i]):
+            if int(b.source[i]) in out and any(gone(j) and b.area[j] < 0.1 * b.area[i] for j in near.get(i, ()) if j != i):
+                out.discard(int(b.source[i]))
     return out, flats, hit
