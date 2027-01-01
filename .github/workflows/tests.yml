@@ -103,7 +103,9 @@ jobs:
       - name: Install Playwright (drives the runner's Google Chrome)
         run: pip install playwright pillow
       - name: Start the mock engine
+        # These tests call the agent tools with windows open: AI agents are already allowed here, as after a click on Allow.
         run: |
+          mkdir -p ~/.config/gromacad && echo '{"allowed": true}' > ~/.config/gromacad/agents.json
           nohup python engine/server.py --mock > mock-engine.log 2>&1 &
           for i in $(seq 30); do curl -fsS "${GROMA_URL}api/status" && exit 0; sleep 1; done
           cat mock-engine.log; exit 1
@@ -133,8 +135,13 @@ jobs:
         run: python tests/part_tools_smoke.py shots
       - name: UI - sketch fillet, chamfer and text
         run: python tests/sketch_corners_smoke.py shots
+<<<<<<< HEAD
       - name: UI - DXF drawings and pictures to trace in sketches
         run: python tests/sketch_trace_smoke.py shots && python tests/sketch_trace_agent.py shots
+=======
+      - name: UI - the window asks before AI agents may act (own mock engine on port 8782)
+        run: python tests/agent_allow_smoke.py shots
+>>>>>>> 1e52f3472081a7f55fd04b6e4bf1737b6e6ba69f
       - name: UI - an AI agent works the window
         run: python tests/agent_view_smoke.py shots
       - name: UI - measure the selection (Part Design and assembly)
