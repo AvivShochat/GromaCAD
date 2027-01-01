@@ -246,9 +246,9 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
         </ol>
         <p class="small">Windows 10 or 11, 64-bit. No admin rights needed.</p>
         <div class="next">
-          <h2>Preview <span class="devTag" data-os="windows">0.30</span></h2>
-          <p>The newest features first, but less tested. It replaces the version you have and keeps your designs.</p>
-          <a class="alt" id="winDev" href="https://github.com/AvivShochat/GromaCAD/releases/download/v0.30-dev/GromaCAD-Setup-v0.30-dev.exe">Download the preview</a>
+          <h2>Experimental version <span class="devTag" data-os="windows">0.30</span></h2>
+          <p>The newest features first, but less tested, so expect more bugs than in the stable version. It replaces the version you have and keeps your designs.</p>
+          <a class="alt" id="winDev" href="https://github.com/AvivShochat/GromaCAD/releases/download/v0.30-dev/GromaCAD-Setup-v0.30-dev.exe">Download the experimental version</a>
           <p>Open the file and follow the Setup steps. It downloads the 3D engine (about 140 MB) and then opens GromaCAD.</p>
         </div>
       </div>
@@ -266,9 +266,9 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
         </ol>
         <p class="small">macOS 11 or newer, Apple silicon or Intel. The command runs our install script, which installs GromaCAD for your user only. <a href="https://github.com/AvivShochat/GromaCAD/blob/master/scripts/packaging/install.sh">Read the script</a>. Later, open GromaCAD from Spotlight.</p>
         <div class="next">
-          <h2>Preview <span class="devTag" data-os="macos">0.30</span></h2>
-          <p>The newest features first, but less tested. It replaces the version you have and keeps your designs.</p>
-          <div class="cmd"><code tabindex="0" aria-label="Preview install command">curl -fsSL https://raw.githubusercontent.com/AvivShochat/GromaCAD/develop/scripts/packaging/install.sh | GROMA_DEVELOP=1 sh</code><button type="button">Copy</button></div>
+          <h2>Experimental version <span class="devTag" data-os="macos">0.30</span></h2>
+          <p>The newest features first, but less tested, so expect more bugs than in the stable version. It replaces the version you have and keeps your designs.</p>
+          <div class="cmd"><code tabindex="0" aria-label="Experimental version install command">curl -fsSL https://raw.githubusercontent.com/AvivShochat/GromaCAD/develop/scripts/packaging/install.sh | GROMA_DEVELOP=1 sh</code><button type="button">Copy</button></div>
           <p>Paste it in a terminal like the command above. Or download <a data-pkg="macos-arm64" href="https://github.com/AvivShochat/GromaCAD/releases/download/v0.30-dev/GromaCAD-v0.30-dev-macos-arm64.tar.gz">Apple silicon</a> or <a data-pkg="macos-x64" href="https://github.com/AvivShochat/GromaCAD/releases/download/v0.30-dev/GromaCAD-v0.30-dev-macos-x64.tar.gz">Intel</a>, unpack it and run <b>sh install.sh</b> in its folder.</p>
         </div>
       </div>
@@ -286,9 +286,9 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
         </ol>
         <p class="small">64-bit Intel or AMD. The command runs our install script, which installs GromaCAD for your user only, without sudo. <a href="https://github.com/AvivShochat/GromaCAD/blob/master/scripts/packaging/install.sh">Read the script</a>.</p>
         <div class="next">
-          <h2>Preview <span class="devTag" data-os="linux">0.30</span></h2>
-          <p>The newest features first, but less tested. It replaces the version you have and keeps your designs.</p>
-          <div class="cmd"><code tabindex="0" aria-label="Preview install command">curl -fsSL https://raw.githubusercontent.com/AvivShochat/GromaCAD/develop/scripts/packaging/install.sh | GROMA_DEVELOP=1 sh</code><button type="button">Copy</button></div>
+          <h2>Experimental version <span class="devTag" data-os="linux">0.30</span></h2>
+          <p>The newest features first, but less tested, so expect more bugs than in the stable version. It replaces the version you have and keeps your designs.</p>
+          <div class="cmd"><code tabindex="0" aria-label="Experimental version install command">curl -fsSL https://raw.githubusercontent.com/AvivShochat/GromaCAD/develop/scripts/packaging/install.sh | GROMA_DEVELOP=1 sh</code><button type="button">Copy</button></div>
           <p>Paste it in a terminal like the command above. Or download <a data-pkg="linux-x64" href="https://github.com/AvivShochat/GromaCAD/releases/download/v0.30-dev/GromaCAD-v0.30-dev-linux-x64.tar.gz">the package</a>, unpack it and run <b>sh install.sh</b> in its folder.</p>
         </div>
       </div>
@@ -367,7 +367,7 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
   <p>The groma on this page: aluminium 6061 with the foot held, solved in GromaCAD as one solid piece without the plumb lines, pulled with 400 N in three directions and combined for the force you choose; its bending is drawn 5 times larger. The airflow was solved with OpenFOAM in GromaCAD at 10 m/s, without the plumb lines and with the weights hanging still, and plays about 80 times slower than real. The way the weights sway in it is a separate estimate: small aluminium weights pushed four times harder than that wind really would, as at 20 m/s, with gusts added. GromaCAD uses FreeCAD's geometry engine. It is an independent project, not affiliated with or endorsed by FreeCAD or any CAD vendor. This offering is not approved or endorsed by OpenCFD Limited, producer and distributor of the OpenFOAM software via www.openfoam.com, and owner of the OPENFOAM® and OpenCFD® trade marks.</p>
 </div></footer>
 
-<script src="downloads.js?v=1"></script>
+<script src="downloads.js?v=2"></script>
 <script>
 {
   const $ = (id) => document.getElementById(id);
@@ -421,7 +421,7 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
   }
 
   // The links in the page work as they are; this moves them to the newest releases. Stable: the newest release that is
-  // not a develop build (tag ...-dev). Preview: the newest develop build that has a file for that system.
+  // not a develop build (tag ...-dev). Experimental: the newest develop build that has a file for that system.
   const COUNT_FROM = 100;      // the page shows its download count from this number on (Aviv, 2027-01-01); downloads.html always shows it
   const isDev = (r) => /-dev(\.?\d+)?$/.test(r.tag_name);
   fetch('https://api.github.com/repos/AvivShochat/GromaCAD/releases?per_page=100').then((r) => (r.ok ? r.json() : [])).then((all) => {
@@ -446,7 +446,7 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
     const num = (r) => r.tag_name.replace(/^v|-dev.*$/g, '').split('.').reduce((n, x, i) => n + x / 1000 ** i, 0);
     const dev = rel.filter((r) => isDev(r) && !(stable && num(r) <= num(stable)));
     if (!dev.length) for (const n of document.querySelectorAll('.next')) {
-      n.innerHTML = '<h2>Preview</h2><p>The stable version is the newest one right now. The next preview will show up here.</p>';
+      n.innerHTML = '<h2>Experimental version</h2><p>The stable version is the newest one right now. The next experimental version will show up here.</p>';
     }
     const tag = (os, r) => { document.querySelector(`.devTag[data-os=${os}]`).textContent = name(r); };
     if (!dev.length) return;
@@ -473,6 +473,6 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
   });
 }
 </script>
-<script src="part.js?v=13" defer></script>
+<script src="part.js?v=14" defer></script>
 </body>
 </html>

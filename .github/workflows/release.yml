@@ -1,5 +1,5 @@
 # Build, test and publish a release for every system in one go. Push a branch named release/<build>:
-#   release/v0.30-dev   a preview, from develop ("0.30 Preview")
+#   release/v0.30-dev   an experimental version, from develop ("0.30 Experimental")
 #   release/v0.31       a stable version, from master; refused when the commit is not on master
 # The three build workflows run first (each tests FreeCAD trimmed, the package and an installed copy); only when all
 # of them pass is the release made, with its tag. Its text is .github/releases/<build>.md.
@@ -105,7 +105,7 @@ jobs:
 
   update:
     needs: [check, collect]
-    if: ${{ !endsWith(needs.check.outputs.build, '-dev') }}       # previews are never offered as updates
+    if: ${{ !endsWith(needs.check.outputs.build, '-dev') }}       # experimental versions are never offered as updates
     strategy:
       fail-fast: false
       matrix:
@@ -156,7 +156,7 @@ jobs:
       - name: Publish
         run: |
           v=${BUILD#v}
-          case "$BUILD" in *-dev) title="GromaCAD ${v%-dev} Preview" ;; *) title="GromaCAD $v" ;; esac
+          case "$BUILD" in *-dev) title="GromaCAD ${v%-dev} Experimental" ;; *) title="GromaCAD $v" ;; esac
           # every release is marked experimental (a GitHub pre-release) for now, stable ones too
           gh release create "$BUILD" "$RUNNER_TEMP"/out/* -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
             --title "$title" --notes-file ".github/releases/$BUILD.md"
