@@ -302,6 +302,7 @@ class Viewport {
       if (opts.hidden?.[p.id]) continue;
       this.parts.add(this.buildPart(p, opts.colors?.[p.id], { part: p.id }, opts.matrices?.get(p.id)));
     }
+    this.paintParts?.();            // Check surfaces colours them (surfacecheck.js)
     const skFeat = new Map((opts.sketches || []).map((s) => [s.id, s]));
     for (const sk of result.sketches || []) {
       const f = skFeat.get(sk.id);

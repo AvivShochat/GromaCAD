@@ -646,6 +646,7 @@ PNG image of the model as shown in the Groma window (the document must be open t
 - `tab`: (string) Tab name or id to switch the window to (Part Design, Assembly or Simulation).
 - `sim_view`: (object) For an airflow result: what to show, e.g. {'surface': 'pressure'|'cp'|'shear'|'yplus'|'none', 'slice': {'on': true, 'axis': 'y', 'pos': 0.5, 'field': 'speed'|'p'|'cp'|'ux'|'uy'|'uz'|'k'|'vorticity'|'q', 'vectors': true}, 'stream': {'on': true, 'count': 150, 'animate': false}, 'iso': {'on': true, 'field': 'speed', 'level': 0.3}}. For strength results: {'field': 'stress'|'disp'|'fos'}.
 - `section`: Section view for this picture only (Part Design or Assembly; the model is not changed): {'plane': 'Top'|'Front'|'Right'|<plane feature name>, 'offset': mm along the plane normal, 'flip': false} or {'origin': [x,y,z], 'normal': [x,y,z], 'offset': 0, 'flip': false}. The side the normal points to is cut away (flip cuts the other side); cut faces are shown filled. 'off' hides a section the user has on in the window. Use it to see inside: wall thickness, holes, internal clearances, parts hidden inside an assembly.
+- `surface_check`: (object) Colour the parts of a Part Design for this picture only: {'show': 'thickness' (red = thinner than 'min_thickness' mm, default 0.8), 'draft' (red = leans less than 'min_draft' deg from 'direction' 'x'|'y'|'z'|[x,y,z]), 'stripes' (zebra reflections: a break is a bend in the surface) or 'bend' (orange bulges, blue hollows)}. check_surfaces gives the same as numbers.
 
 ### create_simulation
 Add a Simulation tab for a Part Design. kind 'structural' = static stress analysis with CalculiX (3D-print aware: walls + infill, build direction, layer adhesion); kind 'fluid' = wind tunnel with OpenFOAM.
@@ -1015,6 +1016,15 @@ Find problems without screenshots: in a Part Design, failed features, surfaces t
 - `assembly`: (string) Check this assembly instead (empty string = the active or first one)
 - `overlaps`: (boolean) Also test every pair of parts for overlap: volume and region of each (default false; slow with many parts)
 - `motion`: (boolean) Also move every joint and limited revolute/slider mate through its range and report parts that collide on the way (motion_collision flags with the ranges where they hit; default: the same as overlaps, when something can move). Only moving parts are tested, and the test cannot step over a collision between samples.
+
+### check_surfaces
+Check the faces of the parts in a Part Design. thickness: walls thinner than min_thickness, e.g. too thin to 3D print (0.8 mm is two lines of a 0.4 mm nozzle): per thin wall its thinnest spot, where, its area and faces; 'tapers' means it runs out to a sharp edge. draft: faces that lean less than min_draft from the pull direction, so they stick in a mould. smoothness: the tightest bulge and hollow radius, and 'kinks', edges where two faces meet at 0.3 to 10 degrees, almost smooth but not quite. faces and edges are index numbers as in get_part_geometry. To see it in colour: screenshot with surface_check.
+
+- `checks`: (array of string) Default: thickness only
+- `part`: (string) Part name or id. Default: every part
+- `min_thickness`: (number) mm, default 0.8
+- `min_draft`: (number) Degrees, default 1
+- `direction`: The way the mould opens, for draft: 'x', 'y', 'z' (default), '-x', '-y', '-z' or [x, y, z]
 
 ### measure
 Exact measurements between parts or assembly instances: minimum distance (clearance; 0 = touching or overlapping) with the closest points, and each one's volume, area, bounding box and centre of mass.
@@ -1653,6 +1663,12 @@ when the user asks whether parts overlap, collide or fit, not after every edit. 
 parts or instances (0 = touching or overlapping) with the closest points, plus volume, area, size and
 centre of mass. Overlaps inside a Part Design are sometimes intended (before a boolean); in an assembly
 they almost always mean a part is in the wrong place.
+
+Before a part is 3D printed or moulded, check_surfaces {"min_thickness": 0.8} lists the walls that are too thin (0.8 mm is two lines
+of a 0.4 mm nozzle; ask for the nozzle when it matters): thinnest value, place, area and face numbers of each. "checks": ["draft"]
+with "direction" and "min_draft" lists faces that would stick in a mould; it does not find undercuts, so look for those yourself.
+"checks": ["smoothness"] gives the tightest bulge and hollow radius and edges that are almost but not quite smooth ("kinks").
+To look at it: screenshot {"surface_check": {"show": "thickness", "min_thickness": 0.8}} (or "draft", "stripes", "bend").
 
 When the user says Groma is stuck ("Rebuilding..." that never ends), slow, or shows "Engine offline", or when
 a call of yours failed or timed out unexpectedly, call read_log {"level": "warn"} before saying everything is

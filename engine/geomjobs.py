@@ -251,6 +251,21 @@ def check(req):
     return out
 
 
+def check_surface(req):
+    """/api/check/surface, and the agents' check_surfaces: {features, rollback, part, what: thickness | draft | smoothness, min (mm or
+    deg), direction, picture} -> the findings of surfacecheck.py, with picture also a mesh to colour"""
+    import surfacecheck
+    shape = built(req.get("features", []), req.get("rollback")).parts.get(req.get("part"))
+    if shape is None:
+        raise agent.AgentError("The part is gone")
+    what, least, picture = req.get("what"), req.get("min"), bool(req.get("picture"))
+    if what == "draft":
+        return surfacecheck.draft(shape, req.get("direction") or (0, 0, 1), 1.0 if least is None else float(least))
+    if what == "smoothness":
+        return surfacecheck.smoothness(shape, picture)
+    return surfacecheck.thickness(shape, 0.8 if least is None else float(least), picture)
+
+
 def check_moving(req):
     """/api/check/motion: the same through the motion of joints and mates"""
     meshes = [] if req.get("meshes") else None

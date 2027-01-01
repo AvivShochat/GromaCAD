@@ -333,6 +333,9 @@ class Host:
             return list(MOCK_CHECK["flags"])
         return geometry("check_studio", to_engine(features), rollback, part_names, feature_names, overlap)
 
+    def check_surface(self, req):
+        return geometry("check_surface", dict(req, features=to_engine(req["features"])))
+
     def check_bodies(self, bodies):
         if MOCK:
             return list(MOCK_CHECK["flags"])
@@ -522,15 +525,15 @@ class Host:
         elif not rename_doc(old, new):
             raise agent.AgentError("A document called %r already exists" % new)
 
-    def screenshot(self, doc, view, tab=None, sim_view=None, section=None):
+    def screenshot(self, doc, view, tab=None, sim_view=None, section=None, surface=None):
         if not any(time.time() - c["seen"] < 10 for c in UI_CLIENTS.values()):
             raise agent.AgentError("No Groma window is open. Open Groma (the app or http://127.0.0.1:%d) to take screenshots." % PORT)
         sid = agent.uid("s")
         ev = threading.Event()
         with SHOT_LOCK:
-            SHOTS[sid] = {"window": windows.pick(doc, only_showing=True), "doc": doc, "view": view, "tab": tab, "simView": sim_view, "section": section, "event": ev, "png": None, "taken": False}
+            SHOTS[sid] = {"window": windows.pick(doc, only_showing=True), "doc": doc, "view": view, "tab": tab, "simView": sim_view, "section": section, "surface": surface, "event": ev, "png": None, "taken": False}
         try:
-            if not ev.wait(25):
+            if not ev.wait(300 if surface else 25):      # the walls are measured first
                 raise agent.AgentError("The Groma window did not answer the screenshot request")
             png = SHOTS[sid]["png"]
             if not png:
@@ -716,7 +719,7 @@ def agent_call(name, args):
             logs.warn("%s%s failed in %.2fs: %s", what, " [%s]" % doc if doc else "", dt, str(res)[:500])
 
 
-UNLOCKED_TOOLS = ("screenshot", "run_simulation", "build_propeller", "run_generative_part", "check_design", "read_log",
+UNLOCKED_TOOLS = ("screenshot", "run_simulation", "build_propeller", "run_generative_part", "check_design", "check_surfaces", "read_log",
                   "get_view", "set_view", "select", "play_motion", "run_window_command", "list_window_commands", "rename_document",
                   "get_comment_picture", "answer_comment", "edit_comment", "delete_comment", "show_comment",
                   "save_project_file", "open_project_file", "export_simulation_results", "import_simulation_results")  # (file dialogs)
@@ -2151,7 +2154,7 @@ class Handler(BaseHTTPRequestHandler):
                 mine = r.get("window") in (None, cid) or time.time() - UI_CLIENTS.get(r["window"], {}).get("seen", 0) > 3
                 if not r["taken"] and mine and (not r["doc"] or r["doc"] == name):
                     r["taken"] = True
-                    shot = {"id": sid, "view": r["view"], "tab": r.get("tab"), "simView": r.get("simView"), "section": r.get("section")}
+                    shot = {"id": sid, "view": r["view"], "tab": r.get("tab"), "simView": r.get("simView"), "section": r.get("section"), "surface": r.get("surface")}
                     break
         r = DOC_REV.get(name, {"rev": 0, "writer": None})
         follow = FOLLOW["doc"] if FOLLOW["doc"] and FOLLOW["doc"] != name and time.time() - FOLLOW["t"] < 30 \
@@ -2264,6 +2267,8 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/check/motion":
                 req = self.read_json()
                 return self.send_json(geometry("check_moving", req) if not MOCK else dict(MOCK_CHECK, stats=[], overlaps=[]))
+            if u.path == "/api/check/surface":     # wall thickness and smoothness of one part, to draw in colour
+                return self.send_json(geometry("check_surface", self.read_json()))
             if u.path == "/api/text":          # outline of a sketch text: {text, font} -> {w, h, c, font}
                 import textoutline
                 req = self.read_json()

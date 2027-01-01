@@ -90,6 +90,12 @@
     "summary": "Find overlapping parts, failed features and mate problems."
   },
   {
+    "id": "check-surfaces",
+    "group": "Modelling",
+    "title": "Check walls, draft and smoothness",
+    "summary": "See in colour which walls are too thin to print, which faces would stick in a mould, and where a surface is not smooth."
+  },
+  {
     "id": "measure-section",
     "group": "Modelling",
     "title": "Measure and look inside",

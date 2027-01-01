@@ -27,6 +27,7 @@
   "asm.tangent": "add_mate",
   "asm.transform": "transform_instance",
   "check.design": "check_design",
+  "check.surface": "check_surfaces",
   "comments": [
    "list_comments",
    "show_comment"

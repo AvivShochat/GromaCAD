@@ -144,6 +144,7 @@ export const icons = {
   fillPattern: wrap(`<path d="M4 9l6-6 10 5-3 12-11 1z"/><circle cx="10" cy="8" r="1.5" fill="${F}"/><circle cx="15" cy="9" r="1.5" stroke="${A}"/><circle cx="8" cy="13" r="1.5" stroke="${A}"/><circle cx="13" cy="13.5" r="1.5" stroke="${A}"/><circle cx="10" cy="17.5" r="1.5" stroke="${A}"/>`),
   importModel: wrap(`<path d="M12 3v10" stroke="${A}"/><path d="M8 9l4 4 4-4" stroke="${A}"/><path d="M4 14l8 4 8-4"/><path d="M4 14v4l8 4 8-4v-4"/>`),
   library: wrap(`<rect x="3" y="4" width="4" height="16" fill="${F}"/><rect x="8" y="4" width="4" height="16"/><path d="M14 5.5l3.8-1 3.7 14.5-3.8 1z" stroke="${A}"/>`),
+  surfaceCheck: wrap(`<path d="M4 17C4 9 9 5 20 5v5c-7 0-10 2-10 7v2H4z"/><path d="M4.3 14.5L9.9 15.6M6 10.2l5.4 2.9M9.6 7.2l4.6 3.9M14.5 5.4l2 4.8" stroke="${A}"/>`),
   inspect: wrap(`<circle cx="10" cy="10" r="6"/><path d="M14.5 14.5L20 20" stroke-width="2"/><path d="M10 7v4" stroke="${A}" stroke-width="1.8"/><circle cx="10" cy="13.2" r=".7" fill="${A}" stroke="${A}"/>`),
   derived: wrap(`<path d="M3 8l5-2.5L13 8v5l-5 2.5L3 13z" /><path d="M11 13.5l5-2.5 5 2.5v5l-5 2.5-5-2.5z" fill="${F}" stroke="${A}"/><path d="M10 9h4l2 2" stroke="${A}"/>`),
   caret: `<svg viewBox="0 0 12 12"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>`,

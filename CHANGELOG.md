@@ -11,6 +11,12 @@
   - AI agents: get_parts_list, set_part_details, set_parts_list, export_parts_list. New guide: Parts lists.
   - For developers: plugins/partslist, tests/partslist_engine.py, tests/partslist_smoke.py. Plugin API 1.3: `MATERIALS`,
     `part_size`, `find_asm`, `studio_parts`, `config_*` in groma_sdk. Rebuild results have each part's exact `size`.
+- **Check surfaces: see in colour what is too thin, too steep or not smooth.** A new button beside Check design. **Thickness**
+  marks every wall thinner than you allow in red (0.8 mm to start with, for 3D printing) and lists the thin places; **Draft**
+  shows faces that would stick in a mould; **Smoothness** shows zebra stripes or how tightly the surface bends, and finds edges
+  that are almost but not quite smooth. Point at the part to read the value there. There is a guide under **?**.
+  - AI agents: `check_surfaces`, and `surface_check` in `screenshot` for the picture.
+  - (engine/surfacecheck.py, ui/js/surfacecheck.js, /api/check/surface, tests/surface_check_engine.py, tests/surface_check_smoke.py)
 - **Frames from standard beams.** Draw the lines of a frame, pick a profile, and every line becomes a beam: square,
   rectangular and round tubes, angles, channels, I-beams, aluminium slot profiles, bars, timber, or a profile you sketch.
   Edges of parts work too. Corners are mitred or one beam runs past the other; click a corner to change only that one.
