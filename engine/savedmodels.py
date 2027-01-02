@@ -10,8 +10,10 @@ Deleting the folder is always safe.
 When the building code did change, look() still finds the model the previous version built of the same features. The
 window shows it, faded, until the new one is ready. It is never an answer to /api/regen.
 
-Not kept: a result with errors (the next try may work), a dialog's preview, and Part Designs with a Derived feature
-(they read other documents). GROMA_SAVED_MODELS=0 turns it off."""
+A Derived feature reads another Part Design from its saved document: the features of that one, and of those it derives from,
+are in the hash too (sources), so the entry holds until one of them changes.
+
+Not kept: a result with errors (the next try may work) and a dialog's preview. GROMA_SAVED_MODELS=0 turns it off."""
 import ast
 import gzip
 import hashlib
@@ -30,6 +32,7 @@ ENABLED = os.environ.get("GROMA_SAVED_MODELS", "1") != "0"
 DIR = None
 _CODE = _PLUGIN_CODE = ""
 _PLUGIN_FEATURE = lambda ftype: False
+_SOURCE = lambda doc, tab: None       # regen.load_studio_features
 NOT_MODELS = {"logs", "hostos", "progress", "builder"}     # regen.py uses these, but no shape depends on them
 _QUEUE = queue.Queue(maxsize=64)
 _LOG = lambda msg: None
@@ -55,16 +58,20 @@ def model_code(engine_dir, start="regen"):
 
 
 class Key(str):
-    """An entry name; look: the name under which any version's model of the same features is found."""
+    """An entry name; look: the name under which any version's model of the same features is found; derived: it also stands
+    for Part Designs read from saved documents."""
     look = None
+    derived = False
 
 
-def setup(doc_dir, version, engine_dir, plugin_dirs=(), plugin_feature=None, log=None):
-    """plugin_dirs: the loaded plugins' folders. plugin_feature(type): is this feature type built by a plugin?"""
-    global DIR, _CODE, _PLUGIN_CODE, _PLUGIN_FEATURE, _LOG
+def setup(doc_dir, version, engine_dir, plugin_dirs=(), plugin_feature=None, log=None, source=None):
+    """plugin_dirs: the loaded plugins' folders. plugin_feature(type): is this feature type built by a plugin?
+    source(doc, tab): the features of a saved Part Design, or None."""
+    global DIR, _CODE, _PLUGIN_CODE, _PLUGIN_FEATURE, _LOG, _SOURCE
     if log:
         _LOG = log
     _PLUGIN_FEATURE = plugin_feature or _PLUGIN_FEATURE
+    _SOURCE = source or _SOURCE
     h = hashlib.sha1(("2|" + version).encode())
     for m in model_code(engine_dir):
         with open(os.path.join(engine_dir, m + ".py"), "rb") as fh:
@@ -87,16 +94,45 @@ def setup(doc_dir, version, engine_dir, plugin_dirs=(), plugin_feature=None, log
     threading.Thread(target=_writer, name="saved-models", daemon=True).start()
 
 
+def sources(features):
+    """{"document/tab": features} of every Part Design these features derive parts from, directly or through another one;
+    None when one of them can't be read."""
+    out, todo = {}, [features]
+    while todo:
+        for f in incontext.all_features(todo.pop()):
+            if f.get("type") != "derived":
+                continue
+            name = "%s/%s" % (f.get("doc"), f.get("tab"))
+            if name in out:
+                continue
+            try:
+                src = _SOURCE(f.get("doc"), f.get("tab"))
+            except Exception:
+                src = None
+            if src is None:
+                return None
+            out[name] = src
+            todo.append(src)
+    return out
+
+
+def still(k, features, rollback, files_dir=None):
+    """k when a result built since k was made may be kept under it: not when a Part Design it derives from was saved
+    differently meanwhile, because nobody knows which of the two the build read."""
+    return k if not k or not k.derived or k == key(features, rollback, files_dir) else None
+
+
 def key(features, rollback, files_dir=None):
     """The entry name for a rebuild, or None when its result can't be kept."""
     if not ENABLED or DIR is None or not features:
         return None
     files = []
-    every = list(incontext.all_features(features))
+    src = sources(features)
+    if src is None:
+        return None
+    every = list(incontext.all_features(features)) + [f for fs in src.values() for f in incontext.all_features(fs)]
     for f in every:
         t = f.get("type")
-        if t == "derived":
-            return None
         if t in ("import", "photo") and f.get("file") and files_dir:
             try:
                 s = os.stat(os.path.join(files_dir, os.path.basename(f["file"])))
@@ -104,10 +140,11 @@ def key(features, rollback, files_dir=None):
             except OSError:
                 return None
     n = len(features) if rollback is None else int(rollback)
-    text = json.dumps([n, files, features], sort_keys=True, default=str)
+    text = json.dumps([n, files, features] + ([src] if src else []), sort_keys=True, default=str)
     code = _CODE + (_PLUGIN_CODE if any(_PLUGIN_FEATURE(f.get("type")) for f in every) else "")
     k = Key(hashlib.sha1((code + text).encode()).hexdigest())
     k.look = hashlib.sha1(text.encode()).hexdigest()
+    k.derived = bool(src)
     return k
 
 

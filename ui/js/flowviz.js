@@ -430,7 +430,8 @@ function animateParticles(g, lines, st) {
   let last = performance.now();
   const speedUp = st.playback || 1;
   const tick = (now) => {
-    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    // (the first frame can carry a time from just before the start: never run backwards)
+    const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now;
     for (let n = 0; n < parts.length; n++) {
       const p = parts[n], L = p.l, i = Math.floor(p.t);
       const sp = L.spd[Math.min(i, L.spd.length - 1)] || g.Uinf;

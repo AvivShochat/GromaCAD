@@ -77,7 +77,7 @@ try:
     regen(model(5, 50))                        # a fillet that can't be made
     regen(model() + [{"id": "D", "type": "derived", "doc": "x", "tab": "y", "parts": ["B.0"]}])
     time.sleep(0.5)
-    check("previews, errors and derived parts are not kept", entries() == 1, entries())
+    check("previews, errors and parts derived from nowhere are not kept", entries() == 1, entries())
     stop(eng)
     eng = start()
     b = regen(model(), "coarse")
@@ -93,6 +93,38 @@ try:
     wait_entries(4)
     stop(eng)
     eng = None
+    # Derived parts: kept until a Part Design they come from changes, directly or through another one
+    eng = start()
+    def save(depth, name="Base"):
+        part = lambda i, fs: {"id": i, "type": "partStudio", "name": i, "features": fs, "rollback": None}
+        post("/api/doc?name=Src", {"format": "groma/1", "name": "Src", "activeTab": "T1", "versions": [], "tabs": [
+            dict(part("T1", model(depth)[:2]), name=name),
+            part("T2", [{"id": "M", "type": "derived", "doc": "Src", "tab": "T1", "parts": ["B.0"]}]), part("T3", model(3)[:2])]})
+    far = [{"id": "D", "type": "derived", "doc": "Src", "tab": "T2", "parts": ["M.0"]}]
+    save(5)
+    n = entries()
+    d = regen(far)
+    check("derived parts are built", not d.get("saved") and not d["errors"] and abs(d["parts"][0]["volume"] - 1000) < 1e-6, d.get("errors"))
+    check("and kept", wait_entries(n + 1) == n + 1, entries())
+    d2 = regen(far)
+    check("so they are not built again", d2.get("saved") and plain(d) == plain(d2))
+    time.sleep(0.05)
+    save(5, "Other name")
+    check("nor after a change that leaves their source as it is", regen(far).get("saved"))
+    time.sleep(0.05)
+    save(8)
+    d = regen(far)
+    check("a changed source is followed, also through another Part Design", not d.get("saved") and abs(d["parts"][0]["volume"] - 1600) < 1e-6, d["parts"][0]["volume"])
+    stop(eng)
+    eng = None
+    sys.path.insert(0, os.path.join(REPO, "engine"))
+    import savedmodels
+    src = {"v": model(5)[:2]}
+    savedmodels.DIR, savedmodels._SOURCE = BUILT, lambda doc, tab: src["v"]
+    k = savedmodels.key(far, None)
+    check("a result is kept only if its source stayed the same while it was built", savedmodels.still(k, far, None) == k)
+    src["v"] = model(6)[:2]
+    check("not when the source was saved meanwhile", k and savedmodels.still(k, far, None) is None)
     # an update: only a change to the code that builds shapes builds again, and then the old model can be shown meanwhile
     os.remove(os.path.join(root, "engine"))
     shutil.copytree(os.path.join(REPO, "engine"), os.path.join(root, "engine"), ignore=shutil.ignore_patterns("__pycache__"))

@@ -94,6 +94,7 @@ jobs:
           $old = (Engine).ProcessId
           $code = Setup 'over-running.log'
           Check "Setup over it (exit code $code) stops it" (($code -eq 0) -and -not (Get-Process -Id $old -ErrorAction SilentlyContinue))
+          Check 'and leaves no mark of a crash' (((Get-Content "$dest\logs\engine.log" -Raw) -match 'closed by GromaCAD Setup') -and -not (Test-Path "$dest\logs\engine-*.running"))
           # an older copy in another folder keeps running, as with an AI app connected to it: the shortcut switches
           foreach ($case in 'old copy', 'oldcopy') {
             StopEngine

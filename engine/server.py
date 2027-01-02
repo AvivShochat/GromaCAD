@@ -2719,6 +2719,7 @@ class Handler(BaseHTTPRequestHandler):
                         REGEN_LATEST[key] = max(REGEN_LATEST.get(key, -1), seq)
                 feats, preview = req.get("features", []), str(key or "").endswith(":p")
                 skey = None if MOCK or preview else savedmodels.key(feats, req.get("rollback"), engine.import_files_dir())
+                keep = lambda: savedmodels.still(skey, feats, req.get("rollback"), engine.import_files_dir())
                 hit = savedmodels.load(skey)       # built before: the full-detail result, whatever detail was asked for
                 if hit is not None:
                     self._note = " [saved]"
@@ -2740,7 +2741,7 @@ class Handler(BaseHTTPRequestHandler):
                             return self.send_json({"stale": True, "parts": [], "sketches": [], "planes": [], "errors": {}, "engine": ENGINE_NAME})
                         self._note = " [worker]"
                         if not got[1]:
-                            savedmodels.store_bytes(skey, got[0])
+                            savedmodels.store_bytes(keep(), got[0])
                         return self.send_gzip_json(got[0])
                 gone = {"stale": True, "parts": [], "sketches": [], "planes": [], "errors": {}, "engine": ENGINE_NAME}
                 detail = req.get("detail") or "fine"
@@ -2762,7 +2763,7 @@ class Handler(BaseHTTPRequestHandler):
                         return self.send_json(dict(gone, stopped=follow.stopped and not stale()))
                     if got:
                         if detail == "fine" and not got[1]:
-                            savedmodels.store_bytes(skey, lambda b=got[0]: gzip.compress(b[:-1] + b',"saved":true}', 1))
+                            savedmodels.store_bytes(keep(), lambda b=got[0]: gzip.compress(b[:-1] + b',"saved":true}', 1))
                         return self.send_raw_json(got[0])
                     with ENGINE_LOCK:
                         # a newer rebuild of the same Part Design arrived while this one waited: skip the work
@@ -2782,7 +2783,7 @@ class Handler(BaseHTTPRequestHandler):
                         del PROGRESS[key]
                 res["engine"] = ENGINE_NAME
                 if res.get("detail") == "fine":
-                    savedmodels.store(skey, res)
+                    savedmodels.store(keep(), res)
                 return self.send_json(res)
             if u.path == "/api/regen/again":       # build features again that were stopped
                 builder.unhalt(self.read_json().get("features", []))
@@ -3231,7 +3232,8 @@ if not MOCK:
     meshjobs.setup(ROOT, DOC_DIR)
     savedmodels.setup(DOC_DIR, ENGINE_VERSION, os.path.dirname(os.path.abspath(__file__)),
                       sorted(p.path for p in plugins.PLUGINS.values() if p.loaded),
-                      lambda t: not plugins.builder_tag(t).startswith("core"), logs.warn)
+                      lambda t: not plugins.builder_tag(t).startswith("core"), logs.warn,
+                      None if MOCK else engine.load_studio_features)
 
 
 def main():

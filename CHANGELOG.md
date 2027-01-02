@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased, for 0.40
+
+- **Designs with Derived parts are no longer rebuilt after every change.** Any change to the project, even moving a tab into a folder,
+  built such a design again, in every open window. On a drone with parts from five tabs that took 15 to 50 seconds each time. Now it is
+  built again only when a Part Design its parts come from changes, also through another one, and the finished model is kept like that
+  of any other design, so it opens at once. (engine/savedmodels.py, ui/js/sources.js, ui/js/state.js, tests/sources.test.mjs,
+  tests/derived_rebuild_smoke.py)
+- Fixed: after you changed a Part Design that another one derives parts from, the other one could go on showing the old parts.
+- Fixed: the moving dots in an airflow picture could stop with an error right at the start. (ui/js/flowviz.js)
+- Fixed: moving the mouse over the model before the project was loaded gave an error. (ui/js/main.js)
+- Installing an update with Setup while GromaCAD runs is no longer reported as a crash of the engine. (GromaCAD.iss)
+
 ## v0.39-dev, "0.39 Experimental" — 2027-01-02
 - **Folders inside folders** for tabs. Drag a folder onto another, or right-click it: New folder inside, Move this folder into,
   Take out of. Deleting a folder keeps its tabs and inner folders. Insert parts shows the same folders. Older versions open such

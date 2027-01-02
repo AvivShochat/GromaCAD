@@ -230,6 +230,10 @@ begin
   Exec('powershell.exe', '-NoProfile -ExecutionPolicy Bypass -Command "' + OurProcesses() +
     ' | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; Start-Sleep -Seconds 1"',
     '', SW_HIDE, ewWaitUntilTerminated, Code);
+  // stopped on purpose: without this the next engine finds the mark of a running one and reports a crash (engine/logs.py)
+  DelTree(ExpandConstant('{app}\logs\engine-*.running'), False, True, False);
+  if FileExists(ExpandConstant('{app}\logs\engine.log')) then
+    SaveStringToFile(ExpandConstant('{app}\logs\engine.log'), '==== STOP engine: closed by GromaCAD Setup' + #13#10, True);
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
