@@ -6,6 +6,7 @@ import { solve, toEngineEntities } from './solver.js';
 import { beforeChange } from './areas.js';
 import { expand, isAround, sourceOf } from './fitmath.js';
 import { mergeComments } from './commentmath.js';
+import { sourcesOf } from './sources.js';
 import { configEnv, evaluateAny, refreshDimValues, variablesBefore } from './mathx.js';
 
 // An AI agent's own view: this app in a hidden frame of the user's window (background.js). It shows, and saves nothing.
@@ -301,13 +302,17 @@ export function engineFeatures(features) {
   }), { doc: app.doc, pending: app.inPlace?.fit, studio: tabById, engine: engineFeatures });      // with the parts they are fitted to
 }
 
+const sources = (features) => sourcesOf(features, { name: app.docName, doc: app.doc,
+  features: (t) => engineFeatures(t.rollback == null ? t.features : t.features.slice(0, t.rollback)) });
+
 let seq = 0;
 const latest = {};
 const requested = {};   // studio id -> the features + rollback its last rebuild was asked for
 const inFlight = {};    // studio id -> { sig, promise } of the rebuild that is still on its way
 
 // unchanged: when the Part Design is exactly what was last sent, keep its result instead of rebuilding
-// (an edit in one tab used to rebuild and redraw every tab). Parts derived from other documents are always re-read.
+// (an edit in one tab used to rebuild and redraw every tab). Parts derived from Part Designs of this document are part of what was
+// sent (sources.js); parts from other documents are always asked for, and the engine knows whether they changed.
 // Part Design id (+ ':p' for a dialog's preview) -> what was being built when the user pressed Stop and nothing came of it.
 // It isn't built again by itself: rebuildline.js shows that it was stopped, with Build again; a change builds it too.
 app.stopped = {};
@@ -317,7 +322,7 @@ const built = {};          // Part Design id -> the request its shown result ans
 // now: someone waits for this one, whatever tab is open (see "what is built when").
 export function regenStudio(st, { features, rollback, preview = false, unchanged = false, now = !unchanged } = {}) {
   const body = { features: engineFeatures(features || st.features), rollback: rollback ?? rollbackIndex(st) };
-  const sig = preview ? null : JSON.stringify(body);
+  const from = sources(body.features), sig = preview ? null : JSON.stringify(body) + from.sig;
   if (unchanged && sig && app.stopped[st.id] === sig) return Promise.resolve(null);
   if (unchanged && sig === requested[st.id]) {
     const fl = inFlight[st.id];
@@ -327,10 +332,10 @@ export function regenStudio(st, { features, rollback, preview = false, unchanged
       if (now && !fl.job.now) { fl.job.now = true; pump(); }
       return fl.promise;
     }
-    if (app.results[st.id] && !body.features.some((f) => f.type === 'derived')) return Promise.resolve(app.results[st.id]);
+    if (app.results[st.id] && !from.elsewhere) return Promise.resolve(app.results[st.id]);
   }
   const job = { id: st.id, now, cost: preview ? 0 : costOf(body.features) };
-  const promise = runRegen(st, body, sig, preview, job);
+  const promise = runRegen(st, body, sig, preview, job, from.here);
   if (!preview) {
     const mine = inFlight[st.id] = { sig, promise, job };
     const done = () => { if (inFlight[st.id] === mine) delete inFlight[st.id]; };
@@ -444,7 +449,7 @@ export function warmActive() {
   api('/api/regen/warm', { ...b, key: `${app.clientId}|warm`, seq: ++seq }).then((r) => { if (r.stale) cold[id] ||= b; }).catch(() => {});
 }
 
-async function runRegen(st, body, sig, preview, job) {
+async function runRegen(st, body, sig, preview, job, fromHere) {
   const my = ++seq, doc = docSeq;
   const lk = st.id + (preview ? ':p' : '');
   latest[lk] = my;
@@ -464,6 +469,7 @@ async function runRegen(st, body, sig, preview, job) {
     app.emit('results', st.id);
   };
   const free = preview ? () => {} : await turn(job);
+  if (fromHere) await savedFirst();       // the engine reads the Part Designs it derives from in the saved document
   if (latest[lk] !== my || doc !== docSeq) { free(); return null; }      // replaced while it waited
   const quiet = job?.back, whole = !preview && st.id !== activeTab().id;      // not the open Part Design: full detail at once
   if (job?.helper) body.helper = true;
@@ -525,7 +531,8 @@ export function resultCurrent(id) {
 export function resultLatest(id) {
   const st = tabById(id);
   if (!st || !app.results[id]) return false;
-  return built[id] === JSON.stringify({ features: engineFeatures(st.features), rollback: rollbackIndex(st) });
+  const features = engineFeatures(st.features);
+  return built[id] === JSON.stringify({ features, rollback: rollbackIndex(st) }) + sources(features).sig;
 }
 
 export async function regenAll() {
@@ -571,12 +578,20 @@ const sameDoc = (name, seq) => name === app.docName && seq === docSeq;
 /** the project to open first next time */
 export const remember = (name) => { if (!app.background) localStorage.setItem('groma.lastDoc', name); };
 
+let saving = null;        // the save that is on its way to the engine
+/** once the changes made here are in the saved document (or could not be saved) */
+async function savedFirst() {
+  if (app.background) return;
+  if (scheduleSave.waiting()) scheduleSave.flush();
+  await saving?.catch(() => {});
+}
+
 export const scheduleSave = debounce(async () => {
   if (app.background) return;
   app.emit('save', 'saving');
   const name = app.docName, seq = docSeq, sent = [...unsaved], text = JSON.stringify(app.doc);
   try {
-    const r = await api(`/api/doc?name=${encodeURIComponent(name)}&client=${app.clientId}&base=${app.rev}`, app.doc);
+    const r = await (saving = api(`/api/doc?name=${encodeURIComponent(name)}&client=${app.clientId}&base=${app.rev}`, app.doc));
     if (!sameDoc(name, seq)) { log('info', `save of "${name}" finished after another document was opened; its revision is not used`); app.emit('save', 'saved'); return; }
     if (r.merged) adoptMerged(r, text);        // an AI agent had saved meanwhile: this is both
     else if (r.rev) app.rev = r.rev;

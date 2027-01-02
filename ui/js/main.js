@@ -1360,7 +1360,7 @@ async function boot() {
   });
   app.on('libchange', () => { renderPanel(); refreshViewport(); refreshToolbar(); });
   app.on('simjob', () => { if (activeTab().type === 'simulation' || TAB_KINDS[activeTab().type]?.refreshOn?.includes('simjob')) { renderPanel(); refreshViewport(); refreshToolbar(); } });
-  vp.canvas.addEventListener('mousemove', (e) => { if (activeTab().type === 'simulation') simHover(e.clientX, e.clientY); else TAB_KINDS[activeTab().type]?.hover?.(e.clientX, e.clientY, activeTab()); });
+  vp.canvas.addEventListener('mousemove', (e) => { if (!app.doc) return; if (activeTab().type === 'simulation') simHover(e.clientX, e.clientY); else TAB_KINDS[activeTab().type]?.hover?.(e.clientX, e.clientY, activeTab()); });
   app.on('dialog', () => { renderPanel(); refreshToolbar(); refreshViewport(); });
   app.on('engine', setEnginePill);
   app.on('save', paintSaveState);
