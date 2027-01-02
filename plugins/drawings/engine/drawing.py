@@ -1460,12 +1460,17 @@ def balloon_spot(sh, frame):
     return q and [round(q[0], 4), round(q[1], 4)]
 
 
-def part_at(v, p, ctx):
-    """the part ("group" of Sources.bodies) seen at a point of a view, or None"""
+def body_at(v, p, ctx):
+    """the body of a view seen at a point, or None"""
     try:
-        key = ctx.locked(lambda: ray_pick([(k, sh) for k, sh, _ in v.bodies], v.frame, p))
+        return ctx.locked(lambda: ray_pick([(k, sh) for k, sh, _ in v.bodies], v.frame, p))
     except Exception:
         return None
+
+
+def part_at(v, p, ctx):
+    """the part ("group" of Sources.bodies) seen at a point of a view, or None"""
+    key = body_at(v, p, ctx)
     return next((info["group"] for k, _, info in v.bodies if k == key), None)
 
 
@@ -1476,16 +1481,17 @@ def follow_balloon(bl, v, items, ctx, looks):
     part, who = bl.get("part"), "Balloon %s" % bl.get("id")
     if not part:
         return dict(bl, p=p), None if ok else {"p": p}, None if ok else who + " lost its place when the model changed. Check where it points, then keep it or make it again"
-    refs = {part} | set(next((x["refs"] for x in items if part in x["refs"]), ()))
-    mine = [sh for _, sh, info in v.bodies if info["group"] in refs]
+    row = next((x for x in items if part in x["refs"]), None) or {"refs": [part], "keys": []}
+    # a row of the parts list can be one part, several alike, or a whole Part Design ("<tab>", its parts are "<tab>|<part>")
+    mine = {k: sh for k, sh, info in v.bodies if k in row["keys"] or info["group"] in row["refs"] or info["group"].split("|")[0] in (part, *row["refs"])}
     if not mine:
         there = part_at(v, p, ctx)
         return dict(bl, p=p, part=None), there and {"p": p, "part": there}, \
             who + " pointed at a part that is gone. " + ("Check where it points, then keep it or delete it" if there else "Delete it or make it again")
     try:
-        if ok and (any(dist2(q, p) < 1e-3 for sh in mine for q in corners(sh, v.frame)) or part_at(v, p, ctx) in refs):
+        if ok and (any(dist2(q, p) < 1e-3 for sh in mine.values() for q in corners(sh, v.frame)) or body_at(v, p, ctx) in mine):
             return dict(bl, p=p), None, None
-        spots = [q for q in (balloon_spot(sh, v.frame) for sh in mine) if q]
+        spots = [q for q in (balloon_spot(sh, v.frame) for sh in mine.values()) if q]
         if spots:
             return dict(bl, p=min(spots, key=lambda q: dist2(q, p))), None, None
     except Exception:       # a body without a middle: where it was
