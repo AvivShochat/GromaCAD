@@ -130,7 +130,9 @@ Drawings: create_drawing, get_drawing, set_drawing_sheet, add_drawing_view, add_
 add_drawing_note, add_balloons, delete_drawing_item, move_drawing_item, export_drawing.
 
 The guide, by topic: get_guide (the sections of docs/llms-guide.md, grouped in `engine/guide.py`). Many apps don't show an agent the
-server's instructions, and most agents can't open /llms-full.txt, so this is how they learn which tool is made for what. Give a new tool a
+server's instructions, and most agents can't open /llms-full.txt, so this is how they learn which tool is made for what. The
+first answer a new agent gets, whatever it called, says in `new_agent` to read it (`needs_guide` in `engine/agentdesk.py`); without a topic it
+is a short list of all tools by kind of work. Give a new tool a
 topic there, or tests/guide_test.py fails.
 
 For clients that cache the tool list: list_tools, call_tool.

@@ -16,7 +16,8 @@
   your own tab came too late and the window went there anyway. (ui/js/projects.js, tests/work_alongside_smoke.py)
 - **AI agents know what GromaCAD can do.** The guide for agents was only a page on your computer, which most agents never opened. Now they
   ask for it by topic (holes, variables, drawings, assemblies, simulation...) and learn which tool is made for what. In our test, a
-  motor bracket with a drawing took agents 206 and 245 steps with the guide, and 423 and 772 without. (get_guide, engine/guide.py, docs/llms-guide.md,
+  motor bracket with a drawing took agents 206 and 245 steps with the guide, and 423 and 772 without. A new agent is told to read it with the
+  first answer it gets. What it reads first is a short list of the tools by kind of work, so it costs few tokens. (get_guide, engine/guide.py, engine/agentdesk.py, docs/llms-guide.md,
   tests/guide_test.py)
 
 ## v0.38-dev, "0.38 Experimental" — 2027-01-02

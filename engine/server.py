@@ -862,11 +862,14 @@ def agent_call(name, args):
     demo = (who or {}).get("own_page") and doc == DEMO_DOC       # the live demos: not an agent, they run in the window
     desk = None if who is None or demo else agentdesk.get(who, who.get("session"))
     _CALL.desk, _CALL.used, _CALL.saved, _CALL.note, _CALL.shows, _CALL.bases = desk, None, None, None, None, {}
+    tell = bool(desk) and agentdesk.needs_guide(desk, inner or name)
     if desk:
         desk.busy += 1
     try:
         ENGINE_LOCK.label(what)
         ok, res = _agent_call(name, args)
+        if tell:       # many apps don't pass on MCP_INSTRUCTIONS, so a new agent hears it with its first answer
+            res = dict({"new_agent": agent.NEW_AGENT}, **res) if isinstance(res, dict) else "%s\n%s" % (res, agent.NEW_AGENT)
         if ok and isinstance(res, dict):
             if _CALL.note:
                 res = dict(res, document_note=_CALL.note)
@@ -2113,7 +2116,7 @@ def mcp_handle(msg):
         if not good:
             return ok({"content": [{"type": "text", "text": "Error: " + res}], "isError": True})
         if isinstance(res, dict) and "__image__" in res:
-            words = " ".join(x for x in (res.get("shows"), res.get("document_note")) if x)
+            words = " ".join(x for x in (res.get("new_agent"), res.get("shows"), res.get("document_note")) if x)
             return ok({"content": [{"type": "image", "data": base64.b64encode(res["__image__"]).decode(), "mimeType": res.get("mime") or "image/png"}]
                        + ([{"type": "text", "text": words}] if words else [])})
         return ok({"content": [{"type": "text", "text": json.dumps(res, indent=1)}], "structuredContent": res if isinstance(res, dict) else {"result": res}})
