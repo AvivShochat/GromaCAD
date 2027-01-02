@@ -6,7 +6,7 @@
   which can't come off, clicking them one by one took 16 seconds of waiting in total instead of 37.
   (engine/unfillet.py, unfillet_worker.py, builder_process.py, ui/js/standins.js, tests/reverse_fillet_engine.py)
 
-## v0.38-dev, "0.38 Experimental" — not released yet
+## v0.38-dev, "0.38 Experimental" — 2027-01-02
 - **Work on while AI agents work.** Your window no longer jumps to the project or tab an agent is working in. Open and build what you
   like meanwhile. Several agents can work at the same time, each in its own project.
   - A dot on a project's tab shows where an agent is. Click it to go there, or to follow the agent as it works.
