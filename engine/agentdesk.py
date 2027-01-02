@@ -53,14 +53,18 @@ def get(who, session=None):
         return a
 
 
+def starts(a):
+    """Is this call the first of a conversation, or the first after a long pause? (ask before needs_guide)"""
+    return not a.told or bool(a.t and time.time() - max(a.t, a.told) > NEW_CHAT)
+
+
 def needs_guide(a, tool):
     """Is this call the first of a new agent, so that the answer should tell it to read the guide? Once: it isn't told again
     until a long pause. An agent that reads the guide by itself is not told."""
-    now = time.time()
-    new = not a.told or (a.t and now - max(a.t, a.told) > NEW_CHAT)
+    new = starts(a)
     if new or tool == "get_guide":
-        a.told = now
-    return bool(new) and tool != "get_guide"
+        a.told = time.time()
+    return new and tool != "get_guide"
 
 
 def by_id(aid):

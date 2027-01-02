@@ -101,6 +101,7 @@ import incontext  # noqa: E402   parts fitted to their neighbours in an assembly
 from usererror import BadInput, UserError  # noqa: E402   problems the user fixes: plain notices
 import report  # noqa: E402   error reports for GitHub issues (scrubbed logs)
 import agentdesk  # noqa: E402   which AI agents are at work, each with its own default document
+import agentnews
 import docmerge  # noqa: E402   the user's and an agent's changes to one document put together
 import caller  # noqa: E402   which program on this computer a request comes from
 import permissions  # noqa: E402   what AI agents may do without asking
@@ -863,14 +864,18 @@ def agent_call(name, args):
     demo = (who or {}).get("own_page") and doc == DEMO_DOC       # the live demos: not an agent, they run in the window
     desk = None if who is None or demo else agentdesk.get(who, who.get("session"))
     _CALL.desk, _CALL.used, _CALL.saved, _CALL.note, _CALL.shows, _CALL.bases = desk, None, None, None, None, {}
+    # asked before the call, which makes a new app a known one
+    news = agentnews.first_call(who.get("id"), APP_BUILD) if desk and agentdesk.starts(desk) else None
     tell = bool(desk) and agentdesk.needs_guide(desk, inner or name)
     if desk:
         desk.busy += 1
     try:
         ENGINE_LOCK.label(what)
         ok, res = _agent_call(name, args)
-        if tell:       # many apps don't pass on MCP_INSTRUCTIONS, so a new agent hears it with its first answer
-            res = dict({"new_agent": agent.NEW_AGENT}, **res) if isinstance(res, dict) else "%s\n%s" % (res, agent.NEW_AGENT)
+        # many apps don't pass on MCP_INSTRUCTIONS, so a new agent hears this with its first answer
+        first = {k: v for k, v in (("new_agent", tell and agent.NEW_AGENT), ("whats_new", news)) if v}
+        if first:
+            res = dict(first, **res) if isinstance(res, dict) else "\n".join([str(res)] + list(first.values()))
         if ok and isinstance(res, dict):
             if _CALL.note:
                 res = dict(res, document_note=_CALL.note)
@@ -2148,7 +2153,7 @@ def mcp_handle(msg):
         if not good:
             return ok({"content": [{"type": "text", "text": "Error: " + res}], "isError": True})
         if isinstance(res, dict) and "__image__" in res:
-            words = " ".join(x for x in (res.get("new_agent"), res.get("shows"), res.get("document_note")) if x)
+            words = " ".join(x for x in (res.get("new_agent"), res.get("whats_new"), res.get("shows"), res.get("document_note")) if x)
             return ok({"content": [{"type": "image", "data": base64.b64encode(res["__image__"]).decode(), "mimeType": res.get("mime") or "image/png"}]
                        + ([{"type": "text", "text": words}] if words else [])})
         return ok({"content": [{"type": "text", "text": json.dumps(res, indent=1)}], "structuredContent": res if isinstance(res, dict) else {"result": res}})

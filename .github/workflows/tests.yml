@@ -93,6 +93,8 @@ jobs:
         run: python tests/agent_parity_test.py
       - name: The guide AI agents get covers every tool
         run: python tests/guide_test.py
+      - name: Agents that come back after an update hear what is new
+        run: python tests/agent_news_test.py
       - name: Plugin contract (names, SDK, third-party plugins, what bundled plugins may use)
         run: python tests/plugin_contract_test.py
       - name: Official plugin updates (signed index, install, rollback)

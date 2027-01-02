@@ -138,6 +138,9 @@ first answer a new agent gets, whatever it called, says in `new_agent` to read i
 is a short list of all tools by kind of work. Give a new tool a
 topic there, or tests/guide_test.py fails.
 
+After an update: an app that used an older version gets `whats_new` with the first answer of each conversation, for three days
+(`engine/agentnews.py`). Every version needs an entry in its `NEWS`: what agents can do differently now, a line each, or `[]`.
+
 For clients that cache the tool list: list_tools, call_tool.
 
 Arguments and conventions: `docs/llms-full.txt`.

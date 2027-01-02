@@ -24,6 +24,8 @@
   number of sides of a polygon, math curves) are named to the agent. Extrudes, fillets, holes, patterns and the other features can be made
   with a variable right away, where the agent had to make them with a number first. Sketches also follow when no window is open, and
   a revolve's axis moves with its line. (engine/live.py, engine/sketchsolve.py, tests/follow_variables_engine.py, tests/sketch_follow.test.mjs)
+- **AI agents hear what an update brought.** An agent that used GromaCAD before an update gets a few lines on what it can do now, with its
+  first answer after it. (engine/agentnews.py, tests/agent_news_test.py)
 - **Drawing dimensions stay on their points.** After a change of the model a dimension could jump to another point nearby and show a
   wrong size without a warning, in drawings made by hand too. Now it finds its own point again, however far it moved. When that can't be
   told for certain, it turns red and the Problems list says so: **Keep it** accepts where it is now. In drawings from before, a dimension
