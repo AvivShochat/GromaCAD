@@ -8,8 +8,8 @@ PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
 
 # topic: (when to read it, headings in llms-guide.md, tools)
 TOPICS = {
-    "basics": ("planes, sketch axes, how to name faces, edges, regions and parts",
-               ["Coordinates and units", "Selecting things (no clicking needed)", "What the tools answer", "Changing a design", "Tools missing from your list"],
+    "basics": ("start here for modelling: habits, planes, how to name faces, edges, regions and parts",
+               ["Coordinates and units", "Selecting things (no clicking needed)", "Good habits", "What the tools answer", "Changing a design", "Tools missing from your list"],
                ["list_documents", "create_document", "rename_document", "get_document", "get_feature", "get_part_geometry", "update_feature",
                 "delete_feature", "move_feature", "set_rollback", "set_part_properties", "versions", "list_tools", "call_tool", "get_guide"]),
     "sketches": ("drawing shapes, text, curves and airfoils; DXF files and pictures to trace",
@@ -68,7 +68,9 @@ TOPICS = {
               ["save_project_file", "open_project_file", "project_file_status", "stop_project_file", "export_part", "open_in_slicer",
                "export_flat_pattern", "export_drawing", "export_parts_list"]),
 }
-START = ["Good habits"]
+BRIEF = ("GromaCAD's tools by topic. Before you begin a kind of work, call get_guide with its topic (or a list of topics) for instructions "
+         "and examples; skip the others. Use the tool made for the job (hole, rib, patterns, library screws) instead of a cut that looks the "
+         "same. Put sizes the user may change in variables. Change features instead of rebuilding them.")
 ELSEWHERE = ["Connecting", "Tools", "Recipes"]      # how to connect, and headings that only hold others
 
 
@@ -91,7 +93,8 @@ def topic(name, tools):
 
 
 def start(tools):
-    return {"guide": text(START),
-            "topics": {k: {"for": about, "tools": [t for t in names if t in tools]} for k, (about, _, names) in TOPICS.items()
-                       if any(t in tools for t in names)},
-            "next": "Call get_guide with a topic (or a list of topics) before you begin that kind of work."}
+    """What an agent reads first: the tools by kind of work, one line each, and only the habits that matter most. It is short on
+    purpose (tests/guide_test.py), the rest is in the topics."""
+    lines = ["%s (%s): %s" % (k, about, ", ".join(t for t in names if t in tools)) for k, (about, _, names) in TOPICS.items()
+             if any(t in tools for t in names)]
+    return {"guide": BRIEF + "\n\n" + "\n".join(lines)}

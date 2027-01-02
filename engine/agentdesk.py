@@ -11,6 +11,7 @@ import time
 WORKING = 20         # seconds after its last call an agent still counts as working
 SHOWN = 600          # and is shown where it was
 FORGET = 6 * 3600
+NEW_CHAT = 1800      # after such a pause it may be a new chat of the same app (one bridge can serve them all), which knows nothing yet
 PAUSE = 60           # after such a pause the user may have asked for something new, about what they look at now
 LOCK = threading.Lock()
 AGENTS = {}          # key -> Agent
@@ -21,6 +22,7 @@ class Agent:
         self.id = "a" + hashlib.sha1(key.encode()).hexdigest()[:10]
         self.name = name
         self.t = 0                 # its last call
+        self.told = 0              # when it was last told to read the guide, or read it
         self.busy = 0              # calls that run now
         self.doc = None            # its default document
         self.user_doc = None       # what the user's window showed at its last call
@@ -49,6 +51,16 @@ def get(who, session=None):
         if a is None:
             a = AGENTS[k] = Agent(k, (who or {}).get("name") or "An AI agent")
         return a
+
+
+def needs_guide(a, tool):
+    """Is this call the first of a new agent, so that the answer should tell it to read the guide? Once: it isn't told again
+    until a long pause. An agent that reads the guide by itself is not told."""
+    now = time.time()
+    new = not a.told or (a.t and now - max(a.t, a.told) > NEW_CHAT)
+    if new or tool == "get_guide":
+        a.told = now
+    return bool(new) and tool != "get_guide"
 
 
 def by_id(aid):

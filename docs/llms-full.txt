@@ -1064,7 +1064,7 @@ Recent lines of the Groma engine log (logs/engine.log): requests with their time
 - `contains`: (string) Only lines containing this text (case-insensitive)
 
 ### get_guide
-How to work well in GromaCAD, by topic. Without a topic: how to start, good habits, and which topic and tools each kind of work has. With a topic: its instructions, examples and tools. Read a topic before you begin that kind of work: GromaCAD usually has a tool made for it. Topics: basics, sketches, parts, variables, curves_and_surfaces, imported_models, photos, assemblies, standard_parts, parts_lists, drawings, sheet_metal, frames, simulation, generative, propellers_and_wings, custom_features, checking, window_and_comments, files.
+How to work well in GromaCAD. Call it first, without a topic: a short list of all tools by kind of work. With a topic: its instructions, examples and tools. Read a topic before you begin that kind of work: GromaCAD usually has a tool made for it. Topics: basics, sketches, parts, variables, curves_and_surfaces, imported_models, photos, assemblies, standard_parts, parts_lists, drawings, sheet_metal, frames, simulation, generative, propellers_and_wings, custom_features, checking, window_and_comments, files.
 
 - `topic`: One topic, or a list of them
 

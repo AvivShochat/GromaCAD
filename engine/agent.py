@@ -1289,9 +1289,11 @@ FACES = {"description": "Face selector: 'top'|'bottom'|'front'|'back'|'left'|'ri
 PLANE = {"description": "'Top' (XY) | 'Front' (XZ) | 'Right' (YZ) | a plane feature name | {'part': ..., 'face': face selector}."}
 
 
-# in the answers of the calls an agent starts with: many apps don't pass on the server's own instructions
-GUIDE_HINT = ("get_guide has short instructions for each kind of work (holes, variables, drawings, assemblies, simulation, parts lists...) "
-              "and the tools made for it. Read the topic before you start on it.")
+# with the first answer a new agent gets (server.agent_call)
+NEW_AGENT = ("You are new here: before you go on, call get_guide without arguments. It is a short list of GromaCAD's tools by kind of work, and "
+             "shows which topic to read for the job at hand.")
+# and with the calls work begins with, as one connection can serve several chats
+GUIDE_HINT = "get_guide lists the tools by kind of work. Read the topic before you start on it."
 
 
 @tool("list_documents", "List saved Groma documents and which one is open in the app.", {})
@@ -5690,8 +5692,8 @@ def t_read_log(host, a):
 
 
 # ---------------------------------------------------------------- the guide, one topic at a time (engine/guide.py)
-@tool("get_guide", "How to work well in GromaCAD, by topic. Without a topic: how to start, good habits, and which topic and tools each kind "
-      "of work has. With a topic: its instructions, examples and tools. Read a topic before you begin that kind of work: GromaCAD "
+@tool("get_guide", "How to work well in GromaCAD. Call it first, without a topic: a short list of all tools by kind of work. "
+      "With a topic: its instructions, examples and tools. Read a topic before you begin that kind of work: GromaCAD "
       "usually has a tool made for it. Topics: " + ", ".join(guide.TOPICS) + ".",
       {"topic": {"description": "One topic, or a list of them", "anyOf": [
           {"type": "string", "enum": list(guide.TOPICS)}, {"type": "array", "items": {"type": "string", "enum": list(guide.TOPICS)}}]}})
