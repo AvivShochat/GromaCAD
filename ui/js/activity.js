@@ -58,6 +58,7 @@ export const WAITS = {
   '/api/p/partslist/rows': 'Making the parts list',
   '/api/p/partslist/export': 'Writing the parts list',
   '/api/p/drawings/render': 'Drawing the views',
+  '/api/p/drawings/pick': 'Finding the part under the balloon',
   '/api/p/drawings/export': 'Exporting the drawing',
 };
 // these show their state somewhere else (or wait for the user, like the Open dialog), or nobody waits for them

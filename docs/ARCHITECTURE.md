@@ -217,7 +217,7 @@ Main endpoints:
 - `POST /api/regen {features, rollback}` → `{parts:[{id, defaultName, verts, idx, groups, faces, edges}], sketches:[{id, frame, regions}], errors:{featureId: message}}`
 - `POST /api/export {features, part, format: step|stl}` → file
 - `GET/POST /api/doc?name=`, `GET /api/docs`, `POST /api/rename?from=&to=`, `GET /api/status`
-- `POST /api/check`, `/api/check/motion` (overlaps, collisions), `/api/sim/*`, `/api/gen/*` (drawings: `/api/p/drawings/render`, `/api/p/drawings/export`)
+- `POST /api/check`, `/api/check/motion` (overlaps, collisions), `/api/sim/*`, `/api/gen/*` (drawings: `/api/p/drawings/render`, `/api/p/drawings/pick`, `/api/p/drawings/export`)
 - `POST /api/check/surface` (thickness or smoothness of one part with a mesh to colour: engine/surfacecheck.py, ui/js/surfacecheck.js)
 - `GET /api/ui/poll` (open windows pick up agent edits), `GET /api/log`, `GET /api/report`
 - AI agents: `POST /mcp`, `GET /api/agent/tools`, `POST /api/agent/call` (see docs/AGENT_API.md)
