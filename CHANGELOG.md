@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.39-dev, "0.39 Experimental" — not released yet
+- **Reverse fillet keeps up with your clicks.** Each click only works on the new fillet, where it used to do all of them again. The
+  part shows each fillet gone as soon as it is done, and you can go on clicking meanwhile. On one part with six fillets, one of
+  which can't come off, clicking them one by one took 16 seconds of waiting in total instead of 37.
+  (engine/unfillet.py, unfillet_worker.py, builder_process.py, ui/js/standins.js, tests/reverse_fillet_engine.py)
+
 ## v0.38-dev, "0.38 Experimental" — not released yet
 - **Work on while AI agents work.** Your window no longer jumps to the project or tab an agent is working in. Open and build what you
   like meanwhile. Several agents can work at the same time, each in its own project.

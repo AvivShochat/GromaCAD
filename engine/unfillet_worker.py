@@ -1,7 +1,9 @@
 """Takes fillets off in a FreeCAD Python of its own, for engine/unfillet.py, which stops it when the kernel gets stuck.
-Reads JSON lines: {"in": brep path, "out": brep path, "points": [[number, surface type, [x, y, z]]], "everything": bool}.
-Answers "@@" + JSON: {"at": number} when it starts on a point, {"k": number, "ok": ...} when that one is settled,
-{"limit": seconds} before a step that often gets stuck, {"done": true}."""
+Reads JSON lines, one step each: {"at": key of the shape, "in": its brep file, "out": file for the new one, "kind": "quick",
+"together" or "slow", "points": [[surface type, [x, y, z]]], "everything": bool, "tried": the quick ways
+failed on this very shape, "known": {unfillet.nearby(): way or ""}}.
+Answers "@@" + JSON: {"ok": ...} with what came of it, then {"done": true}. Before that maybe {"near": ...} (slow),
+{"spare": true, ...} for a result that is good enough, and {"limit": seconds} before something that often gets stuck."""
 import json
 import os
 import sys
@@ -30,63 +32,46 @@ def answer(**obj):
     sys.stdout.flush()
 
 
+now = {"at": None, "fl": None}        # the shape after the last step, with what is known about it
+
+
 def work(job):
-    shape = Part.Shape()
-    shape.importBrep(job["in"])
-    todo = [(k, (t, FreeCAD.Vector(*p))) for k, t, p in job["points"]]
-    fl = unfillet.Fillets(shape)
-    last = job["in"]
-    everything = job.get("everything")
+    if now["at"] != job["at"]:
+        shape = Part.Shape()
+        shape.importBrep(job["in"])
+        now.update(at=job["at"], fl=unfillet.Fillets(shape))
+    fl, everything, kind = now["fl"], job.get("everything"), job["kind"]
+    marks = [(t, FreeCAD.Vector(*p)) for t, p in job["points"]]
+    info = {"r": 0, "faces": 0, "lost": 0, "flat": False}
+    ids = unfillet._again(fl, marks)
+    unfillet.FIRST[:] = [None, None]
+    if kind == "slow" and ids:
+        near = unfillet.nearby(fl, fl.chain(ids[0], everything)) + str(bool(everything))
+        way = job["known"].get(near)
+        if way == "":
+            return answer(ok=False, why="corner", file=None, **info)
+        unfillet.FIRST[0] = way
+        answer(near=near)
+    if kind == "together" and not unfillet.meet(fl, ids):
+        return answer(ok=False, why="corner", file=None, **info)
 
-    def save(new, name):
-        file = "%s.%s" % (job["out"], name)
+    def keep(new, info):
+        new.exportBrep(job["out"] + ".spare")
+        answer(spare=True, ok=True, why="", file=job["out"] + ".spare", **info)
+    new, why = None, "corner"
+    try:
+        new, info = unfillet.remove_one(fl.shape, marks, everything, fl, kind != "slow", keep, job["tried"])
+    except Exception as e:
+        why = str(e)
+    if new is None:
+        now["at"] = None if kind == "slow" else now["at"]         # those ways can spoil the part: the next step reads it again
+        return answer(ok=False, why=why, file=None, **info)
+    file = None
+    if info["faces"]:
+        file = job["out"]
         new.exportBrep(file)
-        return file
-    if len(todo) > 1:             # all in one go is a lot quicker, when it works
-        answer(at=todo[0][0])
-        try:
-            new, info = unfillet.remove_one(shape, [m for _, m in todo], everything, fl, quick=True)
-        except Exception:
-            new = None
-        if new is not None and info["faces"]:
-            file = save(new, "all")
-            for n, (k, _) in enumerate(todo):
-                answer(k=k, ok=True, why="", file=file, **(info if n == 0 else dict(info, lost=0)))
-            return
-    # The quick ways for every fillet first, then the slow ones for what is left: a hard fillet may come off once the ones
-    # next to it are gone, and the slow ways can spoil the part for those after it.
-    changed = {}                  # fillet -> how many were off when it was tried
-    off = 0
-    for quick in (True, False):
-        for k, mark in list(todo):
-            answer(at=k)
-
-            def keep(new, info):
-                answer(k=k, spare=True, ok=True, why="", file=save(new, "%d.spare" % k), **info)
-            new = None
-            try:
-                new, info = unfillet.remove_one(shape, [mark], everything, fl, quick, keep, changed.get(k) == off)
-                why = "corner"
-            except Exception as e:
-                info, why = {"r": 0, "faces": 0, "lost": 0, "flat": False}, str(e)
-            if new is not None:
-                file = None
-                if info["faces"]:
-                    fl = unfillet.Fillets(new, fl)
-                    shape = fl.shape
-                    file = last = save(shape, k)
-                    off += 1
-                answer(k=k, ok=True, why="", file=file, **info)
-                todo.remove((k, mark))
-            elif quick:
-                changed[k] = off
-            else:
-                answer(k=k, ok=False, why=why, file=None, **info)
-                todo.remove((k, mark))
-                if todo:          # start the next one from a clean copy
-                    shape = Part.Shape()
-                    shape.importBrep(last)
-                    fl = unfillet.Fillets(shape)
+        now.update(at=os.path.basename(file)[:-5], fl=unfillet.Fillets(new, fl))
+    answer(ok=True, why="", file=file, way=unfillet.FIRST[1], **info)
 
 
 for line in sys.stdin:

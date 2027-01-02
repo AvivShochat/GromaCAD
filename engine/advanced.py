@@ -904,7 +904,7 @@ class AdvancedShapes:
             shape = self.parts[pid]
             if not shape.Solids:
                 raise FeatureError("Reverse fillet works on solid parts")
-            fl = unfillet.Fillets(shape)
+            fl = unfillet.look(shape)
             todo = []
             for fc in faces:
                 no = unfillet.why_not(fl, fc)
@@ -916,7 +916,8 @@ class AdvancedShapes:
             if not todo:
                 continue
             todo.sort(key=lambda x: x[0])        # small ones first: they often run around the big ones
-            res, answers = unfillet.remove(shape, [x[1:] for x in todo], everything)
+            show = R.ON_FACES and (lambda file, pid=pid: R.ON_FACES.instead(pid, file))
+            res, answers = unfillet.remove(shape, [x[1:] for x in todo], everything, show)
             for (r, _, _), a in zip(todo, answers):
                 lost += a["lost"]
                 flat += bool(a.get("flat"))
