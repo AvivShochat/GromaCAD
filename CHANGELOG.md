@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.39-dev, "0.39 Experimental" — not released yet
+## v0.39-dev, "0.39 Experimental" — 2027-01-02
 - **Folders inside folders** for tabs. Drag a folder onto another, or right-click it: New folder inside, Move this folder into,
   Take out of. Deleting a folder keeps its tabs and inner folders. Insert parts shows the same folders. Older versions open such
   a project with all its tabs, and show the folders side by side. AI agents: edit_tab move_folder. (ui/js/tabfolders.js,
