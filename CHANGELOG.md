@@ -18,6 +18,17 @@
   ask for it by topic (holes, variables, drawings, assemblies, simulation...) and learn which tool is made for what. In our test, a
   motor bracket with a drawing took agents 206 and 245 steps with the guide, and 423 and 772 without. (get_guide, engine/guide.py, docs/llms-guide.md,
   tests/guide_test.py)
+- **What AI agents build follows your variables.** A sketch an agent made with a variable kept a plain number, without a word. Now it
+  gets a dimension with the variable in it and follows, as your own sketches do. The few things that can't follow (arc angles, the
+  number of sides of a polygon, math curves) are named to the agent. Extrudes, fillets, holes, patterns and the other features can be made
+  with a variable right away, where the agent had to make them with a number first. Sketches also follow when no window is open, and
+  a revolve's axis moves with its line. (engine/live.py, engine/sketchsolve.py, tests/follow_variables_engine.py, tests/sketch_follow.test.mjs)
+- **Drawing dimensions stay on their points.** After a change of the model a dimension could jump to another point nearby and show a
+  wrong size without a warning, in drawings made by hand too. Now it finds its own point again, however far it moved. When that can't be
+  told for certain, it turns red and the Problems list says so: **Keep it** accepts where it is now. In drawings from before, a dimension
+  that isn't exactly on a point any more asks once. (plugins/drawings/engine/anchors.py, tests/drawing_anchors_test.py)
+- Fixed: a plane an AI agent made with a negative offset went to the wrong side when the offset got a negative variable later.
+- For plugin makers: plugin API 1.4, number fields of agent tools that take variables (`NUM` and `num`, docs/PLUGINS.md).
 
 ## v0.38-dev, "0.38 Experimental" — 2027-01-02
 - **Work on while AI agents work.** Your window no longer jumps to the project or tab an agent is working in. Open and build what you

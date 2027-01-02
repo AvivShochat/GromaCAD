@@ -22,7 +22,7 @@ def describe(spec):
         t = spec["type"]
         if t == "array" and spec.get("items", {}).get("type"):
             t = "array of " + spec["items"]["type"]
-        parts.append(t)
+        parts.append('number or "=expression"' if isinstance(t, list) else t)
     if "enum" in spec:
         parts.append("one of " + " | ".join(json.dumps(e) for e in spec["enum"]))
     head = "(" + ", ".join(parts) + ") " if parts else ""

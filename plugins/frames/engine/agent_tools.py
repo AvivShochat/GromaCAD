@@ -1,5 +1,5 @@
 """Agent tools of the Frames plugin: list_beam_profiles, add_frame, get_cut_list."""
-from groma_sdk import PARTS, AgentError, Session, curve_refs, next_name, studio_by_id, uid
+from groma_sdk import NUM, PARTS, AgentError, Session, curve_refs, next_name, num, studio_by_id, uid
 
 from . import cutlist, profiles
 
@@ -59,9 +59,9 @@ CORNER = {"type": "string", "enum": ["miter", "butt", "buttAlt", "none"],
        "corners": {"type": "array", "items": {"type": "object"}, "description": "Corners that differ: [{'at': [x,y,z], 'type': 'miter' | 'none' | 'run', "
                    "'direction': [x,y,z] of the beam that runs through, pointing away from the corner (type run)}]"},
        "fit": {"type": "string", "enum": ["auto", "flat", "shaped"], "description": "Ends on another beam: flat cut, or shaped to its outside. auto: shaped on round tubes, else flat"},
-       "gap": {"type": "number", "description": "Gap left between beams, e.g. for welding (mm)"},
+       "gap": dict(NUM, description="Gap left between beams, e.g. for welding (mm)"),
        "anchor": {"type": "string", "enum": [v + h for v in "tmb" for h in "lcr"], "description": "Which point of the profile lies on the line: t/m/b + l/c/r. Default mc, the middle"},
-       "angle": {"type": "number", "description": "Turn the profile about the line, deg"}, "mirror": {"type": "boolean"},
+       "angle": dict(NUM, description="Turn the profile about the line, deg"), "mirror": {"type": "boolean"},
        "join_straight": {"type": "boolean", "description": "Lines that carry straight on become one beam (default false)"},
        "trim_to": dict(PARTS, description="Parts made before (other frames, plates) that these beams should end on"),
        "name": {"type": "string"}}, ["path"])
@@ -77,8 +77,8 @@ def t_frame(host, a):
     kind = a.get("kind") or ("sketch" if a.get("profile_sketch") else "shs")
     f = {"id": uid("F"), "type": "beamFrame", "name": a.get("name") or next_name(s.studio, "Frame"), "path": path, "kind": kind,
          "size": a.get("size") or ("custom" if a.get("dims") else profiles.KINDS[kind][3]), "material": a.get("material") or profiles.KINDS[kind][2],
-         "corner": a.get("corner") or "miter", "many": a.get("three_beams") or "level", "fit": a.get("fit") or "auto", "gap": float(a.get("gap") or 0),
-         "anchor": a.get("anchor") or "mc", "angle": float(a.get("angle") or 0), "mirror": bool(a.get("mirror")), "joinStraight": bool(a.get("join_straight")),
+         "corner": a.get("corner") or "miter", "many": a.get("three_beams") or "level", "fit": a.get("fit") or "auto", "gap": num(a.get("gap") or 0),
+         "anchor": a.get("anchor") or "mc", "angle": num(a.get("angle") or 0), "mirror": bool(a.get("mirror")), "joinStraight": bool(a.get("join_straight")),
          "trimTo": s.parts_refs(a["trim_to"]) if a.get("trim_to") else [], "cornerEdits": []}
     for k, v in (a.get("dims") or {}).items():
         if k not in ("b", "h", "t", "d", "tw", "tf", "r"):

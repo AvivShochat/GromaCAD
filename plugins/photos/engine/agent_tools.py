@@ -2,7 +2,7 @@
 import base64
 import os
 
-from groma_sdk import FACES, PART, AgentError, Session, next_name, uid
+from groma_sdk import FACES, NUM, PART, AgentError, Session, next_name, num, uid
 
 LIMIT = 60 * 1024 * 1024
 
@@ -35,17 +35,18 @@ def add_photo(host, a):
     sharp = look == "cut"
     f = {"id": uid("F"), "type": "photo", "name": a.get("name") or next_name(s.studio, "Photo"), "file": stored["file"], "label": fname,
          "aspect": w / h, "faces": refs, "style": a.get("style") or "wrap", "look": look, "op": "remove" if a.get("engrave") else "add",
-         "width": float(a.get("width") or 40), "x": float(a.get("x") or 0), "y": float(a.get("y") or 0), "angle": float(a.get("angle") or 0),
-         "mirror": bool(a.get("mirror")), "depth": float(a.get("depth") or 1), "base": float(a.get("lowest") or 0.2), "invert": bool(a.get("invert")),
-         "contrast": True, "smooth": float(a.get("smooth") or 0), "detail": int(a.get("detail") or 0), "outline": "oval" if a.get("oval") else "full",
-         "threshold": float(a.get("threshold") or 50), "colours": bool(a.get("show_colours"))}
+         "width": num(a.get("width") or 40), "x": num(a.get("x") or 0), "y": num(a.get("y") or 0), "angle": num(a.get("angle") or 0),
+         "mirror": bool(a.get("mirror")), "depth": num(a.get("depth") or 1), "base": num(a.get("lowest") or 0.2), "invert": bool(a.get("invert")),
+         "contrast": True, "smooth": num(a.get("smooth") or 0), "detail": int(a.get("detail") or 0), "outline": "oval" if a.get("oval") else "full",
+         "threshold": num(a.get("threshold") or 50), "colours": bool(a.get("show_colours"))}
     if sharp and f["base"] >= f["depth"]:
         f["base"] = f["depth"] / 2
     if isinstance(a.get("at"), (list, tuple)):
         f["at"] = [float(x) for x in a["at"]]
+    wide = float(f["width"])
     out = s.add_feature(f)
     if isinstance(out, dict):
-        out["picture_size"] = [f["width"], round(f["width"] * h / w, 3)]
+        out["picture_size"] = [wide, round(wide * h / w, 3)]
     return out
 
 
@@ -60,11 +61,11 @@ TOOLS = [(
     "stay empty. The file: path (on this computer), url, or data_base64 + filename. Check the result with screenshot.",
     {"path": {"type": "string"}, "url": {"type": "string"}, "data_base64": {"type": "string"}, "filename": {"type": "string"}, "part": PART, "face": FACES,
      "look": {"type": "string", "enum": ["relief", "cut", "picture"]}, "engrave": {"type": "boolean"}, "style": {"type": "string", "enum": ["wrap", "project"]},
-     "width": N, "x": N, "y": N, "angle": N, "mirror": {"type": "boolean"}, "depth": {"type": "number", "description": "Full height or depth, mm (default 1)"},
-     "lowest": {"type": "number", "description": "Relief: height or depth of the lowest shade, mm (default 0.2)"}, "invert": {"type": "boolean"},
-     "smooth": {"type": "number", "description": "Smooth out details smaller than this, mm"},
+     "width": NUM, "x": NUM, "y": NUM, "angle": NUM, "mirror": {"type": "boolean"}, "depth": dict(NUM, description="Full height or depth, mm (default 1)"),
+     "lowest": dict(NUM, description="Relief: height or depth of the lowest shade, mm (default 0.2)"), "invert": {"type": "boolean"},
+     "smooth": dict(NUM, description="Smooth out details smaller than this, mm"),
      "detail": {"type": "integer", "description": "Relief: points along the longer side, 0 = automatic, up to 320"},
-     "oval": {"type": "boolean", "description": "Cut the picture to an oval"}, "threshold": {"type": "number", "description": "Cut: what counts as dark, 0..100 (default 50)"},
+     "oval": {"type": "boolean", "description": "Cut the picture to an oval"}, "threshold": dict(NUM, description="Cut: what counts as dark, 0..100 (default 50)"),
      "show_colours": {"type": "boolean", "description": "Also show the picture's colours on a relief"},
      "at": {"type": "array", "items": N, "description": "A point [x,y,z] on a curved face to put it at"}, "name": {"type": "string"}},
     ["face"], add_photo)]

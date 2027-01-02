@@ -4,8 +4,7 @@ and the primitives -> SVG (the window shows it), PDF and DXF.
 Views are orthographic projections with hidden-line removal (FreeCAD's TechDraw.projectEx, which runs OCCT's HLR).
 Each view has a frame: R (to the right on paper), U (up on paper), D (towards the viewer). Geometry is kept in the
 view's local 2D coordinates (model mm: x along R, y along U); dimensions, balloons and detail circles are stored in
-those coordinates too, so they move with their view and follow the model (each point snaps to the nearest projected
-vertex or circle on every rebuild, the same nearest-match idea as the rest of GromaCAD's references).
+those coordinates too, so they move with their view. Dimensions follow the model: anchors.py finds their points again.
 
 Sheet coordinates are mm from the top-left corner of the paper, y downwards (as in SVG).
 
@@ -30,6 +29,8 @@ import time
 import zlib
 
 from groma_sdk import report_progress
+
+from . import anchors
 
 # ---------------------------------------------------------------------------------------------------- sheet
 SHEETS = {   # name: (width, height) in landscape, mm
@@ -547,6 +548,7 @@ class Sheet:
 
 class View:
     def __init__(self, spec):
+        self.look = None          # its points and lines, for anchors.py
         self.spec = spec
         self.id = spec["id"]
         self.kind = spec.get("kind", "base")
@@ -904,7 +906,17 @@ def compose(doc, tab, ctx, today=None, _scale=None, lists=None):
             continue
         S.owner = "d:" + d["id"]
         try:
-            dim_vals[d["id"]] = draw_dim(S, d, v, dec)
+            near = max(6.0 / v.scale, 1e-3)
+            now, why = anchors.follow(d, tab.get("looks"), v.look, v.snaps, v.circs, near)
+            val = dim_vals[d["id"]] = draw_dim(S, dict(d, **now), v, dec, why is None)
+            if why:
+                e = {"dim": d["id"], "message": "Dimension %s %s. " % (dim_text(d, val, dec), "lost its point when the model changed" if why == "lost" else
+                                                                     "went to the nearest point when the model changed")}
+                if anchors.follow(dict(d, look=None, **now), None, v.look, v.snaps, v.circs, near)[1] is None:
+                    e.update(now=now, message=e["message"] + "Check what it measures, then keep it or make it again")
+                else:
+                    e["message"] += "Delete it or make it again"
+                errors.append(e)
         except Exception as e:   # noqa: BLE001
             errors.append({"dim": d.get("id"), "message": "Dimension %s: %s" % (d.get("id"), e)})
     for n in tab.get("notes") or []:
@@ -948,7 +960,7 @@ def compose(doc, tab, ctx, today=None, _scale=None, lists=None):
                 w = h = 2 * rr
             m.update(at=[round(v.at[0], 4), round(v.at[1], 4)], scale=v.scale, c=[v.cx, v.cy],
                      box=[v.at[0] - w / 2, v.at[1] - h / 2, v.at[0] + w / 2, v.at[1] + h / 2],
-                     frame=[[round(x, 9) for x in a] for a in v.frame], snaps=v.snaps, circles=v.circs, lines=v.lines,
+                     frame=[[round(x, 9) for x in a] for a in v.frame], snaps=v.snaps, circles=v.circs, lines=v.lines, look=v.look,
                      anchors=getattr(v, "anchors", {}))
         meta.append(m)
     if crowded and _scale is None and sheet_scale in (None, "", "auto"):
@@ -1053,6 +1065,7 @@ def draw_view(S, v, views, dec):
             lines.append([round(pl[0][0], 5), round(pl[0][1], 5), round(pl[1][0], 5), round(pl[1][1], 5)])
     for c in v.circs:
         pts.append((c[0], c[1]))
+    v.look = anchors.make(pr["vis"] + pr["hid"] + pr["tan"], v.circs)
     v.snaps = [list(p) for p in dedupe(pts)]
     v.lines = lines
     # detail boundary
@@ -1130,28 +1143,6 @@ def dedupe(pts):
 
 
 # ---------------------------------------------------------------------------------------------------- annotations
-def snap_point(v, p, tol=None):
-    """nearest projected vertex / circle centre to a stored local point (the dimension follows the model)"""
-    if p is None:
-        return None, False
-    tol = tol if tol is not None else max(6.0 / v.scale, 1e-3)
-    best, bd = None, tol
-    for q in v.snaps or []:
-        d = dist2(p, q)
-        if d < bd:
-            best, bd = q, d
-    return (tuple(best), True) if best is not None else (tuple(p), False)
-
-
-def snap_circle(v, c, r):
-    best, bd = None, max(6.0 / v.scale, 1e-3) + (r or 0) * 0.5
-    for q in v.circs or []:
-        d = dist2(c, q) + abs((r or q[2]) - q[2]) * 0.5
-        if d < bd:
-            best, bd = q, d
-    return best
-
-
 def dim_text(d, val, dec):
     s = fmt_num(val, d.get("decimals", dec))
     pre = {"diameter": "Ø", "radius": "R"}.get(d.get("kind"), "")
@@ -1166,14 +1157,12 @@ def dim_text(d, val, dec):
     return s
 
 
-def draw_dim(S, d, v, dec):
-    """-> the measured value (model mm or degrees)"""
+def draw_dim(S, d, v, dec, ok=True):
+    """-> the measured value (model mm or degrees). ok False: drawn in red, its points are not certain (anchors.follow)"""
     k = d.get("kind")
     tf = v.to_sheet
-    ok = True
     if k in ("h", "v", "aligned"):
-        (a, oka), (b, okb) = snap_point(v, d.get("a")), snap_point(v, d.get("b"))
-        ok = oka and okb
+        a, b = d["a"], d["b"]
         A, B = tf(a), tf(b)
         T = tf(d.get("t") or ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2))
         if k == "h":
@@ -1229,12 +1218,7 @@ def draw_dim(S, d, v, dec):
             S.line((P[0] + uu[0] * (L if tpos > L else 0), P[1] + uu[1] * (L if tpos > L else 0)), (P[0] + uu[0] * far, P[1] + uu[1] * far))
         S.text((M[0] + up[0] * 1.0, M[1] + up[1] * 1.0), txt, TEXT_H, "middle", ang)
     elif k in ("diameter", "radius"):
-        c0 = d.get("c") or d.get("a")
-        circ = snap_circle(v, c0, d.get("r"))
-        if circ is None:
-            ok = False
-            circ = (c0[0], c0[1], float(d.get("r") or 1))
-        cx, cy, r = circ[:3]
+        (cx, cy), r = d["c"], d["r"]
         C = tf((cx, cy))
         R = r * v.scale
         T = tf(d.get("t") or (cx + r * 1.5, cy + r * 1.5))
@@ -1266,8 +1250,7 @@ def draw_dim(S, d, v, dec):
         else:
             S.text((T[0], T[1] - 1.0), txt, TEXT_H, "middle")
     elif k == "angle":
-        (c, okc), (a, oka), (b, okb) = snap_point(v, d.get("c")), snap_point(v, d.get("a")), snap_point(v, d.get("b"))
-        ok = oka and okb
+        a, b, c = d["a"], d["b"], d["c"]
         C, A, B = tf(c), tf(a), tf(b)
         T = tf(d.get("t") or a)
         a1 = math.atan2(A[1] - C[1], A[0] - C[0])

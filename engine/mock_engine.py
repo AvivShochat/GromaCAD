@@ -10,6 +10,7 @@ import os
 
 import mathx
 import plugins
+import sketchsolve
 import textoutline
 
 DOC_DIR = None
@@ -48,6 +49,7 @@ def sketch_to_entities(sk):
 
 
 def sketches_to_entities(features):
+    features = sketchsolve.followed(features)
     return [dict(f, entities=sketch_to_entities(f["sketch"])) if f.get("type") == "sketch" and "sketch" in f else f for f in features]
 
 

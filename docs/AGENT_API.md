@@ -102,8 +102,8 @@ Missing features: get_feature_language, list_custom_features, create_custom_feat
 checked and lands in the user's toolbar), add_custom_feature, get_custom_feature (code, inputs, build steps),
 remove_saved_feature.
 
-Math: compute (sandboxed calculations), set_variable (#variables usable as "=expr" in any number
-field), math sketch curves (airfoil, parametric, function), design_propeller (Adkins-Liebeck
+Math: compute (sandboxed calculations), set_variable (#variables usable as "=expr" in the number
+fields of features, new ones too, and in sketches), math sketch curves (airfoil, parametric, function), design_propeller (Adkins-Liebeck
 minimum-induced-loss design), build_propeller, build_blade.
 
 Configurations: set_configuration_inputs (List / Number / Checkbox inputs of a Part Design or an

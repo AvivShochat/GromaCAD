@@ -5,6 +5,8 @@ import math
 
 from groma_sdk import AgentError, Session, active_tab, find_tab, library_items, studio_by_id, uid
 
+from . import anchors
+
 TOOLS = []
 
 
@@ -81,7 +83,7 @@ def drawing_summary(s, d, snaps=False):
                          for x in d.get("balloons", [])],
             "parts_list": [{"item": it["item"], "name": it["name"], "qty": it["qty"],
                             **{k: it[k] for k in ("size", "material", "description") if it.get(k)}} for it in r["items"]] if (d.get("partsList") or {}).get("show") else None,
-            "problems": [e["message"] for e in r["errors"]],
+            "problems": [e["message"] + (" (move_drawing_item id %s with confirm keeps it)" % e["dim"] if e.get("now") else "") for e in r["errors"]],
             "coordinates": "Sheet: mm from the top-left corner, y down. View points (points, circles, a, b, at for dims): the view's own "
                            "2D model mm, x right and y up on the paper (get_drawing with points=true lists them)."}
 
@@ -265,10 +267,20 @@ def _view_meta(s, d, vid, r=None):
     return m
 
 
+def _keep_look(d, dim, m):
+    """The dimension remembers what the view looked like, to find its points again when the model changes (anchors.py)"""
+    dim.pop("look", None)
+    if m.get("look"):
+        dim["look"] = m["look"]["id"]
+        d.setdefault("looks", {})[dim["look"]] = m["look"]
+    anchors.drop_unused(d)
+
+
 @tool("add_drawing_dimension", "Dimension a drawing view. kind h/v/aligned: between points a and b; diameter/radius: the circle "
       "nearest point a (or give the centre in a); angle: between rays vertex->a and vertex->b; width/height: the overall "
       "size of the view (picks the outermost points). Points are in the view's coordinates and snap to the nearest edge end or "
-      "circle centre, so the dimension follows the model. at: where the text goes (view coordinates; default beside the view). "
+      "circle centre (within 6 mm on paper). The dimension then follows that point when the model changes; when it can't be found again "
+      "for certain, problems in get_drawing says so. at: where the text goes (view coordinates; default beside the view). "
       "text: override, <> stands for the value (e.g. '4x <> THRU'); tolerance e.g. '±0.1'.",
       {"drawing": {"type": "string"}, "view": {"type": "string"},
        "kind": {"type": "string", "enum": ["h", "v", "aligned", "diameter", "radius", "angle", "width", "height"]},
@@ -283,6 +295,15 @@ def t_add_dim(host, a):
     pts = m["snaps"] or []
     x0, y0, x1, y1 = (min(p[0] for p in pts), min(p[1] for p in pts), max(p[0] for p in pts), max(p[1] for p in pts)) if pts else (0, 0, 0, 0)
     gap = 10.0 / m["scale"]
+
+    def on(name, need=True):
+        p = [float(x) for x in list(a[name])[:2]]
+        q = min(pts, key=lambda q: math.hypot(p[0] - q[0], p[1] - q[1]), default=None)
+        if q is not None and math.hypot(p[0] - q[0], p[1] - q[1]) < max(6.0 / m["scale"], 1e-3):
+            return list(q)
+        if need:
+            raise AgentError("There is no edge end or circle centre near %s %s (get_drawing points=true lists them)" % (name, p))
+        return p
     dim = {"id": uid("D"), "view": m["id"]}
     if k in ("width", "height"):
         if not pts:
@@ -298,7 +319,7 @@ def t_add_dim(host, a):
     elif k in ("h", "v", "aligned"):
         if not a.get("a") or not a.get("b"):
             raise AgentError("Give a and b (points in the view; get_drawing points=true)")
-        A, B = list(a["a"])[:2], list(a["b"])[:2]
+        A, B = on("a"), on("b")
         t = a.get("at") or ([(A[0] + B[0]) / 2, y0 - gap] if k == "h" else [x1 + gap, (A[1] + B[1]) / 2] if k == "v" else [(A[0] + B[0]) / 2 + gap / 2, (A[1] + B[1]) / 2 + gap / 2])
         dim.update(kind=k, a=A, b=B, t=list(t))
     elif k in ("diameter", "radius"):
@@ -313,8 +334,7 @@ def t_add_dim(host, a):
     elif k == "angle":
         if not (a.get("a") and a.get("b") and a.get("vertex")):
             raise AgentError("An angle needs vertex, a and b")
-        c = list(a["vertex"])[:2]
-        A, B = list(a["a"])[:2], list(a["b"])[:2]
+        c, A, B = on("vertex", False), on("a"), on("b")
         mid = [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2]
         dim.update(kind="angle", c=c, a=A, b=B, t=list(a.get("at") or mid))
     if a.get("text"):
@@ -322,6 +342,7 @@ def t_add_dim(host, a):
     if a.get("tolerance"):
         dim["tol"] = a["tolerance"]
     d.setdefault("dims", []).append(dim)
+    _keep_look(d, dim, m)
     out = drawing_summary(s, d)
     s.save()
     out["added"] = dim["id"]
@@ -434,16 +455,33 @@ def t_del_drawing_item(host, a):
             d[k] = [x for x in d.get(k, []) if x["id"] != i]
         if sum(len(d.get(k, [])) for k in ("dims", "notes", "balloons")) == n0:
             raise AgentError("Nothing with id %r in this drawing" % i)
+    anchors.drop_unused(d)
     out = drawing_summary(s, d)
     s.save()
     return out
 
 
-@tool("move_drawing_item", "Move a view (at: sheet mm, its centre), a note (sheet mm), or a dimension's text / balloon (view coordinates).",
-      {"drawing": {"type": "string"}, "id": {"type": "string"}, "at": {"type": "array", "items": {"type": "number"}}}, ["id", "at"])
+@tool("move_drawing_item", "Move a view (at: sheet mm, its centre), a note (sheet mm), or a dimension's text / balloon (view coordinates). "
+      "confirm: true keeps a dimension that lost its point (get_drawing problems) on the points it is drawn on now; check its value first.",
+      {"drawing": {"type": "string"}, "id": {"type": "string"}, "at": {"type": "array", "items": {"type": "number"}}, "confirm": {"type": "boolean"}}, ["id"])
 def t_move_drawing_item(host, a):
     s = Session(host, a)
     d = find_drawing(s, a.get("drawing"))
+    if a.get("confirm"):
+        dim = next((x for x in d.get("dims", []) if x["id"] == a["id"]), None)
+        if dim is None:
+            raise AgentError("confirm is for a dimension: no dimension has id %r" % a["id"])
+        r = s.host.drawing(s.doc, d["id"])
+        now = next((e["now"] for e in r["errors"] if e.get("dim") == dim["id"] and e.get("now")), None)
+        if now:
+            dim.update(now)
+            _keep_look(d, dim, _view_meta(s, d, dim["view"], r))
+    elif not a.get("at"):
+        raise AgentError("Give at, or confirm for a dimension")
+    if not a.get("at"):
+        out = drawing_summary(s, d)
+        s.save()
+        return out
     at = list(a["at"])[:2]
     v = next((x for x in d["views"] if x["id"] == a["id"]), None)
     if v is not None:

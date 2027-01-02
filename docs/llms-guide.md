@@ -115,8 +115,10 @@ of regions).
 | function | f (expression of x), x0, x1, samples | curve y = f(x) |
 
 Any number in an entity can be an expression string using the document's variables and the call's
-`vars`: {"type": "circle", "cx": 0, "cy": 0, "r": "D/2 - wall"}. Expressions are evaluated when
-the sketch is made; to change a sketch later call update_sketch again. Math curves (airfoil,
+`vars`: {"type": "circle", "cx": 0, "cy": 0, "r": "D/2 - wall"}. A size or position given with a variable
+becomes a dimension with that formula, so the sketch follows when the variable changes. Arc angles, polygon sides and
+math curves can't: the answer then lists them in does_not_follow, and they need update_sketch after a change. Use the same
+expression for points that belong together ("W" in both, not "W" in one and 40 in the other). Math curves (airfoil,
 parametric, function) become splines through computed points with a Fix constraint (the user can
 delete the constraint to drag them by hand).
 
@@ -153,8 +155,9 @@ Plate with four M5 screw holes and rounded vertical edges:
 3. create_sketch plane {"part": "last", "face": "top"}, name "Hole positions": {type: "point"} at (±40, ±20).
 4. hole sketch "Hole positions", size "M5" (style "counterbore" or "countersink" when the screw head must sink in).
 5. fillet edges "vertical", radius 5.
-6. Sizes the user may want to change: set_variable {"name": "thickness", "value": 8}, then update_feature "Extrude 1"
-   {"depth": "=thickness"}. The same works for hole sizes, fillet radii, pattern counts and spacings.
+6. Sizes the user may want to change: set_variable {"name": "thickness", "value": 8} before step 1, then give "=thickness"
+   as the extrude's depth, and expressions such as "length" or "length/2 - 10" in the sketches. The same works for hole
+   sizes, fillet radii, pattern counts and spacings.
 
 Cut-out of any other shape in an existing part: create_sketch plane {"part": "Part 1", "face": "top"} with the shape;
 extrude that sketch with operation "remove" and a depth or end "through_all". From a face sketch,
@@ -344,12 +347,10 @@ You do not need to do arithmetic in your head:
   assigned and the last expression. Document variables are available by name.
 - set_variable {"name": "L", "value": 80} (or an expression such as "2*W + 5") creates a Variable
   feature (#L in the feature list, at the top). Number fields of features can then hold
-  expressions starting with "=": update_feature "Extrude 1" {"depth": "=L/2"}. Changing the
-  variable later (set_variable again) rebuilds every feature field that uses it, exactly like the user
-  editing #L in the app. Make the feature with a number first, then put the expression in with update_feature.
-  Sketches you make do NOT follow a variable: an expression in a sketch shape is worked out once. So plan for it: draw what stays,
-  and let a depth, a thickness, a plane's offset, a hole size or a pattern carry what changes (sketch a wall's outline and extrude its
-  thickness, not its side view). Then set the variable to another value, read the sizes of the parts, and set it back. Expressions are in mm and degrees.
+  expressions starting with "=": extrude {"depth": "=L/2"}, fillet {"radius": "=r"}, update_feature
+  "Extrude 1" {"depth": "=L/2"}. So can the sizes and positions in create_sketch. Changing the variable later (set_variable
+  again) rebuilds every feature and sketch that uses it, exactly like the user editing #L in the app.
+  After building, set the variable to another value, read the sizes of the parts, and set it back. Expressions are in mm and degrees.
 
 Bolt circle example: compute "pts = [[round(40*cosd(a), 3), round(40*sind(a), 3)] for a in range(0, 360, 60)]",
 then create_sketch with one circle per point.
@@ -570,9 +571,10 @@ details, dimensions, notes, balloons, a parts list and an ISO-style title block.
 6. `add_drawing_note {text}`; `move_drawing_item {id, at}`; `delete_drawing_item {id}`.
 7. `export_drawing {format: "pdf"|"dxf"|"svg"}` returns the file path.
 
-Check `problems` in the results: a view that cannot be drawn, or a dimension that lost its point (after a big model change),
-is reported there. A dimension takes the nearest point: after the model changed, read the values again with get_drawing, as one can
-have moved to another point without a problem being reported.
+Check `problems` in the results: a view that cannot be drawn, or a dimension that lost its point, is reported there. A dimension
+follows its point when the model changes, however far it moves. Where that point can't be told for certain any more (its corner was
+rounded off, its hole is gone), the dimension is drawn in red and listed: look at what it measures, then
+`move_drawing_item {id, confirm: true}` keeps it there, or delete it and make it again.
 
 ## A part that fits its neighbours (edit in place)
 

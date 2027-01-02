@@ -1,8 +1,8 @@
 {
   "id": "frames",
   "name": "Frames",
-  "version": "1.0.0",
-  "api": "^1.2",
+  "version": "1.0.1",
+  "api": "^1.4",
   "description": "Frames from standard beams (tubes, angles, channels, I-beams, aluminium slot profiles, timber) along sketch lines and edges, with trimmed corners and a cut list.",
   "provides": {
     "features": ["beamFrame"],

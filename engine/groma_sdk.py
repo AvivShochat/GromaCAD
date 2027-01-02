@@ -26,6 +26,7 @@ NAMES = {
     # {id: {name, rho (g/cm3), E ...}}, what the simulator knows (1.3)
     "MATERIALS": "sim",
     # agent tool parameter descriptions
+    "NUM": "agent", "num": "live",      # a number field that also takes "=expression", and float() for its value (1.4)
     "PART": "agent", "PARTS": "agent", "FACES": "agent", "EDGES": "agent", "REGIONS": "agent",
 }
 __all__ = sorted(NAMES)

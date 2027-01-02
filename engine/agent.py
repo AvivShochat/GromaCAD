@@ -19,8 +19,11 @@ import uuid
 import connectors
 import guide
 import incontext
+import live
 import matesolver
 import mathx
+import sketchsolve
+from live import Live, num, same, whole
 
 
 class AgentError(Exception):
@@ -53,7 +56,8 @@ class SketchBuilder:
     with the constraints and dimensions a careful human would add."""
 
     def __init__(self, existing=None, env=None):
-        self.env = dict(env or {})     # document variables (+ the call's own 'vars') for "=expr" values
+        self.env = env if isinstance(env, live.Env) else dict(env or {})     # document variables (+ the call's own 'vars') for "=expr" values
+        self.entities, self.picks, self.kept = [], {}, []      # what add() was given; the corners cut; what stays a plain number
         self.points = {"O": {"x": 0.0, "y": 0.0, "fixed": True}}
         self.curves = []
         self.cons = []
@@ -68,11 +72,11 @@ class SketchBuilder:
 
     # -- primitives
     def pt(self, x, y):
-        x, y = float(x), float(y)
-        if abs(x) < 1e-9 and abs(y) < 1e-9:
+        x, y = num(x), num(y)
+        if same(x, 0) and same(y, 0):
             return "O"
         for pid, p in self.points.items():   # reuse coincident points so chains connect
-            if abs(p["x"] - x) < 1e-7 and abs(p["y"] - y) < 1e-7:
+            if same(p["x"], x, 1e-7) and same(p["y"], y, 1e-7):
                 return pid
         pid = uid("p")
         self.points[pid] = {"x": x, "y": y}
@@ -100,11 +104,11 @@ class SketchBuilder:
             return
         p = self.points[pid]
         x, y = p["x"], p["y"]
-        if abs(x) < 1e-9:
+        if same(x, 0):
             self.con(type="vertical", p="O", q=pid)
         else:
             self.dim((x / 2, y + (label_off if y >= 0 else -label_off)), type="hDistance", p="O", q=pid, value=abs(x))
-        if abs(y) < 1e-9:
+        if same(y, 0):
             self.con(type="horizontal", p="O", q=pid)
         else:
             self.dim((x + (label_off if x >= 0 else -label_off), y / 2), type="vDistance", p="O", q=pid, value=abs(y))
@@ -117,7 +121,7 @@ class SketchBuilder:
         """Entity values may be numbers or expressions ("=2*r", "r/2", "sind(30)*L") over variables."""
         if isinstance(v, str) and key not in self.EXPR_KEYS:
             try:
-                return mathx.evaluate(v, self.env)
+                return self.env.live(v) if isinstance(self.env, live.Env) else mathx.evaluate(v, self.env)
             except mathx.MathError as e:
                 raise AgentError("Expression %r: %s" % (v, e))
         if isinstance(v, list):
@@ -127,8 +131,11 @@ class SketchBuilder:
         return v
 
     def add(self, e):
+        self.put(self.numbers(e))
+
+    def put(self, e):
         t = e.get("type")
-        e = self.numbers(e)
+        self.entities.append(e)
         cons = bool(e.get("construction"))
         fn = getattr(self, "s_" + str(t), None)
         if fn is None:
@@ -138,12 +145,12 @@ class SketchBuilder:
 
     def s_rect(self, e, cons):
         if "cx" in e or "cy" in e:
-            w, h = float(e["w"]), float(e["h"])
-            cx, cy = float(e.get("cx", 0)), float(e.get("cy", 0))
+            w, h = num(e["w"]), num(e["h"])
+            cx, cy = num(e.get("cx", 0)), num(e.get("cy", 0))
             x0, y0 = cx - w / 2, cy - h / 2
             centered = True
         else:
-            x0, y0, w, h = float(e.get("x", 0)), float(e.get("y", 0)), float(e["w"]), float(e["h"])
+            x0, y0, w, h = num(e.get("x", 0)), num(e.get("y", 0)), num(e["w"]), num(e["h"])
             centered = False
         if w <= 0 or h <= 0:
             raise AgentError("rect needs positive w and h")
@@ -168,13 +175,14 @@ class SketchBuilder:
             self.located[p] = True
 
     def s_circle(self, e, cons):
-        r = float(e["r"]) if "r" in e else float(e["d"]) / 2
+        r = num(e["r"]) if "r" in e else num(e["d"]) / 2
+        d = 2 * r if "r" in e else num(e["d"])
         if r <= 0:
             raise AgentError("circle needs a positive r (or d)")
-        cx, cy = float(e.get("cx", 0)), float(e.get("cy", 0))
+        cx, cy = num(e.get("cx", 0)), num(e.get("cy", 0))
         c = self.pt(cx, cy)
         cv = self.curve(type="circle", c=c, r=r, construction=cons)
-        self.dim((cx + r * 0.75, cy + r * 0.75), type="diameter", c=cv["id"], value=2 * r)
+        self.dim((cx + r * 0.75, cy + r * 0.75), type="diameter", c=cv["id"], value=d)
         self.locate(c)
 
     def s_line(self, e, cons):
@@ -203,10 +211,10 @@ class SketchBuilder:
                 continue
             line = self.curve(type="line", p1=a, p2=b, construction=cons)
             pa, pb = self.points[a], self.points[b]
-            if abs(pa["y"] - pb["y"]) < 1e-9:
+            if same(pa["y"], pb["y"]):
                 self.con(type="horizontal", l=line["id"])
                 union(("y", a), ("y", b))
-            elif abs(pa["x"] - pb["x"]) < 1e-9:
+            elif same(pa["x"], pb["x"]):
                 self.con(type="vertical", l=line["id"])
                 union(("x", a), ("x", b))
         done = set()
@@ -217,13 +225,13 @@ class SketchBuilder:
             gx, gy = find(("x", p)), find(("y", p))
             if gx not in done:
                 done.add(gx)
-                if abs(P["x"]) < 1e-9:
+                if same(P["x"], 0):
                     self.con(type="vertical", p="O", q=p)
                 else:
                     self.dim((P["x"] / 2, P["y"] + 5), type="hDistance", p="O", q=p, value=abs(P["x"]))
             if gy not in done:
                 done.add(gy)
-                if abs(P["y"]) < 1e-9:
+                if same(P["y"], 0):
                     self.con(type="horizontal", p="O", q=p)
                 else:
                     self.dim((P["x"] + 5, P["y"] / 2), type="vDistance", p="O", q=p, value=abs(P["y"]))
@@ -231,8 +239,8 @@ class SketchBuilder:
             self.located[p] = True
 
     def s_arc(self, e, cons):
-        cx, cy, r = float(e.get("cx", 0)), float(e.get("cy", 0)), float(e["r"])
-        a0, a1 = math.radians(float(e["start"])), math.radians(float(e["end"]))
+        cx, cy, r = num(e.get("cx", 0)), num(e.get("cy", 0)), num(e["r"])
+        a0, a1 = math.radians(num(e["start"])), math.radians(num(e["end"]))
         while a1 <= a0:
             a1 += 2 * math.pi
         c = self.pt(cx, cy)
@@ -252,17 +260,17 @@ class SketchBuilder:
             elif abs(co) < 1e-9:
                 self.con(type="vertical", p=c, q=pid)
             elif abs(co) >= abs(si):
-                self.dim((P["x"] + 4 * (1 if co > 0 else -1), (cy + P["y"]) / 2), type="vDistance", p=c, q=pid, value=abs(r * si))
+                self.dim((P["x"] + 4 * (1 if co > 0 else -1), (cy + P["y"]) / 2), type="vDistance", p=c, q=pid, value=r * abs(si))
             else:
-                self.dim(((cx + P["x"]) / 2, P["y"] + 4 * (1 if si > 0 else -1)), type="hDistance", p=c, q=pid, value=abs(r * co))
+                self.dim(((cx + P["x"]) / 2, P["y"] + 4 * (1 if si > 0 else -1)), type="hDistance", p=c, q=pid, value=r * abs(co))
             self.located[pid] = True
 
     def s_polygon(self, e, cons):
         n = int(e.get("sides", 6))
         if n < 3:
             raise AgentError("polygon needs at least 3 sides")
-        cx, cy, r = float(e.get("cx", 0)), float(e.get("cy", 0)), float(e["r"])
-        rot = math.radians(float(e.get("rotation", 0)))
+        cx, cy, r = num(e.get("cx", 0)), num(e.get("cy", 0)), num(e["r"])
+        rot = math.radians(num(e.get("rotation", 0)))
         c = self.pt(cx, cy)
         circ = self.curve(type="circle", c=c, r=r, construction=True)
         ids = [self.pt(cx + r * math.cos(rot + 2 * math.pi * i / n), cy + r * math.sin(rot + 2 * math.pi * i / n)) for i in range(n)]
@@ -274,27 +282,28 @@ class SketchBuilder:
         self.dim((cx + r * 0.8, cy + r * 0.8), type="diameter", c=circ["id"], value=2 * r)
         # fix the rotation the way a person would: a horizontal/vertical edge or vertex, else one offset
         P = lambda i: self.points[i]
-        flat = next((ln for ln in lines if abs(P(ln["p1"])["y"] - P(ln["p2"])["y"]) < 1e-7), None)
+        flat = next((ln for ln in lines if same(P(ln["p1"])["y"], P(ln["p2"])["y"], 1e-7)), None)
         if flat:
             self.con(type="horizontal", l=flat["id"])
         else:
-            hv = next((q for q in ids if abs(P(q)["y"] - cy) < 1e-7 or abs(P(q)["x"] - cx) < 1e-7), None)
+            hv = next((q for q in ids if same(P(q)["y"], cy, 1e-7) or same(P(q)["x"], cx, 1e-7)), None)
             if hv:
-                self.con(type="horizontal" if abs(P(hv)["y"] - cy) < 1e-7 else "vertical", p=c, q=hv)
+                self.con(type="horizontal" if same(P(hv)["y"], cy, 1e-7) else "vertical", p=c, q=hv)
             else:
                 q = ids[0]
-                self.dim(((cx + P(q)["x"]) / 2, P(q)["y"] + 4), type="hDistance", p=c, q=q, value=abs(P(q)["x"] - cx))
+                self.dim(((cx + P(q)["x"]) / 2, P(q)["y"] + 4), type="hDistance", p=c, q=q, value=r * abs(math.cos(rot)))
         self.locate(c)
         for p in ids:
             self.located[p] = True
 
     def s_slot(self, e, cons):
-        x1, y1, x2, y2 = (float(e[k]) for k in ("x1", "y1", "x2", "y2"))
-        r = float(e["width"]) / 2
+        x1, y1, x2, y2 = (num(e[k]) for k in ("x1", "y1", "x2", "y2"))
+        r = num(e["width"]) / 2
         L = math.hypot(x2 - x1, y2 - y1)
         if L < 1e-9 or r <= 0:
             raise AgentError("slot needs two different centre points and a positive width")
-        d = ((x2 - x1) / L, (y2 - y1) / L)
+        d = (float(x2 - x1) / L, float(y2 - y1) / L)
+        level, upright = same(y1, y2), same(x1, x2)
         n = (-d[1], d[0])
         A, B = self.pt(x1, y1), self.pt(x2, y2)
         a1, a2 = self.pt(x1 + n[0] * r, y1 + n[1] * r), self.pt(x1 - n[0] * r, y1 - n[1] * r)
@@ -309,10 +318,11 @@ class SketchBuilder:
                 self.con(type="tangent", l=ln["id"], c=ac["id"])
         self.con(type="equal", c1=arcA["id"], c2=arcB["id"])
         self.dim((x2 + d[0] * r * 1.4, y2 + d[1] * r * 1.4), type="radius", c=arcB["id"], value=r)
-        self.dim(((x1 + x2) / 2 + n[0] * (r + 4), (y1 + y2) / 2 + n[1] * (r + 4)), type="length", l=axis["id"], value=L)
-        if abs(y1 - y2) < 1e-9:
+        self.dim(((x1 + x2) / 2 + n[0] * (r + 4), (y1 + y2) / 2 + n[1] * (r + 4)), **({"type": "length", "l": axis["id"], "value": abs(x2 - x1) if level else abs(y2 - y1) if upright else L} if level or upright or not any(
+            isinstance(v, Live) for v in (x1, y1, x2, y2)) else {"type": "hDistance", "p": A, "q": B, "value": abs(x2 - x1)}))
+        if level:
             self.con(type="horizontal", l=axis["id"])
-        elif abs(x1 - x2) < 1e-9:
+        elif upright:
             self.con(type="vertical", l=axis["id"])
         else:
             self.dim((x2 + 5, (y1 + y2) / 2), type="vDistance", p=A, q=B, value=abs(y2 - y1))
@@ -321,7 +331,7 @@ class SketchBuilder:
             self.located[p] = True
 
     def s_point(self, e, cons):
-        x, y = float(e.get("x", 0)), float(e.get("y", 0))
+        x, y = num(e.get("x", 0)), num(e.get("y", 0))
         pid = self.pt(x, y)
         if pid == "O":      # a point of its own, held on the origin
             pid = uid("p")
@@ -332,9 +342,9 @@ class SketchBuilder:
         self.locate(pid)
 
     def s_ellipse(self, e, cons):
-        cx, cy = float(e.get("cx", 0)), float(e.get("cy", 0))
-        rx, ry = float(e["rx"]), float(e["ry"])
-        ang = math.radians(float(e.get("angle", 0)))
+        cx, cy = num(e.get("cx", 0)), num(e.get("cy", 0))
+        rx, ry = num(e["rx"]), num(e["ry"])
+        ang = math.radians(num(e.get("angle", 0)))
         if rx <= 0 or ry <= 0:
             raise AgentError("ellipse needs positive rx and ry")
         c = self.pt(cx, cy)
@@ -348,9 +358,9 @@ class SketchBuilder:
         elif abs(co) < 1e-9:
             self.con(type="vertical", p=c, q=a)
         elif abs(co) >= abs(si):
-            self.dim((self.points[a]["x"] + 5, cy + rx * si / 2), type="vDistance", p=c, q=a, value=abs(rx * si))
+            self.dim((self.points[a]["x"] + 5, cy + rx * si / 2), type="vDistance", p=c, q=a, value=rx * abs(si))
         else:
-            self.dim((cx + rx * co / 2, self.points[a]["y"] + 5), type="hDistance", p=c, q=a, value=abs(rx * co))
+            self.dim((cx + rx * co / 2, self.points[a]["y"] + 5), type="hDistance", p=c, q=a, value=rx * abs(co))
         self.located[a] = True
         self.dim((cx - ry * 1.3 * si, cy + ry * 1.3 * co), type="radius", c=cv["id"], value=ry)
 
@@ -372,7 +382,7 @@ class SketchBuilder:
             raise AgentError(str(err))
         if o.get("missing"):
             raise AgentError("No font %r on this computer. Use one of: %s" % (e.get("font"), ", ".join(f["id"] for f in textoutline.fonts()[:40])))
-        x, y, h, ang = float(e.get("x", 0)), float(e.get("y", 0)), float(e.get("height", 10)), math.radians(float(e.get("angle", 0)))
+        x, y, h, ang = num(e.get("x", 0)), num(e.get("y", 0)), num(e.get("height", 10)), math.radians(num(e.get("angle", 0)))
         if h <= 0:
             raise AgentError("text needs a positive height")
         w, co, si = h * o["w"] / o["h"], math.cos(ang), math.sin(ang)
@@ -408,10 +418,20 @@ class SketchBuilder:
         at = e.get("at")
         if not at:
             raise AgentError("%s needs at: [x, y] of a corner, or a list of them" % e["type"])
-        for x, y in (at if isinstance(at[0], list) else [at]):
-            pid = min(self.points, key=lambda i: math.hypot(self.points[i]["x"] - x, self.points[i]["y"] - y))
+        # at a solved copy of the sketch (result) the corners are the same ones, wherever they are now
+        picked, no = self.picks.get(len(self.entities)), []
+        ends_at = lambda i: [(c, k) for c in self.curves if c["type"] == "line" and not c.get("construction") for k in ("p1", "p2") if c[k] == i]
+        for j, (x, y) in enumerate(at if isinstance(at[0], list) else [at]):
+            far = lambda i: math.hypot(self.points[i]["x"] - x, self.points[i]["y"] - y)
+            if picked:
+                pid = list(self.points)[picked[j]]
+                x, y = self.points[pid]["x"], self.points[pid]["y"]
+            else:
+                pid = min(self.points, key=far)
+                pid = next((i for i in self.points if far(i) < 1e-3 and len(ends_at(i)) == 2), pid)
+            no.append(list(self.points).index(pid))
             X = (self.points[pid]["x"], self.points[pid]["y"])
-            ends = [(c, k) for c in self.curves if c["type"] == "line" and not c.get("construction") for k in ("p1", "p2") if c[k] == pid]
+            ends = ends_at(pid)
             if math.hypot(X[0] - x, X[1] - y) > 1e-3 or len(ends) != 2:
                 raise AgentError("There is no corner of two straight lines at [%g, %g] (add %s after the shape it changes)" % (x, y, e["type"]))
             far = [self.points[c["p2" if k == "p1" else "p1"]] for c, k in ends]
@@ -447,9 +467,10 @@ class SketchBuilder:
             for c, _ in ends:
                 self.con(type="onLine", pt=pid, l=c["id"], quiet=True)
             yield pid, X, ends, u, half, T
+        self.picks.setdefault(len(self.entities), no)
 
     def s_fillet(self, e, cons):
-        r, first = float(e["r"]), None
+        r, first = num(e["r"]), None
         for pid, X, ends, u, half, T in self.corners(e, lambda h: (r / math.tan(h),) * 2):
             m = (u[0][0] + u[1][0], u[0][1] + u[1][1])
             k = r / math.sin(half) / math.hypot(*m)
@@ -469,15 +490,15 @@ class SketchBuilder:
                 self.dim((X[0] - m[0] * k * 0.35, X[1] - m[1] * k * 0.35), type="radius", c=arc["id"], value=r)
 
     def s_chamfer(self, e, cons):
-        d1 = float(e.get("d1", e.get("d", 0)))
-        d2 = float(e.get("d2", d1))
+        d1 = num(e.get("d1", e.get("d", 0)))
+        d2 = num(e.get("d2", d1))
         first = None
         for pid, X, ends, u, half, T in self.corners(e, lambda h: (d1, d2)):
             ln = self.curve(type="line", p1=T[0], p2=T[1], corner=pid)
             for i, d in enumerate((d1, d2)):
                 if first:
                     self.con(type="equalDistance", p=first[0], q=first[1][i], p1=pid, p2=T[i])
-                elif i and d1 == d2:
+                elif i and same(d1, d2):
                     self.con(type="equalDistance", p=pid, q=T[0], p1=pid, p2=T[1])
                 else:
                     self.dim((X[0] + u[i][0] * d / 2 - u[1 - i][0] * 4, X[1] + u[i][1] * d / 2 - u[1 - i][1] * 4), type="distance", p=pid, q=T[i], value=d)
@@ -485,7 +506,7 @@ class SketchBuilder:
 
     # -- generated curves (math): a spline through computed points, held by a Fix constraint (delete it to edit freely)
     def fitted(self, pts, cons, closed, source, as_polyline=False):
-        pts = [(float(x), float(y)) for x, y in pts]
+        pts = [(num(x), num(y)) for x, y in pts]
         if any(not (math.isfinite(x) and math.isfinite(y)) for x, y in pts):
             raise AgentError("The curve has non-finite points (check the formula and its range)")
         ded = [pts[0]]
@@ -516,15 +537,15 @@ class SketchBuilder:
 
     def s_airfoil(self, e, cons):
         """{type:'airfoil', naca:'2412' | coords:[[x,y],...], chord, x, y, angle, pivot, mirror, points}"""
-        chord = float(e.get("chord", 50))
+        chord = num(e.get("chord", 50))
         if chord <= 0:
             raise AgentError("airfoil chord must be > 0")
         try:
             base = mathx.airfoil_points(e, n=int(e.get("points", 36)))
         except mathx.MathError as err:
             raise AgentError(str(err))
-        pts = mathx.place_airfoil(base, chord, float(e.get("x", 0)), float(e.get("y", 0)), float(e.get("angle", 0)),
-                                  float(e.get("pivot", 0.25)), bool(e.get("mirror")))
+        pts = mathx.place_airfoil(base, chord, num(e.get("x", 0)), num(e.get("y", 0)), num(e.get("angle", 0)),
+                                  num(e.get("pivot", 0.25)), bool(e.get("mirror")))
         src = {k: v for k, v in e.items() if k != "coords"}
         ids, _ = self.fitted(pts, cons, False, dict(src, generator="airfoil"))
         if ids[0] != ids[-1]:                  # finite trailing edge: close it with a line
@@ -533,7 +554,7 @@ class SketchBuilder:
     def s_parametric(self, e, cons):
         """{type:'parametric', fx:'expr in t', fy:'expr in t', t0, t1, samples, closed, as:'spline'|'polyline'}"""
         n = max(3, min(int(e.get("samples", 48)), 2000))
-        t0, t1 = float(e.get("t0", 0)), float(e.get("t1", 1))
+        t0, t1 = num(e.get("t0", 0)), num(e.get("t1", 1))
         pts = []
         try:
             for i in range(n):
@@ -547,7 +568,7 @@ class SketchBuilder:
     def s_function(self, e, cons):
         """{type:'function', f:'expr in x', x0, x1, samples} -> y = f(x)"""
         n = max(3, min(int(e.get("samples", 48)), 2000))
-        x0, x1 = float(e.get("x0", 0)), float(e.get("x1", 1))
+        x0, x1 = num(e.get("x0", 0)), num(e.get("x1", 1))
         pts = []
         try:
             for i in range(n):
@@ -558,7 +579,81 @@ class SketchBuilder:
         self.fitted(pts, cons, False, dict(e, generator="function"), e.get("as") == "polyline")
 
     def result(self):
+        """The sketch. A size given with a document variable becomes a dimension with that formula, so the sketch follows the
+        variable. Whether it really does is tried out with slightly other values; a shape that doesn't keeps plain numbers and
+        is named in self.kept."""
+        kept = {}
+        if isinstance(self.env, live.Env):
+            for i, e in enumerate(self.entities):
+                fx = [str(e[k]) for k in ("fx", "fy", "f") if e.get(k) and self.env.uses(e[k], "x" if k == "f" else "t")]
+                if _lives(e) and (e["type"] in ("airfoil", "parametric", "function") or isinstance(e.get("sides"), Live)) or fx:
+                    kept[i] = _lives(e) + fx
+        b = self
+        while any(_lives(e) for i, e in enumerate(self.entities)):
+            b = self.again(lambda i, v: float(v) if i in kept else v, {})
+            if all(i in kept for i, e in enumerate(self.entities) if _lives(e)):
+                break
+            bad = b.strays() - set(kept)
+            if not bad:
+                break
+            kept.update({i: _lives(self.entities[i]) for i in bad})
+        self.kept = ["%s %d (%s)" % (self.entities[i]["type"], i + 1, ", ".join(dict.fromkeys(t))) for i, t in sorted(kept.items())]
+        if b is not self:
+            self.points, self.curves, self.cons, self.located = b.points, b.curves, b.cons, b.located
+        for p in self.points.values():
+            p["x"], p["y"] = float(p["x"]), float(p["y"])
+        for c in self.curves:
+            if "r" in c:
+                c["r"] = float(c["r"])
+        for k in self.cons:
+            if isinstance(k.get("value"), Live):
+                k.update(expr="=" + k["value"].text, value=float(k["value"]))
         return {"points": self.points, "curves": self.curves, "cons": self.cons, **self.more}
+
+    def again(self, fn, picks):
+        """The same shapes drawn once more, with fn(number of the shape, value) for every value that has a formula"""
+        b = SketchBuilder(env=self.env)
+        b.picks, b.owner = picks, {}
+        for i, e in enumerate(self.entities):
+            b.put(_each_live(e, lambda v: fn(i, v)))
+            for x in list(b.points) + [c["id"] for c in b.curves + b.cons]:
+                b.owner.setdefault(x, i)
+        return b
+
+    def strays(self):
+        """Numbers of the shapes that don't land where the same shapes, drawn with slightly other values, have them"""
+        import sketchsolve
+        live_ones = {i for i, e in enumerate(self.entities) if _lives(e)}
+        try:
+            t = self.again(lambda i, v: Live(v.alt, v.alt, v.text), self.picks)
+        except (AgentError, ValueError, ZeroDivisionError, OverflowError):
+            return live_ones
+        if [len(t.points), [c["type"] for c in t.curves], [c["type"] for c in t.cons]] != [
+                len(self.points), [c["type"] for c in self.curves], [c["type"] for c in self.cons]]:
+            return live_ones
+        sk = {"points": {k: dict(p, x=float(p["x"]), y=float(p["y"])) for k, p in self.points.items()},
+              "curves": [dict(c, r=float(c["r"])) if "r" in c else c for c in self.curves],
+              "cons": [dict(c, value=c["value"].alt if isinstance(c["value"], Live) else c["value"]) if "value" in c else c for c in self.cons]}
+        if not sketchsolve.solve(sk):
+            return live_ones
+        tol = 1e-5 * max([1.0] + [abs(float(p[k])) for p in t.points.values() for k in ("x", "y")])
+        off = {self.owner[k] for (k, p), q in zip(sk["points"].items(), t.points.values())
+               if math.hypot(p["x"] - float(q["x"]), p["y"] - float(q["y"])) > tol}
+        off |= {self.owner[c["id"]] for c, q in zip(sk["curves"], t.curves) if "r" in c and abs(c["r"] - float(q["r"])) > tol}
+        return (off & live_ones) or (live_ones if off else set())
+
+
+def _lives(v):
+    """the formulas in an entity's values"""
+    if isinstance(v, Live):
+        return [v.text]
+    return [t for x in (v.values() if isinstance(v, dict) else v if isinstance(v, list) else ()) for t in _lives(x)]
+
+
+def _each_live(v, fn):
+    if isinstance(v, Live):
+        return fn(v)
+    return {k: _each_live(x, fn) for k, x in v.items()} if isinstance(v, dict) else [_each_live(x, fn) for x in v] if isinstance(v, list) else v
 
 
 # ======================================================================== agent context
@@ -615,17 +710,20 @@ class Session:
 
     # -- variables
     def env(self, a=None):
-        env = mathx.variables_of(self.studio["features"])
-        for k, v in ((a or {}).get("vars") or {}).items():
+        own = (a or {}).get("vars") or {}
+        for k in own:
             if not mathx.valid_name(k):
                 raise AgentError("Bad variable name %r" % k)
-            env[k] = v
-        return env
+        try:
+            return live.Env(self.studio["features"], own)
+        except mathx.MathError as e:
+            raise AgentError("vars: %s" % e)
 
     # -- regeneration
     def result(self, refresh=False):
         if self._res is None or refresh:
             self.waiting = []
+            sketchsolve.settle(self.studio["features"])
             fitted = any(incontext.used_ids(f) for f in self.studio["features"])
             if fitted:
                 follow_fits(self, self.studio)
@@ -638,6 +736,9 @@ class Session:
         self.host.save_document(self.doc_name, self.doc)
 
     def add_feature(self, f, keep_on_error=False):
+        for k, v in f.items():      # a number given with a variable keeps its formula
+            if isinstance(v, Live):
+                f[k] = live.stored(v)
         rb = self.studio.get("rollback")
         if rb is not None and rb < len(self.studio["features"]):
             self.studio["features"].insert(rb, f)
@@ -1181,6 +1282,7 @@ OP = {"type": "string", "enum": ["new", "add", "remove", "intersect"],
       "description": "new = separate part, add = merge into touching parts, remove = cut, intersect = keep overlap. Default new (add when sketching on a part face)."}
 PART = {"description": "Part id, part name, index, or 'last'. Default 'last'. For a reference only (sketch plane, up to face, axis, edges to project): "
                        "'around:<instance name>' is a neighbour in the assembly, see edit_in_place."}
+NUM = {"type": ["number", "string"]}        # a number, or "=expression" that goes on following its variables (with_formulas; read it with num)
 PARTS = {"description": "List of parts (ids/names), or 'all'."}
 EDGES = {"description": "Edge selector: 'all' | 'vertical' | 'horizontal' | 'circular' | a face name ('top','bottom','front','back','left','right') meaning that face's edges | [x,y,z] nearest edge midpoint | {'index': n} | a list of these."}
 FACES = {"description": "Face selector: 'top'|'bottom'|'front'|'back'|'left'|'right' (outermost planar face facing that way) | 'largest' | [x,y,z] nearest face centre | {'index': n} | a list of these."}
@@ -1363,11 +1465,20 @@ SKETCH_ENTITY_DOC = (
     "angle (deg, CCW), pivot (fraction of chord, default 0.25), mirror (leading edge toward +x; default it points to -x)}; "
     "{type:'parametric', fx:'expr of t', fy:'expr of t', t0, t1, samples, closed}; {type:'function', f:'expr of x', x0, x1, samples}. "
     "Math curves become splines held by a Fix constraint. Any number may be an expression string over document variables "
-    "and the call's 'vars', e.g. 'r/2' or 'cosd(30)*L': worked out now and kept as a number, so the sketch doesn't follow a later change. "
+    "and the call's 'vars', e.g. 'r/2' or 'cosd(30)*L': the size becomes a dimension with that formula, so the sketch follows when the variable changes. Angles, polygon sides and "
+    "math curves can't follow: the answer then says so in does_not_follow. "
     "{type:'use', part, edges: edge selector} projects edges of a part into the sketch as fixed curves; with a part 'around:<instance>' "
     "(edit_in_place) they follow that part when it changes. "
     "Add construction:true for construction geometry. Nested closed shapes make holes (a circle inside a rect = plate with a hole).")
 VARS = {"type": "object", "description": "Extra named numbers for expressions in this call only, e.g. {'r': 12}."}
+
+
+def _say_kept(out, *builders):
+    """Name in the answer what doesn't follow its variable"""
+    kept = [t for b in builders for t in b.kept + list(getattr(b.env, "once", ()))]
+    if kept:
+        out["does_not_follow"] = ("Kept as plain numbers, so these will NOT follow when a variable changes (call update_sketch after a change): "
+                                  + "; ".join(dict.fromkeys(kept)))
 
 
 @tool("create_sketch", "Create a sketch from simple shapes. The sketch gets real constraints and editable dimensions, exactly like one drawn by hand. Returns the closed regions you can extrude. Shapes, selectors and examples: get_guide topic 'sketches'.",
@@ -1384,6 +1495,7 @@ def t_sketch(host, a):
          "sketch": b.result(), "visible": True}
     use_edges(s, f, a["entities"])
     out = s.add_feature(f)
+    _say_kept(out, b)
     _, regs = s.sketch_regions(f["id"])
     out["regions"] = [{k: v for k, v in r.items() if k != "_r"} for r in regs]
     out["sketch_frame"] = next(x["frame"] for x in s.result()["sketches"] if x["id"] == f["id"])
@@ -1433,6 +1545,7 @@ def t_upsketch(host, a):
         raise AgentError("Sketch failed: " + res["errors"][f["id"]])
     s.save()
     out = s.summary(feature=f)
+    _say_kept(out, b)
     _, regs = s.sketch_regions(f["id"])
     out["regions"] = [{k: v for k, v in r.items() if k != "_r"} for r in regs]
     return out
@@ -1496,6 +1609,12 @@ ENDS = {"blind": "blind", "symmetric": "symmetric", "up_to_next": "upToNext", "u
 UP_TO = {"description": "With end 'up_to_face': 'Top' | 'Front' | 'Right' | a plane feature name | {'part': ..., 'face': face selector} (flat or round)."}
 
 
+def signed(key, flip, v):
+    """A field whose dialog takes no minus sign, and its flip. With a variable the sign stays in the number: it can change later."""
+    v = num(v)
+    return {key: v, flip: False} if isinstance(v, Live) else {key: abs(v), flip: v < 0}
+
+
 def _end_ref(s, spec):
     if spec is None:
         raise AgentError("end 'up_to_face' needs up_to: a plane or {'part':..., 'face':...}")
@@ -1514,19 +1633,19 @@ def _extrude_end(s, a, k, default="blind"):
         raise AgentError("end must be one of %s" % ", ".join(e for e in ENDS if not (k and e == "symmetric")))
     if end in ("blind", "symmetric") and not a.get("depth"):
         raise AgentError("depth is required when end is %r" % end)
-    out = {"endType" + k: ENDS[end], "depth" + k: float(a.get("depth") or 25)}
+    out = {"endType" + k: ENDS[end], "depth" + k: num(a.get("depth") or 25)}
     if end == "up_to_face":
-        out.update({"endRef" + k: _end_ref(s, a.get("up_to")), "endOffset" + k: float(a.get("end_offset") or 0)})
+        out.update({"endRef" + k: _end_ref(s, a.get("up_to")), "endOffset" + k: num(a.get("end_offset") or 0)})
     return out
 
 
 @tool("extrude", "Extrude sketch regions into a solid (or add/cut/intersect). For screw holes and other drilled holes use hole.",
       {"sketch": {"type": "string", "description": "Sketch name or id"}, "regions": REGIONS,
-       "depth": {"type": "number", "description": "mm"}, "end": {"type": "string", "enum": list(ENDS)},
-       "up_to": UP_TO, "end_offset": {"type": "number", "description": "With end 'up_to_face': stop this many mm short of the face (negative: past it)."},
+       "depth": {"type": ["number", "string"], "description": "mm"}, "end": {"type": "string", "enum": list(ENDS)},
+       "up_to": UP_TO, "end_offset": {"type": ["number", "string"], "description": "With end 'up_to_face': stop this many mm short of the face (negative: past it)."},
        "second": {"type": "object", "description": "Also extrude the other way: {end: 'blind'|'up_to_next'|'up_to_face'|'through_all', depth, up_to, end_offset}."},
-       "start_offset": {"type": "number", "description": "Start this far from the sketch, mm along the extrude direction."},
-       "draft_angle": {"type": "number", "description": "Lean the walls by this many degrees: positive narrows away from the sketch, negative widens."},
+       "start_offset": {"type": ["number", "string"], "description": "Start this far from the sketch, mm along the extrude direction."},
+       "draft_angle": {"type": ["number", "string"], "description": "Lean the walls by this many degrees: positive narrows away from the sketch, negative widens."},
        "reverse": {"type": "boolean", "description": "Extrude against the sketch normal. Default false, except remove/intersect from a face sketch, which default to cutting into the part."}, "operation": OP,
        "body": BODY, "curves": CURVES, "name": {"type": "string"}},
       ["sketch"])
@@ -1550,22 +1669,22 @@ def t_extrude(host, a):
             raise AgentError("second does not go with end 'symmetric'")
         f.update(second=True, **_extrude_end(s, a["second"], "2"))
     if a.get("start_offset"):
-        f.update(offsetStart=True, startOffset=float(a["start_offset"]))
+        f.update(offsetStart=True, startOffset=num(a["start_offset"]))
     if a.get("draft_angle"):
-        f.update(draft=True, draftAngle=abs(float(a["draft_angle"])), draftFlip=float(a["draft_angle"]) < 0)
+        f.update(draft=True, **signed("draftAngle", "draftFlip", a["draft_angle"]))
     return s.add_feature(f)
 
 
 @tool("revolve", "Revolve sketch regions around an axis line given in the same sketch's coordinates.",
       {"sketch": {"type": "string"}, "regions": REGIONS,
        "axis": {"type": "array", "items": {"type": "array"}, "description": "[[x1,y1],[x2,y2]] two points on the axis, sketch coordinates"},
-       "angle": {"type": "number", "description": "Degrees, default 360"}, "operation": OP, "body": BODY, "curves": CURVES, "name": {"type": "string"}},
+       "angle": {"type": ["number", "string"], "description": "Degrees, default 360"}, "operation": OP, "body": BODY, "curves": CURVES, "name": {"type": "string"}},
       ["sketch", "axis"])
 def t_revolve(host, a):
     s = Session(host, a)
     sk = s.find_feature(a["sketch"])
-    (x1, y1), (x2, y2) = [[float(v) for v in p] for p in a["axis"]]
-    ang = float(a.get("angle", 360))
+    (x1, y1), (x2, y2) = [[num(v) for v in p] for p in a["axis"]]
+    ang = num(a.get("angle", 360))
     regions = None if a.get("body") == "surface" and a.get("curves") is not None else s.region_refs(sk, a.get("regions", "all"))
     # the axis is a real sketch line, as in the app: reuse a line on it, else add a construction line
     pts = sk["sketch"]["points"]
@@ -1587,7 +1706,7 @@ def t_revolve(host, a):
         s._res = None
     pa, pb = sk["sketch"]["points"][line["p1"]], sk["sketch"]["points"][line["p2"]]
     f = {"id": uid("F"), "type": "revolve", "name": a.get("name") or next_name(s.studio, "Revolve"), "op": a.get("operation", "new"),
-         "revType": "full" if abs(abs(ang) - 360) < 1e-9 else "one", "angle": abs(ang), "flip": ang < 0,
+         "revType": "full" if not isinstance(ang, Live) and abs(abs(ang) - 360) < 1e-9 else "one", **signed("angle", "flip", ang),
          "regions": regions if regions is not None else [r for r in curve_refs(sk, a["curves"]) if r["entity"] != line["id"]],
          "mergeAll": True, **({"body": "surface"} if a.get("body") == "surface" else {}),
          "axis": {"kind": "skline", "sketch": sk["id"], "entity": line["id"], "a": [pa["x"], pa["y"]], "b": [pb["x"], pb["y"]],
@@ -1595,7 +1714,7 @@ def t_revolve(host, a):
     return s.add_feature(f)
 
 
-SIZE_OR_MAX = {"description": "Size in mm, or 'max' for the largest size that still builds on these edges (found by bisection on the kernel)."}
+SIZE_OR_MAX = {"type": ["number", "string"], "description": "Size in mm, or 'max' for the largest size that still builds on these edges (found by bisection on the kernel)."}
 
 
 def _edge_max(host, s, feats, index):
@@ -1610,6 +1729,7 @@ def _edge_max(host, s, feats, index):
 def _add_edge_feature(host, s, f, key, value):
     """Add a fillet/chamfer; value 'max' picks the largest size that builds."""
     if isinstance(value, str) and value.strip().lower() == "max":
+        f.update({k: live.stored(v) for k, v in f.items()})
         f[key] = 1.0
         rb = s.studio.get("rollback")
         feats = list(s.studio["features"])
@@ -1620,7 +1740,7 @@ def _add_edge_feature(host, s, f, key, value):
         out = s.add_feature(f)
         out["max_size"] = {"value": r["max"], "fails_at": r.get("limit"), "complete": r.get("complete")}
         return out
-    f[key] = float(value)
+    f[key] = num(value)
     return s.add_feature(f)
 
 
@@ -1632,10 +1752,10 @@ def _add_edge_feature(host, s, f, key, value):
        "style": {"type": "string", "enum": ["simple", "counterbore", "countersink"]},
        "size": {"type": "string", "description": "M2, M2.5, M3, M4, M5, M6, M8, M10, M12, M16 or M20. Leave out for a custom diameter."},
        "tapped": {"type": "boolean", "description": "With size: the tapping drill instead of a clearance hole"},
-       "fit": {"type": "string", "enum": ["close", "normal", "loose"]}, "diameter": {"type": "number", "description": "Custom diameter, mm"},
+       "fit": {"type": "string", "enum": ["close", "normal", "loose"]}, "diameter": {"type": ["number", "string"], "description": "Custom diameter, mm"},
        "end": {"type": "string", "enum": ["through_all", "blind", "up_to_next"], "description": "Default through_all, or blind when depth is given"},
-       "depth": {"type": "number"}, "flat_bottom": {"type": "boolean"}, "tip_angle": {"type": "number", "description": "Drill tip, default 118"},
-       "cb_diameter": {"type": "number"}, "cb_depth": {"type": "number"}, "cs_diameter": {"type": "number"}, "cs_angle": {"type": "number"},
+       "depth": {"type": ["number", "string"]}, "flat_bottom": {"type": "boolean"}, "tip_angle": {"type": ["number", "string"], "description": "Drill tip, default 118"},
+       "cb_diameter": {"type": ["number", "string"]}, "cb_depth": {"type": ["number", "string"]}, "cs_diameter": {"type": ["number", "string"]}, "cs_angle": {"type": ["number", "string"]},
        "parts": {"description": "Only these parts (default: every part the holes meet)"}, "reverse": {"type": "boolean"}, "name": {"type": "string"}}, ["sketch"])
 def t_hole(host, a):
     s = Session(host, a)
@@ -1667,8 +1787,8 @@ def t_hole(host, a):
         raise AgentError("A blind hole needs a depth")
     f = {"id": uid("F"), "type": "hole", "name": a.get("name") or next_name(s.studio, "Hole"), "style": a.get("style") or "simple",
          "sizing": "custom" if a.get("diameter") else "tapped" if a.get("tapped") else "clearance", "size": a.get("size") or "M5",
-         "fit": a.get("fit") or "normal", "diameter": float(a.get("diameter") or 5), "locations": locs, "endType": ENDS[end],
-         "depth": float(a.get("depth") or 10), "flatBottom": bool(a.get("flat_bottom")), "tipAngle": float(a.get("tip_angle") or 118),
+         "fit": a.get("fit") or "normal", "diameter": num(a.get("diameter") or 5), "locations": locs, "endType": ENDS[end],
+         "depth": num(a.get("depth") or 10), "flatBottom": bool(a.get("flat_bottom")), "tipAngle": num(a.get("tip_angle") or 118),
          "flip": bool(a.get("reverse")), "startAtSketch": False, "mergeAll": True, "targets": []}
     head = {"counterbore": (("cb_diameter", "cbDiameter"), ("cb_depth", "cbDepth")), "countersink": (("cs_diameter", "csDiameter"), ("cs_angle", "csAngle"))}
     keys = head.get(f["style"], ())
@@ -1676,7 +1796,7 @@ def t_hole(host, a):
         if f["sizing"] != "custom" and not all(a.get(k) for k, _ in keys if k != "cs_angle"):
             raise AgentError("Give %s together, or neither for the standard size" % " and ".join(k for k, _ in keys))
         f["customHead"] = True
-        f.update({key: float(a[k]) for k, key in keys if a.get(k)})
+        f.update({key: num(a[k]) for k, key in keys if a.get(k)})
     if a.get("parts") not in (None, "all"):
         f.update(mergeAll=False, targets=[r["part"] for r in s.parts_refs(a["parts"])])
     return s.add_feature(f)
@@ -1685,30 +1805,30 @@ def t_hole(host, a):
 @tool("draft", "Lean side faces of a part by an angle (so it comes out of a mould). The faces turn about the neutral plane, where the part keeps "
       "its size, and lean in along that plane's normal; reverse leans them the other way. Faces joined by round corners lean together. "
       "Draft before adding other fillets.",
-      {"part": PART, "faces": FACES, "neutral": PLANE, "angle": {"type": "number", "description": "Degrees"}, "reverse": {"type": "boolean"},
+      {"part": PART, "faces": FACES, "neutral": PLANE, "angle": {"type": ["number", "string"], "description": "Degrees"}, "reverse": {"type": "boolean"},
        "name": {"type": "string"}}, ["faces", "neutral", "angle"])
 def t_draft(host, a):
     s = Session(host, a)
     f = {"id": uid("F"), "type": "draft", "name": a.get("name") or next_name(s.studio, "Draft"), "neutral": s.plane_ref(a["neutral"])[1],
-         "faces": s.face_refs(a.get("part"), a["faces"]), "angle": float(a["angle"]), "flip": bool(a.get("reverse"))}
+         "faces": s.face_refs(a.get("part"), a["faces"]), "angle": num(a["angle"]), "flip": bool(a.get("reverse"))}
     return s.add_feature(f)
 
 
 @tool("rib", "A thin wall from an open sketch line or curve that runs on until it meets the part and fills the space up to the part's walls. "
       "direction 'sketch' (default): it grows in the sketch plane, e.g. a gusset in a corner, from a sketch on a plane through the corner. "
       "'normal': it grows square to the sketch, e.g. stiffeners across a tray, from a sketch above its floor.",
-      {"sketch": {"type": "string"}, "curves": {"description": "'all' (default) or a list of curve ids"}, "thickness": {"type": "number"},
+      {"sketch": {"type": "string"}, "curves": {"description": "'all' (default) or a list of curve ids"}, "thickness": {"type": ["number", "string"]},
        "direction": {"type": "string", "enum": ["sketch", "normal"]}, "reverse": {"type": "boolean"}, "name": {"type": "string"}}, ["sketch", "thickness"])
 def t_rib(host, a):
     s = Session(host, a)
     f = {"id": uid("F"), "type": "rib", "name": a.get("name") or next_name(s.studio, "Rib"), "profile": curve_refs(s.find_feature(a["sketch"]), a.get("curves", "all")),
-         "thickness": float(a["thickness"]), "direction": a.get("direction") or "sketch", "flip": bool(a.get("reverse"))}
+         "thickness": num(a["thickness"]), "direction": a.get("direction") or "sketch", "flip": bool(a.get("reverse"))}
     return s.add_feature(f)
 
 
 @tool("fillet", "Round edges of a part. end_radius makes the radius change evenly along each edge, from radius at its left, front or lower end "
       "(the end with the smaller X, Y or Z) to end_radius at the other; reverse swaps the ends.",
-      {"part": PART, "edges": EDGES, "radius": SIZE_OR_MAX, "end_radius": {"type": "number"}, "reverse": {"type": "boolean"}, "name": {"type": "string"}},
+      {"part": PART, "edges": EDGES, "radius": SIZE_OR_MAX, "end_radius": {"type": ["number", "string"]}, "reverse": {"type": "boolean"}, "name": {"type": "string"}},
       ["edges", "radius"])
 def t_fillet(host, a):
     s = Session(host, a)
@@ -1717,7 +1837,7 @@ def t_fillet(host, a):
     if a.get("end_radius"):
         if isinstance(a["radius"], str):
             raise AgentError("A variable fillet needs a number for radius")
-        f.update(variable=True, radius2=float(a["end_radius"]), flip=bool(a.get("reverse")))
+        f.update(variable=True, radius2=num(a["end_radius"]), flip=bool(a.get("reverse")))
     return _add_edge_feature(host, s, f, "radius", a["radius"])
 
 
@@ -1727,7 +1847,7 @@ def t_fillet(host, a):
       "distance 'max' picks the largest first distance that builds.",
       {"part": PART, "edges": EDGES, "distance": SIZE_OR_MAX,
        "chamfer_type": {"type": "string", "enum": ["equal", "two_distance", "distance_angle"]},
-       "distance2": {"type": "number"}, "angle": {"type": "number"}, "flip": {"type": "boolean"},
+       "distance2": {"type": ["number", "string"]}, "angle": {"type": ["number", "string"]}, "flip": {"type": "boolean"},
        "name": {"type": "string"}}, ["edges", "distance"])
 def t_chamfer(host, a):
     s = Session(host, a)
@@ -1737,9 +1857,9 @@ def t_chamfer(host, a):
     f = {"id": uid("F"), "type": "chamfer", "name": a.get("name") or next_name(s.studio, "Chamfer"), "edges": s.edge_refs(a.get("part"), a["edges"]),
          "chamferType": ct, "flip": bool(a.get("flip"))}
     if ct == "twoDistance":
-        f["distance2"] = float(a.get("distance2", a["distance"] if not isinstance(a["distance"], str) else 1.0))
+        f["distance2"] = num(a.get("distance2", a["distance"] if not isinstance(a["distance"], str) else 1.0))
     if ct == "distanceAngle":
-        f["angle"] = float(a.get("angle", 45))
+        f["angle"] = num(a.get("angle", 45))
     return _add_edge_feature(host, s, f, "distance", a["distance"])
 
 
@@ -1756,12 +1876,12 @@ def t_max_edge_size(host, a):
             "complete": r.get("complete"), "seconds": r.get("seconds")}
 
 
-@tool("shell", "Hollow a part, removing the selected faces.", {"part": PART, "faces": FACES, "thickness": {"type": "number"},
+@tool("shell", "Hollow a part, removing the selected faces.", {"part": PART, "faces": FACES, "thickness": {"type": ["number", "string"]},
       "outward": {"type": "boolean"}, "name": {"type": "string"}}, ["faces", "thickness"])
 def t_shell(host, a):
     s = Session(host, a)
     f = {"id": uid("F"), "type": "shell", "name": a.get("name") or next_name(s.studio, "Shell"), "faces": s.face_refs(a.get("part"), a["faces"]),
-         "thickness": float(a["thickness"]), "outward": bool(a.get("outward"))}
+         "thickness": num(a["thickness"]), "outward": bool(a.get("outward"))}
     return s.add_feature(f)
 
 
@@ -1773,9 +1893,9 @@ POINT = {"description": "A point: {'part':..., 'edge': selector} (edge midpoint,
       "('line'), rotated 'angle' degrees from 'from' (default horizontal). 'normal_to_edge': perpendicular to an edge ('line') at "
       "'position' percent along it (sweep profiles). 'three_points': through 'points' (three point selectors). Use its name as a sketch plane.",
       {"type": {"type": "string", "enum": ["offset", "through_point", "mid", "line_angle", "normal_to_edge", "three_points"]},
-       "from": PLANE, "offset": {"type": "number"}, "to": PLANE, "point": POINT, "points": {"type": "array", "items": {"type": "object"}},
-       "line": {"description": "{'part':..., 'edge': selector} for a straight edge"}, "angle": {"type": "number"},
-       "position": {"type": "number", "description": "0-100, default 50"}, "flip_normal": {"type": "boolean"}, "name": {"type": "string"}})
+       "from": PLANE, "offset": {"type": ["number", "string"]}, "to": PLANE, "point": POINT, "points": {"type": "array", "items": {"type": "object"}},
+       "line": {"description": "{'part':..., 'edge': selector} for a straight edge"}, "angle": {"type": ["number", "string"]},
+       "position": {"type": ["number", "string"], "description": "0-100, default 50"}, "flip_normal": {"type": "boolean"}, "name": {"type": "string"}})
 def t_plane(host, a):
     s = Session(host, a)
     typ = a.get("type", "offset")
@@ -1792,18 +1912,18 @@ def t_plane(host, a):
     f = {"id": uid("F"), "type": "plane", "name": a.get("name") or next_name(s.studio, "Plane"), "flipNormal": bool(a.get("flip_normal"))}
     if typ == "offset":
         _, ref = s.plane_ref(a["from"])
-        off = float(a.get("offset", 0))
-        f.update(planeType="offset", ref=ref, offset=abs(off), flip=off < 0)
+        off = num(a.get("offset", 0))
+        f.update(planeType="offset", ref=ref, offset=off, flip=False)
     elif typ == "through_point":
         f.update(planeType="planePoint", ref=s.plane_ref(a["from"])[1], point=pt(a["point"]))
     elif typ == "mid":
         f.update(planeType="midPlane", ref=s.plane_ref(a["from"])[1], ref2=s.plane_ref(a["to"])[1])
     elif typ == "line_angle":
-        ang = float(a.get("angle", 0))
-        f.update(planeType="lineAngle", line=pt(a["line"]), angle=abs(ang), flip=ang < 0,
+        ang = num(a.get("angle", 0))
+        f.update(planeType="lineAngle", line=pt(a["line"]), angle=ang, flip=False,
                  ref=s.plane_ref(a["from"])[1] if a.get("from") else None)
     elif typ == "normal_to_edge":
-        f.update(planeType="pointNormal", line=pt(a["line"]), position=float(a.get("position", 50)))
+        f.update(planeType="pointNormal", line=pt(a["line"]), position=num(a.get("position", 50)))
     elif typ == "three_points":
         pts = a.get("points") or []
         if len(pts) != 3:
@@ -1845,42 +1965,42 @@ def seed_fields(s, a, mirror=False):
 
 @tool("linear_pattern", "Copy parts, or what features add and cut, along one or two directions (a grid).",
       dict(SEED, direction={"description": "'x'|'y'|'z'|'-x'..., {'origin','direction'}, or {'part','edge'}"},
-           spacing={"type": "number"}, count={"type": "integer", "description": "Total instances including the original"},
-           direction2={"description": "Second direction of a grid, like direction"}, spacing2={"type": "number"}, count2={"type": "integer"},
+           spacing={"type": ["number", "string"]}, count={"type": ["integer", "string"], "description": "Total instances including the original"},
+           direction2={"description": "Second direction of a grid, like direction"}, spacing2={"type": ["number", "string"]}, count2={"type": ["integer", "string"]},
            skip=SKIP, operation=PATTERN_OP, name={"type": "string"}), ["direction", "spacing", "count"])
 def t_lp(host, a):
     s = Session(host, a)
     f = {"id": uid("F"), "type": "linearPattern", "name": a.get("name") or next_name(s.studio, "Linear pattern"),
-         "direction": s.direction_ref(a["direction"]), "distance": float(a["spacing"]), "count": int(a["count"]), "flip": False}
+         "direction": s.direction_ref(a["direction"]), "distance": num(a["spacing"]), "count": whole(a["count"]), "flip": False}
     f.update(seed_fields(s, a))
     if a.get("direction2") is not None:
-        f.update(second=True, direction2=s.direction_ref(a["direction2"]), distance2=float(a.get("spacing2", a["spacing"])),
-                 count2=int(a.get("count2", 2)), flip2=False)
+        f.update(second=True, direction2=s.direction_ref(a["direction2"]), distance2=num(a.get("spacing2", a["spacing"])),
+                 count2=whole(a.get("count2", 2)), flip2=False)
     return s.add_feature(f)
 
 
 @tool("circular_pattern", "Copy parts, or what features add and cut, around an axis.",
       dict(SEED, axis={"description": "'x'|'y'|'z' (through origin), {'origin','direction'}, or {'part','edge'} (a circular edge's axis)"},
-           count={"type": "integer"}, angle={"type": "number", "description": "Total angle, default 360 (equal spacing)"},
+           count={"type": ["integer", "string"]}, angle={"type": ["number", "string"], "description": "Total angle, default 360 (equal spacing)"},
            skip=SKIP, operation=PATTERN_OP, name={"type": "string"}), ["axis", "count"])
 def t_cp(host, a):
     s = Session(host, a)
     f = {"id": uid("F"), "type": "circularPattern", "name": a.get("name") or next_name(s.studio, "Circular pattern"),
-         "axis": s.direction_ref(a["axis"]), "angle": float(a.get("angle", 360)), "count": int(a["count"]), "flip": False}
+         "axis": s.direction_ref(a["axis"]), "angle": num(a.get("angle", 360)), "count": whole(a["count"]), "flip": False}
     f.update(seed_fields(s, a))
     return s.add_feature(f)
 
 
 @tool("curve_pattern", "Copy parts, or what features add and cut, along a curve. Spread evenly over it, or every 'spacing' mm.",
-      dict(SEED, path=PATH, count={"type": "integer", "description": "Total instances including the original"},
-           spacing={"type": "number", "description": "mm along the curve. Leave out to spread evenly"},
+      dict(SEED, path=PATH, count={"type": ["integer", "string"], "description": "Total instances including the original"},
+           spacing={"type": ["number", "string"], "description": "mm along the curve. Leave out to spread evenly"},
            keep_direction={"type": "boolean", "description": "Do not turn the copies with the curve"},
            reverse={"type": "boolean", "description": "Start at the curve's other end"}, skip=SKIP, operation=PATTERN_OP, name={"type": "string"}),
       ["path", "count"])
 def t_curve_pattern(host, a):
     s = Session(host, a)
     f = {"id": uid("F"), "type": "curvePattern", "name": a.get("name") or next_name(s.studio, "Curve pattern"), "path": path_refs(s, a["path"]),
-         "count": int(a["count"]), "spacing": "distance" if a.get("spacing") else "equal", "distance": float(a.get("spacing") or 10),
+         "count": whole(a["count"]), "spacing": "distance" if a.get("spacing") else "equal", "distance": num(a.get("spacing") or 10),
          "orient": "keep" if a.get("keep_direction") else "follow", "flip": bool(a.get("reverse"))}
     f.update(seed_fields(s, a))
     return s.add_feature(f)
@@ -1902,16 +2022,16 @@ def t_sketch_pattern(host, a):
 
 @tool("fill_pattern", "Fill a sketch region or a flat face with copies of parts, or of what features add and cut (vent holes, lightening holes). "
       "area: {'sketch':..., 'region': region selector} or {'part':..., 'face': face selector}.",
-      dict(SEED, area={"type": "object"}, spacing={"type": "number", "description": "mm between neighbours"},
-           layout={"type": "string", "enum": ["staggered", "square"]}, margin={"type": "number", "description": "Gap kept to the border, mm. Default 1"},
-           angle={"type": "number", "description": "Grid angle, degrees"}, skip=SKIP, operation=PATTERN_OP, name={"type": "string"}), ["area", "spacing"])
+      dict(SEED, area={"type": "object"}, spacing={"type": ["number", "string"], "description": "mm between neighbours"},
+           layout={"type": "string", "enum": ["staggered", "square"]}, margin={"type": ["number", "string"], "description": "Gap kept to the border, mm. Default 1"},
+           angle={"type": ["number", "string"], "description": "Grid angle, degrees"}, skip=SKIP, operation=PATTERN_OP, name={"type": "string"}), ["area", "spacing"])
 def t_fill_pattern(host, a):
     s = Session(host, a)
     ar = a["area"]
     area = s.region_refs(s.find_feature(ar["sketch"]), ar.get("region", "largest"))[0] if "sketch" in ar else s.face_refs(ar.get("part"), ar.get("face", "top"))[0]
     f = {"id": uid("F"), "type": "fillPattern", "name": a.get("name") or next_name(s.studio, "Fill pattern"), "area": area,
-         "distance": float(a["spacing"]), "layout": "square" if a.get("layout") == "square" else "hex", "margin": float(a.get("margin", 1)),
-         "angle": float(a.get("angle", 0))}
+         "distance": num(a["spacing"]), "layout": "square" if a.get("layout") == "square" else "hex", "margin": num(a.get("margin", 1)),
+         "angle": num(a.get("angle", 0))}
     f.update(seed_fields(s, a))
     return s.add_feature(f)
 
@@ -1922,10 +2042,10 @@ def t_fill_pattern(host, a):
       {"parts": PARTS, "type": {"type": "string", "enum": ["translate", "translate_xyz", "rotate"]},
        "direction": {"description": "translate: 'x'|'y'|'z'|'-x'..., {'origin','direction'}, {'part','edge'} (straight edge) "
                                     "or {'part','face'} (planar face normal)"},
-       "distance": {"type": "number"}, "dx": {"type": "number"}, "dy": {"type": "number"}, "dz": {"type": "number"},
+       "distance": {"type": ["number", "string"]}, "dx": {"type": ["number", "string"]}, "dy": {"type": ["number", "string"]}, "dz": {"type": ["number", "string"]},
        "axis": {"description": "rotate: 'x'|'y'|'z' (through origin), {'origin','direction'}, {'part','edge'} (straight edge or a "
                                "circular edge's axis) or {'part','face'} (a cylindrical face's axis)"},
-       "angle": {"type": "number"}, "copy": {"type": "boolean"}, "name": {"type": "string"}}, ["parts"])
+       "angle": {"type": ["number", "string"]}, "copy": {"type": "boolean"}, "name": {"type": "string"}}, ["parts"])
 def t_transform(host, a):
     s = Session(host, a)
     typ = a.get("type") or ("rotate" if "axis" in a else "translate_xyz" if any(k in a for k in ("dx", "dy", "dz")) else "translate")
@@ -1937,13 +2057,13 @@ def t_transform(host, a):
     if ct == "translate":
         if "direction" not in a or "distance" not in a:
             raise AgentError("translate needs direction and distance")
-        f.update(direction=s.direction_ref(a["direction"]), distance=float(a["distance"]))
+        f.update(direction=s.direction_ref(a["direction"]), distance=num(a["distance"]))
     elif ct == "translateXYZ":
-        f.update(dx=float(a.get("dx", 0)), dy=float(a.get("dy", 0)), dz=float(a.get("dz", 0)))
+        f.update(dx=num(a.get("dx", 0)), dy=num(a.get("dy", 0)), dz=num(a.get("dz", 0)))
     else:
         if "axis" not in a or "angle" not in a:
             raise AgentError("rotate needs axis and angle")
-        f.update(axis=s.direction_ref(a["axis"]), angle=float(a["angle"]))
+        f.update(axis=s.direction_ref(a["axis"]), angle=num(a["angle"]))
     return s.add_feature(f)
 
 
@@ -2006,7 +2126,7 @@ def t_import(host, a):
          "label": stored["name"], "units": a.get("units") or "mm", "placement": a.get("placement") or "file",
          "position": a.get("position") or [0, 0, 0], "rotation": a.get("rotation") or [0, 0, 0],
          "maxTriangles": int(a.get("max_triangles") or 60000), "meshFaces": a.get("faces") or "find",
-         "meshTolerance": float(a.get("tolerance") or 0), "showMatch": False, "partName": a.get("part_name"), "bodies": a.get("bodies") or "auto"}
+         "meshTolerance": num(a.get("tolerance") or 0), "showMatch": False, "partName": a.get("part_name"), "bodies": a.get("bodies") or "auto"}
     out = s.add_feature(f)
     note = (s.result().get("notes") or {}).get(f["id"])
     if note and isinstance(out, dict):
@@ -2045,8 +2165,8 @@ def t_split(host, a):
       "at the helix start (radius away from the axis, at the base). 3D curve features work as paths too. twist turns the profile "
       "along the way, scale is its size at the end.",
       {"profile_sketch": {"type": "string"}, "regions": REGIONS, "path_sketch": {"type": "string", "description": "Sketch, Helix or 3D curve name/id"},
-       "twist": {"type": "number", "description": "Total twist in degrees (right-handed along the path)"},
-       "scale": {"type": "number", "description": "Size at the end of the path, 1 = the same"},
+       "twist": {"type": ["number", "string"], "description": "Total twist in degrees (right-handed along the path)"},
+       "scale": {"type": ["number", "string"], "description": "Size at the end of the path, 1 = the same"},
        "operation": OP, "keep_orientation": {"type": "boolean"}, "body": BODY, "curves": CURVES, "name": {"type": "string"}}, ["profile_sketch", "path_sketch"])
 def t_sweep(host, a):
     s = Session(host, a)
@@ -2057,7 +2177,7 @@ def t_sweep(host, a):
     f = {"id": uid("F"), "type": "sweep", "name": a.get("name") or next_name(s.studio, "Sweep"), "op": a.get("operation", "new"),
          "regions": _surface_inputs(s, prof, a) if surf else s.region_refs(prof, a.get("regions", "all")), "path": refs,
          "profileControl": "fixed" if a.get("keep_orientation") else "frenet", "mergeAll": True,
-         "twist": abs(float(a.get("twist", 0))), "twistFlip": float(a.get("twist", 0)) < 0, "scale": float(a.get("scale", 1))}
+         **signed("twist", "twistFlip", a.get("twist", 0)), "scale": num(a.get("scale", 1))}
     if surf:
         f["body"] = "surface"
     return s.add_feature(f)
@@ -2069,7 +2189,7 @@ def t_sweep(host, a):
       "'tangent' carries on from the sides of the part whose face is that profile.",
       {"profiles": {"type": "array", "items": {"type": "object"}}, "guides": PATH,
        "start": {"type": "string", "enum": ["free", "normal", "tangent"]}, "end": {"type": "string", "enum": ["free", "normal", "tangent"]},
-       "start_strength": {"type": "number", "description": "How far the start condition reaches, default 1"}, "end_strength": {"type": "number"}, "ruled": {"type": "boolean"}, "operation": OP, "body": BODY,
+       "start_strength": {"type": ["number", "string"], "description": "How far the start condition reaches, default 1"}, "end_strength": {"type": ["number", "string"]}, "ruled": {"type": "boolean"}, "operation": OP, "body": BODY,
        "name": {"type": "string"}}, ["profiles"])
 def t_loft(host, a):
     s = Session(host, a)
@@ -2083,7 +2203,7 @@ def t_loft(host, a):
     f = {"id": uid("F"), "type": "loft", "name": a.get("name") or next_name(s.studio, "Loft"), "op": a.get("operation", "new"),
          "profiles": refs, "ruled": bool(a.get("ruled")), "closed": False, "mergeAll": True,
          "guides": path_refs(s, a["guides"]) if a.get("guides") else [], "startCondition": a.get("start", "free"), "endCondition": a.get("end", "free"),
-         "startWeight": float(a.get("start_strength", 1)), "endWeight": float(a.get("end_strength", 1))}
+         "startWeight": num(a.get("start_strength", 1)), "endWeight": num(a.get("end_strength", 1))}
     if a.get("body") == "surface":
         f["body"] = "surface"
     return s.add_feature(f)
@@ -2106,8 +2226,8 @@ def _surface_refs(s, spec):
       "normal and radius), a plane name (axis = its normal through its origin), {'part':..., 'edge': ...} (circular or straight edge), "
       "{'part':..., 'face': ...} (cylindrical face: starts at its end) or 'x'|'y'|'z'. Give two of pitch, height, turns. radius "
       "overrides the circle's (required for planes/axes). Then sweep a profile along it (sweep path_sketch = the helix name).",
-      {"around": {"description": "see above"}, "pitch": {"type": "number"}, "height": {"type": "number"}, "turns": {"type": "number"},
-       "radius": {"type": "number"}, "left_handed": {"type": "boolean"}, "start_angle": {"type": "number"},
+      {"around": {"description": "see above"}, "pitch": {"type": ["number", "string"]}, "height": {"type": ["number", "string"]}, "turns": {"type": ["number", "string"]},
+       "radius": {"type": ["number", "string"]}, "left_handed": {"type": "boolean"}, "start_angle": {"type": ["number", "string"]},
        "reverse": {"type": "boolean", "description": "grow the other way along the axis"}, "name": {"type": "string"}}, ["around"])
 def t_helix(host, a):
     s = Session(host, a)
@@ -2125,14 +2245,14 @@ def t_helix(host, a):
         raise AgentError("Give exactly two of pitch, height and turns")
     mode = {"pitch,height": "pitchHeight", "height,turns": "turnsHeight", "pitch,turns": "pitchTurns"}[",".join(given)]
     f = {"id": uid("F"), "type": "helix", "name": a.get("name") or next_name(s.studio, "Helix"), "base": base, "mode": mode,
-         "pitch": float(a.get("pitch") or 5), "height": float(a.get("height") or 20), "turns": float(a.get("turns") or 4),
-         "radius": float(a.get("radius") or 10), "setRadius": a.get("radius") is not None,
-         "leftHanded": bool(a.get("left_handed")), "flip": bool(a.get("reverse")), "startAngle": float(a.get("start_angle") or 0)}
+         "pitch": num(a.get("pitch") or 5), "height": num(a.get("height") or 20), "turns": num(a.get("turns") or 4),
+         "radius": num(a.get("radius") or 10), "setRadius": a.get("radius") is not None,
+         "leftHanded": bool(a.get("left_handed")), "flip": bool(a.get("reverse")), "startAngle": num(a.get("start_angle") or 0)}
     return s.add_feature(f)
 
 
 def xyz_ref(p):
-    p = [float(v) for v in p]
+    p = [num(v) for v in p]
     if len(p) != 3:
         raise AgentError("A point is [x, y, z]")
     return {"kind": "xyz", "p": p, "key": "xyz|%s" % ",".join("%g" % v for v in p), "label": "(%g, %g, %g)" % tuple(p)}
@@ -2189,18 +2309,17 @@ def t_intersect_curve(host, a):
 @tool("move_face", "Push, pull, move or turn faces of a part, imported models included; the faces around them follow. type 'offset' (default): "
       "distance along the outward normal (negative = inward; on a hole's wall it changes the radius), 'translate': distance along direction "
       "(a hole's wall moves the hole), 'rotate': angle about axis.",
-      {"part": PART, "faces": FACES, "type": {"type": "string", "enum": ["offset", "translate", "rotate"]}, "distance": {"type": "number"},
+      {"part": PART, "faces": FACES, "type": {"type": "string", "enum": ["offset", "translate", "rotate"]}, "distance": {"type": ["number", "string"]},
        "direction": {"description": "'x'|'-z'..., {'direction':[x,y,z]}, {'part','edge'} or {'part','face'}"},
-       "axis": {"description": "'x'|'y'|'z', {'origin','direction'} or {'part','edge'}"}, "angle": {"type": "number"}, "name": {"type": "string"}}, ["faces"])
+       "axis": {"description": "'x'|'y'|'z', {'origin','direction'} or {'part','edge'}"}, "angle": {"type": ["number", "string"]}, "name": {"type": "string"}}, ["faces"])
 def t_move_face(host, a):
     s = Session(host, a)
     typ = a.get("type", "offset")
-    v = float(a.get("angle" if typ == "rotate" else "distance") or 0)
+    v = num(a.get("angle" if typ == "rotate" else "distance") or 0)
     if not v:
         raise AgentError("Give a%s" % ("n angle" if typ == "rotate" else " distance"))
     f = {"id": uid("F"), "type": "moveFace", "name": a.get("name") or next_name(s.studio, "Move face"), "moveType": typ,
-         "faces": s.face_refs(a.get("part"), a["faces"]), "flip": v < 0}
-    f["angle" if typ == "rotate" else "distance"] = abs(v)
+         "faces": s.face_refs(a.get("part"), a["faces"]), **signed("angle" if typ == "rotate" else "distance", "flip", v)}
     if typ != "offset":
         k = "axis" if typ == "rotate" else "direction"
         if a.get(k) is None:
@@ -2224,46 +2343,46 @@ def t_reverse_fillet(host, a):
 @tool("thread", "Cut a real metric thread into a round rod or hole (for 3D printing). The rod's diameter is the thread's outside diameter; a hole is "
       "opened to its thread's core. Threads take seconds to rebuild, so add them last. Printed pairs need about 0.1-0.2 mm clearance on both.",
       {"part": PART, "face": FACES, "size": {"type": "string", "description": "'auto' (nearest coarse size, default), 'M8' ... or 'custom' with pitch"},
-       "pitch": {"type": "number"}, "length": {"type": "number", "description": "Leave out to thread the whole face"},
-       "clearance": {"type": "number"}, "left_handed": {"type": "boolean"}, "other_end": {"type": "boolean"}, "name": {"type": "string"}}, ["face"])
+       "pitch": {"type": ["number", "string"]}, "length": {"type": ["number", "string"], "description": "Leave out to thread the whole face"},
+       "clearance": {"type": ["number", "string"]}, "left_handed": {"type": "boolean"}, "other_end": {"type": "boolean"}, "name": {"type": "string"}}, ["face"])
 def t_thread(host, a):
     s = Session(host, a)
     f = {"id": uid("F"), "type": "thread", "name": a.get("name") or next_name(s.studio, "Thread"), "face": s.face_refs(a.get("part"), a["face"])[0],
-         "size": a.get("size") or ("custom" if a.get("pitch") else "auto"), "pitch": float(a.get("pitch") or 1),
-         "extent": "length" if a.get("length") else "full", "length": float(a.get("length") or 10), "clearance": float(a.get("clearance") or 0),
+         "size": a.get("size") or ("custom" if a.get("pitch") else "auto"), "pitch": num(a.get("pitch") or 1),
+         "extent": "length" if a.get("length") else "full", "length": num(a.get("length") or 10), "clearance": num(a.get("clearance") or 0),
          "leftHanded": bool(a.get("left_handed")), "flip": bool(a.get("other_end"))}
     return s.add_feature(f)
 
 
 @tool("wrap", "Raise or engrave sketch regions on a face (labels, grips, grooves). style 'wrap' (default) rolls the sketch around a cylinder or cone "
       "and keeps its size: draw it on a plane along the axis. 'project' puts it straight onto any face.",
-      {"sketch": {"type": "string"}, "regions": REGIONS, "part": PART, "face": FACES, "depth": {"type": "number", "description": "Height or depth, mm"},
+      {"sketch": {"type": "string"}, "regions": REGIONS, "part": PART, "face": FACES, "depth": {"type": ["number", "string"], "description": "Height or depth, mm"},
        "engrave": {"type": "boolean"}, "style": {"type": "string", "enum": ["wrap", "project"]}, "name": {"type": "string"}}, ["sketch", "face", "depth"])
 def t_wrap(host, a):
     s = Session(host, a)
     return s.add_feature({"id": uid("F"), "type": "wrap", "name": a.get("name") or next_name(s.studio, "Wrap"), "op": "remove" if a.get("engrave") else "add",
                           "regions": s.region_refs(s.find_feature(a["sketch"]), a.get("regions", "all")), "face": s.face_refs(a.get("part"), a["face"])[0],
-                          "depth": float(a["depth"]), "style": a.get("style", "wrap")})
+                          "depth": num(a["depth"]), "style": a.get("style", "wrap")})
 
 
 @tool("thicken", "Turn surfaces (or faces of a part) into a solid of the given thickness. side 'one' (default, along the face "
       "normal; reverse flips it) or 'both'. A surface body used whole is consumed unless keep_surface.",
-      {"surfaces": SURFACES, "thickness": {"type": "number"}, "side": {"type": "string", "enum": ["one", "both"]}, "reverse": {"type": "boolean"},
+      {"surfaces": SURFACES, "thickness": {"type": ["number", "string"]}, "side": {"type": "string", "enum": ["one", "both"]}, "reverse": {"type": "boolean"},
        "operation": OP, "keep_surface": {"type": "boolean"}, "name": {"type": "string"}}, ["surfaces", "thickness"])
 def t_thicken(host, a):
     s = Session(host, a)
     f = {"id": uid("F"), "type": "thicken", "name": a.get("name") or next_name(s.studio, "Thicken"), "surfaces": _surface_refs(s, a["surfaces"]),
-         "thickness": float(a["thickness"]), "side": a.get("side") or "one", "flip": bool(a.get("reverse")),
+         "thickness": num(a["thickness"]), "side": a.get("side") or "one", "flip": bool(a.get("reverse")),
          "op": a.get("operation", "new"), "keepSurface": bool(a.get("keep_surface")), "mergeAll": True}
     return s.add_feature(f)
 
 
 @tool("offset_surface", "A new surface body at a distance from surfaces or faces (along their normals; reverse for the other side).",
-      {"surfaces": SURFACES, "distance": {"type": "number"}, "reverse": {"type": "boolean"}, "name": {"type": "string"}}, ["surfaces", "distance"])
+      {"surfaces": SURFACES, "distance": {"type": ["number", "string"]}, "reverse": {"type": "boolean"}, "name": {"type": "string"}}, ["surfaces", "distance"])
 def t_offset_surface(host, a):
     s = Session(host, a)
     f = {"id": uid("F"), "type": "offsetSurface", "name": a.get("name") or next_name(s.studio, "Offset surface"),
-         "surfaces": _surface_refs(s, a["surfaces"]), "distance": float(a["distance"]), "flip": bool(a.get("reverse"))}
+         "surfaces": _surface_refs(s, a["surfaces"]), "distance": num(a["distance"]), "flip": bool(a.get("reverse"))}
     return s.add_feature(f)
 
 
@@ -2283,11 +2402,11 @@ def t_fill_surface(host, a):
 
 
 @tool("knit", "Join surface bodies along shared edges (gaps up to tolerance mm). If they close up, the result is a solid (unless make_solid false).",
-      {"parts": PARTS, "tolerance": {"type": "number"}, "make_solid": {"type": "boolean"}, "name": {"type": "string"}}, ["parts"])
+      {"parts": PARTS, "tolerance": {"type": ["number", "string"]}, "make_solid": {"type": "boolean"}, "name": {"type": "string"}}, ["parts"])
 def t_knit(host, a):
     s = Session(host, a)
     f = {"id": uid("F"), "type": "knit", "name": a.get("name") or next_name(s.studio, "Knit"), "parts": s.parts_refs(a["parts"]),
-         "tolerance": float(a.get("tolerance") or 0.01), "makeSolid": a.get("make_solid", True) is not False}
+         "tolerance": num(a.get("tolerance") or 0.01), "makeSolid": a.get("make_solid", True) is not False}
     return s.add_feature(f)
 
 
@@ -2723,9 +2842,8 @@ def t_compute(host, a):
 
 
 @tool("set_variable", "Create or change a document variable (a Variable feature, #name). Any number field of a feature "
-      "can then be an expression string starting with '=' that uses it, e.g. update_feature changes {'depth': '=L/2'} (make the feature with a number first). "
-      "Changing the variable later updates every feature field that uses it, but not sketches: in create_sketch a variable is worked out once and "
-      "kept as a number, so let a feature field carry what should change, or call update_sketch afterwards. Units: mm and degrees.",
+      "can then be an expression string starting with '=' that uses it: extrude {'depth': '=L/2'}, fillet {'radius': '=r'}, update_feature changes "
+      "{'depth': '=L/2'}, and sizes and positions in create_sketch. Changing the variable later updates every feature and sketch that uses it. Units: mm and degrees.",
       {"name": {"type": "string", "description": "Identifier, e.g. 'L' or 'blade_len'"},
        "value": {"description": "Number or expression over earlier variables, e.g. 40 or '2*L + 5'"},
        "description": {"type": "string"}}, ["name", "value"])
@@ -2940,18 +3058,40 @@ STATIONS = {"type": "array", "items": {"type": "object"},
                            "airfoil (NACA code, overrides the default)}"}
 
 
+def station_numbers(s, st):
+    """A station's values with its expressions worked out. The distance goes on following its variable."""
+    out = {}
+    for k, v in st.items():
+        if isinstance(v, str) and k != "airfoil":
+            try:
+                v = s.env().live(v)
+            except mathx.MathError as e:
+                raise AgentError("Station %s %r: %s" % (k, v, e))
+            if isinstance(v, Live) and k not in ("offset", "radius"):
+                s.once = getattr(s, "once", []) + ["%s (%s)" % (k, v.text)]
+                v = float(v)
+        out[k] = v
+    return out
+
+
+def say_once(s, out):
+    if getattr(s, "once", None):
+        out["does_not_follow"] = "Kept as plain numbers, so these will NOT follow when a variable changes: " + "; ".join(dict.fromkeys(s.once))
+    return out
+
+
 def build_sections(s, plane_spec, stations, airfoil, pivot, mirror, prefix, coords=None):
     """Offset planes + one airfoil sketch per station. Returns the sketch features."""
     _, base_ref = s.plane_ref(plane_spec)
     sketches = []
     for i, st in enumerate(stations):
-        st = {k: (mathx.evaluate(v, s.env()) if isinstance(v, str) and k != "airfoil" else v) for k, v in st.items()}
-        off = float(st.get("offset", st.get("radius", 0)))
-        if abs(off) < 1e-9:
+        st = station_numbers(s, st)
+        off = num(st.get("offset", st.get("radius", 0)))
+        if same(off, 0):
             plane_ref = plane_spec
         else:
             pf = {"id": uid("F"), "type": "plane", "name": next_name(s.studio, "%s plane" % prefix), "planeType": "offset",
-                  "ref": base_ref, "offset": abs(off), "flip": off < 0, "flipNormal": False, "visible": False}
+                  "ref": base_ref, "offset": off, "flip": False, "flipNormal": False, "visible": False}
             s.add_feature(pf)
             plane_ref = pf["name"]
         pitch = float(st.get("pitch", st.get("pitch_angle", 0)))
@@ -2991,7 +3131,7 @@ def t_blade(host, a, s):
          "profiles": refs, "ruled": bool(a.get("ruled")), "closed": False, "mergeAll": True}
     out = s.add_feature(f)
     out["sections"] = [f["name"] for f in sks]
-    return out
+    return say_once(s, out)
 
 
 @tool("build_propeller", "Model a complete propeller: hub (with bore), one lofted blade through airfoil sections, a circular pattern "
@@ -3008,7 +3148,7 @@ def t_blade(host, a, s):
        "name": {"type": "string"}}, ["stations"])
 @atomic
 def t_prop(host, a, s):
-    sts = [dict(x) for x in a["stations"]]
+    sts = [station_numbers(s, x) for x in a["stations"]]
     if len(sts) < 2:
         raise AgentError("A propeller needs at least two stations")
     for x in sts:
@@ -3065,7 +3205,7 @@ def t_prop(host, a, s):
     out = s.summary(feature=bf)
     out["hub"] = {"diameter": round(hub_d, 3), "length": round(hub_len, 3), "bore": bore}
     out["hand"] = a.get("hand", "right")
-    return out
+    return say_once(s, out)
 
 
 # ======================================================================== feature order, tabs, versions
@@ -4952,6 +5092,7 @@ def sim_sig(req):
     document in the app (which may tidy sketches) does not make a result stale."""
     import hashlib
     from mock_engine import sketch_to_entities     # pure Python twin, no FreeCAD needed
+    from sketchsolve import followed
 
     def rnd(v):
         if isinstance(v, float):
@@ -4967,9 +5108,9 @@ def sim_sig(req):
             g["entities"] = [{k: rnd(v) for k, v in e.items() if k != "id"} for e in ents]
         return g
     body = {k: v for k, v in req.items() if not k.startswith("_") and k != "partNames"}
-    body["features"] = [geo(f) for f in req.get("features") or []]
+    body["features"] = [geo(f) for f in followed(req.get("features") or [])]
     if req.get("bodies"):
-        body["bodies"] = [dict(b, features=[geo(f) for f in b["features"]], matrix=[round(v, 5) for v in b["matrix"]]) for b in req["bodies"]]
+        body["bodies"] = [dict(b, features=[geo(f) for f in followed(b["features"])], matrix=[round(v, 5) for v in b["matrix"]]) for b in req["bodies"]]
     return hashlib.sha1(json.dumps(body, sort_keys=True, default=str).encode()).hexdigest()[:16]
 
 
@@ -5606,7 +5747,40 @@ def call(host, name, args):
         if plugins.missing_tool_message(name):
             raise AgentError(plugins.missing_tool_message(name))
         raise AgentError("Unknown tool %r. Call list_tools (GET /api/agent/tools)." % name)
-    return t["fn"](host, args or {})
+    return t["fn"](host, with_formulas(host, t, args or {}))
+
+
+def _takes(schema, kind):
+    t = schema.get("type") if isinstance(schema, dict) else None
+    return kind in t if isinstance(t, list) else t == kind
+
+
+def with_formulas(host, t, args):
+    """"=expression" in a number field -> a number that keeps its formula (live.py), in the tools that can store one."""
+    env, out = None, dict(args)
+
+    def value(v, key):
+        nonlocal env
+        if env is None:
+            env = Session(host, args).env(args)
+        try:
+            v = env.live(v)
+        except mathx.MathError as e:
+            raise AgentError("%s %r: %s" % (key, v, e))
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            raise AgentError("%s is not a number" % key)
+        return v
+    props = t["inputSchema"]["properties"]
+    for k, v in args.items():
+        p = props.get(k) or {}
+        if isinstance(v, str) and not (v.strip().lower() == "max" and p.get("description") == SIZE_OR_MAX["description"]):
+            if _takes(p, "string") and (_takes(p, "number") or _takes(p, "integer")):
+                out[k] = value(v, k)
+            elif v.strip().startswith("=") and (_takes(p, "number") or _takes(p, "integer")):
+                raise AgentError("%s of %s can't follow a variable: give a number (compute works out an expression)" % (k, t["name"]))
+        elif k == "second" and t["name"] == "extrude" and isinstance(v, dict):
+            out[k] = {q: value(x, "second " + q) if q in ("depth", "end_offset") and isinstance(x, str) else x for q, x in v.items()}
+    return out
 
 
 # What a tool can do, for apps that ask the user before a tool runs (Codex asks before every tool that says nothing).

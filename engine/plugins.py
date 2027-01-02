@@ -27,7 +27,7 @@ import sys
 import threading
 import traceback
 
-PLUGIN_API_VERSION = "1.3.0"     # the plugin API, separate from the app version (see docs/PLUGINS.md > Versioning)
+PLUGIN_API_VERSION = "1.4.0"     # the plugin API, separate from the app version (see docs/PLUGINS.md > Versioning)
 
 ID_RE = re.compile(r"^[a-z][a-z0-9-]{1,39}$")
 # ids that are the core's own prefixes for actions ("sk.line") or would read as the core

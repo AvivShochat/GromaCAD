@@ -29,6 +29,7 @@
 .dw-panel .dw-row .icon-btn.xs:hover { opacity: 1; }
 .dw-panel .dw-export { display: flex; gap: 6px; }
 .dw-panel .dw-err { color: #c62828; font-size: 12px; margin: 2px 0; }
+.dw-panel .dw-err-do { display: flex; gap: 6px; margin: 4px 0 8px; }
 .dw-panel .sim-note { white-space: pre-line; }
 .dw-form .sim-field > label { flex-basis: 130px; }
 .dw-form { min-width: 360px; }

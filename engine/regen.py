@@ -20,6 +20,7 @@ import plugins
 import gridmesh
 import textoutline
 import progress
+import sketchsolve
 from elementnames import drop_names
 from splinemath import spline_derivs
 
@@ -878,6 +879,7 @@ def _find_mesh_faces(path, scale, tol, max_triangles, watch=None):
 
 
 def sketches_to_entities(features):
+    features = sketchsolve.followed(features)
     return [dict(f, entities=sketch_to_entities(f["sketch"])) if f.get("type") == "sketch" and "sketch" in f else f for f in features]
 
 
@@ -1758,6 +1760,7 @@ class Studio(AdvancedShapes):
             "frame": frame,
             "regions": [(r, face_center(r), r.Area) for r in regions],
             "curves": curves,
+            "lines": {e["id"]: (e["a"], e["b"]) for e in f.get("entities", []) if e["type"] == "line" and e.get("id")},
             "points": {e["id"]: to_world(frame, e["p"]) for e in f.get("entities", []) if e["type"] == "point"},
         }
 
@@ -1781,8 +1784,9 @@ class Studio(AdvancedShapes):
         sk = self.sketches.get(axis.get("sketch"))
         if sk is None:
             raise FeatureError("Missing reference: axis")
-        a = to_world(sk["frame"], axis["a"])
-        b = to_world(sk["frame"], axis["b"])
+        # where the line is now: it may have moved since it was picked, with a dimension or a variable
+        line = sk.get("lines", {}).get(axis.get("entity")) or (axis["a"], axis["b"])
+        a, b = to_world(sk["frame"], line[0]), to_world(sk["frame"], line[1])
         ang = float(f.get("angle", 360))
         if f.get("flip"):
             ang = -ang

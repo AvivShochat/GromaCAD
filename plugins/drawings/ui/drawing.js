@@ -360,6 +360,20 @@ function dimPreviewText(s) {
   return f(d2(s.a, s.b));
 }
 
+// The dimension remembers what its view looks like now: that is how its points are found again when the model changes
+// (engine/anchors.py). Looks no dimension needs any more go.
+function keepLook(x, d) {
+  const look = d && metaOf(d.view)?.look;
+  if (d) { delete d.look; if (look) { d.look = look.id; (x.looks ||= {})[look.id] = look; } }
+  const used = new Set((x.dims || []).map((q) => q.look));
+  for (const id of Object.keys(x.looks || {})) if (!used.has(id)) delete x.looks[id];
+}
+
+// "Keep it": a dimension that lost its point stays on the points it is drawn on now
+function keepDim(e) {
+  set((x) => { const d = x.dims.find((q) => q.id === e.dim); if (d) { Object.assign(d, e.now); keepLook(x, d); } });
+}
+
 async function toolClick(p, e) {
   const T = dw.tool;
   const t = activeTab();
@@ -439,7 +453,7 @@ async function toolClick(p, e) {
     const spec = dimSpec(T, vm, p, e);
     if (!spec) { toast('Those edges are parallel'); return; }
     const d = { id: uid('D'), view: vm.id, ...spec };
-    set((x) => { (x.dims ||= []).push(d); });
+    set((x) => { (x.dims ||= []).push(d); keepLook(x, d); });
     dw.tool = { name: 'dim', step: 0 };
     clearOv();
   }
@@ -641,6 +655,7 @@ export function deleteItem(k) {
     if (kind === 'b') x.balloons = x.balloons.filter((d) => d.id !== id);
     if (kind === 'n') x.notes = x.notes.filter((d) => d.id !== id);
     if (kind === 'pl') x.partsList = { ...(x.partsList || {}), show: false };
+    keepLook(x);
   });
   dw.sel = null;
 }
@@ -919,5 +934,7 @@ export function renderDrawingPanel(t, p) {
       el('button', { class: 'btn', onclick: () => exportDrawing(t, 'dxf') }, 'DXF'),
       el('button', { class: 'btn', onclick: () => exportDrawing(t, 'svg') }, 'SVG')));
   const errs = r?.errors || [];
-  if (errs.length) body.append(el('div', { class: 'sim-sec' }, 'Problems'), ...errs.map((e) => el('div', { class: 'dw-err' }, e.message)));
+  if (errs.length) body.append(el('div', { class: 'sim-sec' }, 'Problems'), ...errs.map((e) => el('div', { class: 'dw-err' }, e.message,
+    e.now && el('div', { class: 'dw-err-do' }, el('button', { class: 'btn', onclick: () => select('d:' + e.dim) }, 'Show'),
+      el('button', { class: 'btn', title: 'The dimension measures the right points: keep it on them', onclick: () => keepDim(e) }, 'Keep it')))));
 }

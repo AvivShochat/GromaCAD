@@ -49,7 +49,7 @@ check("the Drawings plugin is loaded", any(p["id"] == "drawings" and p["loaded"]
 assert call("create_document", name=DOC).get("ok")
 call("create_sketch", document=DOC, plane="Top", name="Plate", entities=[{"type": "rect", "cx": 0, "cy": 0, "w": 80, "h": 50},
                                                                        {"type": "circle", "cx": 20, "cy": 10, "r": 5}])
-call("extrude", document=DOC, sketch="Plate", depth=10)
+call("extrude", document=DOC, sketch="Plate", regions="largest", depth=10)
 
 with sync_playwright() as p:
     b = p.chromium.launch(executable_path=CHROME, args=["--use-gl=swiftshader", "--enable-unsafe-swiftshader"])
@@ -112,6 +112,43 @@ with sync_playwright() as p:
             pg.locator('#toolbar [data-tool="dw.pdf"]').click()
         path = dl.value.path()
         check("the window exports a PDF", path and open(path, "rb").read(5) == b"%PDF-")
+        # a dimension by hand: it follows its points when the model changes, and says so when one is gone
+        def place(q, off=(0, 0)):
+            """screen position of a point of that view"""
+            return pg.evaluate("""([q, off]) => { const t = groma.app.doc.tabs.find((x) => x.type === 'drawing'), svg = document.querySelector('#sheetHost .sheet-svg svg');
+                const b = svg.getBoundingClientRect(), k = b.width / svg.viewBox.baseVal.width, m = window.__base;
+                return [b.left + k * (m.at[0] + (q[0] - m.c[0]) * m.scale + off[0]), b.top + k * (m.at[1] - (q[1] - m.c[1]) * m.scale + off[1])]; }""", [list(q), list(off)])
+        v = next(x for x in call("get_drawing", document=DOC)["result"]["views"] if x.get("pos") == "below")       # the plate from above
+        box = v["sheet_box"]
+        pg.evaluate("(m) => { window.__base = m; }", {"at": [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2], "c": v["local_centre"], "scale": v["scale"]})
+        dims = lambda: pg.evaluate("groma.app.doc.tabs.find((x) => x.type === 'drawing').dims")
+        pg.keyboard.press("d")
+        for q, off in (((-40, -25), (0, 0)), ((20, 10), (0, 0)), ((-10, -25), (0, 12))):
+            x, y = place(q, off)
+            pg.mouse.move(x, y)
+            pg.mouse.click(x, y)
+            pg.wait_for_timeout(150)
+        pg.keyboard.press("Escape")
+        pg.wait_for_timeout(1500)
+        pg.screenshot(path=os.path.join(OUT, "drawing-3-by-hand.png"))
+        made = dims()
+        check("a dimension by hand", len(made) == 1 and made[0]["a"] == [-40, -25] and made[0]["b"] == [20, 10] and made[0].get("look"), made)
+        plate = lambda w, *holes: call("update_sketch", document=DOC, sketch="Plate", entities=[{"type": "rect", "cx": 0, "cy": 0, "w": w, "h": 50}]
+                                       + [{"type": "circle", "cx": x, "cy": 10, "r": 5} for x in holes])
+        value = lambda r: next((x["value"] for x in r["result"]["dimensions"] if made and x["id"] == made[0]["id"]), None)
+        plate(120, 45)
+        r = call("get_drawing", document=DOC)
+        check("  still measures the same points", value(r) == 105 and not r["result"]["problems"], (value(r), r["result"]["problems"]))
+        plate(120, 23, 50)
+        pg.wait_for_timeout(2500)
+        problem = pg.locator("#leftPanel .dw-err")
+        check("  the window says when one is gone", problem.count() == 1 and "lost its point" in problem.first.inner_text(), problem.all_inner_texts())
+        pg.screenshot(path=os.path.join(OUT, "drawing-3-lost.png"))
+        if problem.count():
+            problem.first.get_by_text("Keep it", exact=True).click()
+            pg.wait_for_timeout(2500)
+        check("  Keep it settles that", pg.locator("#leftPanel .dw-err").count() == 0 and not call("get_drawing", document=DOC)["result"]["problems"], dims())
+        plate(80, 20)
         # agents: a dimension and an export, through the plugin's tools
         r = call("get_drawing", document=DOC)
         base = next(v for v in r["result"]["views"] if v["kind"] == "base")

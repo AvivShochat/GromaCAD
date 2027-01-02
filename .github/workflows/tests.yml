@@ -39,6 +39,10 @@ jobs:
         run: python tests/dxf_test.py
       - name: Sketches made by AI agents
         run: node tests/sketch_agent.test.mjs
+      - name: Sketches made by AI agents follow variables, window and engine twins
+        run: node tests/sketch_follow.test.mjs
+      - name: Drawing dimensions find their points again
+        run: python tests/drawing_anchors_test.py
       - name: Every wait says what the user waits for
         run: node tests/waits.test.mjs
       - name: Measure panel math
@@ -288,6 +292,8 @@ jobs:
         run: $PY tests/side_by_side_engine.py
       - name: Drawings of assemblies
         run: $PY tests/assembly_drawing_engine.py
+      - name: What agents make follows variables, drawing dimensions keep their points
+        run: $PY tests/follow_variables_engine.py
       - name: Long feature lists stay fast
         run: $PY tests/long_feature_list_engine.py
       - name: Saved models (opening a document without rebuilding)

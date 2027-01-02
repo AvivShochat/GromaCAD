@@ -1,6 +1,6 @@
 """Agent tools of the Sheet metal plugin: sheet_metal_base, edge_flange, fold, flat_pattern, export_flat_pattern.
 Moved from engine/agent.py unchanged; register() in __init__.py hands them to the plugin host."""
-from groma_sdk import EDGES, PART, PARTS, REGIONS, AgentError, Session, curve_refs, next_name, uid
+from groma_sdk import EDGES, NUM, PART, PARTS, REGIONS, AgentError, Session, curve_refs, next_name, num, uid
 
 TOOLS = []
 
@@ -24,22 +24,22 @@ FOLD = {"type": "string", "enum": ["bend", "afold", "bfold", "cfold", "vgroove",
       "along the sketch normal. material 'foam' = paper-faced foam board for RC models: thickness 5, sharp folds, fold_style bfold. "
       "Then add edge_flange / fold, cut holes with extrude remove (they unfold), and get the cutting template with export_flat_pattern.",
       {"sketch": {"type": "string"}, "regions": REGIONS, "curves": {"description": "line ids for a bent profile instead of regions ('all' or a list)"},
-       "material": {"type": "string", "enum": ["metal", "foam"]}, "thickness": {"type": "number"},
-       "radius": {"type": "number", "description": "inside bend radius (metal default = thickness, foam 0)"},
-       "k_factor": {"type": "number", "description": "neutral line position 0..1 from the inside (metal default 0.44)"},
-       "fold_style": FOLD, "depth": {"type": "number", "description": "bent profile only: width along the sketch normal"},
+       "material": {"type": "string", "enum": ["metal", "foam"]}, "thickness": NUM,
+       "radius": dict(NUM, description="inside bend radius (metal default = thickness, foam 0)"),
+       "k_factor": dict(NUM, description="neutral line position 0..1 from the inside (metal default 0.44)"),
+       "fold_style": FOLD, "depth": dict(NUM, description="bent profile only: width along the sketch normal"),
        "reverse": {"type": "boolean", "description": "thickness to the other side"}, "name": {"type": "string"}}, ["sketch"])
 def t_sheet_base(host, a):
     s = Session(host, a)
     sk = s.find_feature(a["sketch"])
     foam = a.get("material") == "foam"
     refs = curve_refs(sk, a["curves"]) if a.get("curves") is not None else s.region_refs(sk, a.get("regions", "largest"))
-    t = float(a.get("thickness") or (5 if foam else 1))
+    t = num(a.get("thickness") or (5 if foam else 1))
     f = {"id": uid("F"), "type": "sheetBase", "name": a.get("name") or next_name(s.studio, "Base flange"), "regions": refs,
          "material": "foam" if foam else "metal", "foam": foam, "thickness": t,
-         "radius": float(a["radius"]) if a.get("radius") is not None else (0.0 if foam else t),
-         "kFactor": float(a["k_factor"]) if a.get("k_factor") is not None else (1.0 if foam else 0.44),
-         "foldStyle": a.get("fold_style") or ("bfold" if foam else "bend"), "depth": float(a.get("depth") or 30),
+         "radius": num(a["radius"]) if a.get("radius") is not None else (0.0 if foam else t),
+         "kFactor": num(a["k_factor"]) if a.get("k_factor") is not None else (1.0 if foam else 0.44),
+         "foldStyle": a.get("fold_style") or ("bfold" if foam else "bend"), "depth": num(a.get("depth") or 30),
          "flip": bool(a.get("reverse"))}
     return s.add_feature(f)
 
@@ -47,21 +47,21 @@ def t_sheet_base(host, a):
 @tool("edge_flange", "Bend a flange up from straight edges of a sheet metal / foam board part. An edge on the sheet's top face bends "
       "up (towards the top), on the bottom face down; reverse flips it. length is to the outside corner (length_type 'tangent': from "
       "the end of the bend). position 'flush' keeps the outside of the flange flush with the old edge (shortens the sheet).",
-      {"part": PART, "edges": EDGES, "length": {"type": "number"}, "angle": {"type": "number", "description": "deg, default 90"},
+      {"part": PART, "edges": EDGES, "length": NUM, "angle": dict(NUM, description="deg, default 90"),
        "length_type": {"type": "string", "enum": ["outside", "tangent"]}, "position": {"type": "string", "enum": ["edge", "flush"]},
-       "radius": {"type": "number"}, "k_factor": {"type": "number"}, "fold_style": FOLD, "reverse": {"type": "boolean"},
-       "start_offset": {"type": "number"}, "end_offset": {"type": "number"},
+       "radius": NUM, "k_factor": NUM, "fold_style": FOLD, "reverse": {"type": "boolean"},
+       "start_offset": NUM, "end_offset": NUM,
        "relief": {"type": "string", "enum": ["rect", "round", "none"], "description": "bend relief beside a flange shorter than its edge"},
-       "relief_width": {"type": "number"}, "relief_depth": {"type": "number"}, "name": {"type": "string"}}, ["edges", "length"])
+       "relief_width": NUM, "relief_depth": NUM, "name": {"type": "string"}}, ["edges", "length"])
 def t_edge_flange(host, a):
     s = Session(host, a)
     f = {"id": uid("F"), "type": "sheetFlange", "name": a.get("name") or next_name(s.studio, "Edge flange"),
-         "edges": s.edge_refs(a.get("part"), a["edges"]), "length": float(a["length"]), "angle": float(a.get("angle") or 90),
+         "edges": s.edge_refs(a.get("part"), a["edges"]), "length": num(a["length"]), "angle": num(a.get("angle") or 90),
          "lengthType": a.get("length_type") or "outside", "position": a.get("position") or "edge", "flip": bool(a.get("reverse")),
-         "startOffset": float(a.get("start_offset") or 0), "endOffset": float(a.get("end_offset") or 0), "relief": a.get("relief") or "rect"}
+         "startOffset": num(a.get("start_offset") or 0), "endOffset": num(a.get("end_offset") or 0), "relief": a.get("relief") or "rect"}
     for k, key in (("radius", "radius"), ("k_factor", "kFactor"), ("relief_width", "reliefWidth"), ("relief_depth", "reliefDepth")):
         if a.get(k) is not None:
-            f[key] = float(a[k])
+            f[key] = num(a[k])
     if a.get("fold_style"):
         f["foldStyle"] = a["fold_style"]
     return s.add_feature(f)
@@ -69,8 +69,8 @@ def t_edge_flange(host, a):
 
 @tool("fold", "Fold a sheet metal / foam board part along a sketch line drawn on one of its flat faces (the line is the middle of "
       "the fold; the side joined to the rest of the sheet stays put). reverse folds the other way, other_side moves the other half.",
-      {"sketch": {"type": "string"}, "line": {"type": "string", "description": "line id in the sketch"}, "angle": {"type": "number"},
-       "fold_style": FOLD, "radius": {"type": "number"}, "k_factor": {"type": "number"}, "reverse": {"type": "boolean"},
+      {"sketch": {"type": "string"}, "line": {"type": "string", "description": "line id in the sketch"}, "angle": NUM,
+       "fold_style": FOLD, "radius": NUM, "k_factor": NUM, "reverse": {"type": "boolean"},
        "other_side": {"type": "boolean"}, "name": {"type": "string"}}, ["sketch", "line"])
 def t_fold(host, a):
     s = Session(host, a)
@@ -79,10 +79,10 @@ def t_fold(host, a):
     if ref["kind"] != "skline":
         raise AgentError("The fold line must be a straight line")
     f = {"id": uid("F"), "type": "sheetBend", "name": a.get("name") or next_name(s.studio, "Fold"), "line": ref,
-         "angle": float(a.get("angle") or 90), "flip": bool(a.get("reverse")), "otherSide": bool(a.get("other_side"))}
+         "angle": num(a.get("angle") or 90), "flip": bool(a.get("reverse")), "otherSide": bool(a.get("other_side"))}
     for k, key in (("radius", "radius"), ("k_factor", "kFactor")):
         if a.get(k) is not None:
-            f[key] = float(a[k])
+            f[key] = num(a[k])
     if a.get("fold_style"):
         f["foldStyle"] = a["fold_style"]
     return s.add_feature(f)

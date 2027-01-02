@@ -1,8 +1,8 @@
 {
   "id": "photos",
   "name": "Photos",
-  "version": "1.0.0",
-  "api": "^1.2",
+  "version": "1.0.1",
+  "api": "^1.4",
   "description": "Puts a photo or logo on a part: as a picture on the surface, as a raised or engraved relief, or as a sharp cut-out. It goes on straight or rolls around a round face.",
   "provides": {
     "features": ["photo"],
