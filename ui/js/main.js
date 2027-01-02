@@ -1025,7 +1025,7 @@ async function showAgentSetup() {
   let s, cl;
   try { [s, cl] = await Promise.all([api('/api/agent/setup'), api('/api/agent/clients')]); } catch (e) { toast(e.message); return; }
   const body = el('div', { class: 'agent-setup' },
-    el('p', {}, 'Claude, ChatGPT, Codex, Cursor, Gemini, Grok and other AI tools can build and edit models here. Everything they make is a normal, editable feature that shows up live in this window (Ctrl+Z undoes each step).'));
+    el('p', {}, 'Claude, ChatGPT, Codex, Cursor, Antigravity, Gemini, Grok and other AI tools can build and edit models here. Everything they make is a normal, editable feature that shows up live in this window (Ctrl+Z undoes each step).'));
   // one click: Groma writes itself into the AI app's MCP settings
   const list = el('div', { class: 'ai-apps' });
   const paint = (clients) => {

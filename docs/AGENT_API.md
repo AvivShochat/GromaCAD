@@ -53,6 +53,9 @@ user chooses a setting on the server's computer. For automated tests against an 
 **Cursor** — Settings > MCP > Add new MCP server (`~/.cursor/mcp.json`): same JSON as Claude Desktop.
 Or, while Groma is running: `{ "mcpServers": { "groma": { "url": "http://127.0.0.1:8765/mcp" } } }`
 
+**Antigravity** — `~/.gemini/config/mcp_config.json` (the app, the editor and the CLI share it): same JSON as Claude Desktop
+(or `"serverUrl": "http://127.0.0.1:8765/mcp"` while Groma is running).
+
 **Gemini CLI** — `~/.gemini/settings.json`: same JSON as Claude Desktop
 (or `"httpUrl": "http://127.0.0.1:8765/mcp"` while Groma is running).
 
