@@ -1,6 +1,6 @@
 # GromaCAD's website
 
-https://avivshochat.github.io/GromaCAD/ : one page that offers the right download for the visitor's computer. The
+https://gromacad.com/ : one page that offers the right download for the visitor's computer. The
 main download is the newest stable release (built from `master`); below it is the newest experimental version, built from `develop` (tag
 `...-dev`). The page looks both up when it opens, so a new release needs no change here. The links written in the page are the fallback.
 
@@ -24,8 +24,8 @@ says what is left out. `downloads.html` (not linked from the page) shows the num
 shows the total once it reaches `COUNT_FROM` in `index.html`.
 
 For search engines, `index.html` has a canonical link and a description of the app as structured data (no ratings, because
-there are none), and `sitemap.xml` lists the pages to index. `downloads.html` is `noindex` on purpose. A `robots.txt` only
-works at the root of a domain, not in `/GromaCAD/`, so the sitemap has to be submitted by hand in Google Search Console.
+there are none), and `sitemap.xml` lists the pages to index. `downloads.html` is `noindex` on purpose. `robots.txt` points to the sitemap.
+The first structured-data block (`WebSite`) tells Google the site's name; Google reads it only from the root of a domain.
 `googlefe8291734c769d35.html` proves to Google Search Console that the site is Aviv's. Keep it, or Google drops the verification.
 
 The "What's new" section (`#new`) shows features that are only in the experimental version, and says so. When a stable release has
@@ -35,3 +35,6 @@ The cat is "Chelsea" by Stefan van der Walt (CC0, from scikit-image).
 
 `privacy.html` says what GromaCAD sends over the internet and when; the Microsoft Store and SignPath ask for it. Change it, with
 its date, before a version that sends anything else comes out.
+
+The domain is gromacad.com (Porkbun, DNS points at GitHub Pages). `CNAME` tells GitHub Pages to use it: a publish replaces the whole
+`gh-pages` branch, so without that file the domain is dropped. The old address is https://avivshochat.github.io/GromaCAD/.
