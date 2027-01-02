@@ -34,6 +34,11 @@
   spot of the sheet's view, so after a change of the model a section could miss its hole. When one can't be placed for certain it
   turns red, with **Keep it** in the Problems list. In older drawings they start to follow the next time something is added to the drawing.
   In very large views (over 1,500 corners) they stay where they are, except balloons, which stay with their part.
+- **Fixed: a plate with holes could turn into a small disc.** After a big change of a sketch, by a variable or by hand, an extrude could
+  silently take another area of the sketch, such as the inside of a hole. Features now know their area by the lines and circles round it,
+  however far it moves. This goes for every feature made from sketch areas, and for older projects from their next change on. When the
+  lines round an area are deleted, the feature says so and doesn't take the next hole. (engine/areas.py, ui/js/areas.js,
+  tests/areas_test.py, tests/areas.test.mjs)
 - **Antigravity in Connect an AI agent.** One click on Add covers Google's Antigravity app, its code editor and its command line. Gemini CLI,
   a different app that shares a folder with it, is no longer shown as found when only Antigravity is there. (engine/server.py,
   tests/codex_setup_test.py)

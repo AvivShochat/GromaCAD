@@ -96,7 +96,10 @@ kernel's mesher. Each part in a rebuild carries `pictures`: where a picture lies
 shader on a copy of the part's mesh. The same shader puts a side light on reliefs, which are too shallow to see head-on.
 
 References are geometric signatures, resolved to the nearest entity on every regen:
-`{kind:'region', sketch, c}`, `{kind:'face', part, c, n}`, `{kind:'edge', part, c}`.
+`{kind:'region', sketch, c, a, b}`, `{kind:'face', part, c, n}`, `{kind:'edge', part, c}`.
+A sketch area also carries a mark `b`: the ids of the curves round it and the side of each it lies on (engine/areas.py). The mark
+decides, place and size only where it can't. References from before 0.39 get theirs when their sketch first changes (ui/js/areas.js,
+`Session.keep_areas`). An area whose curves are gone is a missing reference, never the next area.
 Part ids are `<creating feature id>.<n>`, so they survive edits.
 
 ### Comments

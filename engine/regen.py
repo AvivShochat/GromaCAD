@@ -14,6 +14,7 @@ import traceback
 import FreeCAD as App
 import Part
 
+import areas
 import mathx
 import incontext
 import plugins
@@ -1108,11 +1109,37 @@ def _feature_hash(prev, f):
     return h.hexdigest()
 
 
-def sketch_regions(frame, loops, lines):
+def area_marks(regions, pieces, kinds, texts):
+    """how each area is known again when the sketch changes (areas.py). pieces: {hash: [(edge, curve id)]}"""
+    names = {id(t): i for t, i in texts}
+    out = []
+    for r in regions:
+        if id(r) in names:
+            out.append(areas.mark({(names[id(r)], "+")}, set(), kinds))
+            continue
+        outer, inner = set(), set()
+        try:
+            round_it = {e.hashCode() for e in r.OuterWire.Edges}
+            for e in r.Edges:
+                h = e.hashCode()
+                for q, i in pieces.get(h, ()):
+                    if q.isSame(e):
+                        if h in round_it:
+                            outer.add((i, "+" if e.Orientation == "Forward" else "-"))
+                        else:
+                            inner.add(i)
+        except Exception:       # without a mark it is known by its place
+            outer = set()
+        out.append(areas.mark(outer, inner, kinds))
+    return out
+
+
+def sketch_regions(frame, loops, lines, ids=None, pieces=None):
     """Closed areas of a sketch: every non-construction curve splits the areas it crosses
     (a line across a circle gives two halves). The curves cut a big face around the sketch; the pieces that
-    don't touch its border are the regions."""
+    don't touch its border are the regions. ids: the curve of each of loops + lines; pieces gets what the curves were cut into."""
     edges = [e for w in loops for e in w.Edges] + [e for l in lines for e in l.Edges]
+    owner = [i for w, i in zip(loops + lines, ids) for _ in w.Edges] if ids else []
     if not edges:
         return []
     o, xa, ya, n = frame[0], frame[1], frame[2], frame[3]
@@ -1129,7 +1156,11 @@ def sketch_regions(frame, loops, lines):
     corners = [o + xa * u + ya * v for (u, v) in ((u0, v0), (u1, v0), (u1, v1), (u0, v1), (u0, v0))]
     try:
         big = Part.Face(Part.makePolygon(corners))
-        res, _ = big.generalFuse(edges, 1e-7)
+        res, cut = big.generalFuse(edges, 1e-7)
+        for i, part in zip(owner, cut[1:]):
+            for s in part:
+                for e in s.Edges:
+                    pieces.setdefault(e.hashCode(), []).append((e, i))
         tol = span * 1e-6 + 1e-7
         out = []
         for f in res.Faces:
@@ -1675,29 +1706,29 @@ class Studio(AdvancedShapes):
         sk = self.sketches.get(ref.get("sketch"))
         if sk is None:
             raise FeatureError("Missing reference: sketch")
-        c = vec(ref["c"])
-        a = ref.get("a")
-        best, best_d = None, 1e18
-        for (face, center, area) in sk["regions"]:
-            d = (center - c).Length
-            if a is not None:  # regions can share a centroid (a plate and its hole): area breaks the tie
-                d += abs(math.sqrt(max(area, 0)) - math.sqrt(max(float(a), 0)))
-            if d < best_d:
-                best, best_d = face, d
-        if best is None:
+        regs = sk["regions"]
+        i = areas.choose(ref, [(tuple(center), area, m) for (_, center, area), m in zip(regs, sk.get("marks") or [None] * len(regs))])
+        if i is None:
             raise FeatureError("Missing reference: sketch region")
-        return best, sk["frame"][3]
+        return regs[i][0], sk["frame"][3]
 
     # -- features
     def f_sketch(self, f):
         frame = self.resolve_frame(f.get("plane"))
         loops = []
         lines = []
+        last = ""
         texts, text_edges = [], {}
+        loop_ids, line_ids, kinds = [], [], {}
         for e in f.get("entities", []):
+            # whose curves the last one added
+            loop_ids += [last] * (len(loops) - len(loop_ids))
+            line_ids += [last] * (len(lines) - len(line_ids))
+            last = str(e.get("id") or "")
             if e.get("construction"):
                 continue
             t = e["type"]
+            kinds[last] = t
             if t == "text":
                 texts.append(text_face(frame, e))
                 text_edges[e.get("id")] = Part.Compound(texts[-1].Edges)
@@ -1747,7 +1778,11 @@ class Studio(AdvancedShapes):
                 pts = [to_world(frame, (e["c"][0] + r * math.cos(t), e["c"][1] + r * math.sin(t)))
                        for t in (a0, (a0 + a1) / 2.0, a1)]
                 lines.append(Part.Arc(pts[0], pts[1], pts[2]).toShape())
-        regions = regions_with_text(sketch_regions(frame, loops, lines), texts)
+        loop_ids += [last] * (len(loops) - len(loop_ids))
+        line_ids += [last] * (len(lines) - len(line_ids))
+        pieces = {}
+        regions = regions_with_text(sketch_regions(frame, loops, lines, loop_ids + line_ids, pieces), texts)
+        pieces = {h: [x for x in v if x[1]] for h, v in pieces.items()}
         curves = {}
         for e in f.get("entities", []):
             try:
@@ -1759,6 +1794,7 @@ class Studio(AdvancedShapes):
         self.sketches[f["id"]] = {
             "frame": frame,
             "regions": [(r, face_center(r), r.Area) for r in regions],
+            "marks": area_marks(regions, pieces, kinds, list(zip(texts, text_edges))),
             "curves": curves,
             "lines": {e["id"]: (e["a"], e["b"]) for e in f.get("entities", []) if e["type"] == "line" and e.get("id")},
             "points": {e["id"]: to_world(frame, e["p"]) for e in f.get("entities", []) if e["type"] == "point"},
@@ -3596,7 +3632,7 @@ def regenerate(features, rollback=None, detail="fine", on_step=None):
     for sid, sk in st.sketches.items():
         o, x, y, n = sk["frame"]
         regs = []
-        for (face, center, area) in sk["regions"]:
+        for (face, center, area), known in zip(sk["regions"], sk.get("marks") or [None] * len(sk["regions"])):
             k = ("r", id(face))
             hit = _MESH.get(k)
             if hit is not None and hit[0] is face:
@@ -3606,7 +3642,7 @@ def regenerate(features, rollback=None, detail="fine", on_step=None):
                 verts, idx = tessellate_face_flat(face)
                 area = part_area(face)
                 _MESH[k] = (face, (verts, idx, area))
-            regs.append({"c": arr(center), "a": round(area, 4), "verts": verts, "idx": idx})
+            regs.append({"c": arr(center), "a": round(area, 4), "verts": verts, "idx": idx, **({"b": known} if known else {})})
         out = {"id": sid, "frame": {"o": arr(o), "x": arr(x, 6), "y": arr(y, 6), "n": arr(n, 6)}, "regions": regs}
         if sk.get("helix") or sk.get("curve3d"):       # a 3D curve (Helix and the curve features): drawn and picked as a polyline in world space
             out["curves"] = []

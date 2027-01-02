@@ -41,6 +41,8 @@ jobs:
         run: node tests/sketch_agent.test.mjs
       - name: Sketches made by AI agents follow variables, window and engine twins
         run: node tests/sketch_follow.test.mjs
+      - name: Features find their sketch areas again
+        run: python tests/areas_test.py && node tests/areas.test.mjs
       - name: Drawing dimensions find their points again
         run: python tests/drawing_anchors_test.py
       - name: Every wait says what the user waits for

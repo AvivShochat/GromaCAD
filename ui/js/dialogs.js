@@ -7,6 +7,7 @@ import { icons } from './icons.js';
 import { vp } from './viewport.js';
 import { vertexNear } from './measure.js';
 import { aroundPart, isAround, takesAround, whyNot } from './fits.js';
+import { areaOf } from './areas.js';
 import { emptySketch } from './solver.js';
 import { evaluate, evaluateQ, fieldKind, fieldText, fieldValue, isExpr, kindOfUnit, linkEnv, parseField, parseValue, variablesBefore } from './mathx.js';
 
@@ -18,7 +19,7 @@ export function refFromHit(hit, studio) {
   const d = hit.data;
   const pn = (pid) => partName(studio, pid);
   switch (d.kind) {
-    case 'region': return { kind: 'region', sketch: d.sketch, c: d.c, a: d.a, key: d.key, label: d.label || 'Sketch region' };
+    case 'region': return { kind: 'region', sketch: d.sketch, c: d.c, a: d.a, b: d.b, key: d.key, label: d.label || 'Sketch region' };
     case 'face': return { kind: 'face', part: d.part, c: d.c, n: d.n, planar: d.planar, key: d.key, label: `Face of ${pn(d.part)}` };
     case 'edge': return { kind: 'edge', part: d.part, c: d.c, key: d.key, label: `Edge of ${pn(d.part)}` };
     case 'plane': return { kind: 'plane', name: d.name, datum: d.datum, key: d.key, label: d.label };
@@ -436,7 +437,7 @@ export class FeatureDialog {
     const all = (res.sketches || []).filter((s) => feats.get(s.id)?.type === 'sketch' && sketchShown(feats.get(s.id), used)).flatMap((s) => s.regions.map((r, i) => ({ s, r, i })));
     if (all.length !== 1) return false;
     const { s, r, i } = all[0], k = `r|${s.id}|${i}`;
-    if (!this.acceptRef({ kind: 'region', sketch: s.id, c: r.c, a: r.a, key: k, label: `${feats.get(s.id).name} region` })) return false;
+    if (!this.acceptRef({ kind: 'region', sketch: s.id, c: r.c, a: r.a, b: r.b, key: k, label: `${feats.get(s.id).name} region` })) return false;
     this.auto = k;
     return true;
   }
@@ -572,7 +573,7 @@ FEATURES.extrude = {
       const sk = res.sketches?.find((s) => s.id === ref.sketch);
       if (!sk) return [];
       n = sk.frame.n;
-      const reg = sk.regions.reduce((best, r) => (!best || dd(r.c, c) < dd(best.c, c) ? r : best), null);
+      const reg = areaOf(ref, sk.regions);
       if (reg) c = reg.c;
     }
     if (!c || !n) return [];
@@ -584,7 +585,6 @@ FEATURES.extrude = {
     return out;
   },
 };
-const dd = (a, b) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
 
 FEATURES.revolve = {
   autoRegion: 'regions',
