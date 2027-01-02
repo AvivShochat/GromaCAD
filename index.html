@@ -10,7 +10,7 @@
 <meta property="og:site_name" content="GromaCAD">
 <meta property="og:title" content="GromaCAD">
 <meta property="og:description" content="A free, open-source parametric CAD app with stress and airflow simulation built in.">
-<meta property="og:image" content="https://gromacad.com/share.png?v=2">
+<meta property="og:image" content="https://gromacad.com/share.png?v=3">
 <meta property="og:url" content="https://gromacad.com/">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="groma.png">
@@ -231,20 +231,38 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
   .wide { display: none; } .mini { min-width: 60px; } .panel .row { gap: 10px; } #v-model { gap: 10px; } #swing { max-width: 104px; line-height: 1.2; font-size: 13.5px; } .row output { min-width: 50px; }
 }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } * { transition: none !important; animation: none !important; } }
+
+.pv { background: #ffe9b8; color: #3a2800; font-size: 14px; text-align: center; padding: 9px 16px; }
+.fresh { display: flex; gap: 10px; align-items: baseline; font-size: 15px; margin: -10px 0 24px; color: var(--dim); } .fresh i { flex: none; width: 9px; height: 9px; border-radius: 50%; background: #1f9d55; } .fresh a { color: inherit; }
+.film { background: #fff; padding-block: clamp(56px, 8vw, 112px) 0; } .demo { margin: 0; } .demo video { display: block; width: 100%; height: auto; border-radius: 14px; background: #e9eef6; box-shadow: 0 0 0 1px rgba(13, 20, 32, .1), 0 30px 70px -24px rgba(20, 45, 95, .45); }
+.parts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; } .parts button { min-height: 44px; padding: 0 16px; border: 0; border-radius: 10px; background: #eef2f8; color: var(--ink); font-weight: 600; font-size: 15px; cursor: pointer; } .parts button:hover { background: #e4ecfd; } .parts button[aria-current] { background: var(--ink); color: #fff; } .parts .pause { margin-left: auto; background: none; color: var(--dim); }
+.demo figcaption { margin-top: 10px; font-size: 14px; color: var(--dim); }
+.recent, .compare { padding-block: clamp(56px, 8vw, 112px); } .recent .top, .film .top, .compare .top { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 20px 48px; align-items: end; margin-bottom: clamp(28px, 4vw, 48px); } .recent .top p, .film .top p, .compare .top p { color: var(--dim); font-size: 18px; }
+.rel { margin: 0; font-size: 18px; } .rel li { counter-increment: none; display: grid; grid-template-columns: 9em 4.5em minmax(0, 1fr); gap: 4px 16px; padding: 18px 0; margin: 0; border-top: 1px solid var(--line); } .rel li::before { content: none; } .rel time { color: var(--dim); } .rel b { font-family: var(--head); font-size: 21px; line-height: 1.3; }
+.all { border-top: 1px solid var(--line); padding-top: 18px; display: flex; flex-wrap: wrap; gap: 8px 28px; font-weight: 600; }
+.ready { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px 48px; margin-top: clamp(40px, 5vw, 72px); } .ready ul { margin: 12px 0 0; padding: 0 0 0 18px; color: var(--dim); } .ready li { margin-top: 6px; }
+.compare { background: var(--soft); } .tbl table { width: 100%; border-collapse: collapse; font-size: 16px; } .tbl th, .tbl td { text-align: left; vertical-align: top; padding: 18px 20px 18px 0; border-top: 1px solid var(--line); } .tbl thead th { border: 0; padding-block: 0 12px; font-size: 14px; color: var(--dim); font-weight: 500; } .tbl tbody th { font: 600 20px/1.3 var(--head); } .us th { color: var(--blue); } .us td { font-weight: 600; } .src { margin-top: 18px; font-size: 14px; color: var(--dim); }
+.join { background: var(--blue); color: #fff; padding-block: clamp(56px, 7vw, 100px); } .join .wrap { display: grid; grid-template-columns: minmax(0, 6fr) minmax(0, 6fr); gap: 32px 64px; } .join p { margin-top: 18px; font-size: 18px; } .join ul { list-style: none; margin: 0; padding: 0; } .join a { display: block; color: #fff; text-decoration: none; padding: 18px 0; border-top: 1px solid rgba(255, 255, 255, .35); } .join a:hover b { text-decoration: underline; } .join b { display: block; font: 600 21px/1.3 var(--head); } .join :focus-visible { outline-color: #fff; }
+@media (max-width: 1000px) { .recent .top, .film .top, .compare .top, .join .wrap { grid-template-columns: minmax(0, 1fr); } .ready { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 620px) { .rel li { grid-template-columns: auto 1fr; } .rel span { grid-column: 1 / -1; } .rel b { order: -1; } .tbl thead { display: none; } .tbl tr { display: block; border-top: 1px solid var(--line); padding: 14px 0; } .tbl th, .tbl td { display: block; border: 0; padding: 3px 0; } .tbl td::before { content: attr(data-l) ": "; color: var(--dim); font-weight: 400; } .parts button { padding: 0 11px; font-size: 14px; } .parts .pause { margin-left: 0; } }
+.card.pict { min-height: 0; justify-content: flex-start; } .card.pict img { flex: none; height: auto; aspect-ratio: 1; margin-top: auto; } .card.pict img.dr { mix-blend-mode: normal; }
+.tile.ai .txt .ask { margin: 22px 0 0; padding: 16px 20px; border-radius: 18px 18px 18px 4px; background: #2a3a5c; color: #fff !important; font-size: 17px; } .tile.ai .txt .pins ~ p { margin-top: 22px; }
+@media (min-width: 621px) and (max-width: 1000px) { .card.w4.pict, .card.w4.pict:last-child { grid-column: span 6; } }
 </style>
 </head>
 <body>
 <div class="bar"><div class="wrap">
   <a class="brand" href="./"><svg width="28" height="28" viewBox="0 0 16 16" fill="none" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M2 11l6 3 6-3M2 8l6 3 6-3M8 2l6 3-6 3-6-3z"/></svg>GromaCAD</a>
-  <nav><a href="#new">What's new</a><a href="#what">Features</a><a href="https://github.com/AvivShochat/GromaCAD">GitHub</a><a class="go" href="#get">Download</a></nav>
+  <nav><a href="#film">See it work</a><a href="#what">Features</a><a href="#recent">What's new</a><a href="https://github.com/AvivShochat/GromaCAD">GitHub</a><a class="go" href="#get">Download</a></nav>
 </div></div>
 
 <main>
 <div class="hero"><div class="wrap">
   <div>
-    <h1>Design real parts, for free</h1>
-    <p class="lead">An open-source CAD app with its own interface on FreeCAD's geometry engine. Model, assemble and stress-test parts on your own computer, with no account. AI agents are welcome, but optional.</p>
+    <h1>Design it. Move it. Test it.</h1>
+    <p class="lead">A full CAD program, free and open source. Model parts, build assemblies that move, test them for stress and airflow, and make the drawings. It runs on your own computer, with no account.</p>
     <p class="by">Made by Aviv Shochat<span id="count" hidden></span></p>
+    <p class="fresh"><i></i><span>Updated <span id="fresh">2 January 2027</span>. <a href="#recent">See what changed</a></span></p>
     <section class="get" id="get" aria-label="Download">
       <div class="phone" id="phone" hidden>
         <h2>GromaCAD runs on Windows, macOS and Linux computers</h2>
@@ -354,39 +372,16 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
   </div>
 </div></div>
 
-<section class="new" id="new"><div class="wrap">
-  <div class="top">
-    <h2>Tools you won't find in most CAD apps</h2>
-    <p>These are new, so they are in the <a href="#get" id="toDev">experimental version</a> for now. They reach the stable version after more testing.</p>
-  </div>
-  <div class="grid">
-    <div class="tile main"><div class="txt"><h3>Point at it. Your AI agent changes it.</h3>
-      <p>Click a face, write what should change, and carry on. Your agent works through the comments, edits the model and answers each one. The changes are normal features you can edit or undo.</p>
-      <div class="seg turn" role="group" aria-label="Show the bracket"><button type="button" id="ask" aria-pressed="true">Your comments</button><button type="button" id="done" aria-pressed="false">After the agent</button></div>
-      <ol class="pins" id="pins">
-        <li><i>1</i>Four 9 mm holes, one in each corner<small>Added four 9 mm holes, 9 mm in from each edge.</small></li>
-        <li><i>2</i>Too thin, make it 12 mm and brace both sides<small>Now 12 mm thick, with a 6 mm brace on each side.</small></li>
-        <li><i>3</i>Should fit a 32 mm bearing<small>The bore is 32 mm now.</small></li>
-      </ol></div>
-      <div class="pic"><img id="pinPic" src="new-comments.webp" width="987" height="861" loading="lazy" alt="A plain bracket in GromaCAD with three numbered comment pins on it"></div></div>
-
-    <div class="tile w6"><div class="txt"><h3>Open an STL and really edit it</h3><p>GromaCAD finds the flat and round faces in an STL, OBJ or 3MF. Sketch on them, cut them, round them. Sculpted areas stay triangles.</p></div>
-      <div class="cmp" style="--x: 50%"><img src="new-stl-after.webp" width="1000" height="651" loading="lazy" alt="The same part with smooth, real faces and a new rounded slot cut into it"><img class="b" src="new-stl-before.webp" width="1000" height="651" loading="lazy" alt="">
-        <span class="tag l">The STL</span><span class="tag r">Edited</span><span class="knob" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7l-5 5 5 5M15 7l5 5-5 5"/></svg></span><input type="range" min="0" max="100" value="50" aria-label="Compare the STL with the edited part"></div></div>
-    <div class="tile w6"><div class="txt"><h3>Take a fillet back off</h3><p>Click a rounded edge on a part someone else made, and it turns sharp again. Works best on STEP files, and not on every fillet.</p></div>
-      <div class="cmp" style="--x: 50%"><img src="new-fillet-after.webp" width="1000" height="651" loading="lazy" alt="The same part with sharp corners and edges"><img class="b" src="new-fillet-before.webp" width="1000" height="651" loading="lazy" alt="">
-        <span class="tag l">Rounded</span><span class="tag r">Sharp again</span><span class="knob" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7l-5 5 5 5M15 7l5 5-5 5"/></svg></span><input type="range" min="0" max="100" value="50" aria-label="Compare the rounded part with the sharp one"></div></div>
-
-    <div class="tile w7"><div class="txt"><h3>Missing a tool? Make your own.</h3><p>Add tools like this gear maker, with their own dialog, and use them like the built-in ones. Write one yourself in a small language made for shapes, or ask an AI agent to write it for you. Tools can't open your files or go online.</p></div>
-      <img src="new-tool.webp" width="1254" height="909" loading="lazy" alt="The Spur gear dialog, with teeth, module, width and bore to fill in, beside the gear it made"></div>
-    <div class="tile w5"><div class="txt"><h3>Put a photo on a part</h3><p>Any picture becomes a raised or engraved relief you can 3D print, on flat or curved faces. Logos can be cut out sharp.</p></div>
-      <div class="pic fill"><img src="new-photo.webp" width="926" height="562" loading="lazy" alt="A cat's face as a relief on a plate"><img class="src" src="new-photo-source.webp" width="300" height="200" loading="lazy" alt="The photo it was made from"></div></div>
-  </div>
-  <p class="plus"><b>Also new:</b> frames from standard beams with a cut list, parts lists for assemblies, and colours that show where walls are too thin.</p>
+<section class="film" id="film"><div class="wrap">
+  <div class="top"><h2>Watch an engine take shape</h2><p>Sketch a part, change a size, run the engine, test it and draw it. Then comment on it, and an AI agent makes the changes.</p></div>
+  <figure class="demo" id="demo">
+    <video id="vid" src="demo.mp4" poster="demo.webp" width="1280" height="720" muted playsinline loop preload="metadata" aria-label="GromaCAD: a connecting rod is sketched and modelled, a small engine turns, the rod is stress-tested, the engine is shown as a drawing, and an AI agent makes three changes asked for in comments"></video>
+    <div class="parts" role="group" aria-label="Steps of the recording"><button type="button" data-at="0">Sketch</button><button type="button" data-at="5.24">Model</button><button type="button" data-at="13.57">Change a size</button><button type="button" data-at="17.14">Put it in motion</button><button type="button" data-at="24.33">Test its strength</button><button type="button" data-at="31.88">Make the drawing</button><button type="button" data-at="36.87">Ask an AI agent</button><button type="button" class="pause" id="pause">Pause</button></div>
+    <figcaption>Recorded in GromaCAD 0.38 and sped up. The other engine parts, the test setup and the drawing were prepared beforehand. Claude made the changes at the end.</figcaption>
+  </figure>
 </div></section>
 
 <section class="more" id="what"><div class="wrap">
-  <figure class="shot"><img src="app.webp?v=3" width="2040" height="1140" loading="lazy" alt="The GromaCAD window: a toolbar on top, the list of features and parts on the left, and the groma in the 3D view"><figcaption>The groma from the top of this page, open in GromaCAD.</figcaption></figure>
   <div class="top">
     <h2>From first sketch to finished part</h2>
     <p>GromaCAD is named after the groma. The one at the top of this page was modelled, assembled, stress-tested and put in the wind in the app.</p>
@@ -398,11 +393,85 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
       <img src="sheet.webp" width="1100" height="792" loading="lazy" alt="A folded sheet metal tray in GromaCAD"></div>
     <div class="card sim"><div><h3>See where a part will bend</h3><p>Set a material, a support and a force, and GromaCAD shows the stress on the part itself. It can simulate air and water flow too, using OpenFOAM, which is also free.</p><span class="ramp">Low stress <i></i> High stress</span></div>
       <img src="stress.webp" width="1240" height="640" loading="lazy" alt="The groma's frame bending under a load, coloured by stress: blue where it is low, yellow along the staff where it is high"></div>
-    <div class="card w4 blue"><div class="huge">M2 to M12</div><div><h3>Screws are already drawn</h3><p>Pick screws, nuts, washers and inserts from the library, in the size you need.</p></div></div>
-    <div class="card w4"><div class="huge">STEP, STL</div><div><h3>Opens and saves real files</h3><p>Open STEP, IGES, STL, OBJ and 3MF. Export STEP or STL, or send a part straight to your slicer.</p></div></div>
-    <div class="card w4 dark"><p class="say">Add four 9 mm mounting holes to the base</p><div><h3>Work with an AI agent</h3><p>Connect Claude, Cursor and others. What they build are normal features you can edit.</p></div></div>
+    <div class="card w4 pict"><div><h3>Assemblies that move</h3><p>Join parts with hinges and slides, then play the motion and check for collisions.</p></div>
+      <img src="core-move.webp" width="1200" height="1200" loading="lazy" alt="The back of a small engine, with a blue flywheel on the crankshaft"></div>
+    <div class="card w4 pict"><div><h3>Technical drawings</h3><p>Place the views, add dimensions, and the drawing follows when the part changes.</p></div>
+      <img class="dr" src="core-drawing.webp" width="940" height="940" loading="lazy" alt="A dimensioned drawing of the engine in three views"></div>
+    <div class="card w4 pict"><div><h3>Curved shapes</h3><p>Loft between sections, sweep along a path, or have a propeller worked out for you.</p></div>
+      <img src="core-curves.webp" width="1200" height="1200" loading="lazy" alt="A three-bladed propeller with twisted blades"></div>
   </div>
-  <p class="also"><b>Also in the stable version:</b> screw holes and real threads, lofts and sweeps, technical drawings, and assemblies that move.</p>
+  <p class="also"><b>Also in the stable version:</b> screw holes and real threads, a library of screws and nuts, and files in STEP, IGES, STL, OBJ and 3MF.</p>
+</div></section>
+
+<section class="new" id="new"><div class="wrap">
+  <div class="top">
+    <h2>Tools you won't find in most CAD apps</h2>
+    <p>These are new, so they are in the <a href="#get" id="toDev">experimental version</a> for now. They reach the stable version after more testing.</p>
+  </div>
+  <div class="grid">
+    <div class="tile main ai"><div class="txt"><h3>Describe a project. An AI agent builds it.</h3>
+      <p class="ask">Design a small single-cylinder engine with a frame, crank, rod and piston. Make it turn, check that the rod takes 900 N, and make the drawing with a parts list.</p>
+      <ol class="pins done">
+        <li><i>1</i>Models the four parts</li>
+        <li><i>2</i>Joins them, so the crank drives the piston</li>
+        <li><i>3</i>Tests the rod, with a safety factor of 1.67</li>
+        <li><i>4</i>Makes the drawing and the parts list</li>
+      </ol>
+      <p>Claude built this engine in GromaCAD on its own. Cursor, ChatGPT and other agents can connect too. To change something, click it and write a comment, as in the video. Everything stays a normal feature you can edit or undo.</p></div>
+      <div class="pic"><img src="new-agent.webp" width="1300" height="1207" loading="lazy" alt="A small engine in GromaCAD: a frame on a base plate, a blue crank and flywheel, an orange connecting rod and a grey piston"></div></div>
+
+    <div class="tile w6"><div class="txt"><h3>Frames from standard beams</h3><p>Draw lines and turn them into steel tube, aluminium profile or timber. The ends are trimmed for you, and you get a cut list.</p></div>
+      <div class="pic fill"><img src="new-frame.webp" width="1300" height="830" loading="lazy" alt="A steel tube frame with a diagonal brace"></div></div>
+    <div class="tile w6"><div class="txt"><h3>See what is too thin to print</h3><p>Colours show thin walls before you print or mould a part. It checks draft angles and smoothness too.</p></div>
+      <div class="pic fill"><img src="new-thin.webp" width="1300" height="830" loading="lazy" alt="A box in green with four posts and a divider in red, listed as 0.6 mm at their thinnest"></div></div>
+    <div class="tile w6"><div class="txt"><h3>Open an STL and really edit it</h3><p>GromaCAD finds the flat and round faces in an STL, OBJ or 3MF. Sketch on them, cut them, round them. Sculpted areas stay triangles.</p></div>
+      <div class="cmp" style="--x: 50%"><img src="new-stl-after.webp" width="1000" height="651" loading="lazy" alt="The same part with smooth, real faces and a new rounded slot cut into it"><img class="b" src="new-stl-before.webp" width="1000" height="651" loading="lazy" alt="">
+        <span class="tag l">The STL</span><span class="tag r">Edited</span><span class="knob" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7l-5 5 5 5M15 7l5 5-5 5"/></svg></span><input type="range" min="0" max="100" value="50" aria-label="Compare the STL with the edited part"></div></div>
+    <div class="tile w6"><div class="txt"><h3>Take a fillet back off</h3><p>Click a rounded edge on a part someone else made, and it turns sharp again. Works best on STEP files, and not on every fillet.</p></div>
+      <div class="cmp" style="--x: 50%"><img src="new-fillet-after.webp" width="1000" height="651" loading="lazy" alt="The same part with sharp corners and edges"><img class="b" src="new-fillet-before.webp" width="1000" height="651" loading="lazy" alt="">
+        <span class="tag l">Rounded</span><span class="tag r">Sharp again</span><span class="knob" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7l-5 5 5 5M15 7l5 5-5 5"/></svg></span><input type="range" min="0" max="100" value="50" aria-label="Compare the rounded part with the sharp one"></div></div>
+
+    <div class="tile w7"><div class="txt"><h3>Missing a tool? Make your own.</h3><p>Add tools like this gear maker, with their own dialog, and use them like the built-in ones. Write them in a small language made for shapes. Tools can't open your files or go online.</p></div>
+      <img src="new-tool.webp" width="1254" height="909" loading="lazy" alt="The Spur gear dialog, with teeth, module, width and bore to fill in, beside the gear it made"></div>
+    <div class="tile w5"><div class="txt"><h3>Put a photo on a part</h3><p>Any picture becomes a raised or engraved relief you can 3D print, on flat or curved faces. Logos can be cut out sharp.</p></div>
+      <div class="pic fill"><img src="new-photo.webp" width="926" height="562" loading="lazy" alt="A cat's face as a relief on a plate"><img class="src" src="new-photo-source.webp" width="300" height="200" loading="lazy" alt="The photo it was made from"></div></div>
+  </div>
+  <p class="plus"><b>Also new:</b> parts lists for assemblies, DXF drawings in sketches, tracing a picture, and editing a part inside its assembly.</p>
+</div></section>
+
+<section class="recent" id="recent"><div class="wrap">
+  <div class="top"><h2>Getting better every week</h2><p>GromaCAD is young and changes fast. New tools come to the experimental version first, and to the stable version after more testing.</p></div>
+  <ol class="rel" id="rel">
+    <li><time datetime="2027-01-02">2 January</time><b>0.38</b><span>Keep several projects open in tabs.</span></li>
+    <li><time datetime="2027-01-01">1 January</time><b>0.36</b><span>Import DXF drawings into sketches, and trace a picture.</span></li>
+    <li><time datetime="2027-01-01">1 January</time><b>0.33</b><span>Edit STL files as real parts, and take fillets back off.</span></li>
+  </ol>
+  <p class="all"><a href="https://github.com/AvivShochat/GromaCAD/blob/develop/CHANGELOG.md">Everything that changed</a><a href="https://github.com/AvivShochat/GromaCAD/releases">All releases</a></p>
+  <div class="ready">
+    <div><h3>Works well</h3><ul><li>Sketches, parts and assemblies</li><li>Opening and saving STEP files</li><li>Sheet metal and flat patterns</li></ul></div>
+    <div><h3>Works with limits</h3><ul><li>STL editing: sculpted areas stay triangles</li><li>Removing fillets: best on STEP files, and not on every fillet</li><li>Stress and airflow: for a first look, not for safety</li></ul></div>
+    <div><h3>Not yet</h3><ul><li>CNC toolpaths</li><li>Realistic renders</li><li>A signed Windows installer</li></ul></div>
+  </div>
+</div></section>
+
+<section class="compare"><div class="wrap">
+  <div class="top"><h2>How it compares</h2><p>All four are good at different things. GromaCAD is the youngest.</p></div>
+  <div class="tbl"><table><thead><tr><th>App</th><th>What's free</th><th>Your files</th><th>Choose it for</th></tr></thead><tbody>
+    <tr class="us"><th>GromaCAD</th><td data-l="What's free">Everything, also for commercial work</td><td data-l="Your files">On your computer</td><td data-l="Choose it for">Modelling, moving, testing and drawing a part in one simple app</td></tr>
+    <tr><th>FreeCAD</th><td data-l="What's free">Everything, also for commercial work</td><td data-l="Your files">On your computer</td><td data-l="Choose it for">More tools, years of use, and CNC</td></tr>
+    <tr><th>Onshape</th><td data-l="What's free">Non-commercial use</td><td data-l="Your files">Online, and public on the free plan</td><td data-l="Choose it for">Designing together in a browser</td></tr>
+    <tr><th>Fusion</th><td data-l="What's free">Personal use, 10 editable documents</td><td data-l="Your files">In Autodesk's cloud</td><td data-l="Choose it for">A mature tool with CNC</td></tr>
+  </tbody></table></div>
+  <p class="src">Free plans as of 2 January 2027: <a href="https://www.onshape.com/en/pricing">Onshape</a>, <a href="https://www.autodesk.com/products/fusion-360/blog/the-10-document-limit-for-personal-use-explained-in-7-steps/">Fusion</a>. GromaCAD uses FreeCAD's geometry engine.</p>
+</div></section>
+
+<section class="join"><div class="wrap">
+  <div><h2>Help decide what comes next</h2><p>GromaCAD is made in the open. Tell Aviv what you need, or build it together.</p></div>
+  <ul>
+    <li><a href="https://github.com/AvivShochat/GromaCAD/issues"><b>Tell us what you couldn't make</b><span>A part, a file or a tool that got in your way.</span></a></li>
+    <li><a href="https://github.com/AvivShochat/GromaCAD/releases"><b>Try the newest version</b><span>And say what should come next.</span></a></li>
+    <li><a href="https://github.com/AvivShochat/GromaCAD"><b>Share a tool, or improve the code</b><span>A tool like the gear maker is the easiest way to start.</span></a></li>
+  </ul>
 </div></section>
 
 <section class="own"><div class="wrap">
@@ -411,8 +480,9 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
     <a class="big-go" href="#get">Download GromaCAD</a>
   </div>
   <dl>
-    <dt>Your files stay on your computer</dt><dd>GromaCAD runs locally and saves as you work. Nothing is uploaded.</dd>
-    <dt>How is it different from FreeCAD?</dt><dd>It uses FreeCAD's geometry engine, which installs with it. The interface, the sketcher, the assemblies and the AI tools are GromaCAD's own.</dd>
+    <dt>Your files stay on your computer</dt><dd>GromaCAD saves as you work and uploads nothing. If you connect an AI agent, what it reads goes to that AI's company.</dd>
+    <dt>How is it different from FreeCAD?</dt><dd>Same geometry engine, with a new interface and built-in AI tools. FreeCAD is more mature and does more, including CNC toolpaths.</dd>
+    <dt>How is it made?</dt><dd>Most of the code is written with Claude, an AI, directed by Aviv. Automated tests check the releases.</dd>
     <dt>Open source</dt><dd>The code is <a href="https://github.com/AvivShochat/GromaCAD">on GitHub</a> under the GPL. The designs you make are yours.</dd>
     <dt id="early">Early software</dt><dd>Expect bugs and changes between versions. Keep backups, and don't rely on simulation results for anything safety-critical. If something breaks, <a href="https://github.com/AvivShochat/GromaCAD/issues">report it</a>.</dd>
     <dt>Updates ask first</dt><dd>When a new version is out, GromaCAD offers it. For older versions and offline packages, <a href="https://github.com/AvivShochat/GromaCAD/releases">see all downloads</a>.</dd>
@@ -422,7 +492,7 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
 
 <footer><div class="wrap">
   <a href="https://github.com/AvivShochat/GromaCAD">Source code</a>
-  <a href="https://github.com/AvivShochat/GromaCAD/blob/master/CHANGELOG.md">What's new</a>
+  <a href="https://github.com/AvivShochat/GromaCAD/blob/develop/CHANGELOG.md">What's new</a>
   <a href="https://github.com/AvivShochat/GromaCAD/blob/master/LICENSE-TERMS.md">License (GPL-3.0 or later)</a>
   <a href="https://github.com/AvivShochat/GromaCAD/blob/master/THIRD_PARTY_NOTICES.md">Third-party notices</a>
   <a href="privacy.html">Privacy</a>
@@ -484,12 +554,6 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
   }
 
   for (const i of document.querySelectorAll('.cmp input')) i.addEventListener('input', () => i.parentElement.style.setProperty('--x', i.value + '%'));
-  const turn = (after) => {
-    $('ask').setAttribute('aria-pressed', !after); $('done').setAttribute('aria-pressed', after); $('pins').classList.toggle('done', after);
-    $('pinPic').src = after ? 'new-answers.webp' : 'new-comments.webp';
-    $('pinPic').alt = after ? 'The bracket after the agent: thicker, with four holes, two braces and a larger bore' : 'A plain bracket in GromaCAD with three numbered comment pins on it';
-  };
-  $('ask').addEventListener('click', () => turn(false)); $('done').addEventListener('click', () => turn(true));
   // "experimental version" goes to that part of the download box, for the system that is chosen there
   $('toDev').addEventListener('click', (e) => {
     if ($('downloads').hidden) $('showDl').click();
@@ -520,6 +584,18 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
       for (const t of document.querySelectorAll('.stableTag')) t.textContent = name(stable);
     }
     // a develop build older than the stable version (v0.30-dev once v0.31 is out) is not offered
+    // the date at the top and the three newest releases, each with the first new things its notes name in bold
+    if (rel.length) {
+      const day = (r, y) => new Date(r.published_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', ...(y && { year: 'numeric' }) });
+      $('fresh').textContent = day(rel[0], true);
+      $('rel').replaceChildren(...rel.slice(0, 3).map((r) => {
+        const li = document.createElement('li'), t = document.createElement('time'), b = document.createElement('b'), s = document.createElement('span');
+        const notes = ((r.body || '').split(/^### New.*$/m)[1] || '').split(/^###? /m)[0];
+        const news = [...notes.matchAll(/^- \*\*(.+?)\*\*/gm)].map((m) => m[1].replace(/[.:]$/, '')).filter((x) => !/^Fixed/.test(x)).slice(0, 3);
+        t.dateTime = r.published_at.slice(0, 10); t.textContent = day(r); b.textContent = name(r); s.textContent = news.length ? news.join('. ') + '.' : 'Fixes and improvements.';
+        li.append(t, b, s); return li;
+      }));
+    }
     const num = (r) => r.tag_name.replace(/^v|-dev.*$/g, '').split('.').reduce((n, x, i) => n + x / 1000 ** i, 0);
     const dev = rel.filter((r) => isDev(r) && !(stable && num(r) <= num(stable)));
     if (!dev.length) for (const n of document.querySelectorAll('.next')) {
@@ -550,6 +626,30 @@ footer p { flex-basis: 100%; max-width: 100ch; margin-top: 8px; }
   });
 }
 </script>
-<script src="part.js?v=19" defer></script>
+<script>
+{ // the recording: steps, pause; stands still for people who asked for less motion
+  const v = document.getElementById('vid'), p = document.getElementById('pause'), b = [...document.querySelectorAll('.parts [data-at]')];
+  const play = () => v.play().catch(() => {});
+  // some hosts can't send a part of a file, and then a video can't jump: load it whole first
+  const jump = async (t) => {
+    if (!v.seekable.length || v.seekable.end(0) < t) try {
+      const src = URL.createObjectURL(await (await fetch(v.currentSrc || v.src)).blob());
+      await new Promise((ok, no) => { v.onloadedmetadata = ok; v.onerror = no; v.src = src; });
+    } catch { return play(); }
+    v.currentTime = t; play();
+  };
+  b.forEach((x) => x.addEventListener('click', () => jump(+x.dataset.at)));
+  p.addEventListener('click', () => (v.paused ? play() : v.pause()));
+  const label = () => { p.textContent = v.paused ? 'Play' : 'Pause'; };
+  v.addEventListener('play', label); v.addEventListener('pause', label); label();
+  v.addEventListener('timeupdate', () => { let on = b[0]; for (const x of b) if (v.currentTime >= +x.dataset.at - .05) on = x; for (const x of b) x.toggleAttribute('aria-current', x === on); });
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {      // starts when it comes into view, rests when it leaves
+    let rest = true;
+    p.addEventListener('click', () => { rest = false; });
+    new IntersectionObserver(([e]) => { if (e.isIntersecting && rest) play(); else if (!e.isIntersecting && !v.paused) { rest = true; v.pause(); } }, { threshold: .4 }).observe(v);
+  }
+}
+</script>
+<script src="part.js?v=20" defer></script>
 </body>
 </html>
