@@ -16,6 +16,7 @@ import math
 import re
 import uuid
 
+import areas
 import connectors
 import guide
 import incontext
@@ -692,6 +693,7 @@ class Session:
         incontext.use_doc(self.doc)
         self.studio = self.pick_studio(args.get("part_studio"))
         self._res = None
+        self._was = None            # the project as it was before this call, once it is needed
 
     def pick_studio(self, want):
         studios = [t for t in self.doc["tabs"] if t["type"] == "partStudio"]
@@ -724,6 +726,7 @@ class Session:
         if self._res is None or refresh:
             self.waiting = []
             sketchsolve.settle(self.studio["features"])
+            self.keep_areas()
             fitted = any(incontext.used_ids(f) for f in self.studio["features"])
             if fitted:
                 follow_fits(self, self.studio)
@@ -732,7 +735,31 @@ class Session:
                 self._res = self.host.regen(self.studio["features"], self.studio.get("rollback"))
         return self._res
 
+    def keep_areas(self):
+        """Projects from before 0.39: a feature learns which curves are round its sketch area, from the model as it was, at the
+        moment the sketch first changes (areas.py)"""
+        new = [r for r in areas.refs_in(self.studio["features"]) if not r.get("b")]
+        if not new:
+            return
+        if self._was is None:
+            self._was = self.host.load_document(self.doc_name) or {"tabs": []}
+        old = studio_by_id(self._was, self.studio["id"]) or library_item(self._was, self.studio["id"])
+        if not old:
+            return
+        sketchsolve.settle(old["features"])
+        sketchsolve.settle(self.studio["features"])
+        shape = lambda st: {f["id"]: json.dumps(f.get("sketch") or f.get("entities"), sort_keys=True) for f in st["features"] if f["type"] == "sketch"}
+        a, b = shape(old), shape(self.studio)
+        new = [r for r in new if r["sketch"] in a and a[r["sketch"]] != b.get(r["sketch"])]
+        if new:
+            was = self.host.regen(old["features"], old.get("rollback")).get("sketches")
+            for r in new:
+                area = areas.find(r, was)
+                if area:
+                    areas.point_at(r, area)
+
     def save(self):
+        self.keep_areas()
         self.host.save_document(self.doc_name, self.doc)
 
     def add_feature(self, f, keep_on_error=False):
@@ -968,7 +995,7 @@ class Session:
                     raise AgentError("Region selector must be 'all', 'largest', an index, or a sketch point [x, y]")
         if not chosen:
             raise AgentError("The sketch has no closed regions")
-        return [{"kind": "region", "sketch": sketch_f["id"], "c": r["_r"]["c"], "a": r["_r"]["a"],
+        return [{"kind": "region", "sketch": sketch_f["id"], "c": r["_r"]["c"], "a": r["_r"]["a"], **({"b": r["_r"]["b"]} if r["_r"].get("b") else {}),
                  "key": "r|%s|%d" % (sketch_f["id"], r["index"]), "label": sketch_f["name"] + " region"} for r in chosen]
 
     # -- summaries
@@ -1541,10 +1568,18 @@ def t_upsketch(host, a):
         refk = ("l", "c", "c1", "c2", "l1", "l2", "p", "q", "pt", "p1", "p2")
         new["cons"] += [k for k in old.get("cons", []) if all(k[x] in ids for x in refk if x in k)]
     f["sketch"] = new
+    s.keep_areas()
+    drawn = [r for r in areas.refs_in(s.studio["features"]) if r["sketch"] == f["id"] and r.get("b")]
+    for r in drawn:             # all curves are new ones: the area most alike is meant, and its curves count from now on
+        r["b"] = {"k": r["b"]["k"]}
     res = s.result(refresh=True)
     if f["id"] in res.get("errors", {}):
         f["sketch"] = old
         raise AgentError("Sketch failed: " + res["errors"][f["id"]])
+    for r in drawn:
+        area = areas.find(r, res.get("sketches"))
+        if area:
+            areas.point_at(r, area)
     s.save()
     out = s.summary(feature=f)
     _say_kept(out, b)

@@ -3,6 +3,7 @@ import { api, clone, debounce, uid } from './util.js';
 import { leaveBuilds } from './later.js';
 import { log, setLogClient } from './log.js';
 import { solve, toEngineEntities } from './solver.js';
+import { beforeChange } from './areas.js';
 import { expand, isAround, sourceOf } from './fitmath.js';
 import { mergeComments } from './commentmath.js';
 import { configEnv, evaluateAny, refreshDimValues, variablesBefore } from './mathx.js';
@@ -244,10 +245,15 @@ function replaceDoc(d, before = app.doc) {
   app.doc = d;
 }
 
+// {sketch id: its curves as the engine gets them}, to see which sketches a change touches, by a variable too
+const sketchCurves = (features) => Object.fromEntries(engineFeatures(features).filter((f) => f.type === 'sketch').map((f) => [f.id, JSON.stringify(f.entities)]));
+
 export function commit(mutate, { regen = true } = {}) {
   addStep(JSON.stringify(app.doc));
   app.redoStack = [];
+  const keep = beforeChange(app.doc, app.results, sketchCurves);
   mutate(app.doc);
+  keep?.(app.doc);
   app.keepFit?.();        // a part edited in place (fits.js)
   for (const t of app.doc.tabs) if (t.type === 'assembly') applyAsmConfig(t);
   afterChange(regen);

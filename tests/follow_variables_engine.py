@@ -209,6 +209,53 @@ def marks():
     check("a balloon whose part is gone says so", [e["on"][:2] for e in r["errors"]] == ["b:"] and "gone" in r["errors"][0]["message"], r["errors"])
 
 
+def areas():
+    """a feature stays on its sketch area"""
+    def post(doc):
+        ask("/api/doc?name=" + doc["name"], doc)
+    call("create_document", name="Areas")
+    for n, v in (("W", 60), ("x", 45)):
+        call("set_variable", name=n, value=v)
+    plate = lambda *holes: [{"type": "rect", "x": 0, "y": 0, "w": "=W", "h": 30}] + [{"type": "circle", "cx": x, "cy": 15, "d": d} for x, d in holes]
+    call("create_sketch", plane="Top", entities=plate((15, 6), ("=x", 8)))
+    call("extrude", sketch="Sketch 1", regions="largest", depth=10)
+    call("extrude", sketch="Sketch 1", regions=[[45, 15]], depth=30, operation="new")
+    boxes = lambda: sorted([round(v, 2) for v in p["bbox_min"] + p["bbox_max"]] for p in call("get_document")["parts"])
+    parts = lambda w, x: sorted([[0, 0, 0, w, 30, 10], [x - 4, 11, 0, x + 4, 19, 30]])
+    check("a plate and the pin of a hole", boxes() == parts(60, 45), boxes())
+    for w, x in ((120, 100), (130, 100), (400, 30), (60, 45)):
+        call("set_variable", name="x", value=x)
+        call("set_variable", name="W", value=w)
+        check("  they stay that at %d and %d" % (w, x), boxes() == parts(w, x), boxes())
+    call("update_sketch", sketch="Sketch 1", entities=plate((15, 6), (200, 6), (300, 8)))
+    call("set_variable", name="W", value=350)
+    check("  the plate also when an agent draws the sketch again", [0, 0, 0, 350, 30, 10] in boxes(), boxes())
+    # a project from before: no marks
+    call("update_sketch", sketch="Sketch 1", entities=plate((15, 6), ("=x", 8)))
+    call("set_variable", name="W", value=60)
+    doc = ask("/api/doc?name=Areas")
+    for t in doc["tabs"]:
+        for f in t.get("features", []):
+            for r in f.get("regions", []):
+                r.pop("b", None)
+    post(doc)
+    was = boxes()
+    call("set_variable", name="W", value=300)
+    check("an older project: the plate stays the plate", [0, 0, 0, 300, 30, 10] in boxes() and len(was) == 2, (was, boxes()))
+    # a hole that is gone must not become the other hole
+    call("create_document", name="Gone")
+    call("create_sketch", plane="Top", entities=[{"type": "circle", "cx": 0, "cy": 0, "d": 6}, {"type": "circle", "cx": 40, "cy": 0, "d": 6}])
+    call("extrude", sketch="Sketch 1", regions=[[0, 0]], depth=10)
+    doc = ask("/api/doc?name=Gone")
+    sk = next(f for t in doc["tabs"] for f in t.get("features", []) if f["type"] == "sketch")["sketch"]
+    sk["curves"] = [c for c in sk["curves"] if abs(sk["points"][c["c"]]["x"]) > 1]
+    sk["cons"] = []
+    sk["curves"].append(dict(sk["curves"][0], id="other", r=1))
+    post(doc)
+    said = call("get_document")
+    check("a deleted circle is said", "Missing reference" in json.dumps(said) and not said["parts"], said)
+
+
 if __name__ == "__main__":
     for x in ("engine", "ui", "docs", "mcp", "licenses", "plugins", "CHANGELOG.md"):
         os.symlink(os.path.join(REPO, x), os.path.join(root, x))
@@ -223,7 +270,7 @@ if __name__ == "__main__":
                 break
             except OSError:
                 time.sleep(0.25)
-        for part in (sketches, features, planes, drawings, marks):
+        for part in (sketches, features, planes, drawings, marks, areas):
             if len(sys.argv) < 2 or part.__name__ in sys.argv[1:]:
                 try:
                     part()
