@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.39-dev, "0.39 Experimental" — not released yet
+- **Folders inside folders** for tabs. Drag a folder onto another, or right-click it: New folder inside, Move this folder into,
+  Take out of. Deleting a folder keeps its tabs and inner folders. Insert parts shows the same folders. Older versions open such
+  a project with all its tabs, and show the folders side by side. AI agents: edit_tab move_folder. (ui/js/tabfolders.js,
+  tests/tabfolders.test.mjs, tests/tab_folders_smoke.py)
+- **The list of all tabs** (next to +) sits on its button. With many folders it floated far above it, over the feature list. It takes
+  at most 70% of the window's height and scrolls, and marks the open tab. The menus of + and of folders sit in place too.
+- Fixed: the tab right behind a folder could not be put into it.
+
 ## v0.38-dev, "0.38 Experimental" — 2027-01-02
 - **Work on while AI agents work.** Your window no longer jumps to the project or tab an agent is working in. Open and build what you
   like meanwhile. Several agents can work at the same time, each in its own project.

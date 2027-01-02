@@ -310,6 +310,7 @@
   "Move up": "move_feature",
   "New Part Design": "create_tab",
   "New document": "create_document",
+  "New folder inside…": "edit_tab",
   "New folder…": "edit_tab",
   "New sketch": "create_sketch",
   "Open assembly in": "open_in_slicer",

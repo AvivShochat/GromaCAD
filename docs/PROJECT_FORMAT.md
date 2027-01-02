@@ -13,7 +13,7 @@ A plain zip (deflate). Media type: `application/vnd.gromacad.project+zip`.
 | Entry | What |
 |-------|------|
 | `manifest.json` | format name and version, app version, document id and name, created / modified (UTC ISO 8601), list of entries with size + SHA-1, anything that was missing when it was saved |
-| `document.json` | the document exactly as the app keeps it: tabs (Part Designs, assemblies, Library, simulations, generative parts), features incl. configurations, variables and custom (script) features, folders, versions, comments |
+| `document.json` | the document exactly as the app keeps it: tabs (Part Designs, assemblies, Library, simulations, generative parts), features incl. configurations, variables and custom (script) features, folders (`parent`: the folder it lies in; versions up to 0.38 ignore it and show all folders side by side), versions, comments |
 | `assets/<file>` | model files that Import features use and the pictures of Photo features, under the content-named file name the feature already stores (`<sha1-10>_<name>.<ext>`), and the pictures kept with comments (`<sha1-10>_comment.jpg`) |
 | `assets/<file>` (pictures) | the pictures placed behind sketches to trace (PNG or JPEG), listed in a sketch's `sketch.pictures` |
 | `refs/<name>.json` | other documents that Derived features take parts from (one level), with their imported files in `assets/` and without their comments |

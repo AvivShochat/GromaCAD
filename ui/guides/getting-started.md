@@ -10,7 +10,7 @@ A Groma **document** holds everything for one project: the parts, how they fit t
 - **Toolbar**: the tools for the tab you are on. Type in **Search tools…** (top right) to find any tool by name.
 - **Left panel**: the list of features in a Part Design, or the settings of a simulation.
 - **Tabs** at the bottom: **Part Design** (where parts are modelled), **Assembly** (parts put together) and **Simulation** tabs. Use **+** to add a tab.
-- **Folders** keep tabs tidy: right-click a tab → **Move to folder** → **New folder…**, or drag a tab onto a folder. Click a folder to open or close it; right-click it to rename or delete it (its tabs stay).
+- **Folders** keep tabs tidy: right-click a tab → **Move to folder** → **New folder…**, or drag a tab onto a folder. Folders can lie in folders: drag one onto another, or right-click it → **New folder inside…**. Click a folder to open or close it; right-click it to move, rename or delete it (its tabs stay). The list button next to **+** shows all tabs at once.
 
 ## Moving the view
 

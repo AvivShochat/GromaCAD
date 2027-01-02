@@ -45,6 +45,8 @@ jobs:
         run: node tests/measure.test.mjs
       - name: Edit in place, window and engine twins
         run: node tests/fits_twin.test.mjs
+      - name: Tab folders inside folders
+        run: node tests/tabfolders.test.mjs
       - name: Comments (pins that follow the model, merging)
         run: node tests/comments.test.mjs
       - name: Mate solver, closed loops and contacts (JavaScript)
@@ -127,6 +129,8 @@ jobs:
         run: python tests/assembly_open_smoke.py
       - name: UI - the open tab is built first, the rest in the background
         run: python tests/open_tab_smoke.py shots
+      - name: UI - tab folders and the list of all tabs
+        run: python tests/tab_folders_smoke.py shots
       - name: An imported mesh shows while it is converted
         run: python tests/mesh_live_smoke.py shots
       - name: UI - menus and help open at once while a project opens

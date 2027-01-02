@@ -255,13 +255,15 @@ iframe.agent-view { position: fixed; left: 0; top: 0; width: 1280px; height: 800
 .ts-item .kbd { flex: none; color: var(--text-dim); font-size: 11px; }
 .ts-none { padding: 8px 12px; color: var(--text-dim); }
 .ctx .mi { display: flex; align-items: center; gap: 8px; height: 26px; padding: 0 14px 0 10px; cursor: pointer; white-space: nowrap; }
+.ctx .mi.current { background: var(--accent-soft); color: var(--accent-dark); font-weight: 600; }
 .ctx .mi:hover { background: var(--bg-hover); }
 .ctx .mi.disabled { color: var(--text-faint); cursor: default; background: transparent; }
 .ctx .mi .ico { width: 16px; height: 16px; display: inline-flex; }
 .ctx .mi .ico svg { width: 16px; height: 16px; }
 .ctx .mi .kbd { margin-left: auto; padding-left: 20px; color: var(--text-faint); font-size: 11px; }
 .ctx .sep { height: 1px; background: var(--border-soft); margin: 4px 0; }
-.ctx .hdr { padding: 4px 10px 2px; color: var(--text-dim); font-size: 11px; }
+.ctx .hdr { display: flex; align-items: center; gap: 5px; padding: 4px 10px 2px; color: var(--text-dim); font-size: 11px; white-space: nowrap; }
+.ctx .hdr .ico, .ctx .hdr .ico svg { width: 13px; height: 13px; }
 
 /* S-key shortcut toolbar */
 .skey { position: fixed; z-index: 50; display: grid; grid-template-columns: repeat(4, 36px); gap: 2px; padding: 4px; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; box-shadow: var(--shadow); }

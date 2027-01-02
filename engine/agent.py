@@ -1315,7 +1315,7 @@ def t_get(host, a):
     out["tabs"] = [dict({"name": t["name"], "id": t["id"], "type": {"partStudio": "part_studio"}.get(t["type"], t["type"])},
                         **({"folder": fn[t["folder"]]} if fn.get(t.get("folder")) else {})) for t in s.doc["tabs"]]
     if fn:
-        out["folders"] = list(fn.values())
+        out.update(folders_summary(s.doc))
     out["versions"] = [v["name"] for v in s.doc.get("versions", [])]
     return out
 
@@ -3144,12 +3144,40 @@ def tab_folder(doc, name, create=True):
     """The tab folder called name (folders sit in the bottom tab bar and group tabs)."""
     fs = doc.setdefault("folders", [])
     f = next((f for f in fs if f["id"] == name or f["name"].lower() == str(name).strip().lower()), None)
+    if f is None and "/" in str(name):        # "Outer/Inner", where two folders have the same name
+        up, path = folder_parents(doc), [p.strip().lower() for p in str(name).split("/")]
+        byid = {x["id"]: x for x in fs}
+
+        def names(x):
+            return (names(byid[up[x["id"]]]) if up[x["id"]] else []) + [x["name"].lower()]
+        f = next((x for x in fs if names(x)[-len(path):] == path), None)
     if f is None:
         if not create:
             raise AgentError("No tab folder %r. Folders: %s" % (name, ", ".join(x["name"] for x in fs) or "none"))
         f = {"id": uid("G"), "name": str(name).strip(), "open": True}
         fs.append(f)
     return f
+
+
+def folder_parents(doc):
+    """folder id -> id of the folder it lies in, or None; a circle or a folder that is gone counts as none (ui/js/tabfolders.js parents)"""
+    byid, out = {f["id"]: f for f in doc.get("folders") or []}, {}
+    for i, f in byid.items():
+        p = q = f.get("parent") if f.get("parent") in byid else None
+        while q:
+            if q == i:
+                p = None
+                break
+            q = out.get(q)
+        out[i] = p
+    return out
+
+
+def folders_summary(doc):
+    fs = doc.get("folders") or []
+    name, up = {f["id"]: f["name"] for f in fs}, folder_parents(doc)
+    lying = {f["name"]: name[up[f["id"]]] for f in fs if up[f["id"]]}
+    return {"folders": [f["name"] for f in fs], **({"folder_inside": lying} if lying else {})}
 
 
 def tabs_summary(doc):
@@ -3160,32 +3188,50 @@ def tabs_summary(doc):
         if names.get(x.get("folder")):
             r["folder"] = names[x["folder"]]
         out.append(r)
-    return {"tabs": out, "folders": [f["name"] for f in doc.get("folders") or []]}
+    return {"tabs": out, **folders_summary(doc)}
 
 
 @tool("edit_tab", "Rename, duplicate (Part Designs) or delete a tab, or organise tabs into folders in the bottom bar: "
       "move_to_folder (folder name; created if needed; \"\" takes it out of its folder), rename_folder (tab = the folder's "
-      "name, name = new name), delete_folder (tab = the folder's name; its tabs stay, outside any folder), move (put it in front of the tab "
+      "name, name = new name), delete_folder (tab = the folder's name; its tabs and inner folders stay, in the folder around it if any), "
+      "move_folder (folders can lie in folders: tab = the folder's name, folder = the one it goes into, created if needed; \"\" takes it "
+      "out of all; \"Outer/Inner\" names a folder whose name is there twice), move (put it in front of the tab "
       "named in before; without before it goes to the end).",
       {"tab": {"type": "string"}, "action": {"type": "string", "enum": ["rename", "duplicate", "delete", "move_to_folder", "rename_folder",
-                                                                       "delete_folder", "move"]},
+                                                                       "delete_folder", "move_folder", "move"]},
        "before": {"type": "string", "description": "move: tab name or id"},
        "name": {"type": "string"}, "folder": {"type": "string"}},
       ["tab", "action"])
 def t_edittab(host, a):
     s = Session(host, a)
     act = a["action"]
-    if act in ("rename_folder", "delete_folder"):
+    if act in ("rename_folder", "delete_folder", "move_folder"):
         f = tab_folder(s.doc, a["tab"], create=False)
         if act == "rename_folder":
             if not a.get("name"):
                 raise AgentError("name is required")
             f["name"] = a["name"]
+        elif act == "move_folder":
+            if a.get("folder") is None:
+                raise AgentError("folder is required: the folder it goes into, or \"\" to take it out")
+            into = tab_folder(s.doc, a["folder"]) if a["folder"] else None
+            up, q = folder_parents(s.doc), into and into["id"]
+            while q:
+                if q == f["id"]:
+                    raise AgentError("%s can't go into %s, which is the same folder or lies in it" % (f["name"], into["name"]))
+                q = up[q]
+            if into:
+                f["parent"] = into["id"]
+            else:
+                f.pop("parent", None)
         else:
+            up = folder_parents(s.doc)[f["id"]]
             s.doc["folders"].remove(f)
-            for x in s.doc["tabs"]:
-                if x.get("folder") == f["id"]:
-                    x.pop("folder", None)
+            for x, key in [(x, "folder") for x in s.doc["tabs"]] + [(x, "parent") for x in s.doc["folders"]]:
+                if x.get(key) == f["id"]:
+                    x.pop(key)
+                    if up:
+                        x[key] = up
         s.save()
         return tabs_summary(s.doc)
     t = find_tab(s, a["tab"])

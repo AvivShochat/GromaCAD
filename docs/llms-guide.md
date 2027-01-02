@@ -577,7 +577,8 @@ In the window: select the instance, run_window_command 'asm.editInPlace'; 'inPla
 - create_tab, edit_tab (rename, duplicate, delete, move), rename_document, versions (list, create, restore, delete).
 - Tab folders (bottom bar) keep big documents tidy: create_tab {folder} or edit_tab {action "move_to_folder",
   folder} (the folder is created if needed; "" takes the tab out); rename_folder / delete_folder (its tabs
-  stay). get_document lists each tab's folder. Group related tabs, e.g. a folder per subassembly with
+  stay). Folders can lie in folders: move_folder {tab: folder name, folder: the one around it, "" = out}; folder_inside
+  in the answer says which lies where. get_document lists each tab's folder. Group related tabs, e.g. a folder per subassembly with
   its Part Designs, Assembly and Simulations.
 - move_feature (reorder), set_rollback (build only up to a feature; new features go there).
 - open_in_slicer: send parts or a placed assembly to Bambu Studio, Orca, Prusa, Cura and others.
