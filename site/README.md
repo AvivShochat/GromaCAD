@@ -28,9 +28,20 @@ there are none), and `sitemap.xml` lists the pages to index. `downloads.html` is
 The first structured-data block (`WebSite`) tells Google the site's name; Google reads it only from the root of a domain.
 `googlefe8291734c769d35.html` proves to Google Search Console that the site is Aviv's. Keep it, or Google drops the verification.
 
-The "What's new" section (`#new`) shows features that are only in the experimental version, and says so. When a stable release has
-them, change that sentence. Its pictures (`new-*.webp`) were made in 0.35 from sample parts: the three comments were typed in the
-window and carried out through GromaCAD's agent tools, and the gear tool was written by an AI agent with `create_custom_feature`.
+The page leads with GromaCAD as a full CAD program: the groma on top, then the video, the main features, and the newer tools. There is one
+place about AI agents (Aviv's choice), and small features such as the screw library get a line of text, not a box.
+
+`demo.mp4` (poster `demo.webp`) is a recording of 0.38 with a sample engine, sped up. The other engine parts, the test setup and the drawing were
+prepared beforehand, and Claude made the changes at the end through the agent tools. `core-*.webp`, `new-frame.webp`, `new-thin.webp` and
+`new-agent.webp` are sample parts made the same way. The times on the buttons under the video (`data-at`) belong to that recording.
+
+The dark section (`#new`) shows features that are only in the experimental version, and says so. When a stable release has them, change that
+sentence. The gear tool was written by an AI agent with `create_custom_feature`.
+
+The "Updated" date and the three newest releases come from GitHub when the page opens. Each release shows the first three things its notes put in
+bold under "### New since ...", leaving out those that start with "Fixed". The ones written in the page are the fallback.
+The lists of what works, works with limits and is missing (`.ready`) and the comparison with other apps (`.compare`) are written by hand: check them
+with each stable release.
 The cat is "Chelsea" by Stefan van der Walt (CC0, from scikit-image).
 
 `privacy.html` says what GromaCAD sends over the internet and when; the Microsoft Store and SignPath ask for it. Change it, with
