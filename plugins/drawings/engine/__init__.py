@@ -9,7 +9,7 @@ from . import drawing
 
 
 def register(groma):
-    def result(doc, tab_id):
+    def result(doc, tab_id, pick=None):
         import agent
         if groma.mock:
             raise agent.AgentError("Drawings need the FreeCAD engine (the server is running with --mock)")
@@ -18,7 +18,7 @@ def register(groma):
             raise agent.AgentError("Drawing %r not found" % tab_id)
         if groma.engine_lock is not None:
             groma.engine_lock.label("drawing")
-        return tab, drawing.compose(doc, tab, groma.service("geometry"), lists=groma.service("partslist"))
+        return tab, drawing.compose(doc, tab, groma.service("geometry"), lists=groma.service("partslist"), pick=pick)
 
     def file(doc, tab_id, fmt):
         """-> (bytes, file name)"""
@@ -46,9 +46,19 @@ def register(groma):
             _, r = result(body.get("doc") or {}, body.get("tab"))
         except (agent.AgentError, drawing.DrawingError) as e:
             return {"error": str(e)}
-        out = {k: r[k] for k in ("W", "H", "size", "scale", "angle", "views", "items", "errors", "dims", "tb", "plAt")}
+        out = {k: r[k] for k in ("W", "H", "size", "scale", "angle", "views", "items", "errors", "dims", "tips", "tb", "plAt")}
         out["svg"] = drawing.to_svg(r, interactive=True)
         return out
+
+    @groma.route("pick", methods=("POST",), geometry=True)
+    def pick(req):
+        """the part seen at a point of a view: a balloon put there by hand stays with it"""
+        import agent
+        body = req.json()
+        try:
+            return {"part": result(body.get("doc") or {}, body.get("tab"), (body.get("view"), body.get("p")))[1]["picked"]}
+        except (agent.AgentError, drawing.DrawingError) as e:
+            return {"error": str(e)}
 
     @groma.route("export", methods=("POST",), geometry=True)
     def export(req):

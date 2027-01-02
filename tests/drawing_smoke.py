@@ -148,6 +148,47 @@ with sync_playwright() as p:
             problem.first.get_by_text("Keep it", exact=True).click()
             pg.wait_for_timeout(2500)
         check("  Keep it settles that", pg.locator("#leftPanel .dw-err").count() == 0 and not call("get_drawing", document=DOC)["result"]["problems"], dims())
+        # a section line, a detail circle and a balloon by hand, all on the hole at 50
+        def tool(name, *clicks):
+            pg.locator('#toolbar [data-tool="%s"]' % name).click()
+            for q, off in clicks:
+                x, y = place(q, off)
+                pg.mouse.move(x, y)
+                pg.mouse.click(x, y)
+                pg.wait_for_timeout(400)
+            pg.keyboard.press("Escape")
+            pg.wait_for_timeout(2000)
+        tab = lambda: pg.evaluate("groma.app.doc.tabs.find((x) => x.type === 'drawing')")
+        n0 = len(tab()["views"])
+        r = call("get_drawing", document=DOC)
+        v = next(x for x in r["result"]["views"] if x["id"] == v["id"])
+        box = v["sheet_box"]
+        pg.evaluate("(m) => { window.__base = m; }", {"at": [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2], "c": v["local_centre"], "scale": v["scale"]})
+        tool("dw.section", ((50, 10), (0, 0)), ((50, -25), (0, 3)))
+        tool("dw.detail", ((50, 10), (0, 0)), ((50, 10), (6, 0)))
+        tool("dw.balloon", ((-40, 0), (0, 0)), ((-40, 0), (-20, 4)))
+        t = tab()
+        sec, det = (next((x for x in t["views"][n0:] if x["kind"] == k), {}) for k in ("section", "detail"))
+        bal = (t["balloons"] or [{}])[-1]
+        check("a section, a detail and a balloon by hand remember their place", all(x.get("look") in t["looks"] for x in (sec, det, bal)) and bal.get("part"), (sec, det, bal))
+        pg.screenshot(path=os.path.join(OUT, "drawing-4-marks.png"))
+        plate(160, 23, 70)
+        pg.wait_for_timeout(3000)
+        r = call("get_drawing", document=DOC)["result"]
+        at = next((x["local_centre"] for x in r["views"] if x["id"] == det.get("id")), None)
+        check("  they follow the hole", not r["problems"] and at == [70, 10], (r["problems"], at))
+        pg.screenshot(path=os.path.join(OUT, "drawing-4-followed.png"))
+        plate(160, 23)
+        pg.wait_for_timeout(3000)
+        said = pg.locator("#leftPanel .dw-err").all_inner_texts()
+        check("  the window says when the hole is gone", sum("lost its place" in x for x in said) == 2, said)
+        pg.screenshot(path=os.path.join(OUT, "drawing-4-lost.png"))
+        for _ in said:
+            keep = pg.locator("#leftPanel .dw-err").first.get_by_text("Keep it", exact=True)
+            if keep.count():
+                keep.click()
+                pg.wait_for_timeout(2500)
+        check("  Keep it settles them", pg.locator("#leftPanel .dw-err").count() == 0, pg.locator("#leftPanel .dw-err").all_inner_texts())
         plate(80, 20)
         # agents: a dimension and an export, through the plugin's tools
         r = call("get_drawing", document=DOC)

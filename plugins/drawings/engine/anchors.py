@@ -3,7 +3,8 @@
 A dimension keeps the look of its view from when it was made: the points, the lines between them and the circles. When the
 model has changed, the old look is matched with the present one by how the points are connected, not by which is nearest, so a
 dimension on an edge follows that edge however far it moves. Where the answer is not certain there is none, and the drawing
-says that the dimension lost its point: a wrong number must never look right. Plain Python, no FreeCAD."""
+says that the dimension lost its point: a wrong number must never look right. Balloons, note arrows, section lines and detail
+circles keep a look too; they often lie on no point, so they go with what is round them. Plain Python, no FreeCAD."""
 import hashlib
 import json
 import math
@@ -363,8 +364,197 @@ def follow(d, looks, look, snaps, circles, tol):
     return out, "lost" if "lost" in bad else bad[0] if bad else None
 
 
+# ------------------------------------------------------------------ balloons, note arrows, section lines, detail circles
+def _plus(p, d, k=1.0):
+    return [p[0] + d[0] * k, p[1] + d[1] * k]
+
+
+def _free(m, old, new, q):
+    """a place on no line: on each axis between the nearest points on both sides of it -> [x, y] or None"""
+    P, Q = old["p"], new["p"]
+    near = sorted((i for i in range(len(P)) if i not in m.a.middle), key=lambda i: _far(P[i], q))
+    to = {i: m.point(i) for i in near}
+    known = [i for i in near if to[i] is not None]
+    if not known:
+        return None
+    if all(_far(P[i], Q[to[i]]) < NEAR for i in known):
+        return list(q)
+    if known[0] != near[0]:
+        return None
+    out = []
+    for x in (0, 1):
+        lo = next((i for i in known if P[i][x] <= q[x] + NEAR), None)
+        hi = next((i for i in known if P[i][x] >= q[x] - NEAR), None)
+        if lo is None or hi is None or P[hi][x] - P[lo][x] < 2 * NEAR:
+            i = lo if lo is not None else hi
+            out.append(Q[to[i]][x] + q[x] - P[i][x])
+        else:
+            t = (q[x] - P[lo][x]) / (P[hi][x] - P[lo][x])
+            out.append(Q[to[lo]][x] + t * (Q[to[hi]][x] - Q[to[lo]][x]))
+    return out
+
+
+def _foot(a, b, q):
+    """-> (part of the way from a to b, distance to the left of a-b) of q"""
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    L = math.hypot(dx, dy)
+    return ((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / (L * L), ((q[1] - a[1]) * dx - (q[0] - a[0]) * dy) / L
+
+
+def _ride(m, old, new, q, tol):
+    P, Q = old["p"], new["p"]
+    i = find(old, q)
+    if i is not None and i not in m.a.middle:
+        j = m.point(i)
+        return None if j is None else list(Q[j])
+    on = [(abs(_far(P[i], q) - r), 0, (i, r)) for i, r, _ in old["c"]]
+    for a, b, k in old["e"]:
+        if k == 0:
+            t, off = _foot(P[a], P[b], q)
+            if 0 <= t <= 1:
+                on.append((abs(off), 1, (a, b)))
+    d, line, what = min(on, default=(math.inf, 0, None))
+    if d < tol and line:
+        a, b = what
+        (t, off), i, j = _foot(P[a], P[b], q), m.point(a), m.point(b)
+        if i is not None and j is not None and _far(Q[i], Q[j]) > NEAR:
+            A, B = Q[i], Q[j]
+            L = _far(A, B)
+            return _plus(_plus(A, (B[0] - A[0], B[1] - A[1]), t), (-(B[1] - A[1]) / L, (B[0] - A[0]) / L), off)
+        if any(y is not None and _far(P[x], Q[y]) > NEAR for x, y in ((a, i), (b, j))):
+            return None
+        for x, y, k in new["e"]:                    # an end was rounded off or cut: the line itself is still there
+            if k == 0:
+                t2, off2 = _foot(Q[x], Q[y], q)
+                if 0 <= t2 <= 1 and all(abs(abs(_foot(Q[x], Q[y], P[z])[1])) < NEAR for z in (a, b)) and abs(abs(off2) - abs(off)) < NEAR:
+                    return list(q)
+        return None
+    full = sorted((r, i) for i, r, f in old["c"] if f and _far(P[i], q) < r)
+    if d < tol:
+        i, r = what
+    elif full and not any(_far(P[x], P[full[0][1]]) < full[0][0] for x in range(len(P)) if x != full[0][1]):
+        r, i = full[0]                              # in a hole with nothing else in it
+    else:
+        return _free(m, old, new, q)
+    got = m.ring(i, r)
+    if got is None:
+        return None
+    away = (q[0] - P[i][0], q[1] - P[i][1])
+    L = math.hypot(*away) or 1.0
+    return _plus(Q[got[0]], away, (got[1] + L - r) / L if d < tol else got[1] / r)
+
+
+def _with(old, new, fn, same):
+    """-> (where it is now, True), or (where it was, False) when that is not certain"""
+    if not old or (new and old["id"] == new["id"]):
+        return same, True
+    got = fn(match(old, new)) if new else None
+    return (same, False) if got is None else (got, True)
+
+
+def place(old, new, q, tol):
+    """a point of the old view in the new one: the tip of an arrow or a balloon. tol: how near to an edge is on it"""
+    return _with(old, new, lambda m: _ride(m, old, new, q, tol), list(q))
+
+
+def circle(old, new, c, r, tol):
+    """the middle of a detail circle: it goes on showing what it showed"""
+    def go(m):
+        P, Q = old["p"], new["p"]
+        i = find(old, c)
+        if i is not None and i not in m.a.middle:
+            return None if m.point(i) is None else list(Q[m.point(i)])
+        inside = [i for i in range(len(P)) if i not in m.a.middle and _far(P[i], c) < r]
+        if not inside:
+            return _ride(m, old, new, c, tol)
+        pairs = [(P[i], Q[m.point(i)]) for i in sorted(inside, key=lambda i: _far(P[i], c)) if m.point(i) is not None]
+        if not pairs:
+            return None
+        by = [(b[0] - a[0], b[1] - a[1]) for a, b in pairs]
+        if all(_far(x, by[0]) < 5 * NEAR for x in by):
+            return _plus(c, by[0])
+        got = _ride(m, old, new, c, tol)
+        return got if got and _far(got, pairs[0][1]) < r else None
+    return _with(old, new, go, list(c))
+
+
+def cut(old, new, a, b, tol):
+    """a section line -> ((a, b), certain). It goes on through the holes and corners it went through, whatever its length"""
+    def go(m):
+        P, Q = old["p"], new["p"]
+        L = _far(a, b)
+        if L < NEAR:
+            return None
+        u = ((b[0] - a[0]) / L, (b[1] - a[1]) / L)
+        n = (-u[1], u[0])
+        off = lambda p, o=a, w=n: (p[0] - o[0]) * w[0] + (p[1] - o[1]) * w[1]
+        straight = min(abs(u[0]), abs(u[1])) < 1e-6
+        rings = [(i, r) for i, r, f in old["c"] if f]
+        ends = [find(old, a), find(old, b)]
+        through = {i for i, _ in rings if abs(off(P[i])) < 2 * NEAR} | {i for i in ends if i is not None and i not in m.a.middle}
+
+        def line(pairs):
+            """the line through the new points, None when they don't lie on one"""
+            w = u
+            if not straight and len(pairs) > 1:
+                pairs = sorted(pairs, key=lambda x: x[0][0] * u[0] + x[0][1] * u[1])
+                (p, p2), (q, q2) = pairs[0], pairs[-1]
+                if _far(p, q) > 2 * NEAR:
+                    if _far(p2, q2) < 2 * NEAR:
+                        return None
+                    w = ((q2[0] - p2[0]) / _far(p2, q2), (q2[1] - p2[1]) / _far(p2, q2))
+            o = pairs[0][1]
+            if any(abs(off(y, o, (-w[1], w[0]))) > 5 * NEAR for _, y in pairs):
+                return None
+            s = _plus(o, w, (a[0] - pairs[0][0][0]) * u[0] + (a[1] - pairs[0][0][1]) * u[1])
+            return s, _plus(s, w, L)
+
+        pairs = lambda what: [(P[i], Q[m.point(i)]) for i in what if m.point(i) is not None]
+        if through:
+            return line(pairs(through)) if pairs(through) else None
+        crossed = [(i, r, m.ring(i, r)) for i, r in rings if abs(off(P[i])) < r]
+        if any(g is None for _, _, g in crossed):
+            return None
+        if crossed and straight:
+            got = line([(_plus(P[i], n, -off(P[i])), _plus(Q[g[0]], n, -off(P[i]) * g[1] / r)) for i, r, g in crossed])
+            if got:
+                return got
+        touched = pairs([i for i in range(len(P)) if i not in m.a.middle and abs(off(P[i])) < 2 * NEAR])
+        got = line(touched) if touched else None
+        if got is None:
+            # no point on it: as far between the points beside it as it was
+            at = [(p[0] - a[0]) * u[0] + (p[1] - a[1]) * u[1] for p in P]
+            lo, hi = max(min(at), min(0.0, L)), min(max(at), L)
+            if straight:
+                mid = _plus(a, u, (lo + hi) / 2)
+                q = _free(m, old, new, mid)
+                if q is None:
+                    return None
+                s = _plus(a, n, off(q, mid))
+                got = s, _plus(s, u, L)
+            else:
+                e = [_free(m, old, new, _plus(a, u, x)) for x in (lo, hi)]
+                if None in e or _far(*e) < NEAR:
+                    return None
+                got = tuple(e)
+        w = ((got[1][0] - got[0][0]) / _far(*got), (got[1][1] - got[0][1]) / _far(*got))
+        for i, r in rings:                          # it must cut the same holes as before
+            g = m.ring(i, r)
+            if g and (abs(off(Q[g[0]], got[0], (-w[1], w[0]))) < g[1]) != (abs(off(P[i])) < r):
+                return None
+        return got
+    return _with(old, new, go, (list(a), list(b)))
+
+
+def holders(tab):
+    """[(what keeps a look, the view it lies on)]: dimensions, balloons, sections and details, note arrows"""
+    return [(d, d.get("view")) for d in (tab.get("dims") or []) + (tab.get("balloons") or [])] \
+        + [(v, v.get("parent")) for v in tab.get("views") or [] if v.get("kind") in ("section", "detail")] \
+        + [(n["leader"], n["leader"].get("view")) for n in tab.get("notes") or [] if n.get("leader")]
+
+
 def drop_unused(tab):
-    """a drawing keeps only the looks its dimensions still need"""
-    used = {d.get("look") for d in tab.get("dims") or []}
+    """a drawing keeps only the looks something on it still needs"""
+    used = {x.get("look") for x, _ in holders(tab)}
     if tab.get("looks"):
         tab["looks"] = {k: v for k, v in tab["looks"].items() if k in used}

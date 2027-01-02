@@ -360,19 +360,40 @@ function dimPreviewText(s) {
   return f(d2(s.a, s.b));
 }
 
-// The dimension remembers what its view looks like now: that is how its points are found again when the model changes
-// (engine/anchors.py). Looks no dimension needs any more go.
+// A dimension, balloon, section line, detail circle or note arrow remembers what the view it lies on looks like now: that is
+// how its place is found again when the model changes (engine/anchors.py, holders() there is the same list). Balloons and the
+// like from before drawings kept this get it here too. Looks nothing needs any more go.
+function holders(x) {
+  return [...(x.dims || []).map((d) => [d, d.view, true]), ...(x.balloons || []).map((b) => [b, b.view]),
+    ...(x.views || []).filter((v) => v.kind === 'section' || v.kind === 'detail').map((v) => [v, v.parent]),
+    ...(x.notes || []).filter((n) => n.leader).map((n) => [n.leader, n.leader.view])];
+}
 function keepLook(x, d) {
-  const look = d && metaOf(d.view)?.look;
-  if (d) { delete d.look; if (look) { d.look = look.id; (x.looks ||= {})[look.id] = look; } }
-  const used = new Set((x.dims || []).map((q) => q.look));
+  const all = holders(x);
+  for (const [y, view, dim] of all) {
+    if (y !== d && (dim || y.look)) continue;
+    const look = metaOf(view)?.look;
+    delete y.look;
+    if (look) { y.look = look.id; (x.looks ||= {})[look.id] = look; }
+  }
+  const used = new Set(all.map(([y]) => y.look));
   for (const id of Object.keys(x.looks || {})) if (!used.has(id)) delete x.looks[id];
 }
 
-// "Keep it": a dimension that lost its point stays on the points it is drawn on now
-function keepDim(e) {
-  set((x) => { const d = x.dims.find((q) => q.id === e.dim); if (d) { Object.assign(d, e.now); keepLook(x, d); } });
+// "Keep it": what lost its place stays where it is drawn now
+function keepIt(e) {
+  const [kind, id] = e.on.split(':');
+  set((x) => {
+    const q = (x[{ d: 'dims', b: 'balloons', n: 'notes', v: 'views' }[kind]] || []).find((y) => y.id === id);
+    const y = q?.leader || q;
+    if (y) { Object.assign(y, e.now); keepLook(x, y); }
+  });
 }
+
+// the part under a balloon's tip: the balloon stays with it. Asked on the first click, so that it is there by the second
+const partAt = (t, vm, p) => Promise.race([
+  engineFetch('/api/p/drawings/pick', { doc: docForEngine(), tab: t.id, view: vm.id, p }).then((r) => r.json()).then((r) => r.part || null).catch(() => null),
+  new Promise((done) => setTimeout(done, 3000, null))]);
 
 async function toolClick(p, e) {
   const T = dw.tool;
@@ -401,7 +422,7 @@ async function toolClick(p, e) {
       if (!T.a) { T.a = q; return; }
       if (d2(T.a, T.b) * vm.scale < 2) return;
       const v = { id: uid('V'), kind: 'section', parent: vm.id, cut: { a: T.a, b: T.b } };
-      set((x) => x.views.push(v));
+      set((x) => { x.views.push(v); keepLook(x, v); });
       dw.sel = 'v:' + v.id;
       cancelTool();
       return;
@@ -411,15 +432,19 @@ async function toolClick(p, e) {
       const r = d2(toSheet(vm, T.c), p) / vm.scale;
       if (r * vm.scale < 2) return;
       const v = { id: uid('V'), kind: 'detail', parent: vm.id, c: T.c, r: +r.toFixed(3), k: 2 };
-      set((x) => x.views.push(v));
+      set((x) => { x.views.push(v); keepLook(x, v); });
       dw.sel = 'v:' + v.id;
       cancelTool();
       return;
     }
-    if (!T.p) { T.p = toLocal(vm, p); return; }
+    if (!T.p) { T.p = toLocal(vm, p); T.part = partAt(t, vm, T.p); return; }
     const b = { id: uid('B'), view: vm.id, p: T.p, t: toLocal(vm, p) };
-    set((x) => { (x.balloons ||= []).push(b); });
+    const asked = T.part;
     T.p = null;      // next balloon
+    const part = await asked;
+    if (activeTab().id !== t.id) return;
+    if (part) b.part = part;
+    set((x) => { (x.balloons ||= []).push(b); keepLook(x, b); });
     return;
   }
   if (T.name === 'note') {
@@ -606,7 +631,13 @@ function dragEnd(d, p) {
       const it = (kind === 'd' ? x.dims : x.balloons).find((q) => q.id === id);
       const m = it && metaOf(it.view);
       if (!m) return;
-      const t0 = it.t || it.p || m.c;
+      const tip = kind === 'b' && it.p && r.tips?.[id];
+      let t0 = it.t || it.p || m.c;
+      if (tip && d2(tip, it.p) > 1e-9) {          // its tip followed the model, and its number with it: it counts from here now
+        t0 = [t0[0] + tip[0] - it.p[0], t0[1] + tip[1] - it.p[1]];
+        it.p = tip;
+        keepLook(x, it);
+      }
       const s = toSheet(m, t0);
       it.t = toLocal(m, [s[0] + dx, s[1] + dy]);
     } else if (kind === 'n') {
@@ -935,6 +966,6 @@ export function renderDrawingPanel(t, p) {
       el('button', { class: 'btn', onclick: () => exportDrawing(t, 'svg') }, 'SVG')));
   const errs = r?.errors || [];
   if (errs.length) body.append(el('div', { class: 'sim-sec' }, 'Problems'), ...errs.map((e) => el('div', { class: 'dw-err' }, e.message,
-    e.now && el('div', { class: 'dw-err-do' }, el('button', { class: 'btn', onclick: () => select('d:' + e.dim) }, 'Show'),
-      el('button', { class: 'btn', title: 'The dimension measures the right points: keep it on them', onclick: () => keepDim(e) }, 'Keep it')))));
+    e.now && el('div', { class: 'dw-err-do' }, el('button', { class: 'btn', onclick: () => select(e.on) }, 'Show'),
+      el('button', { class: 'btn', title: 'It is in the right place: keep it there', onclick: () => keepIt(e) }, 'Keep it')))));
 }

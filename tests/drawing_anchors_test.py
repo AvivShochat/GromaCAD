@@ -1,4 +1,5 @@
-"""plugins/drawings/engine/anchors.py: a dimension finds its points again after the model changed, or says that it can't.
+"""plugins/drawings/engine/anchors.py: a dimension finds its points again after the model changed, or says that it can't;
+so do balloons, note arrows, section lines and detail circles.
 No FreeCAD, no server."""
 import importlib.util, os, sys
 
@@ -76,8 +77,54 @@ now, why = A.follow(W, None, *new, 6)
 check("an older drawing says when a point was only near", why == "moved" and now["b"] == [43, 0], (now, why))
 check("  and nothing when it is where it was", A.follow(W, None, *bare, 6)[1] is None)
 check("  and that nothing is near", A.follow(W, None, *view(box(0, 0, 90, 20)), 6)[1] == "lost")
-tab = {"dims": [{"look": "a"}], "looks": {"a": 1, "b": 2}}
+# ---- arrows, balloons, section lines, detail circles
+near = lambda a, b: len(a) == len(b) and all(abs(x - y) < 1e-3 for x, y in zip(a, b))
+tip = lambda old, new, *q: A.place(old[0], new[0], q, 1.0)
+wide, one = view(box(0, 0, 80, 20), [(10, 10, 3), (66, 10, 6)]), view(box(0, 0, 40, 20), [(10, 10, 3)])
+
+
+def goes(name, got, want):
+    check(name, got[1] and near(got[0], want), got)
+
+
+def asks(name, got, stays):
+    check(name, not got[1] and near(got[0], stays), got)
+
+
+goes("an arrow on a corner goes with it", tip(plate, wide, 40, 20), [80, 20])
+goes("one on the edge of a hole stays on that edge", tip(plate, wide, 33, 10), [72, 10])
+goes("  also when it was only near it", tip(plate, wide, 33.5, 10), [72.5, 10])
+goes("one inside a hole stays in it", tip(plate, wide, 31.5, 10), [69, 10])
+goes("one on an edge keeps its part of the way", tip(plate, wide, 20, 20), [40, 20])
+goes("one on a face stays between the same things", tip(plate, wide, 20, 10), [38, 10])
+goes("one on a part that is moved as a whole goes along", tip(plate, view(box(7, 5, 40, 20), [(17, 15, 3), (37, 15, 3)]), 21, 4), [28, 9])
+asks("one whose hole is gone says so", tip(plate, one, 33, 10), [33, 10])
+goes("  the others stay", tip(plate, one, 13, 10), [13, 10])
+goes("a corner rounded elsewhere on its edge doesn't matter", tip(bare, cut, 40, 8), [40, 8])
+goes("a hole added elsewhere doesn't matter", tip(bare, plate, 20, 4), [20, 4])
+check("without a look it stays", A.place(None, wide[0], [33, 10], 1) == ([33, 10], True))
+check("a view that grew too big to compare asks", A.place(plate[0], None, [33, 10], 1)[1] is False)
+line = lambda old, new, *p: (lambda r: ([*r[0][0], *r[0][1]], r[1]))(A.cut(old[0], new[0], p[:2], p[2:], 1.0))
+goes("a section through a hole goes with it", line(plate, wide, 30, -5, 30, 25), [66, -5, 66, 25])
+goes("  beside its middle, too", line(plate, wide, 31, -5, 31, 25), [68, -5, 68, 25])
+goes("one along both holes", line(plate, view(box(0, 0, 40, 30), [(10, 18, 3), (30, 18, 3)]), -5, 10, 45, 10), [-5, 18, 45, 18])
+asks("  says so when they no longer lie on a line", line(plate, view(box(0, 0, 40, 30), [(10, 18, 3), (30, 10, 4)]), -5, 10, 45, 10), [-5, 10, 45, 10])
+asks("one whose hole is gone says so", line(plate, one, 30, -5, 30, 25), [30, -5, 30, 25])
+goes("one between the holes stays between them", line(plate, wide, 20, -5, 20, 25), [38, -5, 38, 25])
+goes("one across the middle of a plate stays in the middle", line(bare, view(box(0, 0, 40, 50)), -5, 10, 45, 10), [-5, 25, 45, 25])
+got = line(plate, view(box(0, 0, 40, 40), [(10, 10, 3), (30, 30, 3)]), 10, 10, 30, 10)
+check("a level one stays level or asks", not got[1], got)
+slant = view(box(0, 0, 40, 40), [(10, 10, 3), (30, 30, 3)])
+got = line(slant, view(box(0, 0, 60, 40), [(10, 10, 3), (50, 30, 3)]), 5, 5, 35, 35)
+check("a slanted one turns with its two holes", got[1] and all(abs((y - 10) * 40 - (x - 10) * 20) < 0.01 for x, y in (got[0][:2], got[0][2:])) and got[0][2] > got[0][0], got)
+ring = lambda old, new, x, y, r: A.circle(old[0], new[0], [x, y], r, 1.0)
+goes("a detail round a hole goes with it", ring(plate, wide, 30, 10, 6), [66, 10])
+goes("  also when it isn't round its middle", ring(plate, wide, 31, 11, 6), [67, 11])
+goes("one round a corner goes with it", ring(plate, wide, 39, 19, 4), [79, 19])
+asks("one whose hole is gone says so", ring(plate, one, 31, 11, 6), [31, 11])
+tab = {"dims": [{"look": "a"}], "balloons": [{"look": "c", "view": "V"}], "views": [{"kind": "detail", "look": "d"}, {"kind": "base"}], "notes": [{"leader": {"look": "e"}}, {}],
+       "looks": {k: 1 for k in "abcde"}}
 A.drop_unused(tab)
-check("looks nobody needs are dropped", tab["looks"] == {"a": 1})
+check("looks nobody needs are dropped", sorted(tab["looks"]) == ["a", "c", "d", "e"])
 print("%d failed" % len(fails) if fails else "all passed")
 sys.exit(1 if fails else 0)

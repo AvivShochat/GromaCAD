@@ -1,7 +1,7 @@
 """What an AI agent makes with a variable goes on following it: sketches, new features, planes with negative offsets; and
 drawing dimensions keep measuring the same points when the model changes, or say that they lost them. Real engine: starts its
 own on port 8787; run with FreeCAD's Python like chamfer_smoke.py."""
-import json, math, os, shutil, subprocess, sys, tempfile, time, urllib.error, urllib.request
+import json, math, os, re, shutil, subprocess, sys, tempfile, time, urllib.error, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -147,6 +147,68 @@ def drawings():
     check("the sheet shows it in red", "#c62828" in open(path, encoding="utf-8").read())
 
 
+def marks():
+    """balloons, section lines, detail circles and note arrows"""
+    call("create_document", name="Marks")
+    for n, v in (("W", 60), ("x", 45)):
+        call("set_variable", name=n, value=v)
+    plate = lambda *holes: [{"type": "rect", "x": 0, "y": 0, "w": "=W", "h": 30}] + [{"type": "circle", "cx": x, "cy": 15, "d": d} for x, d in holes]
+    call("create_sketch", plane="Top", entities=plate((15, 6), ("=x", 8)))
+    call("extrude", sketch="Sketch 1", regions="largest", depth=10)
+    call("create_sketch", plane="Top", entities=[{"type": "rect", "x": "=W+20", "y": 0, "w": 10, "h": 10}])
+    call("extrude", sketch="Sketch 2", depth=25, operation="new")
+    v = call("create_drawing", orientation="top")["views"][0]["id"]
+    sec = call("add_drawing_view", kind="section", parent=v, cut_from=[45, -5], cut_to=[45, 35])["added"]
+    det = call("add_drawing_view", kind="detail", parent=v, centre=[46, 16], radius=7)["added"]
+    note = call("add_drawing_note", text="Ream", leader_view=v, leader_to=[49, 15])["added"]
+    balloons = call("add_balloons", view=v)["added"]
+
+    near = lambda a, b: all(abs(x - y) < 0.05 for x, y in zip(a, b))
+
+    def seen():
+        doc = ask("/api/doc?name=Marks")
+        r = ask("/api/p/drawings/render", {"doc": doc, "tab": next(t["id"] for t in doc["tabs"] if t["type"] == "drawing")})
+        return r, {m["id"]: m for m in r["views"]}
+
+    def drawn(r, what, tag):
+        """the first <tag> drawn for an item, its numbers"""
+        g = re.search(r'<g data-k="%s">(.*?)</g>' % re.escape(what), r["svg"], re.S).group(1)
+        return [float(x) for x in re.findall(r"-?\d+\.?\d*", re.search(r"<%s [^>]*>" % tag, g).group(0))]
+    local = lambda m, x, y: [(x - m["at"][0]) / m["scale"] + m["c"][0], -(y - m["at"][1]) / m["scale"] + m["c"][1]]
+    r, m = seen()
+    check("nothing is wrong at first", not r["errors"], r["errors"])
+    dot = lambda r, m, b: local(m[v], *re_dot(r, b))
+    re_dot = lambda r, b: next([float(c), float(d)] for c, d, rad in re.findall(r'<circle cx="([-\d.]+)" cy="([-\d.]+)" r="([\d.]+)"',
+                               re.search(r'<g data-k="b:%s">(.*?)</g>' % b, r["svg"], re.S).group(1)) if float(rad) < 1)
+    half = lambda q: {round(abs(p[1] - 15), 2) for p in q["snaps"]}
+    check("the detail shows the hole", near(m[det]["c"], [46, 16]), m[det]["c"])
+    call("set_variable", name="W", value=120)
+    call("set_variable", name="x", value=100)
+    r, m = seen()
+    check("no problem after a big change", not r["errors"], r["errors"])
+    check("the detail circle went with its hole", near(m[det]["c"], [101, 16]), m[det]["c"])
+    check("the section still goes through the middle of it", 4.0 in half(m[sec]), half(m[sec]))
+    x, y = local(m[v], *drawn(r, "n:" + note, "path")[2:4])
+    check("the note's arrow is still on its edge", near([x, y], [104, 15]), (x, y))
+    x, y = dot(r, m, balloons[1])
+    check("the second balloon went with its part", 140 - 0.1 <= x <= 150.1, (x, y))
+    call("move_drawing_item", id=balloons[1], at=[160, 40])
+    call("set_variable", name="W", value=130)
+    r, m = seen()
+    check("  and its number with it, also after it was moved", near(r["tips"][balloons[1]], [x + 10, y]) and not r["errors"], (r["tips"], r["errors"]))
+    call("update_sketch", sketch="Sketch 1", entities=plate((15, 6)))
+    r, m = seen()
+    on = sorted(e["on"] for e in r["errors"])
+    check("without the hole all three say so", on == sorted(["v:" + sec, "v:" + det, "n:" + note]), r["errors"])
+    for i in (sec, det, note):
+        call("move_drawing_item", id=i, confirm=True)
+    r, m = seen()
+    check("confirm keeps them", not r["errors"], r["errors"])
+    call("delete_feature", feature="Extrude 2")
+    r, m = seen()
+    check("a balloon whose part is gone says so", [e["on"][:2] for e in r["errors"]] == ["b:"] and "gone" in r["errors"][0]["message"], r["errors"])
+
+
 if __name__ == "__main__":
     for x in ("engine", "ui", "docs", "mcp", "licenses", "plugins", "CHANGELOG.md"):
         os.symlink(os.path.join(REPO, x), os.path.join(root, x))
@@ -161,7 +223,7 @@ if __name__ == "__main__":
                 break
             except OSError:
                 time.sleep(0.25)
-        for part in (sketches, features, planes, drawings):
+        for part in (sketches, features, planes, drawings, marks):
             if len(sys.argv) < 2 or part.__name__ in sys.argv[1:]:
                 try:
                     part()

@@ -549,6 +549,8 @@ class Sheet:
 class View:
     def __init__(self, spec):
         self.look = None          # its points and lines, for anchors.py
+        self.circs = []
+        self.now = None           # where its section line or detail circle is drawn when that is not certain
         self.spec = spec
         self.id = spec["id"]
         self.kind = spec.get("kind", "base")
@@ -582,9 +584,9 @@ def letters():
             yield c + d
 
 
-def compose(doc, tab, ctx, today=None, _scale=None, lists=None):
+def compose(doc, tab, ctx, today=None, _scale=None, lists=None, pick=None):
     """the whole sheet -> {W, H, prims, views (meta), items (parts list), errors}. lists: the Parts lists plugin's service
-    (numbers, materials, masses ...), None when it is off: then the list has just names and counts"""
+    (numbers, materials, masses ...), None when it is off: then the list has just names and counts. pick: (view, point) -> "picked", the part seen there"""
     sh_spec = tab.get("sheet") or {}
     size = sh_spec.get("size") or "A3"
     if size not in SHEETS:
@@ -723,7 +725,12 @@ def compose(doc, tab, ctx, today=None, _scale=None, lists=None):
         else:
             v.scale = parse_scale(s.get("scale"), views[s["parent"]].scale) if s.get("scale") else views[s["parent"]].scale
         try:
+            if v.kind in ("section", "detail"):
+                follow_parent(v, views[s["parent"]], tab.get("looks") or {})
+            v.frame = frame_of(v)
             v.proj = view_projection(v, views, srcs)
+            v.circs = view_circles(v.proj)
+            v.look = anchors.make(v.proj["vis"] + v.proj["hid"] + v.proj["tan"], v.circs)
         except DrawingError as e:
             v.error = str(e)
         except Exception as e:   # noqa: BLE001
@@ -884,18 +891,34 @@ def compose(doc, tab, ctx, today=None, _scale=None, lists=None):
             continue
         S.owner = "v:" + v.id
         draw_view(S, v, views, dec)
+        if v.now:
+            errors.append({"view": v.id, "on": "v:" + v.id, "now": v.now, "message": "The %s lost its place when the model changed. "
+                           "Check where it is, then keep it or make it again" % ("line of section %s" % v.letter if v.kind == "section" else "circle of detail %s" % v.letter)})
 
     # --- parts list + balloons
     if (tab.get("partsList") or {}).get("show"):
         S.owner = "pl"
         parts_table(S, pl_cols, pl_rows, (tab.get("partsList") or {}).get("at") or (tb[2], tb[1]))
+    tips = {}
     for bl in tab.get("balloons") or []:
         v = views.get(bl.get("view"))
         if v is None or v.at is None or v.error:
             errors.append({"balloon": bl.get("id"), "message": "Balloon %s lost its view" % bl.get("id")})
             continue
         S.owner = "b:" + bl["id"]
+        n0 = len(S.prims)
+        was = bl.get("p")
+        bl, now, why = follow_balloon(bl, v, items, ctx, tab.get("looks") or {})
+        tips[bl["id"]] = list(bl["p"])
+        if was and bl.get("t"):       # the number goes along with the tip
+            bl["t"] = [bl["t"][k] + bl["p"][k] - was[k] for k in (0, 1)]
         draw_balloon(S, bl, v, items, ctx)
+        if why:
+            in_red(S, n0)
+            e = {"balloon": bl["id"], "on": "b:" + bl["id"], "message": why}
+            if now:
+                e["now"] = now
+            errors.append(e)
 
     # --- dimensions and notes
     dim_vals = {}
@@ -910,7 +933,7 @@ def compose(doc, tab, ctx, today=None, _scale=None, lists=None):
             now, why = anchors.follow(d, tab.get("looks"), v.look, v.snaps, v.circs, near)
             val = dim_vals[d["id"]] = draw_dim(S, dict(d, **now), v, dec, why is None)
             if why:
-                e = {"dim": d["id"], "message": "Dimension %s %s. " % (dim_text(d, val, dec), "lost its point when the model changed" if why == "lost" else
+                e = {"dim": d["id"], "on": "d:" + d["id"], "message": "Dimension %s %s. " % (dim_text(d, val, dec), "lost its point when the model changed" if why == "lost" else
                                                                      "went to the nearest point when the model changed")}
                 if anchors.follow(dict(d, look=None, **now), None, v.look, v.snaps, v.circs, near)[1] is None:
                     e.update(now=now, message=e["message"] + "Check what it measures, then keep it or make it again")
@@ -921,30 +944,33 @@ def compose(doc, tab, ctx, today=None, _scale=None, lists=None):
             errors.append({"dim": d.get("id"), "message": "Dimension %s: %s" % (d.get("id"), e)})
     for n in tab.get("notes") or []:
         S.owner = "n:" + n["id"]
-        draw_note(S, n, views)
+        ld = n.get("leader")
+        v = views.get(ld.get("view")) if ld else None
+        if v is None or v.at is None:
+            draw_note(S, n, views)
+            continue
+        q, ok = anchors.place((tab.get("looks") or {}).get(ld.get("look")), v.look, ld["p"], ON_EDGE / v.scale)
+        n0 = len(S.prims)
+        draw_note(S, dict(n, leader=dict(ld, p=q)), views)
+        if not ok:
+            in_red(S, n0)
+            text = str(n.get("text") or "").split("\n")[0]
+            errors.append({"note": n["id"], "on": "n:" + n["id"], "now": {"p": q}, "message": "The arrow of the note \"%s\" lost its place when the "
+                           "model changed. Check where it points, then keep it or make it again" % (text[:30] + "..." if len(text) > 30 else text)})
 
     # where a balloon for each parts-list item can point in each view (agents: add_balloons)
     for v in order:
         v.anchors = {}
         if v.error or v.at is None or v.kind not in ("base", "projected"):
             continue
-        R, U, _ = v.frame
         for it in items:
             sh = next((shp for k, shp, _ in v.bodies if k == it["keys"][0]), None)
             if sh is None:
                 continue
             try:
-                c = sh.CenterOfGravity if hasattr(sh, "CenterOfGravity") else sh.CenterOfMass
-                cl = (v_dot([c.x, c.y, c.z], R), v_dot([c.x, c.y, c.z], U))
-                best = None
-                for vx in sh.Vertexes:
-                    q = vx.Point
-                    ql = (v_dot([q.x, q.y, q.z], R), v_dot([q.x, q.y, q.z], U))
-                    d = dist2(ql, cl)
-                    if best is None or d < best[0]:
-                        best = (d, ql)
-                if best:
-                    v.anchors[it["item"]] = [round(best[1][0], 4), round(best[1][1], 4)]
+                q = balloon_spot(sh, v.frame)
+                if q:
+                    v.anchors[it["item"]] = q
             except Exception:
                 continue
 
@@ -966,11 +992,12 @@ def compose(doc, tab, ctx, today=None, _scale=None, lists=None):
     if crowded and _scale is None and sheet_scale in (None, "", "auto"):
         # the views did not all fit: the next smaller standard scales
         for s2 in [x for x in SCALES if x < sc - 1e-12][:4]:
-            r2 = compose(doc, tab, ctx, today, s2, lists)
+            r2 = compose(doc, tab, ctx, today, s2, lists, pick)
             if not r2["crowded"]:
                 return r2
     return {"crowded": bool(crowded), "W": W, "H": H, "size": size, "scale": sc, "angle": angle, "prims": S.prims, "views": meta,
-            "items": items, "errors": errors, "dims": dim_vals, "tb": list(tb),
+            "picked": part_at(views[pick[0]], pick[1], ctx) if pick and pick[0] in views and views[pick[0]].frame else None,
+            "items": items, "errors": errors, "dims": dim_vals, "tips": tips, "tb": list(tb),
             "plAt": list((tab.get("partsList") or {}).get("at") or (tb[2], tb[1]))}
 
 
@@ -1013,6 +1040,41 @@ def view_projection(v, views, srcs):
     return proj
 
 
+def view_circles(pr):
+    """[[x, y, radius, full]], each once"""
+    out = []
+    for (cx, cy, r, full, vis) in pr["circles"]:
+        c4 = [round(cx, 4), round(cy, 4), round(r, 4), 1 if full else 0]
+        same = [q for q in out if all(abs(c4[k] - q[k]) < 1e-3 for k in range(3))]
+        if not same:
+            out.append(c4)
+        elif full:
+            for q in same:
+                q[3] = 1
+    return out
+
+
+ON_EDGE = 1.5       # mm on paper: an arrow that ends this near to an edge is on the edge
+
+
+def follow_parent(v, p, looks):
+    """a section line or detail circle goes where its parent view went (the document keeps where it was made)"""
+    s, old, tol = v.spec, looks.get(v.spec.get("look")), ON_EDGE / p.scale
+    if v.kind == "detail" and s.get("c"):
+        c, ok = anchors.circle(old, p.look, s["c"], float(s.get("r") or 5), tol)
+        v.spec, v.now = dict(s, c=c), None if ok else {"c": c}
+    elif v.kind == "section":
+        (a, b), ok = anchors.cut(old, p.look, s["cut"]["a"], s["cut"]["b"], tol)
+        v.spec = dict(s, cut=dict(s["cut"], a=a, b=b))
+        v.now = None if ok else {"cut": v.spec["cut"]}
+
+
+def in_red(S, n0):
+    """everything drawn since n0: what the model lost is drawn, but marked"""
+    for p in S.prims[n0:]:
+        p["err"] = True
+
+
 def draw_view(S, v, views, dec):
     s = v.spec
     pr = v.proj
@@ -1033,16 +1095,8 @@ def draw_view(S, v, views, dec):
     for pl in pr["vis"]:
         S.poly([tf(p) for p in pl], W_THICK)
     # centre marks on full circles seen face-on
-    v.circs = []
     seen = []
     for (cx, cy, r, full, vis) in pr["circles"]:
-        c4 = [round(cx, 4), round(cy, 4), round(r, 4), 1 if full else 0]
-        if not any(abs(c4[0] - q[0]) < 1e-3 and abs(c4[1] - q[1]) < 1e-3 and abs(c4[2] - q[2]) < 1e-3 for q in v.circs):
-            v.circs.append(c4)
-        elif full:
-            for q in v.circs:
-                if abs(c4[0] - q[0]) < 1e-3 and abs(c4[1] - q[1]) < 1e-3 and abs(c4[2] - q[2]) < 1e-3:
-                    q[3] = 1
         if not full or s.get("centerMarks") is False or not ortho:
             continue
         if any(dist2((cx, cy), q) < 1e-6 for q in seen):
@@ -1065,7 +1119,6 @@ def draw_view(S, v, views, dec):
             lines.append([round(pl[0][0], 5), round(pl[0][1], 5), round(pl[1][0], 5), round(pl[1][1], 5)])
     for c in v.circs:
         pts.append((c[0], c[1]))
-    v.look = anchors.make(pr["vis"] + pr["hid"] + pr["tan"], v.circs)
     v.snaps = [list(p) for p in dedupe(pts)]
     v.lines = lines
     # detail boundary
@@ -1089,6 +1142,7 @@ def draw_view(S, v, views, dec):
         hh = (float(s.get("r") or 5) * v.scale) if v.kind == "detail" else h / 2
         S.text((v.at[0], v.at[1] + hh + 7.0), lab, 5.0 if v.kind in ("section", "detail") else TEXT_H, "middle")
     # marks this view puts on its parent: section line, detail circle
+    n0 = len(S.prims)
     if v.kind == "section":
         p = views[s["parent"]]
         if p.at is not None:
@@ -1130,6 +1184,8 @@ def draw_view(S, v, views, dec):
             rr = float(s.get("r") or 5) * p.scale
             S.circle(c, rr, W_THIN, "phantom")
             S.text((c[0] + rr * 0.75 + 1.5, c[1] - rr * 0.75 - 1.5), v.letter, 5.0, "start", bold=True)
+    if v.now:
+        in_red(S, n0)
 
 
 def dedupe(pts):
@@ -1390,6 +1446,51 @@ def parts_table(S, cols, rows, corner):
             S.text((x + (col["w"] / 2 if col["mid"] else 1.5), y - 2.2), txt, 3.0, "middle" if col["mid"] else "start", bold=ri == 0)
             x += col["w"]
         y = top
+
+
+def corners(sh, frame):
+    return [(v_dot(list(q.Point), frame[0]), v_dot(list(q.Point), frame[1])) for q in sh.Vertexes]
+
+
+def balloon_spot(sh, frame):
+    """where a balloon points at a body: its corner nearest to the middle"""
+    c = sh.CenterOfGravity if hasattr(sh, "CenterOfGravity") else sh.CenterOfMass
+    c = (v_dot(list(c), frame[0]), v_dot(list(c), frame[1]))
+    q = min(corners(sh, frame), key=lambda q: dist2(q, c), default=None)
+    return q and [round(q[0], 4), round(q[1], 4)]
+
+
+def part_at(v, p, ctx):
+    """the part ("group" of Sources.bodies) seen at a point of a view, or None"""
+    try:
+        key = ctx.locked(lambda: ray_pick([(k, sh) for k, sh, _ in v.bodies], v.frame, p))
+    except Exception:
+        return None
+    return next((info["group"] for k, _, info in v.bodies if k == key), None)
+
+
+def follow_balloon(bl, v, items, ctx, looks):
+    """-> (the balloon where it belongs now, what "Keep it" stores, what is wrong or None). One that knows its part stays on it"""
+    old = bl.get("p") or [v.cx, v.cy]
+    p, ok = anchors.place(looks.get(bl.get("look")), v.look, old, ON_EDGE / v.scale)
+    part, who = bl.get("part"), "Balloon %s" % bl.get("id")
+    if not part:
+        return dict(bl, p=p), None if ok else {"p": p}, None if ok else who + " lost its place when the model changed. Check where it points, then keep it or make it again"
+    refs = {part} | set(next((x["refs"] for x in items if part in x["refs"]), ()))
+    mine = [sh for _, sh, info in v.bodies if info["group"] in refs]
+    if not mine:
+        there = part_at(v, p, ctx)
+        return dict(bl, p=p, part=None), there and {"p": p, "part": there}, \
+            who + " pointed at a part that is gone. " + ("Check where it points, then keep it or delete it" if there else "Delete it or make it again")
+    try:
+        if ok and (any(dist2(q, p) < 1e-3 for sh in mine for q in corners(sh, v.frame)) or part_at(v, p, ctx) in refs):
+            return dict(bl, p=p), None, None
+        spots = [q for q in (balloon_spot(sh, v.frame) for sh in mine) if q]
+        if spots:
+            return dict(bl, p=min(spots, key=lambda q: dist2(q, p))), None, None
+    except Exception:       # a body without a middle: where it was
+        pass
+    return dict(bl, p=p), {"p": p}, who + " lost its place when the model changed. Check where it points, then keep it or make it again"
 
 
 def draw_balloon(S, bl, v, items, ctx):

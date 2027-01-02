@@ -28,6 +28,10 @@
   wrong size without a warning, in drawings made by hand too. Now it finds its own point again, however far it moved. When that can't be
   told for certain, it turns red and the Problems list says so: **Keep it** accepts where it is now. In drawings from before, a dimension
   that isn't exactly on a point any more asks once. (plugins/drawings/engine/anchors.py, tests/drawing_anchors_test.py)
+- **Balloons, section lines, detail circles and note arrows go along** with the hole, edge or part they were put on. They stayed at the same
+  spot of the sheet's view, so after a change of the model a section could miss its hole. When one can't be placed for certain it
+  turns red, with **Keep it** in the Problems list. In older drawings they start to follow the next time something is added to the drawing.
+  In very large views (over 1,500 corners) they stay where they are, except balloons, which stay with their part.
 - Fixed: a plane an AI agent made with a negative offset went to the wrong side when the offset got a negative variable later.
 - For plugin makers: plugin API 1.4, number fields of agent tools that take variables (`NUM` and `num`, docs/PLUGINS.md).
 

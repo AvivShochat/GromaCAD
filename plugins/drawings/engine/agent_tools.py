@@ -83,7 +83,7 @@ def drawing_summary(s, d, snaps=False):
                          for x in d.get("balloons", [])],
             "parts_list": [{"item": it["item"], "name": it["name"], "qty": it["qty"],
                             **{k: it[k] for k in ("size", "material", "description") if it.get(k)}} for it in r["items"]] if (d.get("partsList") or {}).get("show") else None,
-            "problems": [e["message"] + (" (move_drawing_item id %s with confirm keeps it)" % e["dim"] if e.get("now") else "") for e in r["errors"]],
+            "problems": [e["message"] + (" (move_drawing_item id %s with confirm keeps it)" % e["on"][2:] if e.get("now") else "") for e in r["errors"]],
             "coordinates": "Sheet: mm from the top-left corner, y down. View points (points, circles, a, b, at for dims): the view's own "
                            "2D model mm, x right and y up on the paper (get_drawing with points=true lists them)."}
 
@@ -249,10 +249,13 @@ def t_add_view(host, a):
     if a.get("at"):
         v["at"] = list(a["at"])[:2]
     d["views"].append(v)
+    if k in ("section", "detail"):
+        _keep_look(d, v, s.host.drawing(s.doc, d["id"])["views"])
     out = drawing_summary(s, d)
     bad = next((x for x in out["views"] if x["id"] == v["id"] and x.get("error")), None)
     if bad:
         d["views"].remove(v)
+        anchors.drop_unused(d)
         raise AgentError("The view failed: %s" % bad["error"])
     s.save()
     out["added"] = v["id"]
@@ -267,12 +270,17 @@ def _view_meta(s, d, vid, r=None):
     return m
 
 
-def _keep_look(d, dim, m):
-    """The dimension remembers what the view looked like, to find its points again when the model changes (anchors.py)"""
-    dim.pop("look", None)
-    if m.get("look"):
-        dim["look"] = m["look"]["id"]
-        d.setdefault("looks", {})[dim["look"]] = m["look"]
+def _keep_look(d, x, metas):
+    """x (a dimension, balloon, section, detail or note arrow) remembers what the view it lies on looks like now, to find its
+    place again when the model changes (anchors.py). So do balloons and the like from before drawings kept this"""
+    looks = {m["id"]: m.get("look") for m in metas}
+    for y, view in anchors.holders(d):
+        if y is not x and ("look" in y or "kind" in y and "parent" not in y):
+            continue
+        y.pop("look", None)
+        if looks.get(view):
+            y["look"] = looks[view]["id"]
+            d.setdefault("looks", {})[y["look"]] = looks[view]
     anchors.drop_unused(d)
 
 
@@ -342,7 +350,7 @@ def t_add_dim(host, a):
     if a.get("tolerance"):
         dim["tol"] = a["tolerance"]
     d.setdefault("dims", []).append(dim)
-    _keep_look(d, dim, m)
+    _keep_look(d, dim, [m])
     out = drawing_summary(s, d)
     s.save()
     out["added"] = dim["id"]
@@ -351,7 +359,7 @@ def t_add_dim(host, a):
 
 
 @tool("add_drawing_note", "A text note on a drawing (several lines with \\n). at: sheet mm from the top-left (default: lower left). "
-      "leader_view + leader_to: an arrow to a point of a view.",
+      "leader_view + leader_to: an arrow to a point of a view; it stays on that place of the part when the model changes.",
       {"drawing": {"type": "string"}, "text": {"type": "string"}, "at": {"type": "array", "items": {"type": "number"}},
        "size": {"type": "number", "description": "Text height mm (default 3.5)"}, "bold": {"type": "boolean"},
        "leader_view": {"type": "string"}, "leader_to": {"type": "array", "items": {"type": "number"}}}, ["text"])
@@ -365,8 +373,10 @@ def t_add_note(host, a):
     if a.get("bold"):
         n["bold"] = True
     if a.get("leader_view") and a.get("leader_to"):
-        n["leader"] = {"view": a["leader_view"], "p": list(a["leader_to"])[:2]}
+        n["leader"] = {"view": _view_meta(s, d, a["leader_view"], r)["id"], "p": [float(x) for x in list(a["leader_to"])[:2]]}
     d.setdefault("notes", []).append(n)
+    if n.get("leader"):
+        _keep_look(d, n["leader"], r["views"])
     out = drawing_summary(s, d)
     s.save()
     out["added"] = n["id"]
@@ -385,14 +395,14 @@ def t_add_balloons(host, a):
     r = s.host.drawing(s.doc, d["id"])
     m = _view_meta(s, d, vid, r)
     part = {str(it["item"]): it["group"] for it in r["items"]}
-    anchors = m.get("anchors") or {}
-    if not anchors:
+    spots = m.get("anchors") or {}
+    if not spots:
         raise AgentError("No parts to point at in this view")
     want = set(a.get("items") or [])
     x0, y0, x1, y1 = m["box"]
     cx, cy = m["c"]
     added = []
-    keys = sorted(anchors, key=lambda k: int(k))
+    keys = sorted(spots, key=lambda k: int(k))
     placed = []
     # dimension text in this view: keep bubbles off it
     busy = [x["t"] for x in d.get("dims", []) if x.get("view") == vid and x.get("t")]
@@ -400,7 +410,7 @@ def t_add_balloons(host, a):
     for i, k in enumerate(keys):
         if want and int(k) not in want:
             continue
-        p = anchors[k]
+        p = spots[k]
         # bubbles just outside the view, in the direction of the part from the view centre
         dx, dy = p[0] - cx, p[1] - cy
         n = math.hypot(dx, dy)
@@ -424,6 +434,7 @@ def t_add_balloons(host, a):
         placed.append(t)
         b = {"id": uid("B"), "view": vid, "p": p, "t": t, "part": part[str(k)]}
         d.setdefault("balloons", []).append(b)
+        _keep_look(d, b, r["views"])
         added.append(b["id"])
     out = drawing_summary(s, d)
     s.save()
@@ -462,22 +473,23 @@ def t_del_drawing_item(host, a):
 
 
 @tool("move_drawing_item", "Move a view (at: sheet mm, its centre), a note (sheet mm), or a dimension's text / balloon (view coordinates). "
-      "confirm: true keeps a dimension that lost its point (get_drawing problems) on the points it is drawn on now; check its value first.",
+      "confirm: true keeps a dimension, balloon, note arrow, section line or detail circle that lost its place (get_drawing problems) where it is drawn now; check it first.",
       {"drawing": {"type": "string"}, "id": {"type": "string"}, "at": {"type": "array", "items": {"type": "number"}}, "confirm": {"type": "boolean"}}, ["id"])
 def t_move_drawing_item(host, a):
     s = Session(host, a)
     d = find_drawing(s, a.get("drawing"))
     if a.get("confirm"):
-        dim = next((x for x in d.get("dims", []) if x["id"] == a["id"]), None)
-        if dim is None:
-            raise AgentError("confirm is for a dimension: no dimension has id %r" % a["id"])
+        x = next((x for k in ("dims", "balloons", "notes", "views") for x in d.get(k, []) if x["id"] == a["id"]), None)
+        if x is None:
+            raise AgentError("Nothing with id %r in this drawing" % a["id"])
         r = s.host.drawing(s.doc, d["id"])
-        now = next((e["now"] for e in r["errors"] if e.get("dim") == dim["id"] and e.get("now")), None)
+        now = next((e["now"] for e in r["errors"] if e.get("on", "")[2:] == x["id"] and e.get("now")), None)
         if now:
-            dim.update(now)
-            _keep_look(d, dim, _view_meta(s, d, dim["view"], r))
+            x = x.get("leader") or x
+            x.update(now)
+            _keep_look(d, x, r["views"])
     elif not a.get("at"):
-        raise AgentError("Give at, or confirm for a dimension")
+        raise AgentError("Give at, or confirm for something that lost its place")
     if not a.get("at"):
         out = drawing_summary(s, d)
         s.save()
@@ -496,6 +508,11 @@ def t_move_drawing_item(host, a):
             raise AgentError("Nothing with id %r in this drawing" % a["id"])
         if "view" in it:
             it["t"] = at
+            r = s.host.drawing(s.doc, d["id"]) if it in d.get("balloons", []) else {}
+            tip = (r.get("tips") or {}).get(it["id"])
+            if tip and tip != it.get("p"):          # its tip followed the model: from now on it counts from here
+                it["p"] = tip
+                _keep_look(d, it, r["views"])
         else:
             it["at"] = at
     out = drawing_summary(s, d)

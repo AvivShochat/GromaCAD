@@ -575,6 +575,8 @@ Check `problems` in the results: a view that cannot be drawn, or a dimension tha
 follows its point when the model changes, however far it moves. Where that point can't be told for certain any more (its corner was
 rounded off, its hole is gone), the dimension is drawn in red and listed: look at what it measures, then
 `move_drawing_item {id, confirm: true}` keeps it there, or delete it and make it again.
+Balloons, section lines, detail circles and the arrows of notes do the same: they go along with the hole, edge or part they were put on,
+and are listed in `problems` when their place is lost. `confirm` keeps those too, where they are drawn now.
 
 ## A part that fits its neighbours (edit in place)
 
