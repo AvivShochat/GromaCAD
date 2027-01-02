@@ -12,6 +12,8 @@
   part shows each fillet gone as soon as it is done, and you can go on clicking meanwhile. On one part with six fillets, one of
   which can't come off, clicking them one by one took 16 seconds of waiting in total instead of 37.
   (engine/unfillet.py, unfillet_worker.py, builder_process.py, ui/js/standins.js, tests/reverse_fillet_engine.py)
+- **Following an AI agent stops the moment you click.** When the window was already on its way to the agent's project, a click on
+  your own tab came too late and the window went there anyway. (ui/js/projects.js, tests/work_alongside_smoke.py)
 
 ## v0.38-dev, "0.38 Experimental" — 2027-01-02
 - **Work on while AI agents work.** Your window no longer jumps to the project or tab an agent is working in. Open and build what you

@@ -10,6 +10,8 @@ let open = [];                 // names, in the order of the tabs
 let places = {};               // name -> { tab, view }: where the user was, for after a restart
 let hooks = {};                // from main.js: { leave, home, newProject, openFile, recent, rename, switchTab }
 let moving = 0;                // the window goes somewhere for an agent, not for the user
+let leaving = null;            // the project it leaves for that: what the user does there meanwhile keeps them there
+let trip = 0;                  // a newer number calls off the way to another project
 
 const store = () => {
   if (app.background) return;
@@ -26,24 +28,25 @@ export function initProjects(h, names) {
   app.agents = [];
   app.on('newdoc', note);
   app.on('doc', () => { if (!open.includes(app.docName) && app.docName !== DEMO_DOC) { open.push(app.docName); store(); } paint(); });
-  app.on('tab', () => { if (!moving && !app.byAgent) unfollow(); note(); store(); });
+  app.on('tab', () => { if ((!moving || app.docName === leaving) && !app.byAgent) unfollow(); note(); store(); });
   addEventListener('pagehide', () => { note(); store(); });
 }
 
 /** open a project, or go to it, with the tab and view it was left with */
 export async function goTo(name, { agent = false } = {}) {
   if (!agent) unfollow();                // also when it is the open one: the user wants to stay here
+  const my = ++trip, wanted = () => my === trip && !(agent && app.isEditing());
   if (name === app.docName) return;
   hooks.leave();
-  if (agent) moving++;
+  if (agent) { moving++; leaving = app.docName; }
   try {
     note();
     await scheduleSave.flush();
     const back = isKept(name) || places[name]?.view;
-    await loadDoc(name);
+    if (!wanted() || !await loadDoc(name, { wanted })) return;
     remember(name);
     if (!back) hooks.home();
-  } catch (e) { toast(`“${name}” could not be opened: ${e.message}`, 5000); } finally { if (agent) moving--; }
+  } catch (e) { toast(`“${name}” could not be opened: ${e.message}`, 5000); } finally { if (agent) { moving--; leaving = null; } }
 }
 export function projectRenamed(from, to) {
   open = open.map((n) => (n === from ? to : n));
@@ -76,7 +79,7 @@ export async function agentsAt(list) {
   const f = app.following && list.find((a) => a.id === app.following.id);
   if (f && !moving && !app.isEditing()) {      // on its way there already: the next poll looks again
     if (f.doc !== app.docName) await goTo(f.doc, { agent: true });
-    if (app.docName === f.doc && f.tab !== app.activeTabId && app.doc.tabs.some((t) => t.id === f.tab) && !app.isEditing()) {
+    if (app.following && app.docName === f.doc && f.tab !== app.activeTabId && app.doc.tabs.some((t) => t.id === f.tab) && !app.isEditing()) {
       moving++;
       try { hooks.switchTab(f.tab); } finally { moving--; }
     }
@@ -96,6 +99,7 @@ function follow(a) {
 export function unfollow() {
   if (!app.following) return;
   app.following = null;
+  if (leaving) trip++;
   paint();
 }
 async function goToAgent(a) {

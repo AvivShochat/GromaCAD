@@ -193,6 +193,23 @@ with sync_playwright() as pw:
     check("and it goes on following on a slow computer", still)
     here = pg.evaluate("""async () => { const p = await import('/js/projects.js'), f = groma.app.following; p.goTo(groma.app.docName); const off = !groma.app.following; groma.app.following = f; return off; }""")
     check("a click on the open project's own tab ends it", here)
+    # the same while the window is on its way to the agent's project already (a slow computer): it stays
+    pg.evaluate("""() => { const real = window.fetch; window.slowFetch = real;
+        window.fetch = async (u, o) => { if (/api\\/doc\\?name=/.test(String(u))) { window.onItsWay = true; await new Promise((ok) => setTimeout(ok, 1500)); window.onItsWay = false; } return real(u, o); }; }""")
+    for what, act in (("its own tab", lambda: pg.locator(f'[data-project="{TWO}"]').click(position={"x": 15, "y": 12})),
+                      ("Stop", lambda: pg.locator("#followChip button").click()),
+                      ("another tab in it", lambda: pg.evaluate("groma.app.switchTab(groma.app.doc.tabs.find((t) => t.id !== groma.app.activeTabId).id)"))):
+        pg.evaluate("""(to) => { groma.app.following = { id: 'aTest', name: 'Test' }; groma.app.emit('doc');
+            import('/js/projects.js').then((p) => p.agentsAt([{ id: 'aTest', name: 'Test', doc: to, tab: null }])); }""", ONE)
+        pg.wait_for_function("window.onItsWay")
+        act()
+        check("  (clicked before it got there)", pg.evaluate("window.onItsWay"))
+        pg.wait_for_timeout(2500)
+        check("on the way to an agent, a click on %s keeps the user there" % what, name() == TWO and not pg.evaluate("!!groma.app.following"), name())
+        if name() != TWO:
+            pg.locator(f'[data-project="{TWO}"]').click(position={"x": 15, "y": 12})
+            pg.wait_for_function("(n) => groma.app.docName === n", arg=TWO)
+    pg.evaluate("window.fetch = window.slowFetch")
     pg.locator(f'[data-project="{TWO}"]').click(position={"x": 15, "y": 12})
     meanwhile(lambda: box(one, 15, document=MINE, part_studio="Lid"))
     pg.wait_for_timeout(1500)

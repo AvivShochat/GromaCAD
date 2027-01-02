@@ -618,10 +618,11 @@ function takeIn(d, rev) {
 }
 
 let loadSeq = 0;
-export async function loadDoc(name) {
+/** wanted(): asked again just before the window changes. True when the document was opened. */
+export async function loadDoc(name, { wanted = null } = {}) {
   const my = ++loadSeq;
   const d = await api(`/api/doc?name=${encodeURIComponent(name)}`);
-  if (my !== loadSeq) return;          // a newer loadDoc call won
+  if (my !== loadSeq || (wanted && !wanted())) return false;          // a newer loadDoc call won, or the user stays
   const rev = d._rev || 0;
   const link = d._link;
   delete d._rev; delete d._link;
@@ -629,6 +630,7 @@ export async function loadDoc(name) {
   app.rev = rev;
   log('info', `opened document "${name}" (${d.tabs.length} tabs, rev ${rev})`);
   setLink(link);
+  return true;
 }
 
 // The project file this document is linked to changed state (newly linked, unlinked, a write-back problem).
