@@ -121,6 +121,22 @@ class Looks:
         if self.grow and self.st is not None and self.due():
             self.parts(self.st, old, new)
 
+    def instead(self, pid, file):
+        """a feature that works through a list has done one more: the part as it is now, shown in place of the one before"""
+        t0 = time.time()
+        if t0 < self.at + 4 * self.cost:          # a big part: not after every one
+            return
+        try:
+            shape = regen.Part.Shape()
+            shape.importBrep(file)
+            d = regen.tessellate_part(shape, "draft")
+        except Exception:
+            return
+        lines = [x for e in d["edges"] for p in [e["p"]] for k in range(0, len(p) - 3, 3) for x in p[k:k + 6]]
+        send("look", dumps([{"id": pid, "verts": d["verts"], "idx": d["idx"], "norms": d["norms"], "solid": True, "instead": pid},
+                            {"id": pid + "/edges", "lines": lines, "instead": pid}]), fresh=True)
+        self.paid(t0)
+
     def faces(self, name, verts, norms, idx, fresh):
         """while the final view is made: the faces that are ready"""
         t0 = time.time()

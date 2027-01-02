@@ -198,11 +198,18 @@ by about what a corner of that radius holds.
 `_tidy` joins the pieces afterwards, also when removeSplitter gives up on an awkward edge elsewhere on the part. `plausible`
 looks at size and tolerances before that, which is where a failed try would spend most of its time. Boolean tries change
 the tolerances of the part they start from (corners and edges are shared), so `Fillets.restore` goes on with a copy after a
-try that did that. Several picked fillets are tried in one go, then each with the quick ways (`QUICK`), and only what is
-left gets the slow ones, on a clean copy.
+try that did that.
+
+`remove` goes in steps: each picked fillet with the quick ways (`QUICK`), then those that are left together if they touch, then
+each with the slow ways. Every step is kept under a hash of the shape it starts from and what it does, so one more click costs
+one more step, and a fresh build goes through the same steps to the same result. Don't add anything that depends on what was
+built before. What a slow step came to is also kept under a name for the shape around the fillet (`nearby`), so a fillet that
+can't come off isn't tried again because of a change elsewhere. A step that is running when the next click replaces the rebuild
+goes on for `RUN_ON` seconds and is taken over when it is needed. After each step the builder process sends the part as it is
+(`Looks.instead`), which the window draws in place of the old one; picking still goes to the old one.
 
 All this runs in unfillet_worker.py, which is stopped after `PATIENCE` seconds without an answer; what was done stays and a
-new one goes on with the next fillet. Free-form fillets along curved edges are where it fails most.
+new one goes on with the next step. Free-form fillets along curved edges are where it fails most.
 
 ## Engine API (engine/server.py)
 

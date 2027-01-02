@@ -34,9 +34,11 @@ export async function findLooks() {
 }
 
 // ---- the open Part Design while it is built
+const watching = {};            // Part Design id -> its newest watchBuild
 /** follow a rebuild until done() is called. grow: also show the parts so far */
 export function watchBuild(id, key, grow, features) {
   let on = true, rev = 0, i0 = null;
+  const me = watching[id] = {};
   const ask = async () => {
     if (!on) return;
     try {
@@ -52,7 +54,8 @@ export function watchBuild(id, key, grow, features) {
     if (on) setTimeout(ask, 250);
   };
   setTimeout(ask, 300);
-  return () => { on = false; if (ghosts.delete(id)) app.emit('ghost', id); if (progress[id]?.key === key) delete progress[id]; };
+  // replaced by a newer rebuild: what is shown stays until that one has something
+  return () => { on = false; if (watching[id] === me && ghosts.delete(id)) app.emit('ghost', id); if (progress[id]?.key === key) delete progress[id]; };
 }
 
 // ---- boxes

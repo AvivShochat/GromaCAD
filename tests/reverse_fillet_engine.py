@@ -4,6 +4,7 @@ import os, struct, sys, tempfile
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "engine"))
 import FreeCAD
 import Part
+import progress
 import regen
 import unfillet
 
@@ -150,21 +151,56 @@ st, r = off(given(four.makeFillet(1, level(four, 10))), (1.46, 1.46, 4))
 unfillet.PATIENCE = was
 check("too slow: stopped and said", "too complicated" in st.errors.get("R1", ""), st.errors)
 # stuck at one of several: what was done stays, and a new helper goes on with the others
-real, tries = unfillet._ask, []
+real, steps = unfillet._run, []
 
 
-def stuck_once(src, out, points, answers, everything):
-    tries.append(sorted(answers))
-    if not answers:
-        answers[0] = {"ok": False, "r": 0, "faces": 0, "lost": 0, "flat": False, "why": "slow"}
-        return None
-    return real(src, out, points, answers, everything)
+def spy(key, job, done, total):
+    steps.append((job["kind"], len(job["points"])))
+    if spy.stuck and job["kind"] == "quick" and len(steps) == 1:
+        unfillet._end()
+        return dict(unfillet.NOTHING, why="slow")
+    return real(key, job, done, total)
 
 
-unfillet._ask = stuck_once
+spy.stuck, unfillet._run = True, spy
+unfillet._steps.clear()
 st, r = off(given(four), (38.5, 1.46, 5), (1.46, 1.46, 5))
-unfillet._ask = real
-check("stuck at the first of two: the second still comes off", tries == [[], [0]] and "1 of 2" in st.errors.get("R1", "") and abs(r.Volume - three.Volume) < 1e-3, (tries, st.errors))
+check("stuck at the first of two: the second still comes off", len(steps) == 2 and "1 of 2" in st.errors.get("R1", "") and abs(r.Volume - three.Volume) < 1e-3, (steps, st.errors))
+spy.stuck = False
+
+# one more fillet picked: only that one is worked on, and the result is the one of a fresh start
+unfillet._steps.clear()
+S = regen.Studio([given(four)]).run()
+solid = next(iter(S.parts.values()))
+fl = unfillet.look(solid)
+picks = [(fl.faces[i].Surface.TypeId, fl.inner(i)) for i in sorted(fl.blends)]
+seen, grown = [], []
+for n in (1, 2, 3, 4):
+    steps.clear()
+    grown.append(unfillet.remove(solid, picks[:n], False, seen.append)[0])
+    check("pick %d: one step" % n, steps == [("quick", 1)], steps)
+check("each one is shown when it is off", len(set(seen)) == 4, seen)
+unfillet._steps.clear()
+fresh = unfillet.remove(solid, picks)[0]
+check("the same as all at once", abs(fresh.Volume - b.Volume) < 1e-3 and abs(grown[-1].Volume - fresh.Volume) < 1e-6 and len(fresh.Faces) == len(grown[-1].Faces) == 6)
+steps.clear()
+check("taking one back needs no work", abs(unfillet.remove(solid, picks[:2])[0].Volume - grown[1].Volume) < 1e-6 and not steps, steps)
+
+# replaced by the next click while it works: the step runs on and is taken over
+unfillet._steps.clear()
+starts, was = [], unfillet._start
+unfillet._start = lambda: starts.append(1) or was()
+unfillet._end()
+try:
+    with progress.listen(None, lambda: bool(unfillet._going[0])):
+        unfillet.remove(solid, picks[:1])
+    check("the rebuild stops at once", False)
+except progress.Stopped:
+    check("the rebuild stops at once", bool(unfillet._going[0]))
+two = unfillet.remove(solid, picks[:2])[0]
+check("and its step is taken over", len(starts) == 1 and abs(two.Volume - grown[1].Volume) < 1e-6, starts)
+unfillet._start, unfillet._run = was, real
+
 # the kernel's own way: only next to free-form faces, and with a short limit
 fl, asked = unfillet.Fillets(four), []
 unfillet.may_hang = asked.append

@@ -317,6 +317,9 @@ class Viewport {
       part: Object.assign(new THREE.MeshLambertMaterial({ color: 0x9fb0c3, transparent: true, opacity: 0.45, side: THREE.DoubleSide }), { shared: true }),
       // a face that is finished, over the rough part
       done: Object.assign(new THREE.MeshLambertMaterial({ color: 0xb9c2cc, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }), { shared: true }),
+      // a part half way through a feature, in place of the one before: drawn like a real one
+      now: Object.assign(new THREE.MeshLambertMaterial({ color: THEME.part, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }), { shared: true }),
+      nowEdge: Object.assign(new THREE.LineBasicMaterial({ color: THEME.edge }), { shared: true }),
       edge: Object.assign(new THREE.LineBasicMaterial({ color: 0x4f6b8c, transparent: true, opacity: 0.75 }), { shared: true }),       // of a file that is being read
       line: Object.assign(new THREE.LineBasicMaterial({ color: 0x8296ad, transparent: true, opacity: 0.6 }), { shared: true }) });
     const had = new Map(this.standins.children.filter((g) => g.userData.id != null).map((g) => [g.userData.id, g]));
@@ -336,7 +339,7 @@ class Viewport {
           if (!s.data.lines) { geo.setIndex(s.data.idx); setPartNormals(geo, s.data); }
           standinGeos.set(s.data, geo);
         }
-        g = s.data.lines ? new THREE.LineSegments(geo, M.edge) : new THREE.Mesh(geo, s.data.solid ? M.done : M.part);
+        g = s.data.lines ? new THREE.LineSegments(geo, s.data.instead ? M.nowEdge : M.edge) : new THREE.Mesh(geo, s.data.instead ? M.now : s.data.solid ? M.done : M.part);
         g.userData = { id: s.id, data: s.data };
         this.standins.add(g);
       }
@@ -344,6 +347,9 @@ class Viewport {
       keep.add(g);
     }
     for (const g of [...this.standins.children]) if (!keep.has(g)) { this.standins.remove(g); g.geometry.dispose(); }
+    // a part drawn as it is half way through a feature, in place of the one before. That one can still be picked.
+    const gone = new Set(list.map((s) => s.data?.instead).filter(Boolean));
+    for (const g of this.parts.children) g.visible = !gone.has(g.userData.part);
     if (pts.length) {
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pts), 3));

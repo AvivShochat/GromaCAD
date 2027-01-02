@@ -3,16 +3,21 @@
 Works from the shape alone (no record of how a fillet was made), so also on STEP files and on meshes whose faces were
 found (meshfaces.py). How it is done: docs/ARCHITECTURE.md, "Reverse fillet".
 """
+import atexit
+import collections
+import hashlib
 import json
 import math
 import os
 import queue
+import shutil
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 
+import FreeCAD
 import Part
 
 import hostos
@@ -916,9 +921,12 @@ def why_not(fl, face):
     return None
 
 
+FIRST = [None, None]      # the way to try first (it worked here before), and the one that worked last
+
+
 def _take(fl, ids, ways=WAYS, until=None):
     both = sorted(set(ids) | set(fl.mates(ids)))
-    tries = [(both, w) for w in ways]
+    tries = [(both, w) for w in sorted(ways, key=lambda w: w != FIRST[0])]
     if len(both) > len(set(ids)):           # or the chamfer stays round at the end
         tries += [(sorted(set(ids)), w) for w in ways if w.startswith(("stub", "fill"))]
     for which, way in tries:
@@ -926,6 +934,7 @@ def _take(fl, ids, ways=WAYS, until=None):
             return None
         res = attempt(fl, which, way)
         if res is not None:
+            FIRST[1] = way
             return drop_names(res)
     return None
 
@@ -1111,13 +1120,93 @@ def _with_others(fl, ids, others, info, until, keep):
     return res
 
 
+def meet(fl, ids):
+    """Do any two of these fillets touch, or run into the same third one?"""
+    seen = {}
+    for i in ids:
+        c = set(fl.chain(i))
+        for j in c | set(fl.joined(c)) | {k for q in c for _, k, _ in fl.sides[q] if k in fl.blends}:
+            if seen.setdefault(j, min(c)) != min(c):
+                return True
+    return False
+
+
+def nearby(fl, ids):
+    """A name for the shape around these fillets. What came of a try depends on that, so it isn't tried again elsewhere on a
+    part that only changed far away."""
+    ids = set(ids) | set(fl.joined(ids))
+    room = 3 * max(fl.blends[i].r for i in ids)
+    box = FreeCAD.BoundBox()
+    for i in ids:
+        box.add(fl.boxes[i])
+    box.enlarge(room)
+    near, seen = [fl.faces[i].Surface.TypeId for i, b in enumerate(fl.boxes) if box.intersect(b)], set()
+    for i, b in enumerate(fl.boxes):
+        if not box.intersect(b):
+            continue
+        for e, _, smooth in fl.sides[i]:            # of an edge only what is near: the rest of it may change
+            if e.hashCode() not in seen and box.intersect(e.BoundBox):
+                seen.add(e.hashCode())
+                near.append(repr((e.Curve.TypeId, smooth, sorted([round(x, 2) + 0.0 for x in v.Point] for v in e.Vertexes if box.isInside(v.Point)))))
+    return hashlib.sha1(repr(sorted(near)).encode()).hexdigest()
+
+
 # ---------------------------------------------------------------- in a process of its own
 # The kernel can run on for minutes on a hard corner and can't be interrupted, so the work is done by unfillet_worker.py,
 # which is stopped when a fillet takes too long. The engine stays free meanwhile.
+#
+# remove() goes step by step, one fillet at a time, and every step is kept: the same step from the same shape is never done
+# twice, so with one more fillet picked only that one is worked on. The result is the same as doing it all at once, because
+# that goes through the same steps. A step that is under way when the next click replaces the rebuild runs on for a moment,
+# and is taken over if it is needed again.
 
-PATIENCE = 20.0          # seconds for one fillet
+PATIENCE = 20.0          # seconds for one step
+RUN_ON = 5.0             # seconds a step may go on after its rebuild was stopped
+KEPT = 80                # steps
 _lock = threading.Lock()
 _helper = [None, None]   # the process, and the timer that ends it when it has nothing to do
+_going = [None]          # the step it is at: (key, its answers)
+_steps = collections.OrderedDict()       # key of a step -> what came of it
+_known = collections.OrderedDict()       # nearby() of a fillet -> the slow way that worked there, or ""
+_bases = []              # the last shapes: (shape, key, file, Fillets)
+_dir = [None]
+
+
+def _folder():
+    if _dir[0] is None or not os.path.isdir(_dir[0]):
+        _dir[0] = tempfile.mkdtemp(prefix="groma-unfillet-", dir=os.environ.get("GROMA_WORKER_TMP") or None)
+        _steps.clear()
+        _bases.clear()
+        atexit.register(shutil.rmtree, _dir[0], True)
+    return _dir[0]
+
+
+def _base(shape):
+    d = _folder()
+    for b in _bases:
+        if b[0].isSame(shape):
+            return b
+    file = os.path.join(d, "base-%d.brep" % time.time_ns())
+    shape.exportBrep(file)
+    with open(file, "rb") as fh:
+        key = hashlib.sha1(fh.read()).hexdigest()
+    _bases.append((shape, key, file, Fillets(shape)))
+    while len(_bases) > 3:
+        _forget(_bases.pop(0)[2])
+    return _bases[-1]
+
+
+def look(shape):
+    """Fillets of a shape, kept for the next click. Only to ask, never for tries: those change it."""
+    with _lock:
+        return _base(shape)[3]
+
+
+def _forget(file):
+    try:
+        os.remove(file)
+    except OSError:
+        pass
 
 
 def _start():
@@ -1130,7 +1219,7 @@ def _start():
 
 
 def _end():
-    p, _helper[0] = _helper[0], None
+    p, _helper[0], _going[0] = _helper[0], None, None
     if p:
         try:
             p.kill()
@@ -1139,9 +1228,14 @@ def _end():
             pass
 
 
-def _end_idle():
-    with _lock:
-        _end()
+def _end_later(seconds):
+    def end():
+        with _lock:
+            if _helper[1] is me:
+                _end()
+    me = _helper[1] = threading.Timer(seconds, end)
+    me.daemon = True
+    me.start()
 
 
 def _listen_one(p, lines):
@@ -1155,83 +1249,116 @@ def _listen_one(p, lines):
     lines.put(None)
 
 
-def remove(shape, points, everything=False):
+NOTHING = {"ok": False, "r": 0, "faces": 0, "lost": 0, "flat": False, "file": None}
+
+
+def remove(shape, points, everything=False, show=None):
     """Takes the fillets at the given points [(surface type, point)] off a shape -> (new shape, one answer for each:
-    {"ok", "r", "faces", "lost", "flat", "why"}). Runs in the helper process. When it has to be stopped at one fillet, what
-    was done before is kept and a new one goes on with the next."""
+    {"ok", "r", "faces", "lost", "flat", "why"}). The quick ways for every fillet first, then the slow ones for what is left: a
+    hard fillet may come off clean once the ones next to it are gone. show(file): is told of the shape after each fillet."""
+    points = [(t, tuple(q)) for t, q in points]
     with _lock:
         if _helper[1]:
             _helper[1].cancel()
-        d = tempfile.mkdtemp(prefix="groma-unfillet-")
-        src = os.path.join(d, "in.brep")
+            _helper[1] = None
+        rest = 60
         try:
-            shape.exportBrep(src)
-            answers, file, turn = {}, None, 0
-            while len(answers) < len(points):
-                file = _ask(file or src, os.path.join(d, "out%d.brep" % turn), points, answers, everything) or file
-                turn += 1
-            if file:
+            _, at, file, _ = _base(shape)
+            first, answers, shown = file, {}, file
+
+            def step(kind, ks, tried=False):
+                nonlocal at, file, shown
+                key = hashlib.sha1(json.dumps([at, kind, [points[k] for k in ks], everything, tried]).encode()).hexdigest()
+                got = _steps.get(key)
+                if got is None:
+                    if show and file != shown:          # what was known already, before the wait
+                        show(file)
+                        shown = file
+                    got = _steps[key] = _run(key, {"at": at, "in": file, "out": os.path.join(_folder(), key + ".brep"), "kind": kind,
+                                                   "points": [points[k] for k in ks], "everything": everything, "tried": tried}, len(answers), len(points))
+                    while len(_steps) > KEPT:
+                        old = _steps.popitem(last=False)[1]
+                        if old["file"] and old["file"] != file:
+                            _forget(old["file"])
+                    if show and got["file"]:
+                        show(got["file"])
+                        shown = got["file"]
+                else:
+                    _steps.move_to_end(key)
+                if got["file"]:
+                    at, file = key, got["file"]
+                return got
+
+            seen = {}
+            for k in range(len(points)):
+                seen[k] = at
+                a = step("quick", [k])
+                if a["ok"] or a["why"] in ("slow", "crash"):
+                    answers[k] = a
+            left = [k for k in range(len(points)) if k not in answers]
+            if len(left) > 1:                       # some only come off together, where they meet
+                a = step("together", left)
+                if a["ok"]:
+                    answers.update({k: a if k == left[0] else dict(a, lost=0) for k in left})
+            for k in left:
+                if k not in answers:
+                    answers[k] = step("slow", [k], seen[k] == at)
+            if file != first:
                 shape = Part.Shape()
                 shape.importBrep(file)
             return shape, [answers[k] for k in range(len(points))]
         except progress.Stopped:
-            _end()
+            rest = RUN_ON if _going[0] else 60
             raise
         finally:
-            for n in os.listdir(d):
-                try:
-                    os.remove(os.path.join(d, n))
-                except OSError:
-                    pass
-            try:
-                os.rmdir(d)
-            except OSError:
-                pass
-            _helper[1] = threading.Timer(60, _end_idle)
-            _helper[1].daemon = True
-            _helper[1].start()
+            _end_later(rest)
 
 
-def _ask(src, out, points, answers, everything):
-    """Has the helper take off the fillets that have no answer yet, and fills in answers {number: answer} -> file with the
-    last result or None. Ends early, with an answer for the fillet it was at, when the helper gets stuck or crashes."""
-    if _helper[0] is None or _helper[0].poll() is not None:
-        _helper[0] = _start()
-    p = _helper[0]
-    lines = queue.Queue()
-    left = [k for k in range(len(points)) if k not in answers]
-    try:
-        p.stdin.write(json.dumps({"in": src, "out": out, "points": [[k, points[k][0], list(points[k][1])] for k in left], "everything": everything}) + "\n")
-        p.stdin.flush()
-    except OSError:
-        pass                # it is gone: the listener says so
-    threading.Thread(target=_listen_one, args=(p, lines), daemon=True).start()
-    at, file, spare, limit = left[0], None, None, None
+def _run(key, job, done, total):
+    """Has the helper do one step -> what came of it"""
+    if _going[0] and _going[0][0] != key:
+        _end()                         # busy with something nobody needs now
+    if _going[0] is None:
+        if _helper[0] is None or _helper[0].poll() is not None:
+            _helper[0] = _start()
+        p, lines = _helper[0], queue.Queue()
+        try:
+            p.stdin.write(json.dumps(dict(job, known=dict(_known))) + "\n")
+            p.stdin.flush()
+        except OSError:
+            pass                # it is gone: the listener says so
+        threading.Thread(target=_listen_one, args=(p, lines), daemon=True).start()
+        _going[0] = (key, lines)
+    lines, near, spare, limit, got = _going[0][1], None, None, None, None
     while True:
         a, since = {"stop": "slow"}, time.time()
         while time.time() - since < (limit or PATIENCE):
-            progress.report(len(answers), len(points), "fillet")       # Stop takes effect here
+            progress.report(done, total, "fillet")       # Stop takes effect here
             try:
-                a = lines.get(timeout=0.1)
+                a = lines.get(timeout=0.05)
                 break
             except queue.Empty:
                 pass
         if a is None or "stop" in a:
             _end()
-            answers[at] = spare or {"ok": False, "r": 0, "faces": 0, "lost": 0, "flat": False, "why": "corner" if limit else "slow" if a else "crash"}
-            return spare["file"] if spare else file
+            if near and not spare:
+                _learn(near, "")
+            return spare or dict(NOTHING, why="corner" if limit else "slow" if a else "crash")
         if "done" in a:
-            for k in left:          # never ask for the same again and again
-                answers.setdefault(k, {"ok": False, "r": 0, "faces": 0, "lost": 0, "flat": False, "why": "crash"})
-            return file
+            _going[0] = None
+            return got or dict(NOTHING, why="crash")
         limit = a.get("limit")
-        if limit:
-            continue
-        if "at" in a:
-            at, spare = a["at"], None
+        if "near" in a:
+            near = a["near"]
         elif a.get("spare"):
             spare = a
-        else:
-            answers[a["k"]], spare = a, None
-            file = a.get("file") or file
+        elif "ok" in a:
+            got = a
+            if near:
+                _learn(near, a.get("way") or "")
 
+
+def _learn(near, way):
+    _known[near] = way
+    while len(_known) > 200:
+        _known.popitem(last=False)

@@ -8,6 +8,10 @@
 - **The list of all tabs** (next to +) sits on its button. With many folders it floated far above it, over the feature list. It takes
   at most 70% of the window's height and scrolls, and marks the open tab. The menus of + and of folders sit in place too.
 - Fixed: the tab right behind a folder could not be put into it.
+- **Reverse fillet keeps up with your clicks.** Each click only works on the new fillet, where it used to do all of them again. The
+  part shows each fillet gone as soon as it is done, and you can go on clicking meanwhile. On one part with six fillets, one of
+  which can't come off, clicking them one by one took 16 seconds of waiting in total instead of 37.
+  (engine/unfillet.py, unfillet_worker.py, builder_process.py, ui/js/standins.js, tests/reverse_fillet_engine.py)
 
 ## v0.38-dev, "0.38 Experimental" — 2027-01-02
 - **Work on while AI agents work.** Your window no longer jumps to the project or tab an agent is working in. Open and build what you

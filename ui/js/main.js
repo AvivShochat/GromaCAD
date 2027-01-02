@@ -128,7 +128,7 @@ function syncShown() {
 /** what is being built, beside or instead of the model of this Part Design */
 function showStandins(t, others = aroundView(t).standins) {
   const show = sketch.active ? [] : [...(lookOf(t.id)?.parts || []), ...ghostsOf(t.id)];
-  vp.setStandins([...show.filter((p) => !t.hidden?.[p.id]).map((data) => ({ id: data.id, data })), ...others]);
+  vp.setStandins([...show.filter((p) => !t.hidden?.[p.instead || p.id]).map((data) => ({ id: data.id, data })), ...others]);
 }
 
 let asmHandlers = null;
