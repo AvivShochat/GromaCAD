@@ -14,6 +14,10 @@
   (engine/unfillet.py, unfillet_worker.py, builder_process.py, ui/js/standins.js, tests/reverse_fillet_engine.py)
 - **Following an AI agent stops the moment you click.** When the window was already on its way to the agent's project, a click on
   your own tab came too late and the window went there anyway. (ui/js/projects.js, tests/work_alongside_smoke.py)
+- **AI agents know what GromaCAD can do.** The guide for agents was only a page on your computer, which most agents never opened. Now they
+  ask for it by topic (holes, variables, drawings, assemblies, simulation...) and learn which tool is made for what. In our test, a
+  motor bracket with a drawing took agents 206 and 245 steps with the guide, and 423 and 772 without. (get_guide, engine/guide.py, docs/llms-guide.md,
+  tests/guide_test.py)
 
 ## v0.38-dev, "0.38 Experimental" — 2027-01-02
 - **Work on while AI agents work.** Your window no longer jumps to the project or tab an agent is working in. Open and build what you

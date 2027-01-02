@@ -129,6 +129,10 @@ Parts lists: get_parts_list, set_part_details, set_parts_list, export_parts_list
 Drawings: create_drawing, get_drawing, set_drawing_sheet, add_drawing_view, add_drawing_dimension,
 add_drawing_note, add_balloons, delete_drawing_item, move_drawing_item, export_drawing.
 
+The guide, by topic: get_guide (the sections of docs/llms-guide.md, grouped in `engine/guide.py`). Many apps don't show an agent the
+server's instructions, and most agents can't open /llms-full.txt, so this is how they learn which tool is made for what. Give a new tool a
+topic there, or tests/guide_test.py fails.
+
 For clients that cache the tool list: list_tools, call_tool.
 
 Arguments and conventions: `docs/llms-full.txt`.

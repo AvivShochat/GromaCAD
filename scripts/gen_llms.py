@@ -1,5 +1,5 @@
 """Regenerate docs/llms-full.txt from docs/llms-guide.md + the live tool schemas in engine/agent.py and the bundled plugins.
-Run after changing tools:  python scripts/gen_llms.py
+Run after changing tools:  python scripts/gen_llms.py      (--check: only say, by the exit code, whether it is up to date)
 """
 import json
 import os
@@ -47,7 +47,11 @@ def reference():
 def main():
     guide = open(os.path.join(ROOT, "docs", "llms-guide.md"), encoding="utf-8").read()
     text = guide.replace("{{TOOL_REFERENCE}}", reference())
-    with open(os.path.join(ROOT, "docs", "llms-full.txt"), "w", encoding="utf-8", newline="\n") as fh:
+    full = os.path.join(ROOT, "docs", "llms-full.txt")
+    if "--check" in sys.argv:       # is it up to date? (tests/guide_test.py)
+        with open(full, encoding="utf-8") as fh:
+            sys.exit(fh.read() != text)
+    with open(full, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(text)
     print("wrote docs/llms-full.txt (%d tools, %d chars)" % (len(agent.all_tools()), len(text)))
 

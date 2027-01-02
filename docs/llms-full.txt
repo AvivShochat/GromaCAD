@@ -181,7 +181,7 @@ Load a .gromaresults file into the document it was exported from (matched by doc
 - `force`: (boolean)
 
 ### get_document
-Overview of a Part Design: features in order (with errors), parts with volume and bounding box, construction planes. Call this first to orient yourself.
+Overview of a Part Design: features in order (with errors), parts with volume and bounding box, construction planes. Call this first to orient yourself, then get_guide for the kind of work you are about to do.
 
 - (no arguments besides document / part_studio)
 
@@ -196,10 +196,10 @@ Raw JSON of one feature (same format the app stores). Useful before update_featu
 - `feature`*: (string)
 
 ### create_sketch
-Create a sketch from simple shapes. The sketch gets real constraints and editable dimensions, exactly like one drawn by hand. Returns the closed regions you can extrude.
+Create a sketch from simple shapes. The sketch gets real constraints and editable dimensions, exactly like one drawn by hand. Returns the closed regions you can extrude. Shapes, selectors and examples: get_guide topic 'sketches'.
 
 - `plane`*: 'Top' (XY) | 'Front' (XZ) | 'Right' (YZ) | a plane feature name | {'part': ..., 'face': face selector}.
-- `entities`*: (array of object) List of shapes in sketch coordinates (mm). Types: {type:'rect', x, y, w, h} (corner) or {type:'rect', cx, cy, w, h} (centred); {type:'circle', cx, cy, r} (or d); {type:'line', x1, y1, x2, y2}; {type:'polyline', points:[[x,y],...], closed:true}; {type:'arc', cx, cy, r, start, end} (degrees, counter-clockwise); {type:'polygon', cx, cy, r, sides, rotation}; {type:'slot', x1, y1, x2, y2, width}; {type:'ellipse', cx, cy, rx, ry, angle}; {type:'spline', points:[[x,y],...], closed}; {type:'point', x, y} (e.g. a hole position); {type:'text', text, x, y (start of the baseline), height (of a capital letter), font:'Heebo|Regular' (also 'Heebo|Bold', 'Allerta Stencil|Regular' or any TrueType font of the computer as 'Family|Style'), angle, align:'left'|'center'}: the whole text is one region. Corner cuts, listed after the shape they change: {type:'fillet', at:[x,y] or [[x,y],...], r} rounds corners of straight lines, {type:'chamfer', at, d} (or d1, d2) cuts them off; other sizes stay corner to corner. Math curves: {type:'airfoil', naca:'2412' (4-digit) or coords:[[x,y],...] (any .dat order), chord, x, y (pivot position), angle (deg, CCW), pivot (fraction of chord, default 0.25), mirror (leading edge toward +x; default it points to -x)}; {type:'parametric', fx:'expr of t', fy:'expr of t', t0, t1, samples, closed}; {type:'function', f:'expr of x', x0, x1, samples}. Math curves become splines held by a Fix constraint. Any number may be an expression string over document variables and the call's 'vars', e.g. 'r/2' or 'cosd(30)*L'. {type:'use', part, edges: edge selector} projects edges of a part into the sketch as fixed curves; with a part 'around:<instance>' (edit_in_place) they follow that part when it changes. Add construction:true for construction geometry. Nested closed shapes make holes (a circle inside a rect = plate with a hole).
+- `entities`*: (array of object) List of shapes in sketch coordinates (mm). Types: {type:'rect', x, y, w, h} (corner) or {type:'rect', cx, cy, w, h} (centred); {type:'circle', cx, cy, r} (or d); {type:'line', x1, y1, x2, y2}; {type:'polyline', points:[[x,y],...], closed:true}; {type:'arc', cx, cy, r, start, end} (degrees, counter-clockwise); {type:'polygon', cx, cy, r, sides, rotation}; {type:'slot', x1, y1, x2, y2, width}; {type:'ellipse', cx, cy, rx, ry, angle}; {type:'spline', points:[[x,y],...], closed}; {type:'point', x, y} (e.g. a hole position); {type:'text', text, x, y (start of the baseline), height (of a capital letter), font:'Heebo|Regular' (also 'Heebo|Bold', 'Allerta Stencil|Regular' or any TrueType font of the computer as 'Family|Style'), angle, align:'left'|'center'}: the whole text is one region. Corner cuts, listed after the shape they change: {type:'fillet', at:[x,y] or [[x,y],...], r} rounds corners of straight lines, {type:'chamfer', at, d} (or d1, d2) cuts them off; other sizes stay corner to corner. Math curves: {type:'airfoil', naca:'2412' (4-digit) or coords:[[x,y],...] (any .dat order), chord, x, y (pivot position), angle (deg, CCW), pivot (fraction of chord, default 0.25), mirror (leading edge toward +x; default it points to -x)}; {type:'parametric', fx:'expr of t', fy:'expr of t', t0, t1, samples, closed}; {type:'function', f:'expr of x', x0, x1, samples}. Math curves become splines held by a Fix constraint. Any number may be an expression string over document variables and the call's 'vars', e.g. 'r/2' or 'cosd(30)*L': worked out now and kept as a number, so the sketch doesn't follow a later change. {type:'use', part, edges: edge selector} projects edges of a part into the sketch as fixed curves; with a part 'around:<instance>' (edit_in_place) they follow that part when it changes. Add construction:true for construction geometry. Nested closed shapes make holes (a circle inside a rect = plate with a hole).
 - `vars`: (object) Extra named numbers for expressions in this call only, e.g. {'r': 12}.
 - `name`: (string)
 
@@ -207,11 +207,11 @@ Create a sketch from simple shapes. The sketch gets real constraints and editabl
 Replace a sketch's shapes (keeps its plane). Features built on it update automatically.
 
 - `sketch`*: (string)
-- `entities`*: (array of object) List of shapes in sketch coordinates (mm). Types: {type:'rect', x, y, w, h} (corner) or {type:'rect', cx, cy, w, h} (centred); {type:'circle', cx, cy, r} (or d); {type:'line', x1, y1, x2, y2}; {type:'polyline', points:[[x,y],...], closed:true}; {type:'arc', cx, cy, r, start, end} (degrees, counter-clockwise); {type:'polygon', cx, cy, r, sides, rotation}; {type:'slot', x1, y1, x2, y2, width}; {type:'ellipse', cx, cy, rx, ry, angle}; {type:'spline', points:[[x,y],...], closed}; {type:'point', x, y} (e.g. a hole position); {type:'text', text, x, y (start of the baseline), height (of a capital letter), font:'Heebo|Regular' (also 'Heebo|Bold', 'Allerta Stencil|Regular' or any TrueType font of the computer as 'Family|Style'), angle, align:'left'|'center'}: the whole text is one region. Corner cuts, listed after the shape they change: {type:'fillet', at:[x,y] or [[x,y],...], r} rounds corners of straight lines, {type:'chamfer', at, d} (or d1, d2) cuts them off; other sizes stay corner to corner. Math curves: {type:'airfoil', naca:'2412' (4-digit) or coords:[[x,y],...] (any .dat order), chord, x, y (pivot position), angle (deg, CCW), pivot (fraction of chord, default 0.25), mirror (leading edge toward +x; default it points to -x)}; {type:'parametric', fx:'expr of t', fy:'expr of t', t0, t1, samples, closed}; {type:'function', f:'expr of x', x0, x1, samples}. Math curves become splines held by a Fix constraint. Any number may be an expression string over document variables and the call's 'vars', e.g. 'r/2' or 'cosd(30)*L'. {type:'use', part, edges: edge selector} projects edges of a part into the sketch as fixed curves; with a part 'around:<instance>' (edit_in_place) they follow that part when it changes. Add construction:true for construction geometry. Nested closed shapes make holes (a circle inside a rect = plate with a hole).
+- `entities`*: (array of object) List of shapes in sketch coordinates (mm). Types: {type:'rect', x, y, w, h} (corner) or {type:'rect', cx, cy, w, h} (centred); {type:'circle', cx, cy, r} (or d); {type:'line', x1, y1, x2, y2}; {type:'polyline', points:[[x,y],...], closed:true}; {type:'arc', cx, cy, r, start, end} (degrees, counter-clockwise); {type:'polygon', cx, cy, r, sides, rotation}; {type:'slot', x1, y1, x2, y2, width}; {type:'ellipse', cx, cy, rx, ry, angle}; {type:'spline', points:[[x,y],...], closed}; {type:'point', x, y} (e.g. a hole position); {type:'text', text, x, y (start of the baseline), height (of a capital letter), font:'Heebo|Regular' (also 'Heebo|Bold', 'Allerta Stencil|Regular' or any TrueType font of the computer as 'Family|Style'), angle, align:'left'|'center'}: the whole text is one region. Corner cuts, listed after the shape they change: {type:'fillet', at:[x,y] or [[x,y],...], r} rounds corners of straight lines, {type:'chamfer', at, d} (or d1, d2) cuts them off; other sizes stay corner to corner. Math curves: {type:'airfoil', naca:'2412' (4-digit) or coords:[[x,y],...] (any .dat order), chord, x, y (pivot position), angle (deg, CCW), pivot (fraction of chord, default 0.25), mirror (leading edge toward +x; default it points to -x)}; {type:'parametric', fx:'expr of t', fy:'expr of t', t0, t1, samples, closed}; {type:'function', f:'expr of x', x0, x1, samples}. Math curves become splines held by a Fix constraint. Any number may be an expression string over document variables and the call's 'vars', e.g. 'r/2' or 'cosd(30)*L': worked out now and kept as a number, so the sketch doesn't follow a later change. {type:'use', part, edges: edge selector} projects edges of a part into the sketch as fixed curves; with a part 'around:<instance>' (edit_in_place) they follow that part when it changes. Add construction:true for construction geometry. Nested closed shapes make holes (a circle inside a rect = plate with a hole).
 - `vars`: (object) Extra named numbers for expressions in this call only, e.g. {'r': 12}.
 
 ### extrude
-Extrude sketch regions into a solid (or add/cut/intersect).
+Extrude sketch regions into a solid (or add/cut/intersect). For screw holes and other drilled holes use hole.
 
 - `sketch`*: (string) Sketch name or id
 - `regions`: 'all' | 'largest' | region index | [x,y] point inside the region (sketch coordinates) | a list of these. A point inside a hole selects the hole.
@@ -733,7 +733,7 @@ Run a small calculation (sandboxed Python subset: assignments, def, lambda, for/
 - `program`*: (string) e.g. "R = 120\nchords = [30*(1 - r/R) + 8 for r in linspace(20, R, 6)]\nchords"
 
 ### set_variable
-Create or change a document variable (a Variable feature, #name). Any number field of a feature can then be an expression string starting with '=' that uses it, e.g. update_feature changes {'depth': '=L/2'}, and sketch entity numbers can use it too. Changing the variable later updates every feature that uses it. Units: mm and degrees.
+Create or change a document variable (a Variable feature, #name). Any number field of a feature can then be an expression string starting with '=' that uses it, e.g. update_feature changes {'depth': '=L/2'} (make the feature with a number first). Changing the variable later updates every feature field that uses it, but not sketches: in create_sketch a variable is worked out once and kept as a number, so let a feature field carry what should change, or call update_sketch afterwards. Units: mm and degrees.
 
 - `name`*: (string) Identifier, e.g. 'L' or 'blade_len'
 - `value`*: Number or expression over earlier variables, e.g. 40 or '2*L + 5'
@@ -824,10 +824,10 @@ Add a Part Design, Assembly or Library tab (simulations: create_simulation). fol
 - `folder`: (string)
 
 ### edit_tab
-Rename, duplicate (Part Designs) or delete a tab, or organise tabs into folders in the bottom bar: move_to_folder (folder name; created if needed; "" takes it out of its folder), rename_folder (tab = the folder's name, name = new name), delete_folder (tab = the folder's name; its tabs stay, outside any folder), move (put it in front of the tab named in before; without before it goes to the end).
+Rename, duplicate (Part Designs) or delete a tab, or organise tabs into folders in the bottom bar: move_to_folder (folder name; created if needed; "" takes it out of its folder), rename_folder (tab = the folder's name, name = new name), delete_folder (tab = the folder's name; its tabs and inner folders stay, in the folder around it if any), move_folder (folders can lie in folders: tab = the folder's name, folder = the one it goes into, created if needed; "" takes it out of all; "Outer/Inner" names a folder whose name is there twice), move (put it in front of the tab named in before; without before it goes to the end).
 
 - `tab`*: (string)
-- `action`*: (string, one of "rename" | "duplicate" | "delete" | "move_to_folder" | "rename_folder" | "delete_folder" | "move")
+- `action`*: (string, one of "rename" | "duplicate" | "delete" | "move_to_folder" | "rename_folder" | "delete_folder" | "move_folder" | "move")
 - `before`: (string) move: tab name or id
 - `name`: (string)
 - `folder`: (string)
@@ -1060,6 +1060,11 @@ Recent lines of the Groma engine log (logs/engine.log): requests with their time
 - `lines`: (integer) How many of the newest lines (default 100, max 2000)
 - `level`: (string, one of "all" | "warn" | "error")
 - `contains`: (string) Only lines containing this text (case-insensitive)
+
+### get_guide
+How to work well in GromaCAD, by topic. Without a topic: how to start, good habits, and which topic and tools each kind of work has. With a topic: its instructions, examples and tools. Read a topic before you begin that kind of work: GromaCAD usually has a tool made for it. Topics: basics, sketches, parts, variables, curves_and_surfaces, imported_models, photos, assemblies, standard_parts, parts_lists, drawings, sheet_metal, frames, simulation, generative, propellers_and_wings, custom_features, checking, window_and_comments, files.
+
+- `topic`: One topic, or a list of them
 
 ### list_tools
 Every Groma tool with a one-line description. Your app may load Groma's tool list only when it starts, so tools added in a Groma update can be missing from your list: use call_tool to run them.
@@ -1607,6 +1612,8 @@ The flat pattern (cutting template) of a sheet metal / foam board part. format '
 - `format`*: (string, one of "dxf" | "svg" | "json")
 
 
+### What the tools answer
+
 Results: most tools return `{document, part_studio, feature: {id, name, type}, parts: [{id, name,
 volume_mm3, bbox_min, bbox_max}], feature_errors?}`. Check `parts` (volume, bounding box) to
 confirm the result is what you intended. If an operation fails, nothing is added and you get an
@@ -1615,16 +1622,23 @@ failure such as a fillet radius that is too large).
 
 ## Recipes
 
-Plate with four corner holes and rounded vertical edges:
-1. create_sketch plane "Top", name "Plate": rect cx 0 cy 0 w 100 h 60; circles r 4 at (±40, ±20).
-2. extrude sketch "Plate", regions [[0, 0]], depth 8  (the point is in the plate, not in a hole).
-3. fillet edges "vertical", radius 5.
+### Parts from sketches
 
-Hole into an existing part: create_sketch plane {"part": "Part 1", "face": "top"} with a circle;
+Plate with four M5 screw holes and rounded vertical edges:
+1. create_sketch plane "Top", name "Plate": rect cx 0 cy 0 w 100 h 60.
+2. extrude sketch "Plate", regions [[0, 0]], depth 8.
+3. create_sketch plane {"part": "last", "face": "top"}, name "Hole positions": {type: "point"} at (±40, ±20).
+4. hole sketch "Hole positions", size "M5" (style "counterbore" or "countersink" when the screw head must sink in).
+5. fillet edges "vertical", radius 5.
+6. Sizes the user may want to change: set_variable {"name": "thickness", "value": 8}, then update_feature "Extrude 1"
+   {"depth": "=thickness"}. The same works for hole sizes, fillet radii, pattern counts and spacings.
+
+Cut-out of any other shape in an existing part: create_sketch plane {"part": "Part 1", "face": "top"} with the shape;
 extrude that sketch with operation "remove" and a depth or end "through_all". From a face sketch,
 "remove" cuts into the part automatically and "add" (the default there) builds outward.
 
-Screw holes: create_sketch on the face with {type:'point', x, y} entities, then hole with sketch,
+Screw and bolt holes, and every other round drilled hole: use hole, not a circle cut with extrude, so the user can change the
+screw size later. create_sketch on the face with {type:'point', x, y} entities, then hole with sketch,
 size "M5" (clearance; tapped: true drills for the thread) and style simple / counterbore / countersink.
 Standard sizes set the counterbore or countersink too. depth makes it blind, otherwise it goes through.
 
@@ -1644,6 +1658,8 @@ axis, as a person would draw it.
 
 Hollow box: extrude a rect, then shell faces "top" thickness 2.
 
+### Patterns and copies
+
 Hole patterns (bolt circles, grids): draw all the circles in one sketch (compute the centres,
 e.g. cx = R·cos(θ), cy = R·sin(θ)) and cut once. linear_pattern / circular_pattern / mirror copy
 either whole parts (parts: pegs, spokes, blades, repeated bodies; with operation "add" the copies are
@@ -1651,6 +1667,8 @@ merged into the parts they touch) or what features did (features: ["Hole 1", "Cu
 boss is repeated on the part and follows its original). linear_pattern takes direction2 / spacing2 /
 count2 for a grid; every pattern takes skip ("3, 5-7", the original is 1). curve_pattern follows a
 curve, sketch_pattern puts a copy on each point entity of a sketch, fill_pattern fills a region or face.
+
+### Sweeps, lofts and 3D curves
 
 Sweep: profile sketch on one plane (e.g. a circle on "Right"), path sketch on another (lines and
 arcs that start at the profile), then sweep profile_sketch / path_sketch.
@@ -1662,6 +1680,8 @@ part's face given as {part, face}) control how it leaves the end profiles. sweep
 3D curves: curve_through_points, project_curve (sketch curves onto faces, or two sketches combined) and
 intersection_curve make curves to sweep along (path_sketch = its name), guide a loft or pattern along.
 
+### Moving faces, engraving, threads, removing fillets
+
 Changing a part without its history (imports): move_face offsets, slides or turns faces and the
 neighbours follow; on a hole's wall it resizes or moves the hole. wrap raises or engraves a sketch on a
 round face. thread cuts a real metric thread into a rod or hole; add threads last, they are slow.
@@ -1669,11 +1689,15 @@ reverse_fillet makes rounded edges sharp again: one face per fillet, connected: 
 It is mainly meant for STEP and other exact models. On meshes (STL, OBJ, 3MF, PLY) the result is approximate and some
 corners may not work; what can't come off stays and the answer says why. To resize a fillet, remove it, then add a fillet.
 
+### Photos and logos
+
 Photos and logos: add_photo puts a picture file (path, url or data_base64 + filename) on a face. look "relief" makes
 shades into heights for 3D printing (depth = full height, lowest = the lowest shade), "cut" a sharp logo with straight
 walls, "picture" only shows it. engrave sinks it in. Width in mm; x, y, angle place it from the middle of the face. On
 cylinders and cones it rolls around (style "wrap"), or "project" puts it on straight. For a lithophane use a thin plate,
 invert true, depth 2.5 to 3, lowest 0.6 to 0.8. Change it later with update_feature.
+
+### DXF drawings and pictures in a sketch
 
 Drawings and pictures in a sketch: import_dxf turns a DXF file (path, url or data_base64 + filename) into real sketch
 geometry, in an existing `sketch` or a new one on `plane`. Call it with look_only true first to see layers, units and
@@ -1683,11 +1707,15 @@ JPG behind a sketch as a guide: give `known_length` {from: [px, py], to: [px, py
 real size, and `pixel` + `x`, `y` to put one point of it in place. A pixel (u, v) then lies at top_left + u * mm_per_pixel
 along the picture's width and v * mm_per_pixel down its height. update_sketch replaces the shapes and keeps the picture.
 
+### Springs and threads
+
 Springs and threads: helix around a sketch circle ({sketch, curve}) or a plane (with radius), two of
 pitch/height/turns; then a profile sketch on a plane through the axis, at the helix start (for a
 helix around Top at radius R: a circle or triangle at x = R on "Front"), and sweep with
 path_sketch = the helix name. Metric threads: use the thread tool. Another thread shape: helix on the rod's cylindrical face ({part, face}), a
 triangle profile, sweep with operation "add" (or "remove" for a nut).
+
+### Surfaces
 
 Surfaces: extrude / revolve / sweep / loft take body "surface" (with curves: 'all' or curve ids for
 open curves) and make a surface body (no volume; volume_mm3 is 0). Booleans refuse surfaces. Turn
@@ -1696,11 +1724,15 @@ ones become a solid). Also: offset_surface, fill_surface (closed loop of edges/c
 option), trim_surface (keep one side of a plane, face or solid), delete_face (heal: true removes a
 hole/fillet/boss and keeps the part solid; false leaves an open surface).
 
+### Frames from standard beams
+
 Frames from standard beams (tubes, angles, channels, I-beams, aluminium slot profiles, bars, timber): sketch the lines along
 the middle of the beams, with shared end points at the corners, then add_frame with path = the sketch (several sketches or
 part edges for a 3D frame), kind and size (list_beam_profiles has them). Every line becomes a part. corner: miter, butt,
 buttAlt or none, and corners for single ones; a line that ends on another beam is cut to its face; trim_to ends the beams on
 parts that were there before. get_cut_list gives every piece with its length and the angles to saw, and the bars to buy.
+
+### Sheet metal and foam board
 
 Sheet metal and foam board: sheet_metal_base from a sketch region (flat sheet) or line ids (curves:
 a bent profile, extruded by depth; lines are one face, bends added at corners). material "foam" =
@@ -1710,6 +1742,8 @@ corner); fold along a sketch line drawn on a sheet face; holes: extrude operatio
 unfold too). export_flat_pattern format dxf/svg writes the cutting template, json returns it (flat
 size, cut outline, fold marks). flat_pattern adds a feature that shows the parts unfolded; put sheet
 features before other features on the same part.
+
+### Importing a 3D model
 
 Importing a 3D model: import_model with `path` (a file on the computer running Groma), `url`, or
 `data_base64` plus `filename`. STEP/IGES/BREP keep exact faces and edges, so sketches, fillets,
@@ -1725,6 +1759,8 @@ it on the Top plane, "center" puts its middle at the origin; then `position` [x,
 `rotation` [rx,ry,rz] degrees. `bodies`: up to 12 bodies become separate parts, more (a circuit
 board model can hold hundreds) come in as one part; force it with "one" or "separate". Read the returned
 `note` (e.g. "mesh was reduced", "mesh is not closed").
+
+### Checking your work
 
 To see inside a part or assembly, screenshot with a section (view only, nothing changes):
 screenshot {"view": "iso", "section": {"plane": "Front", "offset": 0}} cuts along the Front plane; the side the
@@ -1751,6 +1787,8 @@ a call of yours failed or timed out unexpectedly, call read_log {"level": "warn"
 fine: the engine log has timed requests, your own calls, simulations, errors, slow or stuck engine-lock reports,
 and what the window itself reported (lines starting "window <id>:").
 
+### Libraries of standard parts
+
 Libraries: a Library tab holds reusable models with parameters. list_library shows them and the
 standard catalogue (socket_screw, button_screw, countersunk_screw, hex_bolt, hex_nut, nylock_nut, washer,
 heat_insert, standoff, bearing, dowel_pin, pin_header, pcb, led, box_component; ISO sizes M2-M12, threads
@@ -1761,8 +1799,12 @@ create_library_item {empty: true, name} then import_model with part_studio = tha
 model: create_library_item {empty: true}, build it with the normal tools (part_studio = item name) using
 Variables, then set_library_parameters to expose them.
 
+### Tools missing from your list
+
 If your tool list lacks a tool this guide mentions (your app loads the list when it starts), use
 list_tools and call_tool {name, arguments}.
+
+### Changing a design
 
 Changing a design: update_feature "Extrude 1" {"depth": 12}; update_feature "Fillet 1"
 {"radius": 2}; update_sketch "Plate" with new entities (downstream features follow);
@@ -1780,8 +1822,11 @@ You do not need to do arithmetic in your head:
 - set_variable {"name": "L", "value": 80} (or an expression such as "2*W + 5") creates a Variable
   feature (#L in the feature list, at the top). Number fields of features can then hold
   expressions starting with "=": update_feature "Extrude 1" {"depth": "=L/2"}. Changing the
-  variable later (set_variable again) rebuilds everything that uses it, exactly like the user
-  editing #L in the app. Expressions are in mm and degrees.
+  variable later (set_variable again) rebuilds every feature field that uses it, exactly like the user
+  editing #L in the app. Make the feature with a number first, then put the expression in with update_feature.
+  Sketches you make do NOT follow a variable: an expression in a sketch shape is worked out once. So plan for it: draw what stays,
+  and let a depth, a thickness, a plane's offset, a hole size or a pattern carry what changes (sketch a wall's outline and extrude its
+  thickness, not its side view). Then set the variable to another value, read the sizes of the parts, and set it back. Expressions are in mm and degrees.
 
 Bolt circle example: compute "pts = [[round(40*cosd(a), 3), round(40*sind(a), 3)] for a in range(0, 360, 60)]",
 then create_sketch with one circle per point.
@@ -2003,7 +2048,8 @@ details, dimensions, notes, balloons, a parts list and an ISO-style title block.
 7. `export_drawing {format: "pdf"|"dxf"|"svg"}` returns the file path.
 
 Check `problems` in the results: a view that cannot be drawn, or a dimension that lost its point (after a big model change),
-is reported there.
+is reported there. A dimension takes the nearest point: after the model changed, read the values again with get_drawing, as one can
+have moved to another point without a problem being reported.
 
 ## A part that fits its neighbours (edit in place)
 
@@ -2049,7 +2095,8 @@ In the window: select the instance, run_window_command 'asm.editInPlace'; 'inPla
 - create_tab, edit_tab (rename, duplicate, delete, move), rename_document, versions (list, create, restore, delete).
 - Tab folders (bottom bar) keep big documents tidy: create_tab {folder} or edit_tab {action "move_to_folder",
   folder} (the folder is created if needed; "" takes the tab out); rename_folder / delete_folder (its tabs
-  stay). get_document lists each tab's folder. Group related tabs, e.g. a folder per subassembly with
+  stay). Folders can lie in folders: move_folder {tab: folder name, folder: the one around it, "" = out}; folder_inside
+  in the answer says which lies where. get_document lists each tab's folder. Group related tabs, e.g. a folder per subassembly with
   its Part Designs, Assembly and Simulations.
 - move_feature (reorder), set_rollback (build only up to a feature; new features go there).
 - open_in_slicer: send parts or a placed assembly to Bambu Studio, Orca, Prusa, Cura and others.
@@ -2069,6 +2116,15 @@ In the window: select the instance, run_window_command 'asm.editInPlace'; 'inPla
 - Every free motion of a mate takes min / max too. In the app, Animate plays every joint and limited mate
   motion through its range together; check_design with "overlaps": true moves each one through its range looking for collisions
   (motions a relation drives follow their driver).
+
+## Files and export
+
+- export_part {part, format "step"|"stl"|"3mf"}: step for other CAD programs, stl or 3mf for printing. It goes to GromaCAD's exports
+  folder and the answer has the path. open_in_slicer hands parts or a whole assembly to an installed slicer.
+  Drawings, flat patterns and parts lists have exports of their own: export_drawing, export_flat_pattern, export_parts_list.
+- save_project_file keeps a document as one .groma file anywhere on the computer and goes on saving to it; link false writes
+  a copy to send to someone. open_project_file opens one, project_file_status says where a document is saved, stop_project_file ends
+  the link. Pass a path only when the user gave it: without one they choose the file themselves in a dialog.
 
 ## Showing things in the user's window
 
@@ -2104,7 +2160,9 @@ set_view {tab "Simulation 1", zoom_to {...}}.
 - Keep sketches simple; prefer several features over one giant sketch.
 - After each step read `parts` in the result (volume, bbox); take a `screenshot` at milestones.
 - Fix mistakes with update_feature / update_sketch / delete_feature, not by starting over.
-- Fillets: start with small radii; if a fillet fails, try fewer edges or a smaller radius.
+- Fillets: start with small radii; if a fillet fails, try fewer edges or a smaller radius (max_edge_size finds the largest that works).
 - Do not assume face/edge indices are stable after upstream edits; reselect with words or points.
+- Use the feature made for the job, not a cut that looks the same: hole for screw holes, rib, shell, thread, patterns and mirror for
+  repeats, library items for screws and nuts. They stay editable as what they are.
 - Use compute for every calculation and set_variable for the key dimensions you expect the user
   to tweak (wall thickness, length, hole size), then reference them with "=name".

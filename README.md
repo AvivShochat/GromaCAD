@@ -127,6 +127,7 @@ python tests/custom_features_agent.py   # an AI agent adds a feature (against a 
 python tests/plugins_test.py        # plugin host: manifests, versions, loading, missing plugins
 python tests/dxf_test.py            # DXF drawings into sketches
 python tests/agent_parity_test.py   # every button, shortcut and menu entry has an AI agent tool
+python tests/guide_test.py              # the guide AI agents get covers every tool, and is up to date
 python tests/agent_security_test.py # downloads stay on the public internet; expert simulation settings stay plain text
 python tests/remote_keys_test.py    # server mode: each agent's own key works and can be removed on its own
 python tests/caller_test.py        # which program sent a request, on this system

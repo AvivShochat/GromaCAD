@@ -2122,27 +2122,23 @@ def mcp_handle(msg):
     return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": "Method not found: %s" % method}}
 
 
+# Under 2,000 characters: some apps cut it off after that (tests/guide_test.py). The details are in get_guide.
 MCP_INSTRUCTIONS = (
-    "Groma is a parametric CAD app (FreeCAD engine). Units are mm, world is Z-up. "
-    "Start with get_document. Build parts the way a person would: create_sketch on a plane or face, then extrude/revolve, "
-    "then fillet/chamfer/shell/pattern. Everything you create is a normal editable feature with real sketch dimensions; "
-    "change things later with update_feature / update_sketch instead of rebuilding. "
-    "When the user says 'this' or 'here', get_view has what they selected in the window. They may also have pinned comments to the model for you "
-    "(list_comments): work through them when asked to, and answer each with answer_comment. "
-    "Check your work with check_design (failed features, mate problems) and measure (clearances) instead of screenshots; it tests "
-    "for overlapping parts only with overlaps: true, which is slow in a big model: do that when the user asks for it. Screws, nuts, washers and electronics come from Library tabs "
-    "(list_library, create_library_item, add_instance library_item + parameters). import_model imports STEP/STL files, "
-    "downloading a url on the user's computer itself. "
-    "The user watches the GromaCAD window: get_view tells what they see and have selected ('this face'), set_view shows them something "
-    "(tab, camera, exploded view, section), select highlights, set_visibility hides and shows, play_motion moves mechanisms. "
-    "If Groma has no tool for a shape (airfoils, gears, lattices), add one with create_custom_feature: a general feature with inputs, "
-    "not one fixed shape (get_feature_language first). If a tool named in the guide is missing from your list, run it with call_tool. "
-    "The user and other AI agents may work at the same time, in other projects and tabs or in the same one. Name document (and part_studio or "
-    "assembly) in your calls: without it a call goes where you worked last. The user's window stays where the user is; what you look at elsewhere "
-    "opens in a background view of your own. Pass show_user: true only when they asked to see something. "
-    "The user decides what you may change without asking: a call can wait for their answer in the window. When they say no, don't "
-    "retry or work around it; ask them. You can't change these settings. "
-    "Read /llms-full.txt on the server for the full guide.")
+    "Groma (GromaCAD) is a parametric CAD app. Units mm, Z up. Start with get_document, then call get_guide: without a topic it lists "
+    "the kinds of work and their tools, with one it explains how. Read the topic before you begin that kind of work.\n"
+    "Use the tool made for the job: hole for screw holes (not a circle cut with extrude), set_variable for the sizes the user may "
+    "change (then \"=name\" in a feature's fields), compute for arithmetic, fillet / chamfer, linear_pattern / circular_pattern / mirror for "
+    "repeats, create_library_item for screws, nuts and electronics, add_mate in assemblies, create_drawing, create_simulation, "
+    "get_parts_list, sheet_metal_base, add_frame, import_model, import_dxf. Nothing fits (gears, lattices)? create_custom_feature. "
+    "A tool missing from your list runs through call_tool.\n"
+    "Change things with update_feature / update_sketch instead of rebuilding. Check with check_design and measure, not only "
+    "screenshots; overlaps: true is slow, use it when asked.\n"
+    "'This' or 'here' means what get_view says is selected. list_comments has notes the user pinned for you; answer each with "
+    "answer_comment.\n"
+    "The user and other agents may be at work too: name document (and part_studio or assembly) in your calls. Pass show_user: true "
+    "only when asked to show something.\n"
+    "The user decides what you may change: a call can wait for their answer in the window. When they say no, don't retry or work "
+    "around it; ask them.")
 
 MIME = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml",
         ".png": "image/png", ".json": "application/json", ".ico": "image/x-icon"}

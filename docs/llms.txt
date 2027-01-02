@@ -24,6 +24,7 @@ The engine runs at http://127.0.0.1:8765 (only on the user's machine). Units are
 
 ## The 30-second version
 
+0. `get_guide` lists the kinds of work (holes, variables, drawings, assemblies, simulation...) and explains each one.
 1. `get_document` to see what exists (or `create_document` for a fresh one).
 2. `create_sketch` on "Top" (XY), "Front" (XZ), "Right" (YZ), a plane feature, or a part face, with simple shapes:
    `rect`, `circle`, `line`, `polyline`, `arc`, `polygon`, `slot`, `ellipse`, `spline`, `text`, and `fillet` / `chamfer` for corners. Shapes inside shapes make holes.

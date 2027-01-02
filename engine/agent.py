@@ -17,6 +17,7 @@ import re
 import uuid
 
 import connectors
+import guide
 import incontext
 import matesolver
 import mathx
@@ -1186,6 +1187,11 @@ FACES = {"description": "Face selector: 'top'|'bottom'|'front'|'back'|'left'|'ri
 PLANE = {"description": "'Top' (XY) | 'Front' (XZ) | 'Right' (YZ) | a plane feature name | {'part': ..., 'face': face selector}."}
 
 
+# in the answers of the calls an agent starts with: many apps don't pass on the server's own instructions
+GUIDE_HINT = ("get_guide has short instructions for each kind of work (holes, variables, drawings, assemblies, simulation, parts lists...) "
+              "and the tools made for it. Read the topic before you start on it.")
+
+
 @tool("list_documents", "List saved Groma documents and which one is open in the app.", {})
 def t_list(host, a):
     return {"documents": host.list_documents(), "open_in_app": host.open_in_app(), "default_for_calls": host.active_document()}
@@ -1202,7 +1208,7 @@ def t_create(host, a):
         raise AgentError("A document named %r already exists" % name)
     host.save_document(name, new_document(name))
     host.set_default_document(name)
-    return {"document": name, "created": True}
+    return {"document": name, "created": True, "guide": GUIDE_HINT}
 
 
 # ---------------------------------------------------------------- project files (.groma) and results files
@@ -1296,7 +1302,7 @@ def t_import_results(host, a):
     return r
 
 
-@tool("get_document", "Overview of a Part Design: features in order (with errors), parts with volume and bounding box, construction planes. Call this first to orient yourself.", {})
+@tool("get_document", "Overview of a Part Design: features in order (with errors), parts with volume and bounding box, construction planes. Call this first to orient yourself, then get_guide for the kind of work you are about to do.", {})
 def t_get(host, a):
     s = Session(host, a)
     out = s.summary()
@@ -1317,6 +1323,7 @@ def t_get(host, a):
     if fn:
         out.update(folders_summary(s.doc))
     out["versions"] = [v["name"] for v in s.doc.get("versions", [])]
+    out["guide"] = GUIDE_HINT
     return out
 
 
@@ -1356,14 +1363,14 @@ SKETCH_ENTITY_DOC = (
     "angle (deg, CCW), pivot (fraction of chord, default 0.25), mirror (leading edge toward +x; default it points to -x)}; "
     "{type:'parametric', fx:'expr of t', fy:'expr of t', t0, t1, samples, closed}; {type:'function', f:'expr of x', x0, x1, samples}. "
     "Math curves become splines held by a Fix constraint. Any number may be an expression string over document variables "
-    "and the call's 'vars', e.g. 'r/2' or 'cosd(30)*L'. "
+    "and the call's 'vars', e.g. 'r/2' or 'cosd(30)*L': worked out now and kept as a number, so the sketch doesn't follow a later change. "
     "{type:'use', part, edges: edge selector} projects edges of a part into the sketch as fixed curves; with a part 'around:<instance>' "
     "(edit_in_place) they follow that part when it changes. "
     "Add construction:true for construction geometry. Nested closed shapes make holes (a circle inside a rect = plate with a hole).")
 VARS = {"type": "object", "description": "Extra named numbers for expressions in this call only, e.g. {'r': 12}."}
 
 
-@tool("create_sketch", "Create a sketch from simple shapes. The sketch gets real constraints and editable dimensions, exactly like one drawn by hand. Returns the closed regions you can extrude.",
+@tool("create_sketch", "Create a sketch from simple shapes. The sketch gets real constraints and editable dimensions, exactly like one drawn by hand. Returns the closed regions you can extrude. Shapes, selectors and examples: get_guide topic 'sketches'.",
       {"plane": PLANE, "entities": {"type": "array", "items": {"type": "object"}, "description": SKETCH_ENTITY_DOC},
        "vars": VARS, "name": {"type": "string"}}, ["plane", "entities"])
 def t_sketch(host, a):
@@ -1513,7 +1520,7 @@ def _extrude_end(s, a, k, default="blind"):
     return out
 
 
-@tool("extrude", "Extrude sketch regions into a solid (or add/cut/intersect).",
+@tool("extrude", "Extrude sketch regions into a solid (or add/cut/intersect). For screw holes and other drilled holes use hole.",
       {"sketch": {"type": "string", "description": "Sketch name or id"}, "regions": REGIONS,
        "depth": {"type": "number", "description": "mm"}, "end": {"type": "string", "enum": list(ENDS)},
        "up_to": UP_TO, "end_offset": {"type": "number", "description": "With end 'up_to_face': stop this many mm short of the face (negative: past it)."},
@@ -2716,8 +2723,9 @@ def t_compute(host, a):
 
 
 @tool("set_variable", "Create or change a document variable (a Variable feature, #name). Any number field of a feature "
-      "can then be an expression string starting with '=' that uses it, e.g. update_feature changes {'depth': '=L/2'}, and sketch entity "
-      "numbers can use it too. Changing the variable later updates every feature that uses it. Units: mm and degrees.",
+      "can then be an expression string starting with '=' that uses it, e.g. update_feature changes {'depth': '=L/2'} (make the feature with a number first). "
+      "Changing the variable later updates every feature field that uses it, but not sketches: in create_sketch a variable is worked out once and "
+      "kept as a number, so let a feature field carry what should change, or call update_sketch afterwards. Units: mm and degrees.",
       {"name": {"type": "string", "description": "Identifier, e.g. 'L' or 'blade_len'"},
        "value": {"description": "Number or expression over earlier variables, e.g. 40 or '2*L + 5'"},
        "description": {"type": "string"}}, ["name", "value"])
@@ -5538,6 +5546,25 @@ def t_read_log(host, a):
 
 
 # technical drawings: the Drawings plugin registers its tools (plugins/drawings/engine/agent_tools.py)
+
+
+# ---------------------------------------------------------------- the guide, one topic at a time (engine/guide.py)
+@tool("get_guide", "How to work well in GromaCAD, by topic. Without a topic: how to start, good habits, and which topic and tools each kind "
+      "of work has. With a topic: its instructions, examples and tools. Read a topic before you begin that kind of work: GromaCAD "
+      "usually has a tool made for it. Topics: " + ", ".join(guide.TOPICS) + ".",
+      {"topic": {"description": "One topic, or a list of them", "anyOf": [
+          {"type": "string", "enum": list(guide.TOPICS)}, {"type": "array", "items": {"type": "string", "enum": list(guide.TOPICS)}}]}})
+def t_guide(host, a):
+    have = {t["name"] for t in all_tools()}
+    want = a.get("topic") or []
+    want = [want] if isinstance(want, str) else list(want)
+    for t in want:
+        if t not in guide.TOPICS:
+            raise AgentError("No topic %r. Topics: %s" % (t, ", ".join(guide.TOPICS)))
+    if not want:
+        return guide.start(have)
+    got = [guide.topic(t, have) for t in want]
+    return got[0] if len(got) == 1 else {"topics": got}
 
 
 # ---------------------------------------------------------------- reaching tools the client has not loaded yet
