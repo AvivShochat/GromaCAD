@@ -1369,7 +1369,7 @@ Dimension a drawing view. kind h/v/aligned: between points a and b; diameter/rad
 - `tolerance`: (string)
 
 ### add_drawing_note
-A text note on a drawing (several lines with \n). at: sheet mm from the top-left (default: lower left). leader_view + leader_to: an arrow to a point of a view.
+A text note on a drawing (several lines with \n). at: sheet mm from the top-left (default: lower left). leader_view + leader_to: an arrow to a point of a view; it stays on that place of the part when the model changes.
 
 - `drawing`: (string)
 - `text`*: (string)
@@ -1393,7 +1393,7 @@ Remove a view (with the views made from it and their dimensions), a dimension, n
 - `id`*: (string)
 
 ### move_drawing_item
-Move a view (at: sheet mm, its centre), a note (sheet mm), or a dimension's text / balloon (view coordinates). confirm: true keeps a dimension that lost its point (get_drawing problems) on the points it is drawn on now; check its value first.
+Move a view (at: sheet mm, its centre), a note (sheet mm), or a dimension's text / balloon (view coordinates). confirm: true keeps a dimension, balloon, note arrow, section line or detail circle that lost its place (get_drawing problems) where it is drawn now; check it first.
 
 - `drawing`: (string)
 - `id`*: (string)
@@ -2053,6 +2053,8 @@ Check `problems` in the results: a view that cannot be drawn, or a dimension tha
 follows its point when the model changes, however far it moves. Where that point can't be told for certain any more (its corner was
 rounded off, its hole is gone), the dimension is drawn in red and listed: look at what it measures, then
 `move_drawing_item {id, confirm: true}` keeps it there, or delete it and make it again.
+Balloons, section lines, detail circles and the arrows of notes do the same: they go along with the hole, edge or part they were put on,
+and are listed in `problems` when their place is lost. `confirm` keeps those too, where they are drawn now.
 
 ## A part that fits its neighbours (edit in place)
 
