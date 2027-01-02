@@ -1,4 +1,5 @@
 // Groma — app bootstrap and wiring.
+import { canHold, deleteFolder as removeFolder, folderRows, moveFolder as putFolder, moveTab as putTab, outer, tree } from './tabfolders.js';
 import { showPermissions } from './permissions.js';
 import { CURVE_FEATURES, planeShown, sketchShown, usedSketches, activeTab, app, commit, displayResult, loadDoc, newDoc, pullExternal, partName, redo, buildOpenTab, neededIds, regenAll, remember, regenStudio, warmActive,
   scheduleSave, setDoc, setLink, setMigrator, studios, tabById, undo } from './state.js';
@@ -180,44 +181,49 @@ const ownedTab = (t) => !!(t.genOf && app.doc.tabs.some((x) => x.id === t.genOf)
 const shownTabs = () => app.doc.tabs.filter((t) => !ownedTab(t));
 const isActiveChip = (t) => t.id === app.activeTabId || app.doc.tabs.find((x) => x.id === app.activeTabId)?.genOf === t.id;
 
-// tabs can be dragged onto a folder (moves it in), onto a tab (moves it there, into that tab's folder)
+// tabs and folders can be dragged onto a folder (moves it in), onto a tab (moves it there, into that tab's folder)
 // or onto empty bar space (moves it to the end, out of any folder)
-let dragTab = null;
-function dropTarget(node, onDrop) {
-  node.addEventListener('dragover', (e) => { if (!dragTab) return; e.preventDefault(); e.stopPropagation(); node.classList.add('drop'); });
+let dragged = null;            // { id, folder: true for a folder }
+function dropTarget(node, to) {
+  const fits = () => dragged && !(dragged.folder && to().folder && !canHold(folders(), to().folder, dragged.id));
+  node.addEventListener('dragover', (e) => { if (!fits()) return; e.preventDefault(); e.stopPropagation(); node.classList.add('drop'); });
   node.addEventListener('dragleave', () => node.classList.remove('drop'));
   node.addEventListener('drop', (e) => {
     node.classList.remove('drop');
-    if (!dragTab) return;
+    if (!fits()) return;
     e.preventDefault(); e.stopPropagation();
-    const id = dragTab; dragTab = null;
-    onDrop(id);
+    const d = dragged; dragged = null;
+    (d.folder ? moveFolder : moveTab)(d.id, to());
   });
 }
-
-function moveTab(id, { before = null, folder }) {
-  if (id === before) return;
+function dragSource(node, id, name, folder = false) {
+  node.draggable = true;
+  node.addEventListener('dragstart', (e) => { dragged = { id, folder }; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', name); });
+  node.addEventListener('dragend', () => { dragged = null; });
+}
+const moveTab = (id, to) => { if (id !== to.before) commit((d) => { putTab(d, id, to); }, { regen: false }); };
+const moveFolder = (id, to) => commit((d) => { putFolder(d, id, to); }, { regen: false });
+async function newFolder({ tab, parent } = {}) {
+  const n = await prompt('New folder', nextFolderName());
+  if (!n) return;
   commit((d) => {
-    const t = d.tabs.find((x) => x.id === id);
-    d.tabs.splice(d.tabs.indexOf(t), 1);
-    const i = before ? d.tabs.findIndex((x) => x.id === before) : -1;
-    if (i >= 0) d.tabs.splice(i, 0, t); else d.tabs.push(t);
-    if (folder) t.folder = folder; else delete t.folder;
-    const f = (d.folders || []).find((x) => x.id === folder);
-    if (f) f.open = true;
+    const f = { id: uid('G'), name: n, open: true };
+    if (parent) { f.parent = parent; const p = d.folders.find((x) => x.id === parent); if (p) p.open = true; }
+    (d.folders ||= []).push(f);
+    if (tab) tabById(tab).folder = f.id;
   }, { regen: false });
 }
+const folderItems = (ok, action) => folderRows(shownTabs(), folders()).filter((r) => ok(r.folder)).map((r) => ({ label: r.folder.name, icon: 'folder', indent: r.depth, action: () => action(r.folder.id) }));
 
 function tabChip(t, inFolder) {
-  const tab = el('div', { class: 'tab' + (isActiveChip(t) ? ' active' : '') + (inFolder ? ' infolder' : ''), draggable: 'true' },
+  const tab = el('div', { class: 'tab' + (isActiveChip(t) ? ' active' : '') + (inFolder ? ' infolder' : '') },
     el('span', { html: tabIcon(t), style: { display: 'inline-flex' } }), t.name);
   const as = agentsInTab(t.id);
   if (as.length) tab.append(el('i', { class: 'agentdot', title: workingText(as) }));
   tab.addEventListener('click', () => switchTab(t.id));
   tab.addEventListener('dblclick', () => renameTab(t));
-  tab.addEventListener('dragstart', (e) => { dragTab = t.id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', t.name); });
-  tab.addEventListener('dragend', () => { dragTab = null; });
-  dropTarget(tab, (id) => moveTab(id, { before: t.id, folder: t.folder }));
+  dragSource(tab, t.id, t.name);
+  dropTarget(tab, () => ({ before: t.id, folder: folderOf(t)?.id }));
   tab.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); tabMenu(e, t); });
   return tab;
 }
@@ -231,12 +237,9 @@ function tabMenu(e, t) {
     }) },
     '-',
     { header: 'Move to folder' },
-    { label: 'New folder…', icon: 'folder', action: async () => {
-      const n = await prompt('New folder', nextFolderName());
-      if (n) commit((d) => { const f = { id: uid('G'), name: n, open: true }; (d.folders ||= []).push(f); tabById(t.id).folder = f.id; }, { regen: false });
-    } },
-    ...folders().filter((f) => f.id !== t.folder).map((f) => ({ label: f.name, icon: 'folder', action: () => moveTab(t.id, { before: lastInFolder(f.id, t.id), folder: f.id }) })),
-    cur ? { label: `Take out of "${cur.name}"`, icon: 'folder', action: () => commit(() => { delete tabById(t.id).folder; }, { regen: false }) } : null,
+    { label: 'New folder…', icon: 'folder', action: () => newFolder({ tab: t.id, parent: cur?.id }) },
+    ...folderItems((f) => f.id !== cur?.id, (id) => moveTab(t.id, { folder: id })),
+    cur ? { label: `Take out of "${cur.name}"`, icon: 'folder', action: () => moveOut(t.id, cur, moveTab) } : null,
     '-',
     { label: 'Delete', icon: 'trash', disabled: shownTabs().length < 2, action: () => commit((d) => {
       d.tabs = d.tabs.filter((x) => x.id !== t.id && x.genOf !== t.id);
@@ -245,12 +248,8 @@ function tabMenu(e, t) {
   ]);
 }
 
-// a tab moved into a folder goes after the folder's last tab, so the folder stays together
-function lastInFolder(fid, except) {
-  const tabs = app.doc.tabs;
-  const idx = tabs.map((x, i) => (x.folder === fid && x.id !== except ? i : -1)).filter((i) => i >= 0);
-  return idx.length ? tabs[idx[idx.length - 1] + 1]?.id ?? null : null;
-}
+// out of a folder: into the one around it, else out of all
+const moveOut = (id, from, move) => move(id, { folder: outer(folders(), from.id)[0] });
 
 function nextFolderName() {
   let n = folders().length + 1;
@@ -258,7 +257,7 @@ function nextFolderName() {
   return `Folder ${n}`;
 }
 
-function folderChip(f, tabs) {
+function folderChip({ folder: f, tabs, items }) {
   const hasActive = tabs.some(isActiveChip);
   const active = tabs.find(isActiveChip);
   const chip = el('div', { class: 'tab folder' + (f.open ? ' open' : '') + (hasActive && !f.open ? ' active' : ''), title: `${f.name} (${tabs.length} tab${tabs.length === 1 ? '' : 's'})` },
@@ -268,27 +267,29 @@ function folderChip(f, tabs) {
     !f.open && active ? el('span', { class: 'sub' }, '› ' + active.name) : null,
     el('span', { class: 'count' }, String(tabs.length)));
   chip.addEventListener('click', () => {
-    if (!tabs.length) { folderMenu(chip.getBoundingClientRect(), f, tabs); return; }
+    if (!items.length) { folderMenu(chip.getBoundingClientRect(), f, tabs); return; }
     commit((d) => { const x = d.folders.find((y) => y.id === f.id); x.open = !x.open; }, { regen: false });
   });
   chip.addEventListener('dblclick', (e) => { e.stopPropagation(); renameFolder(f); });
   chip.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); folderMenu({ left: e.clientX, top: e.clientY }, f, tabs); });
-  dropTarget(chip, (id) => moveTab(id, { before: lastInFolder(f.id, id), folder: f.id }));
+  dragSource(chip, f.id, f.name, true);
+  dropTarget(chip, () => ({ folder: f.id }));
   return chip;
 }
 
 function folderMenu(r, f, tabs) {
-  contextMenu(r.left, r.top - 30 * (tabs.length + 5), [
+  const cur = folders().find((x) => x.id === outer(folders(), f.id)[0]), into = folderItems((x) => x.id !== cur?.id && canHold(folders(), x.id, f.id), (id) => moveFolder(f.id, { folder: id }));
+  contextMenu(r.left, r.top - 2, [
     ...tabs.map((t) => ({ label: t.name, icon: tabIconName(t), action: () => switchTab(t.id) })),
-    tabs.length ? '-' : { header: 'Empty folder: drag tabs onto it' },
-    { label: f.open ? 'Collapse' : 'Expand', icon: 'folder', disabled: !tabs.length,
+    tabs.length ? '-' : { header: 'Empty folder: drag tabs or folders onto it' },
+    { label: f.open ? 'Collapse' : 'Expand', icon: 'folder',
       action: () => commit((d) => { const x = d.folders.find((y) => y.id === f.id); x.open = !x.open; }, { regen: false }) },
     { label: 'Rename folder', icon: 'rename', action: () => renameFolder(f) },
-    { label: 'Delete folder (keep its tabs)', icon: 'trash', action: () => commit((d) => {
-      d.folders = d.folders.filter((x) => x.id !== f.id);
-      d.tabs.forEach((t) => { if (t.folder === f.id) delete t.folder; });
-    }, { regen: false }) },
-  ]);
+    { label: 'New folder inside…', icon: 'folder', action: () => newFolder({ parent: f.id }) },
+    { label: 'Delete folder (keep its tabs)', icon: 'trash', action: () => commit((d) => { removeFolder(d, f.id); }, { regen: false }) },
+    ...(into.length || cur ? ['-', { header: 'Move this folder into' }, ...into] : []),
+    cur ? { label: `Take out of "${cur.name}"`, icon: 'folder', action: () => moveOut(f.id, cur, moveFolder) } : null,
+  ], { above: true });
 }
 
 async function renameFolder(f) {
@@ -299,27 +300,18 @@ async function renameFolder(f) {
 function renderTabs() {
   const host = document.getElementById('tabs');
   host.innerHTML = '';
-  const fs = folders();
-  const done = new Set();
-  for (const t of shownTabs()) {
-    const f = folderOf(t);
-    if (!f) { host.append(tabChip(t, false)); continue; }
-    if (done.has(f.id)) continue;
-    done.add(f.id);
-    const inside = shownTabs().filter((x) => x.folder === f.id);
-    const group = el('div', { class: 'tabgroup' + (f.open ? ' open' : '') }, folderChip(f, inside));
-    if (f.open) inside.forEach((x) => group.append(tabChip(x, true)));
-    host.append(group);
-  }
-  for (const f of fs) if (!done.has(f.id)) host.append(el('div', { class: 'tabgroup' }, folderChip(f, [])));
+  const add = (into, items, inFolder) => items.forEach((n) => {
+    if (!n.folder?.id) { into.append(tabChip(n, inFolder)); return; }
+    const group = el('div', { class: 'tabgroup' + (n.folder.open && n.items.length ? ' open' : '') }, folderChip(n));
+    if (n.folder.open) add(group, n.items, true);
+    into.append(group);
+  });
+  add(host, tree(shownTabs(), folders()), false);
   const tail = el('div', { class: 'tabtail' });
-  dropTarget(tail, (id) => moveTab(id, { before: null, folder: null }));
+  dropTarget(tail, () => ({}));
   tail.addEventListener('contextmenu', (e) => {
     e.preventDefault();
-    contextMenu(e.clientX, e.clientY - 40, [{ label: 'New folder…', icon: 'folder', action: async () => {
-      const n = await prompt('New folder', nextFolderName());
-      if (n) commit((d) => { (d.folders ||= []).push({ id: uid('G'), name: n, open: true }); }, { regen: false });
-    } }]);
+    contextMenu(e.clientX, e.clientY, [{ label: 'New folder…', icon: 'folder', action: () => newFolder() }], { above: true });
   });
   host.append(tail);
   // keep the open tab in view, and show the scroll arrows only when the tabs don't fit
@@ -393,8 +385,7 @@ function addTabMenu(e) {
       if (k.afterCreate) { app.emit('tab'); k.afterCreate(activeTab()); }   // e.g. a new drawing asks for its first view
     } }));
   const fromPlugins = [...pluginTabs(null), ...MENU_ITEMS.newTab.map((m) => ({ label: m.label, icon: m.icon, action: m.action }))];
-  const extra = Object.values(TAB_KINDS).filter((k) => k.create).length + MENU_ITEMS.newTab.length;
-  contextMenu(r.left, r.top - 163 - 27 * extra, [
+  contextMenu(r.left, r.top - 2, [
     { label: 'Create Part Design', icon: 'partStudio', action: () => commit((d) => {
       const n = d.tabs.filter((t) => t.type === 'partStudio').length + 1;
       const t = { id: uid('T'), type: 'partStudio', name: `Part Design ${n}`, features: [], rollback: null, partNames: {}, partColors: {}, hidden: {} };
@@ -412,7 +403,7 @@ function addTabMenu(e) {
     }, { regen: false }) },
     ...pluginTabs('simulation'),
     ...fromPlugins,
-  ]);
+  ], { above: true });
 }
 
 // ------------------------------------------------------------ picking & context menus
@@ -1248,17 +1239,10 @@ function setupTopbar() {
   setupTabScroll();
   document.getElementById('tabListBtn').addEventListener('click', (e) => {
     const r = e.currentTarget.getBoundingClientRect();
-    const loose = shownTabs().filter((t) => !folderOf(t));
-    const item = (t, pad) => ({ label: (pad ? '\u2003' : '') + t.name, icon: tabIconName(t), action: () => switchTab(t.id) });
-    const items = [...loose.map((t) => item(t, false))];
-    for (const f of folders()) {
-      items.push('-', { header: f.name }, ...shownTabs().filter((t) => t.folder === f.id).map((t) => item(t, true)));
-    }
-    items.push('-', { label: 'New folder…', icon: 'folder', action: async () => {
-      const n = await prompt('New folder', nextFolderName());
-      if (n) commit((d) => { (d.folders ||= []).push({ id: uid('G'), name: n, open: true }); }, { regen: false });
-    } });
-    contextMenu(r.left, r.top - 28 * items.length - 10, items);
+    const rows = (list, depth) => list.flatMap((n) => (n.folder?.id ? [depth ? null : '-', { header: n.folder.name, indent: depth, folder: depth > 0 }, ...rows(n.items, depth + 1)]
+      : [{ label: n.name, indent: depth, current: isActiveChip(n), icon: tabIconName(n), action: () => switchTab(n.id) }]));
+    const items = [...rows(tree(shownTabs(), folders()), 0), '-', { label: 'New folder…', icon: 'folder', action: () => newFolder() }];
+    contextMenu(r.left, r.top - 2, items, { above: true });
   });
   document.getElementById('viewMenuBtn').addEventListener('click', (e) => {
     const r = e.currentTarget.getBoundingClientRect();

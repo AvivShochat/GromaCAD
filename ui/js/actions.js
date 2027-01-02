@@ -1,4 +1,5 @@
 // Assembly dialogs (Insert, Transform) and part export.
+import { tree } from './tabfolders.js';
 import { activeTab, app, baseId, commit, configuredId, displayResult, engineFeatures, partName, regenStudio, studios, tabById } from './state.js';
 import { clone, el, engineFetch, ico, modal, parseAngle, parseLength, toast, uid } from './util.js';
 import { icons } from './icons.js';
@@ -116,19 +117,9 @@ export function startInsert(as) {
   };
   // tabs in document order; tabs in a tab-bar folder are grouped under that folder (where the folder first appears)
   const tabs = app.doc.tabs.filter((t) => t.type === 'partStudio' || (t.type === 'library' && (t.items || []).length));
-  const folders = app.doc.folders || [];
-  const done = new Set();
+  const group = (n, depth) => (n.folder?.id ? n.tabs.length ? [insGroup(n.folder.id, 'folder', n.folder.name, n.tabs.length, depth, n.items.flatMap((x) => group(x, depth + 1)))] : [] : [tabGroup(n, depth)]);
   const fill = () => {
-    done.clear();
-    body.replaceChildren();
-    for (const t of tabs) {
-      const f = folders.find((x) => x.id === t.folder);
-      if (!f) { body.append(tabGroup(t, 0)); continue; }
-      if (done.has(f.id)) continue;
-      done.add(f.id);
-      const inF = tabs.filter((x) => x.folder === f.id);
-      body.append(insGroup(f.id, 'folder', f.name, inF.length, 0, inF.map((x) => tabGroup(x, 1))));
-    }
+    body.replaceChildren(...tree(tabs, app.doc.folders || []).flatMap((n) => group(n, 0)));
     body.append(el('div', { class: 'fd-note', style: { marginTop: '6px' } }, 'Instances stay linked: edits in the Part Design update the assembly. Right-click a Library instance → Change parameters… for another size.'));
   };
   fill();

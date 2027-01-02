@@ -90,25 +90,27 @@ export function toast(msg, ms = 2200) {
 // ---- context menus
 let openMenu = null;
 export function closeMenu() { if (openMenu) { openMenu.remove(); openMenu = null; } }
-export function contextMenu(x, y, items) {
+/** above: the menu opens upwards and y is its lower edge (buttons at the bottom of the window), at most 70% of the window high */
+export function contextMenu(x, y, items, { above = false } = {}) {
   closeMenu();
-  const m = el('div', { class: 'ctx' });
+  const m = el('div', { class: 'ctx' }), pad = (it) => (it.indent ? { paddingLeft: 10 + 14 * it.indent + 'px' } : {});
   for (const it of items) {
     if (!it) continue;
-    if (it === '-') { m.append(el('div', { class: 'sep' })); continue; }
-    if (it.header) { m.append(el('div', { class: 'hdr' }, it.header)); continue; }
-    const row = el('div', { class: 'mi' + (it.disabled ? ' disabled' : '') },
+    if (it === '-') { if (m.lastChild) m.append(el('div', { class: 'sep' })); continue; }
+    if (it.header) { m.append(el('div', { class: 'hdr', style: pad(it) }, it.folder ? ico('folder') : null, it.header)); continue; }
+    const row = el('div', { class: 'mi' + (it.disabled ? ' disabled' : '') + (it.current ? ' current' : ''), style: pad(it) },
       it.icon ? ico(it.icon) : el('span', { class: 'ico' }), it.label, it.kbd ? el('span', { class: 'kbd' }, it.kbd) : null);
     if (!it.disabled) row.addEventListener('mousedown', (e) => { e.stopPropagation(); e.preventDefault(); closeMenu(); it.action(); });
     m.append(row);
   }
   // a menu taller than the window scrolls inside it instead of running off the top or bottom
-  m.style.maxHeight = (innerHeight - 8) + 'px';
+  m.style.maxHeight = (above ? Math.min(y - 4, innerHeight * .7) : innerHeight - 8) + 'px';
   m.style.overflowY = 'auto';
   document.getElementById('menuHost').append(m);
   const r = m.getBoundingClientRect();
   m.style.left = Math.max(4, Math.min(x, innerWidth - r.width - 4)) + 'px';
-  m.style.top = Math.max(4, Math.min(y, innerHeight - r.height - 4)) + 'px';
+  m.style.top = Math.max(4, Math.min(above ? y - r.height : y, innerHeight - r.height - 4)) + 'px';
+  m.querySelector('.current')?.scrollIntoView({ block: 'nearest' });
   openMenu = m;
   return m;
 }
