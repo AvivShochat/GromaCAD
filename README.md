@@ -182,7 +182,7 @@ Found a bug? In the app, the engine menu > **Report a problem** fills in a GitHu
 
 ## AI agents
 
-Claude, ChatGPT and Codex, Cursor, Gemini, Grok and other AI tools can build and edit models in Groma through MCP or
+Claude, ChatGPT and Codex, Cursor, Antigravity, Gemini, Grok and other AI tools can build and edit models in Groma through MCP or
 plain HTTP; what they make is ordinary, editable, fully dimensioned features. They can do what you
 can (assemblies, versions, simulations and their results) and have math tools on top: a calculator,
 equation curves, airfoils and a maximum-efficiency propeller designer. In Groma open the

@@ -32,6 +32,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 import threading
@@ -1728,6 +1729,30 @@ def claude_extension():
     return buf.getvalue()
 
 
+def google_ai_files(home):
+    """Antigravity and Gemini CLI both keep their settings under ~/.gemini, so the folder alone doesn't say which one is here.
+    Returns the settings files of each (Antigravity, Gemini CLI), empty for one that isn't on this computer."""
+    base = os.path.join(home, ".gemini")
+    ours = os.path.join(base, "settings.json")
+    anti = []
+    if any(os.path.isdir(os.path.join(base, d)) for d in ("config", "antigravity", "antigravity-ide", "antigravity-cli")):
+        anti.append(os.path.join(base, "config", "mcp_config.json"))       # the app, the editor and the CLI share it
+        old = os.path.join(base, "antigravity", "mcp_config.json")         # read by versions before 2.0 only
+        if os.path.exists(old):
+            anti.append(old)
+    cli = bool(shutil.which("gemini")) or any(os.path.exists(os.path.join(base, f)) for f in (
+        "projects.json", "oauth_creds.json", "google_accounts.json", "installation_id"))
+    if not cli and os.path.exists(ours):
+        try:
+            with open(ours, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+            # a file with nothing but Groma in it was written by an earlier Add, when only Antigravity was here
+            cli = bool(set(data) - {"mcpServers"} or set(data.get("mcpServers") or {}) - {"groma", "strata"})
+        except Exception:
+            cli = True       # the user's own file, with a mistake in it: the list shows what is wrong
+    return anti, [ours] if cli else []
+
+
 def ai_client_targets():
     """Where each AI app keeps its MCP server list on this computer: (id, name, files, key, entry-style)."""
     import glob
@@ -1747,6 +1772,7 @@ def ai_client_targets():
     vscode = os.path.join(appdata, "Code", "User", "mcp.json") if os.name == "nt" else (
         os.path.join(home, "Library", "Application Support", "Code", "User", "mcp.json") if sys.platform == "darwin"
         else os.path.join(home, ".config", "Code", "User", "mcp.json"))
+    antigravity, gemini = google_ai_files(home)
     return [
         ("claude", "Claude Desktop", claude, "mcpServers", "plain"),
         ("claude-code", "Claude Code", [os.path.join(home, ".claude.json")], "mcpServers", "typed"),
@@ -1754,7 +1780,8 @@ def ai_client_targets():
         ("cursor", "Cursor", [os.path.join(home, ".cursor", "mcp.json")], "mcpServers", "plain"),
         ("windsurf", "Windsurf", [os.path.join(home, ".codeium", "windsurf", "mcp_config.json")], "mcpServers", "plain"),
         ("vscode", "VS Code (Copilot)", [vscode], "servers", "typed"),
-        ("gemini", "Gemini CLI", [os.path.join(home, ".gemini", "settings.json")], "mcpServers", "plain"),
+        ("antigravity", "Antigravity", antigravity, "mcpServers", "plain"),
+        ("gemini", "Gemini CLI", gemini, "mcpServers", "plain"),
         ("lmstudio", "LM Studio", [os.path.join(home, ".lmstudio", "mcp.json")], "mcpServers", "plain"),
     ]
 
@@ -1768,6 +1795,8 @@ def ai_clients(install=None):
         present = [f for f in files if os.path.isdir(os.path.dirname(f))]
         if cid == "claude-code":
             present = [f for f in files if os.path.exists(f)]
+        if cid in ("antigravity", "gemini"):
+            present = files                       # google_ai_files looked already; the folder may still have to be made
         entry = {"command": setup["python"], "args": [setup["bridge"]]}
         if style == "typed":
             entry = dict(type="stdio", **entry)
@@ -1788,6 +1817,7 @@ def ai_clients(install=None):
                     data.setdefault(key, {})
                     data[key]["groma"] = entry
                     data[key].pop("strata", None)   # the same bridge under its pre-rename name
+                    os.makedirs(os.path.dirname(f), exist_ok=True)
                     codexconfig.write_settings(f, json.dumps(data, indent=2))
                     has = True
                 status["added"] = status["added"] or has
@@ -1827,6 +1857,8 @@ def agent_setup():
             {"name": "ChatGPT desktop app and Codex", "where": "Add to ~/.codex/config.toml (the desktop app, Codex CLI and IDE extension share it), then restart the app",
              "text": codexconfig.table(dict(codex_entry({"python": py, "bridge": bridge}), **codexconfig.TIMEOUTS))},
             {"name": "Cursor", "where": "Settings > MCP > Add new MCP server (or ~/.cursor/mcp.json)",
+             "text": j({"mcpServers": {"groma": stdio}})},
+            {"name": "Antigravity", "where": "~/.gemini/config/mcp_config.json (the app, the editor and the CLI share it), then restart it",
              "text": j({"mcpServers": {"groma": stdio}})},
             {"name": "Gemini CLI", "where": "~/.gemini/settings.json",
              "text": j({"mcpServers": {"groma": stdio}})},

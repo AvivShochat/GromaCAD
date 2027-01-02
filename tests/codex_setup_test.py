@@ -5,6 +5,7 @@ No FreeCAD needed.
 import atexit
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -18,6 +19,7 @@ sys.path.insert(0, os.path.join(ROOT, "engine"))
 home = tempfile.mkdtemp()
 os.environ["HOME"] = os.environ["USERPROFILE"] = home      # never this computer's own settings
 os.environ["CODEX_HOME"] = os.path.join(home, ".codex")
+os.environ["PATH"] = os.pathsep.join(d for d in os.environ["PATH"].split(os.pathsep) if not shutil.which("gemini", path=d))
 import agent  # noqa: E402
 import codexconfig as cc  # noqa: E402
 
@@ -144,8 +146,35 @@ if os.name != "nt":
     assert os.path.islink(cursor), "the link was replaced by a file"
     for p in (dots, cursor + ".groma-backup"):
         assert os.stat(p).st_mode & 0o777 == 0o600, (p, oct(os.stat(p).st_mode))
-os.makedirs(os.path.join(home, ".gemini"))      # an app without a file yet
-assert client(True, "gemini")["added"] and not os.path.exists(os.path.join(home, ".gemini", "settings.json.groma-backup"))
+
+# Antigravity and Gemini CLI share ~/.gemini: each is found by its own files, and added to its own file
+gem = os.path.join(home, ".gemini")
+ag, gs = os.path.join(gem, "config", "mcp_config.json"), os.path.join(gem, "settings.json")
+os.makedirs(gem)
+assert not client(cid="antigravity")["installed"] and not client(cid="gemini")["installed"]
+os.makedirs(os.path.join(gem, "antigravity-cli"))      # Antigravity alone, without its settings folder yet
+assert client(cid="antigravity")["installed"] and not client(cid="gemini")["installed"]
+assert client(True, "antigravity")["added"] and not os.path.exists(ag + ".groma-backup")
+assert json.load(open(ag))["mcpServers"]["groma"]["args"][0].endswith("groma_mcp.py")
+with open(gs, "w") as fh:       # what an earlier Add left for Gemini CLI, which isn't here
+    json.dump({"mcpServers": {"groma": E}}, fh)
+assert not client(cid="gemini")["installed"]
+with open(ag, "w") as fh:       # other servers stay
+    json.dump(KEYS, fh)
+assert client(True, "antigravity")["added"]
+d = json.load(open(ag))
+assert d["mcpServers"].pop("groma") and d == KEYS and json.load(open(ag + ".groma-backup")) == KEYS, d
+open(ag, "w").close()           # Antigravity makes this file empty
+assert client(True, "antigravity")["added"] and not client(cid="antigravity")["error"]
+old = os.path.join(gem, "antigravity", "mcp_config.json")      # versions before 2.0
+os.makedirs(os.path.dirname(old))
+open(old, "w").close()
+assert client(True, "antigravity")["added"] and "groma" in json.load(open(old))["mcpServers"]
+os.remove(gs)
+with open(os.path.join(gem, "projects.json"), "w") as fh:      # Gemini CLI as well, without a settings file yet
+    fh.write("{}")
+assert client(cid="gemini")["installed"] and not client(cid="gemini")["added"]
+assert client(True, "gemini")["added"] and not os.path.exists(gs + ".groma-backup")
 
 # the copy-paste text is the same entry; the tool lists behind the approvals name real tools
 text = next(x["text"] for x in api("setup")["clients"] if "Codex" in x["name"])

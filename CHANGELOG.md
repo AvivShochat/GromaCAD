@@ -37,6 +37,9 @@
   however far it moves. This goes for every feature made from sketch areas, and for older projects from their next change on. When the
   lines round an area are deleted, the feature says so and doesn't take the next hole. (engine/areas.py, ui/js/areas.js,
   tests/areas_test.py, tests/areas.test.mjs)
+- **Antigravity in Connect an AI agent.** One click on Add covers Google's Antigravity app, its code editor and its command line. Gemini CLI,
+  a different app that shares a folder with it, is no longer shown as found when only Antigravity is there. (engine/server.py,
+  tests/codex_setup_test.py)
 - Fixed: a plane an AI agent made with a negative offset went to the wrong side when the offset got a negative variable later.
 - For plugin makers: plugin API 1.4, number fields of agent tools that take variables (`NUM` and `num`, docs/PLUGINS.md).
 
